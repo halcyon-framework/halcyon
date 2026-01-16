@@ -46,7 +46,7 @@ mod surface_role;
 // Current Contract Exports (Frozen Core)
 // ============================================================================
 
-pub use contract::{AssertPhase1, Phase, Phase1, Phased, assert_phase1_surface_count};
+pub use contract::{AssertPhase1, Phase, Phase1, Phased, SceneKey, assert_phase1_surface_count};
 pub use stack::SurfaceStackSnapshot;
 pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
 
@@ -119,8 +119,14 @@ impl Compositor {
     ///
     /// * `z_index` - Z-order for the surface (higher = on top)
     /// * `bounds` - Surface bounds in logical coordinates
-    pub fn create_surface(&mut self, z_index: i32, bounds: RectF) -> SurfaceId {
-        self.stack.create_surface(z_index, bounds)
+    /// * `scene_key` - Scene key identifying content (use `SceneKey::BASE` for base surface)
+    pub fn create_surface(
+        &mut self,
+        z_index: i32,
+        bounds: RectF,
+        scene_key: SceneKey,
+    ) -> SurfaceId {
+        self.stack.create_surface(z_index, bounds, scene_key.get())
     }
 
     /// Remove a surface from the stack.
@@ -244,7 +250,7 @@ mod tests {
     #[test]
     fn test_compositor_create_surface() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let id = compositor.create_surface(0, RectF::new(0.0, 0.0, 400.0, 300.0));
+        let id = compositor.create_surface(0, RectF::new(0.0, 0.0, 400.0, 300.0), SceneKey::BASE);
         assert!(compositor.has_surface(id));
         assert_eq!(compositor.surface_count(), 1);
     }
@@ -252,7 +258,7 @@ mod tests {
     #[test]
     fn test_compositor_destroy_surface() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let id = compositor.create_surface(0, RectF::new(0.0, 0.0, 400.0, 300.0));
+        let id = compositor.create_surface(0, RectF::new(0.0, 0.0, 400.0, 300.0), SceneKey::BASE);
         assert!(compositor.destroy_surface(id));
         assert!(!compositor.has_surface(id));
         assert_eq!(compositor.surface_count(), 0);
@@ -262,10 +268,10 @@ mod tests {
     fn test_compositor_snapshot_ordering() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
 
-        // Create surfaces with different z-indices
-        let id1 = compositor.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0));
-        let id2 = compositor.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0));
-        let id3 = compositor.create_surface(15, RectF::new(0.0, 0.0, 100.0, 100.0));
+        // Create surfaces with different z-indices (all share same scene_key for single-surface test)
+        let id1 = compositor.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        let id2 = compositor.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        let id3 = compositor.create_surface(15, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
         let snapshot = compositor.snapshot();
         let surfaces: Vec<_> = snapshot.iter().collect();
@@ -281,8 +287,8 @@ mod tests {
     fn test_compositor_z_index_update() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
 
-        let id1 = compositor.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0));
-        let id2 = compositor.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id1 = compositor.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
+        let id2 = compositor.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
         // Change id2's z-index to be higher than id1
         compositor.set_surface_z_index(id2, 20);

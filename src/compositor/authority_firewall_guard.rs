@@ -30,7 +30,7 @@
 #[cfg(test)]
 mod tests {
     use super::super::{
-        Compositor, SurfaceDescriptor, SurfaceId, SurfaceStackSnapshot, SurfaceVisibility,
+        Compositor, SceneKey, SurfaceDescriptor, SurfaceId, SurfaceStackSnapshot, SurfaceVisibility,
     };
 
     /// Verify Compositor is Send + Sync + 'static.
@@ -96,7 +96,8 @@ mod tests {
         let _viewport: RectF = compositor.viewport();
 
         // create_surface() returns SurfaceId (allowed)
-        let id: SurfaceId = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id: SurfaceId =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
         // has_surface() returns bool (primitive)
         let _exists: bool = compositor.has_surface(id);
@@ -130,7 +131,7 @@ mod tests {
         use crate::core::math::RectF;
 
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+        compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
         let snapshot = compositor.snapshot();
 

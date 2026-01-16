@@ -29,7 +29,7 @@
 //! cargo run --release --example compositor_surface_order_demo
 //! ```
 
-use halcyon::compositor::{Compositor, SurfaceId};
+use halcyon::compositor::{Compositor, SceneKey, SurfaceId};
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{Constraints, LayoutResult};
@@ -102,8 +102,7 @@ impl SurfaceOrderDemoWidget {
         let mut compositor = Compositor::new(viewport);
 
         // Current contract: Single base surface covering viewport with scene_key=1
-        let base_surface = compositor.create_surface(0, viewport);
-        compositor.set_surface_scene_key(base_surface, 1);
+        let base_surface = compositor.create_surface(0, viewport, SceneKey::BASE);
 
         println!();
         println!("Compositor initialized:");

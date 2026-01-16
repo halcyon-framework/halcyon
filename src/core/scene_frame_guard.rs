@@ -98,12 +98,12 @@ mod tests {
     /// If a field is added but not initialized in new(), this will fail.
     #[test]
     fn scene_frame_new_parity() {
-        use crate::compositor::Compositor;
+        use crate::compositor::{Compositor, SceneKey};
         use crate::core::math::RectF;
 
         let now = Instant::now();
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+        compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
         let snapshot = compositor.snapshot();
 
         let frame = SceneFrame::new(now, 42, SceneGraph::new(), snapshot);
@@ -159,12 +159,12 @@ mod tests {
     /// trait bound tests above will catch it.
     #[test]
     fn scene_frame_uses_only_allowed_types() {
-        use crate::compositor::Compositor;
+        use crate::compositor::{Compositor, SceneKey};
         use crate::core::math::RectF;
 
         let now = Instant::now();
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+        compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
         let snapshot = compositor.snapshot();
 
         let frame = SceneFrame::new(now, 123, SceneGraph::new(), snapshot);
@@ -190,11 +190,13 @@ mod tests {
     /// It does NOT contain &mut Compositor, SurfaceStack, or any mutator.
     #[test]
     fn scene_frame_is_read_only_for_compositor() {
-        use crate::compositor::{Compositor, SurfaceDescriptor, SurfaceId, SurfaceVisibility};
+        use crate::compositor::{
+            Compositor, SceneKey, SurfaceDescriptor, SurfaceId, SurfaceVisibility,
+        };
         use crate::core::math::RectF;
 
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+        compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
         let frame = SceneFrame::new(Instant::now(), 1, SceneGraph::new(), compositor.snapshot());
 
@@ -223,12 +225,12 @@ mod tests {
     /// No other struct should carry scene + compositor data together.
     #[test]
     fn scene_frame_is_complete_payload() {
-        use crate::compositor::Compositor;
+        use crate::compositor::{Compositor, SceneKey};
         use crate::core::math::RectF;
 
         // SceneFrame carries everything needed for rendering:
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+        compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
         let frame = SceneFrame::new(Instant::now(), 1, SceneGraph::new(), compositor.snapshot());
 

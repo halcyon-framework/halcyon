@@ -27,6 +27,69 @@
 //! ```
 
 use std::marker::PhantomData;
+use std::num::NonZeroU64;
+
+// ============================================================================
+// SceneKey — Explicit, Non-Zero Surface Identifier
+// ============================================================================
+
+/// Scene key identifying which compositor surface content belongs to.
+///
+/// # Contract Law
+///
+/// - SceneKey is ALWAYS non-zero. Zero is not a valid scene key.
+/// - SceneKey must be explicitly provided at construction - no implicit defaults.
+/// - Renderer validates non-zero at execution boundary.
+///
+/// # Usage
+///
+/// ```ignore
+/// // Create a scene key (panics if zero)
+/// let key = SceneKey::new(1);
+///
+/// // Use the constant for base surface
+/// compositor.set_surface_scene_key(surface_id, SceneKey::BASE.get());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SceneKey(NonZeroU64);
+
+impl SceneKey {
+    /// Base surface scene key (value = 1).
+    ///
+    /// Current contract uses a single base surface with this key.
+    pub const BASE: SceneKey = SceneKey(
+        // SAFETY: 1 is non-zero
+        unsafe { NonZeroU64::new_unchecked(1) },
+    );
+
+    /// Create a new SceneKey from a raw value.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `value` is zero.
+    #[inline]
+    pub fn new(value: u64) -> Self {
+        Self(NonZeroU64::new(value).expect("SceneKey cannot be zero"))
+    }
+
+    /// Try to create a SceneKey, returning None if value is zero.
+    #[inline]
+    pub fn try_new(value: u64) -> Option<Self> {
+        NonZeroU64::new(value).map(Self)
+    }
+
+    /// Get the raw u64 value.
+    #[inline]
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+
+    /// Check if a raw u64 is a valid scene key (non-zero).
+    #[inline]
+    pub const fn is_valid(value: u64) -> bool {
+        value != 0
+    }
+}
 
 // ============================================================================
 // Phase Marker Traits

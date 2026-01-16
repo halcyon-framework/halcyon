@@ -42,9 +42,15 @@ impl SurfaceStack {
     /// Create a new surface and add it to the stack.
     ///
     /// The stack will be re-sorted to maintain z-order.
-    pub fn create_surface(&mut self, z_index: i32, bounds: RectF) -> SurfaceId {
+    ///
+    /// # Arguments
+    ///
+    /// * `z_index` - Z-order for the surface (higher = on top)
+    /// * `bounds` - Surface bounds in logical coordinates
+    /// * `scene_key` - Scene key identifying content (must be non-zero)
+    pub fn create_surface(&mut self, z_index: i32, bounds: RectF, scene_key: u64) -> SurfaceId {
         let id = next_surface_id();
-        let state = SurfaceState::new(id, z_index, bounds);
+        let state = SurfaceState::new(id, z_index, bounds, scene_key);
         self.surfaces.push(state);
         self.needs_sort = true;
         self.ensure_sorted();
@@ -250,9 +256,10 @@ mod tests {
     fn test_surface_stack_ordering() {
         let mut stack = SurfaceStack::new();
 
-        let id1 = stack.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0));
-        let id2 = stack.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0));
-        let id3 = stack.create_surface(15, RectF::new(0.0, 0.0, 100.0, 100.0));
+        // scene_key=1 is the base surface key
+        let id1 = stack.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
+        let id2 = stack.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
+        let id3 = stack.create_surface(15, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
 
         let snapshot = stack.snapshot();
         let surfaces: Vec<_> = snapshot.iter().collect();
@@ -270,8 +277,8 @@ mod tests {
     fn test_surface_visibility_filter() {
         let mut stack = SurfaceStack::new();
 
-        let id1 = stack.create_surface(1, RectF::new(0.0, 0.0, 100.0, 100.0));
-        let id2 = stack.create_surface(2, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id1 = stack.create_surface(1, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
+        let id2 = stack.create_surface(2, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
 
         stack.set_visibility(id1, SurfaceVisibility::Hidden);
 
@@ -285,7 +292,7 @@ mod tests {
     #[test]
     fn test_surface_opacity() {
         let mut stack = SurfaceStack::new();
-        let id = stack.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id = stack.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
 
         stack.set_opacity(id, 0.5);
 
@@ -297,7 +304,7 @@ mod tests {
     #[test]
     fn test_surface_occlusion() {
         let mut stack = SurfaceStack::new();
-        let id = stack.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
+        let id = stack.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
 
         let snapshot = stack.snapshot();
         let surface = snapshot.get(id).unwrap();

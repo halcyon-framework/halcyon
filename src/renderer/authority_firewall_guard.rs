@@ -65,7 +65,7 @@ mod tests {
     /// the architectural boundary is violated.
     #[test]
     fn draw_plan_builder_uses_only_snapshot() {
-        use crate::compositor::{Compositor, SurfaceStackSnapshot};
+        use crate::compositor::{Compositor, SceneKey, SurfaceStackSnapshot};
         use crate::core::math::RectF;
         use crate::core::scene::SceneGraph;
 
@@ -82,8 +82,8 @@ mod tests {
         // build_with_surfaces() takes SurfaceStackSnapshot (immutable, mandatory)
         // RFC-HAL-081A: Must have exactly one visible surface with explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.set_surface_scene_key(surface_id, 1);
+        let _surface_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
         let snapshot: SurfaceStackSnapshot = compositor.snapshot();
         let _plan: DrawPlan = builder.build_with_surfaces(&scene, snapshot);
 
@@ -145,15 +145,16 @@ mod tests {
     #[test]
     fn renderer_can_iterate_snapshot_read_only() {
         use crate::compositor::{
-            Compositor, SurfaceDescriptor, SurfaceId, SurfaceStackSnapshot, SurfaceVisibility,
+            Compositor, SceneKey, SurfaceDescriptor, SurfaceId, SurfaceStackSnapshot,
+            SurfaceVisibility,
         };
         use crate::core::math::RectF;
 
         // Create compositor and surface (simulating upstream preparation)
         // RFC-HAL-081A: Only ONE surface allowed
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
-        compositor.set_surface_scene_key(surface_id, 1);
+        let _surface_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
         // Take snapshot (this is what SceneFrame carries to renderer)
         let snapshot: SurfaceStackSnapshot = compositor.snapshot();
@@ -188,17 +189,17 @@ mod tests {
     /// If scene_key defaults are reintroduced, this test will catch it.
     #[test]
     fn scene_key_flows_from_compositor_to_batches() {
-        use crate::compositor::Compositor;
+        use crate::compositor::{Compositor, SceneKey};
         use crate::core::math::RectF;
         use crate::core::scene::{Color, PrimitiveNode, SceneGraph, SceneNode};
 
         // Use a non-default scene_key to prove it's not hardcoded
-        const TEST_SCENE_KEY: u64 = 42;
+        let test_scene_key = SceneKey::new(42);
 
         // Step 1: Create compositor with surface that has explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.set_surface_scene_key(surface_id, TEST_SCENE_KEY);
+        let _surface_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), test_scene_key);
         let snapshot = compositor.snapshot();
 
         // Verify the snapshot carries the scene_key
@@ -207,7 +208,8 @@ mod tests {
             .next()
             .expect("snapshot should have surface");
         assert_eq!(
-            surface.scene_key, TEST_SCENE_KEY,
+            surface.scene_key,
+            test_scene_key.get(),
             "Snapshot must carry explicit scene_key from compositor"
         );
 
@@ -232,20 +234,24 @@ mod tests {
         );
         for batch in &plan.batches {
             assert_eq!(
-                batch.scene_key, TEST_SCENE_KEY,
+                batch.scene_key,
+                test_scene_key.get(),
                 "Batch scene_key must come from compositor, not default to 1. \
                  Found scene_key={}, expected={}",
-                batch.scene_key, TEST_SCENE_KEY
+                batch.scene_key,
+                test_scene_key.get()
             );
         }
 
         // Step 4: Also verify path draws if present get compositor's scene_key
         for path_draw in &plan.path_draws {
             assert_eq!(
-                path_draw.scene_key, TEST_SCENE_KEY,
+                path_draw.scene_key,
+                test_scene_key.get(),
                 "PathDraw scene_key must come from compositor. \
                  Found scene_key={}, expected={}",
-                path_draw.scene_key, TEST_SCENE_KEY
+                path_draw.scene_key,
+                test_scene_key.get()
             );
         }
     }
@@ -268,7 +274,7 @@ mod tests {
     /// If the AssertPhase1 bound is removed, this test should be updated.
     #[test]
     fn draw_plan_builder_requires_current_contract() {
-        use crate::compositor::{AssertPhase1, Compositor, Phase1};
+        use crate::compositor::{AssertPhase1, Compositor, Phase1, SceneKey};
         use crate::core::math::RectF;
         use crate::core::scene::SceneGraph;
 
@@ -278,8 +284,8 @@ mod tests {
             let mut builder = DrawPlanBuilder::<P>::new();
             let scene = SceneGraph::new();
             let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-            let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
-            compositor.set_surface_scene_key(surface_id, 1);
+            let _surface_id =
+                compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
             // This line would fail to compile if build_with_surfaces didn't require AssertPhase1
             // because the snapshot is SurfaceStackSnapshot<Phase1> which requires Phase1: AssertPhase1
             let _plan = builder.build_with_surfaces(&scene, compositor.snapshot());

@@ -54,15 +54,15 @@ mod tests {
     /// - total_vertices, total_indices, clear_color, surface_stack
     #[test]
     fn draw_plan_abi_frozen() {
-        use crate::compositor::Compositor;
+        use crate::compositor::{Compositor, SceneKey};
 
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
         // Current contract requires exactly 1 visible surface with explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.set_surface_scene_key(surface_id, 1);
+        let _surface_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
         let plan = builder.build_with_surfaces(&scene, compositor.snapshot());
 
         // Exhaustive destructuring - compile fails if fields added/removed
@@ -135,7 +135,7 @@ mod tests {
     /// RFC-HAL-081A: build_with_surfaces() is the canonical path.
     #[test]
     fn draw_plan_builder_with_surfaces() {
-        use crate::compositor::Compositor;
+        use crate::compositor::{Compositor, SceneKey};
 
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
@@ -143,8 +143,8 @@ mod tests {
         // build_with_surfaces() with surfaces - mandatory path per RFC-HAL-081A
         // Current contract requires exactly 1 visible surface with explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0));
-        compositor.set_surface_scene_key(surface_id, 1);
+        let _surface_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
         let snapshot = compositor.snapshot();
 
         let plan = builder.build_with_surfaces(&scene, snapshot);
@@ -231,7 +231,7 @@ mod tests {
     /// call in tests without GPU. But we can verify the types are correct.
     #[test]
     fn build_compile_boundary_types() {
-        use crate::compositor::Compositor;
+        use crate::compositor::{Compositor, SceneKey};
 
         // DrawPlan is the input to compile phase
         fn takes_draw_plan(_plan: DrawPlan) {}
@@ -242,8 +242,8 @@ mod tests {
         // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
         // Current contract requires exactly 1 visible surface with explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.set_surface_scene_key(surface_id, 1);
+        let _surface_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
         let plan: DrawPlan = builder.build_with_surfaces(&scene, compositor.snapshot());
 
         // DrawPlan can be passed to compile phase (by value)
@@ -258,15 +258,15 @@ mod tests {
     /// DrawPlan should not contain any wgpu types directly.
     #[test]
     fn draw_plan_no_gpu_types() {
-        use crate::compositor::Compositor;
+        use crate::compositor::{Compositor, SceneKey};
 
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
         // Current contract requires exactly 1 visible surface with explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let surface_id = compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.set_surface_scene_key(surface_id, 1);
+        let _surface_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
         let plan = builder.build_with_surfaces(&scene, compositor.snapshot());
 
         // Access all public/crate-visible fields to verify they're CPU types

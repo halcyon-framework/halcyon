@@ -28,7 +28,7 @@
 //! - Blue rectangle at (50, 50)
 //! - Red rectangle at (150, 150) - appears on top via higher z-index in scene
 
-use halcyon::compositor::{Compositor, SurfaceId};
+use halcyon::compositor::{Compositor, SceneKey, SurfaceId};
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{Constraints, LayoutResult};
@@ -113,8 +113,7 @@ impl CompositorDemoWidget {
         // Base surface: covers viewport (single surface for current contract)
         let base_bounds = RectF::new(0.0, 0.0, 600.0, 500.0);
         let base_z = 0;
-        let base_surface = compositor.create_surface(base_z, base_bounds);
-        compositor.set_surface_scene_key(base_surface, 1); // Scene key for all content
+        let base_surface = compositor.create_surface(base_z, base_bounds, SceneKey::BASE);
 
         println!();
         println!("Compositor initialized (single-surface):");

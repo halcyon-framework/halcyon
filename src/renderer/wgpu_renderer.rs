@@ -1347,16 +1347,16 @@ impl WgpuRenderer {
              Compositor must provide at least one surface for rendering."
         );
 
-        // Contract Guard: Must have a visible surface with scene_key=1
+        // Contract Guard: Must have a visible surface with non-zero scene_key
         #[cfg(debug_assertions)]
         {
-            let has_base_surface = surface_stack
+            let has_valid_surface = surface_stack
                 .iter()
-                .any(|s| s.scene_key == 1 && s.is_visible());
+                .any(|s| s.scene_key != 0 && s.is_visible());
             debug_assert!(
-                has_base_surface,
-                "RFC-HAL-081A violation: No visible surface with scene_key=1 (base surface). \
-                 Current contract requires exactly one base surface covering the viewport."
+                has_valid_surface,
+                "RFC-HAL-081A violation: No visible surface with valid scene_key (non-zero). \
+                 Current contract requires at least one visible surface with explicit scene_key."
             );
         }
 

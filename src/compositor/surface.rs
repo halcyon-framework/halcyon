@@ -148,7 +148,16 @@ pub(super) struct SurfaceState {
 }
 
 impl SurfaceState {
-    pub fn new(id: SurfaceId, z_index: i32, bounds: RectF) -> Self {
+    /// Create a new SurfaceState with explicit scene_key.
+    ///
+    /// # Contract
+    ///
+    /// `scene_key` must be non-zero. Use `SceneKey::get()` to obtain the raw value.
+    pub fn new(id: SurfaceId, z_index: i32, bounds: RectF, scene_key: u64) -> Self {
+        debug_assert!(
+            scene_key != 0,
+            "SurfaceState scene_key must be non-zero. Use SceneKey type to enforce this."
+        );
         Self {
             id,
             z_index,
@@ -156,7 +165,7 @@ impl SurfaceState {
             clip: None,
             visibility: SurfaceVisibility::Visible,
             opacity: 1.0,
-            scene_key: 0,
+            scene_key,
         }
     }
 

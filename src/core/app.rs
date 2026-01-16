@@ -1,4 +1,4 @@
-use crate::compositor::Compositor;
+use crate::compositor::{Compositor, SceneKey};
 use crate::core::event::{FusedInputEvent, RawInputEvent};
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
@@ -1191,8 +1191,7 @@ pub fn run_single_frame(
     // Current contract requires surface_stack to be present.
     let viewport = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
     let mut compositor = crate::compositor::Compositor::new(viewport);
-    let base_surface = compositor.create_surface(0, viewport);
-    compositor.set_surface_scene_key(base_surface, 1);
+    let _base_surface = compositor.create_surface(0, viewport, crate::compositor::SceneKey::BASE);
     let surface_stack = compositor.snapshot();
 
     // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
@@ -1834,8 +1833,7 @@ pub fn run_ui_loop<F>(
     let viewport_rect = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
     let mut compositor = Compositor::new(viewport_rect);
     // Create base surface covering the viewport (scene_key 1 = main scene content)
-    let base_surface = compositor.create_surface(0, viewport_rect);
-    compositor.set_surface_scene_key(base_surface, 1);
+    let base_surface = compositor.create_surface(0, viewport_rect, SceneKey::BASE);
 
     loop {
         // 1. Drain all available RawInputEvents, handle resize
@@ -3693,8 +3691,8 @@ impl App {
         // Current contract: Single base surface covering viewport with scene_key=1
         let viewport_rect = RectF::new(0.0, 0.0, self.config.width, self.config.height);
         let mut compositor = crate::compositor::Compositor::new(viewport_rect);
-        let base_surface = compositor.create_surface(0, viewport_rect);
-        compositor.set_surface_scene_key(base_surface, 1);
+        let _base_surface =
+            compositor.create_surface(0, viewport_rect, crate::compositor::SceneKey::BASE);
         // RFC-HAL-083 Phase-4: Identity-only snapshot for scene diff (no heavy data)
         // Only used in debug builds for diff logging.
         #[cfg(debug_assertions)]
