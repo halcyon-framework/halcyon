@@ -802,14 +802,12 @@ impl Flex {
         // Pass 1 constraints: (0, max_width, 0, max_height) - loose
         // Pass 2 constraints: (rect.width, rect.width, 0, INFINITY) - tight width, unbounded height
         //
-        // Skip conditions:
-        // 1. Width unchanged AND height unconstrained (provably safe):
-        //    measured_main == final_main AND cross_max_space was INFINITY
-        //    → Both passes have identical effective constraints
+        // Skip condition: Width unchanged AND height unconstrained (provably safe):
+        //   measured_main == final_main AND cross_max_space was INFINITY
+        //   → Both passes have identical effective constraints
         //
-        // 2. Height-stable widget (checked contract):
-        //    Widget declares height_stable() = true AND height was unconstrained
-        //    → Debug builds verify the claim; release builds trust it
+        // NOTE: We do NOT skip based on height_stable() because that only guarantees
+        // the node's own height won't change - children still need constraint propagation.
         let cross_unconstrained = cross_max_space.is_infinite();
 
         // HAL_DEBUG_FLEX_WRAP: Track relayout stats
@@ -819,64 +817,17 @@ impl Flex {
         for line in &lines {
             for it in &line.items {
                 let width_unchanged = (it.measured_main - it.final_main).abs() < 0.001;
-                let is_height_stable = cx.tree.height_stable(it.node);
 
-                // Condition 1: Width unchanged AND height unconstrained (provably safe)
-                let skip_constraint_equal = cross_unconstrained && width_unchanged;
-
-                // Condition 2: Height-stable opt-in (checked in debug builds)
-                let skip_height_stable =
-                    cross_unconstrained && is_height_stable && !width_unchanged;
-
-                if skip_constraint_equal {
-                    // Provably safe: constraints are identical
+                // Only safe to skip when width is truly unchanged AND cross is unconstrained.
+                // height_stable() only guarantees the node's own height won't change - it does
+                // NOT mean children are width-insensitive. Children must receive new constraints
+                // when width changes, even if parent height is stable.
+                if cross_unconstrained && width_unchanged {
                     relayout_skipped += 1;
                     continue;
                 }
 
-                if skip_height_stable {
-                    // Height-stable opt-in: verify in debug builds
-                    #[cfg(debug_assertions)]
-                    {
-                        // Capture height before verification relayout
-                        let height_before =
-                            cx.tree.get_rect(it.node).map(|r| r.height).unwrap_or(0.0);
-                        let widget_type = cx
-                            .tree
-                            .node(it.node)
-                            .map(|n| n.widget.debug_type_name())
-                            .unwrap_or("Unknown");
-
-                        // Do the relayout to verify height_stable claim
-                        if let Some(rect) = cx.tree.get_rect(it.node) {
-                            let constraints =
-                                Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
-                            cx.relayout_child_with_constraints(it.node, constraints);
-                        }
-
-                        // Check height didn't change
-                        let height_after =
-                            cx.tree.get_rect(it.node).map(|r| r.height).unwrap_or(0.0);
-                        let height_delta = (height_after - height_before).abs();
-
-                        assert!(
-                            height_delta < 0.001,
-                            "height_stable() contract violated: {} (NodeId {:?}) changed height by {:.3} \
-                             (before={:.1}, after={:.1}) when width constraint changed. \
-                             Remove height_stable() override from this widget.",
-                            widget_type,
-                            it.node,
-                            height_delta,
-                            height_before,
-                            height_after
-                        );
-                    }
-
-                    relayout_skipped += 1;
-                    continue;
-                }
-
-                // Must relayout: constraints might produce different result
+                // Width changed: must relayout to propagate constraints to children
                 if let Some(rect) = cx.tree.get_rect(it.node) {
                     let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
                     cx.relayout_child_with_constraints(it.node, constraints);

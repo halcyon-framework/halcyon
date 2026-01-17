@@ -107,6 +107,18 @@ impl Screen for FlowGridLegendsScreen {
                             "[HAL_DEBUG_LEGEND_PROBE] {} node={:?} local_rect=({:.1},{:.1},{:.1},{:.1})",
                             name, node_id, rect.x, rect.y, rect.width, rect.height
                         );
+
+                        // Verify A*/B* container heights are 32.0 (regression test for height_stable fix)
+                        if name.ends_with("_container") {
+                            let expected_height = 32.0;
+                            let delta = (rect.height - expected_height).abs();
+                            if delta > 0.1 {
+                                eprintln!(
+                                    "[HAL_DEBUG_LEGEND_PROBE] ERROR: {} height={:.1} expected={:.1} (delta={:.1})",
+                                    name, rect.height, expected_height, delta
+                                );
+                            }
+                        }
                     }
                     // Note: absolute_paint_rect not yet computed at build time
                 }
