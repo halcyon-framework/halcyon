@@ -427,6 +427,56 @@ impl Flex {
             }
         }
 
+        // INV-FLEX-NOWRAP-REPOSITION: Reposition children after second pass.
+        // Child heights/widths may have changed during relayout (e.g., FlowGrid rewrap).
+        // Recompute positions using actual rect sizes, not measured values.
+        let mut reposition_cursor = 0.0;
+        for it in &items {
+            if let Some(old_rect) = cx.tree.get_rect(it.node) {
+                // Get actual main-axis size from the rect (updated by relayout)
+                let actual_main = main_size(Size::new(old_rect.width, old_rect.height), self.axis);
+
+                // Recompute cross-axis alignment with actual cross size
+                let actual_cross =
+                    cross_size(Size::new(old_rect.width, old_rect.height), self.axis);
+                let is_scroll_area = cx.tree.wants_scroll(it.node);
+
+                let item_cross = if is_scroll_area {
+                    cross_max_space
+                } else if self.align_items == Alignment::Stretch {
+                    cross_size_final
+                } else {
+                    actual_cross
+                };
+
+                let origin_cross = match self.align_items {
+                    Alignment::Start => 0.0,
+                    Alignment::End => (cross_size_final - item_cross).max(0.0),
+                    Alignment::Center => ((cross_size_final - item_cross) / 2.0).max(0.0),
+                    Alignment::Stretch => 0.0,
+                };
+
+                // Build new rect with updated position, preserving size from relayout
+                let new_rect = match self.axis {
+                    Axis::Horizontal => RectF::new(
+                        content_offset_x + reposition_cursor,
+                        content_offset_y + origin_cross,
+                        old_rect.width,
+                        item_cross,
+                    ),
+                    Axis::Vertical => RectF::new(
+                        content_offset_x + origin_cross,
+                        content_offset_y + reposition_cursor,
+                        item_cross,
+                        old_rect.height,
+                    ),
+                };
+
+                cx.set_child_rect(it.node, new_rect);
+                reposition_cursor += actual_main + gap;
+            }
+        }
+
         // Final container size
         let final_main = if main_max_space.is_finite() {
             main_max_space
