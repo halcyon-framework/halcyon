@@ -375,17 +375,18 @@ viewport_to_content_y(y_viewport) = y_viewport + scroll_y
 
 #### B.3.2 Horizontal transforms
 
-TextArea currently does NOT support horizontal scrolling.
+TextArea supports horizontal scrolling for single-line mode and long lines.
 
 ```
-content_to_viewport_x(x_content) = x_content
-viewport_to_content_x(x_viewport) = x_viewport
+content_to_viewport_x(x_content) = x_content - scroll_x
+viewport_to_content_x(x_viewport) = x_viewport + scroll_x
 ```
 
-**INV-B.H1 — No horizontal scroll**
+**INV-B.H1 — Axis-symmetric horizontal scroll**
 
-TextArea MUST NOT apply horizontal scroll offset.
-If horizontal scrolling is added, this invariant must be revised.
+TextArea MUST apply horizontal scroll offset the same way it applies vertical scroll offset.
+Hit-testing during drag-selection MUST include anticipated `scroll_x` delta the same way it does for `scroll_y`.
+Paint, caret, selection, and hit-test MUST share the same `scroll_x`.
 
 #### B.3.3 Viewport to layout
 
