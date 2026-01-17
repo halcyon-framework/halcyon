@@ -2248,7 +2248,7 @@ pub fn run_ui_loop<F>(
                 Ok(raw_event) => {
                     had_input = true;
                     // RFC-HAL-044: Handle resize events to update constraints
-                    if let RawInputEvent::Resize { width, height } = &raw_event {
+                    if let RawInputEvent::Resize { width, height, .. } = &raw_event {
                         constraints = Constraints::loose(Size::new(*width, *height));
                         // RFC-HAL-081A: Update compositor viewport and base surface
                         let new_viewport = RectF::new(0.0, 0.0, *width, *height);
@@ -4031,7 +4031,7 @@ impl App {
     /// This is a blocking call that runs the event loop until the window is closed.
     /// The screen's `build()` method will be called to construct the widget tree.
     pub fn run<S: Screen + 'static>(self, screen: S) {
-        use crate::core::event::Modifiers;
+        use crate::core::event::{Modifiers, WindowId};
         use crate::core::math::Point;
         use crate::platform::window::{
             HalcyonEvent, Window, convert_modifiers, convert_window_event, create_event_loop,
@@ -4206,6 +4206,7 @@ impl App {
                             );
                             if let Some(HalcyonEvent::RawInput(raw)) = convert_window_event(
                                 &win_event,
+                                WindowId::PRIMARY,
                                 scale_factor,
                                 last_cursor_pos,
                                 current_modifiers,
@@ -4228,6 +4229,7 @@ impl App {
                             }
                         } else if let Some(halcyon_event) = convert_window_event(
                             &win_event,
+                            WindowId::PRIMARY,
                             scale_factor,
                             last_cursor_pos,
                             current_modifiers,

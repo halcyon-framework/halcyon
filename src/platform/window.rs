@@ -1,6 +1,6 @@
 use crate::core::event::{
     KeyCode as HalcyonKeyCode, KeyState, Modifiers, PointerButton, PointerDevice, RawButtonState,
-    RawInputEvent, WheelDelta, WindowEvent,
+    RawInputEvent, WheelDelta, WindowEvent, WindowId,
 };
 use crate::core::math::Point;
 use crate::utils::coords::physical_xy_to_logical_point;
@@ -127,10 +127,13 @@ pub enum HalcyonEvent {
 /// Returns HalcyonEvent::Window for window lifecycle events,
 /// and HalcyonEvent::RawInput for pointer/keyboard/focus events.
 ///
+/// RFC-HAL-151: All raw input events now carry window_id for multi-window support.
+///
 /// The `current_modifiers` parameter should be updated by tracking
 /// `WindowEvent::ModifiersChanged` events in your event loop.
 pub fn convert_window_event(
     event: &WinitWindowEvent,
+    window_id: WindowId,
     scale_factor: f32,
     last_cursor_pos: (f32, f32),
     current_modifiers: Modifiers,
@@ -174,6 +177,7 @@ pub fn convert_window_event(
             );
 
             Some(HalcyonEvent::RawInput(RawInputEvent::PointerMoved {
+                window_id,
                 time,
                 device: PointerDevice::Mouse,
                 position: logical_pos,
@@ -195,6 +199,7 @@ pub fn convert_window_event(
             };
 
             Some(HalcyonEvent::RawInput(RawInputEvent::PointerButton {
+                window_id,
                 time,
                 device: PointerDevice::Mouse,
                 button: pointer_button,
@@ -214,6 +219,7 @@ pub fn convert_window_event(
             };
 
             Some(HalcyonEvent::RawInput(RawInputEvent::PointerWheel {
+                window_id,
                 time,
                 device: PointerDevice::Mouse,
                 delta: wheel_delta,
@@ -274,6 +280,7 @@ pub fn convert_window_event(
                     ElementState::Released => KeyState::Up,
                 };
                 return Some(HalcyonEvent::RawInput(RawInputEvent::Key {
+                    window_id,
                     time,
                     key_code,
                     state: key_state,
@@ -287,6 +294,7 @@ pub fn convert_window_event(
                 if let Some(text) = &event.text {
                     if !text.is_empty() {
                         return Some(HalcyonEvent::RawInput(RawInputEvent::TextInput {
+                            window_id,
                             time,
                             text: text.to_string(),
                             modifiers: current_modifiers,
@@ -300,6 +308,7 @@ pub fn convert_window_event(
 
         WinitWindowEvent::Focused(focused) => {
             Some(HalcyonEvent::RawInput(RawInputEvent::FocusChanged {
+                window_id,
                 time,
                 focused: *focused,
             }))

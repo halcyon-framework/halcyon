@@ -7,7 +7,7 @@ use crate::core::app::{EngineTicker, FrameTime};
 use crate::core::event::{
     FusedInputEvent, KeyCode, KeyState, Modifiers, PointerButton, PointerButtonsState,
     PointerDevice, RawButtonState, RawInputEvent, ScrollSource, ShortcutId, ShortcutScope,
-    WheelDelta,
+    WheelDelta, WindowId,
 };
 use crate::core::math::Point;
 use std::collections::HashSet;
@@ -66,6 +66,8 @@ const SCROLL_FLUSH_THRESHOLD_MS: u128 = 6;
 /// RFC-HAL-036: Pending pointer move for coalescing high-frequency events
 #[derive(Debug, Clone)]
 struct PendingPointer {
+    /// RFC-HAL-151: Origin window
+    window_id: WindowId,
     /// Latest position (replaces old)
     pos: Point,
     /// Accumulated delta (summed)
@@ -81,6 +83,8 @@ struct PendingPointer {
 /// RFC-HAL-036: Pending scroll for coalescing scroll bursts
 #[derive(Debug, Clone)]
 struct PendingScroll {
+    /// RFC-HAL-151: Origin window
+    window_id: WindowId,
     /// Accumulated delta in pixels
     delta: (f32, f32),
     /// Most recent timestamp
@@ -94,6 +98,8 @@ struct PendingScroll {
 /// RFC-HAL-036 Phase 3: Pending drag update for coalescing high-frequency drag events
 #[derive(Debug, Clone)]
 struct PendingDragUpdate {
+    /// RFC-HAL-151: Origin window
+    window_id: WindowId,
     /// Drag origin (unchanged throughout drag)
     origin: Point,
     /// Last emitted drag position (for delta calculation if needed)
@@ -499,6 +505,8 @@ pub struct InputFusion {
     scroll_state: ScrollFusionState,
     shortcut_state: ShortcutFusionState,
     last_time: Instant,
+    /// RFC-HAL-151: Current window being processed (set at start of process_raw)
+    current_window_id: WindowId,
 
     // RFC-HAL-036: Coalescing state
     /// Pending pointer move to coalesce
@@ -527,6 +535,8 @@ impl InputFusion {
             scroll_state: ScrollFusionState::new(),
             shortcut_state: ShortcutFusionState::new(),
             last_time: Instant::now(),
+            // RFC-HAL-151: Default to PRIMARY window
+            current_window_id: WindowId::PRIMARY,
             // RFC-HAL-036: Initialize coalescing state
             pending_pointer: None,
             pending_scroll: None,
@@ -562,6 +572,7 @@ impl InputFusion {
         // Flush pending pointer move
         if let Some(pending) = self.pending_pointer.take() {
             out.push(FusedInputEvent::PointerMove {
+                window_id: pending.window_id,
                 time: pending.time,
                 pos: pending.pos,
                 delta: pending.delta,
@@ -573,6 +584,7 @@ impl InputFusion {
         // Flush pending scroll
         if let Some(pending) = self.pending_scroll.take() {
             out.push(FusedInputEvent::Scroll {
+                window_id: pending.window_id,
                 time: pending.time,
                 pos: pending.pos,
                 delta: pending.delta,
@@ -583,6 +595,7 @@ impl InputFusion {
         // RFC-HAL-036 Phase 3: Flush pending drag update
         if let Some(pending) = self.pending_drag_update.take() {
             out.push(FusedInputEvent::DragUpdate {
+                window_id: pending.window_id,
                 time: pending.time,
                 origin: pending.origin,
                 current: pending.pos,
@@ -619,6 +632,7 @@ impl InputFusion {
     fn flush_pending_pointer(&mut self, out: &mut Vec<FusedInputEvent>) {
         if let Some(pending) = self.pending_pointer.take() {
             out.push(FusedInputEvent::PointerMove {
+                window_id: pending.window_id,
                 time: pending.time,
                 pos: pending.pos,
                 delta: pending.delta,
@@ -632,6 +646,7 @@ impl InputFusion {
     fn flush_pending_scroll(&mut self, out: &mut Vec<FusedInputEvent>) {
         if let Some(pending) = self.pending_scroll.take() {
             out.push(FusedInputEvent::Scroll {
+                window_id: pending.window_id,
                 time: pending.time,
                 pos: pending.pos,
                 delta: pending.delta,
@@ -644,6 +659,7 @@ impl InputFusion {
     fn flush_pending_drag_update(&mut self, out: &mut Vec<FusedInputEvent>) {
         if let Some(pending) = self.pending_drag_update.take() {
             out.push(FusedInputEvent::DragUpdate {
+                window_id: pending.window_id,
                 time: pending.time,
                 origin: pending.origin,
                 current: pending.pos,
@@ -655,8 +671,12 @@ impl InputFusion {
 
     /// Process a raw input event, producing zero or more fused events
     pub fn process_raw(&mut self, raw: RawInputEvent, out: &mut Vec<FusedInputEvent>) {
+        // RFC-HAL-151: Extract and track window_id for all subsequent fused events
+        self.current_window_id = raw.window_id();
+
         match raw {
             RawInputEvent::PointerMoved {
+                window_id: _,
                 time,
                 device,
                 position,
@@ -667,6 +687,7 @@ impl InputFusion {
                 self.process_pointer_moved(time, device, position, delta, out);
             }
             RawInputEvent::PointerButton {
+                window_id: _,
                 time,
                 device,
                 button,
@@ -678,6 +699,7 @@ impl InputFusion {
                 self.process_pointer_button(time, device, button, state.into(), position, out);
             }
             RawInputEvent::PointerWheel {
+                window_id: _,
                 time,
                 device,
                 delta,
@@ -688,6 +710,7 @@ impl InputFusion {
                 self.process_pointer_wheel(time, device, delta, position, out);
             }
             RawInputEvent::Key {
+                window_id: _,
                 time,
                 key_code,
                 state,
@@ -699,6 +722,7 @@ impl InputFusion {
                 self.process_key(time, key_code, state, repeat, modifiers, out);
             }
             RawInputEvent::TextInput {
+                window_id: _,
                 time,
                 text,
                 modifiers,
@@ -706,24 +730,41 @@ impl InputFusion {
                 // RFC-HAL-036: Flush all pending events before text input
                 self.flush(out);
                 out.push(FusedInputEvent::TextInput {
+                    window_id: self.current_window_id,
                     time,
                     text,
                     modifiers,
                 });
             }
-            RawInputEvent::FocusChanged { time, focused } => {
+            RawInputEvent::FocusChanged {
+                window_id: _,
+                time,
+                focused,
+            } => {
                 // RFC-HAL-036: Flush all pending events before focus change
                 self.flush(out);
                 // Cancel any active drag on focus loss
                 if !focused {
                     self.cancel_active_drag(time, out);
                 }
-                out.push(FusedInputEvent::FocusChanged { time, focused });
+                out.push(FusedInputEvent::FocusChanged {
+                    window_id: self.current_window_id,
+                    time,
+                    focused,
+                });
             }
-            RawInputEvent::Resize { width, height } => {
+            RawInputEvent::Resize {
+                window_id: _,
+                width,
+                height,
+            } => {
                 // RFC-HAL-044: Resize events update constraints AND notify screens
                 // INV-RESIZE-SIGNAL-1: Every resize must be delivered to active Screen
-                out.push(FusedInputEvent::Resize { width, height });
+                out.push(FusedInputEvent::Resize {
+                    window_id: self.current_window_id,
+                    width,
+                    height,
+                });
             }
         }
         self.last_time = Instant::now();
@@ -771,12 +812,14 @@ impl InputFusion {
                         };
 
                         out.push(FusedInputEvent::DragStart {
+                            window_id: self.current_window_id,
                             time,
                             origin: press_pos,
                             button,
                         });
 
                         out.push(FusedInputEvent::DragUpdate {
+                            window_id: self.current_window_id,
                             time,
                             origin: press_pos,
                             current: position,
@@ -825,6 +868,7 @@ impl InputFusion {
         } else {
             // Store new pending
             self.pending_pointer = Some(PendingPointer {
+                window_id: self.current_window_id,
                 pos: position,
                 delta,
                 time,
@@ -852,6 +896,7 @@ impl InputFusion {
         } else {
             // Store new pending
             self.pending_drag_update = Some(PendingDragUpdate {
+                window_id: self.current_window_id,
                 origin,
                 last_pos: origin,
                 pos,
@@ -906,6 +951,7 @@ impl InputFusion {
                     .check_click(device, button, position, time);
 
                 out.push(FusedInputEvent::PointerDown {
+                    window_id: self.current_window_id,
                     time,
                     pos: position,
                     device,
@@ -923,6 +969,7 @@ impl InputFusion {
                 if let Some(ref drag) = self.pointer_state.active_drag {
                     if drag.button == button {
                         out.push(FusedInputEvent::DragEnd {
+                            window_id: self.current_window_id,
                             time,
                             origin: drag.origin,
                             current: position,
@@ -934,6 +981,7 @@ impl InputFusion {
                 }
 
                 out.push(FusedInputEvent::PointerUp {
+                    window_id: self.current_window_id,
                     time,
                     pos: position,
                     device,
@@ -989,6 +1037,7 @@ impl InputFusion {
                 // Different source - flush pending and store new
                 self.flush_pending_scroll(out);
                 self.pending_scroll = Some(PendingScroll {
+                    window_id: self.current_window_id,
                     delta,
                     time,
                     pos,
@@ -998,6 +1047,7 @@ impl InputFusion {
         } else {
             // Store new pending
             self.pending_scroll = Some(PendingScroll {
+                window_id: self.current_window_id,
                 delta,
                 time,
                 pos,
@@ -1022,6 +1072,7 @@ impl InputFusion {
                 self.keyboard_state.pressed_keys.insert(key_code);
 
                 out.push(FusedInputEvent::KeyDown {
+                    window_id: self.current_window_id,
                     time,
                     key_code,
                     modifiers,
@@ -1031,7 +1082,12 @@ impl InputFusion {
                 // Check for shortcut match (only on non-repeat)
                 if !repeat {
                     if let Some((id, scope)) = self.shortcut_state.find_match(key_code, modifiers) {
-                        out.push(FusedInputEvent::Shortcut { time, id, scope });
+                        out.push(FusedInputEvent::Shortcut {
+                            window_id: self.current_window_id,
+                            time,
+                            id,
+                            scope,
+                        });
                     }
                 }
             }
@@ -1039,6 +1095,7 @@ impl InputFusion {
                 self.keyboard_state.pressed_keys.remove(&key_code);
 
                 out.push(FusedInputEvent::KeyUp {
+                    window_id: self.current_window_id,
                     time,
                     key_code,
                     modifiers,
@@ -1050,6 +1107,7 @@ impl InputFusion {
     fn cancel_active_drag(&mut self, time: Instant, out: &mut Vec<FusedInputEvent>) {
         if let Some(drag) = self.pointer_state.active_drag.take() {
             out.push(FusedInputEvent::DragEnd {
+                window_id: self.current_window_id,
                 time,
                 origin: drag.origin,
                 current: drag.last_pos,
@@ -1097,6 +1155,7 @@ mod tests {
         let time = Instant::now();
         fusion.process_raw(
             RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -1124,6 +1183,7 @@ mod tests {
         // First click
         fusion.process_raw(
             RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -1134,6 +1194,7 @@ mod tests {
         );
         fusion.process_raw(
             RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -1148,6 +1209,7 @@ mod tests {
         // Second click (same position, immediately after)
         fusion.process_raw(
             RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -1175,6 +1237,7 @@ mod tests {
         // Press
         fusion.process_raw(
             RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -1188,6 +1251,7 @@ mod tests {
         // Move beyond threshold
         fusion.process_raw(
             RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 position: Point::new(110.0, 110.0),
@@ -1217,6 +1281,7 @@ mod tests {
         // Line-based scroll
         fusion.process_raw(
             RawInputEvent::PointerWheel {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 delta: WheelDelta::Lines(0.0, 1.0),
@@ -1253,6 +1318,7 @@ mod tests {
         for i in 0..10 {
             fusion.process_raw(
                 RawInputEvent::PointerMoved {
+                    window_id: WindowId::PRIMARY,
                     time,
                     device: PointerDevice::Mouse,
                     position: Point::new(100.0 + i as f32, 100.0 + i as f32),
@@ -1298,6 +1364,7 @@ mod tests {
         for _ in 0..5 {
             fusion.process_raw(
                 RawInputEvent::PointerWheel {
+                    window_id: WindowId::PRIMARY,
                     time,
                     device: PointerDevice::Mouse,
                     delta: WheelDelta::Pixels(0.0, 10.0),
@@ -1335,6 +1402,7 @@ mod tests {
         for i in 0..3 {
             fusion.process_raw(
                 RawInputEvent::PointerMoved {
+                    window_id: WindowId::PRIMARY,
                     time,
                     device: PointerDevice::Mouse,
                     position: Point::new(100.0 + i as f32, 100.0),
@@ -1350,6 +1418,7 @@ mod tests {
         // Now button down - should flush pending moves first
         fusion.process_raw(
             RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -1381,6 +1450,7 @@ mod tests {
         // Press button
         fusion.process_raw(
             RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -1395,6 +1465,7 @@ mod tests {
         for i in 0..2 {
             fusion.process_raw(
                 RawInputEvent::PointerMoved {
+                    window_id: WindowId::PRIMARY,
                     time,
                     device: PointerDevice::Mouse,
                     position: Point::new(101.0 + i as f32, 100.0),
@@ -1410,6 +1481,7 @@ mod tests {
         // Move beyond drag threshold (>4px from press)
         fusion.process_raw(
             RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 position: Point::new(110.0, 100.0),
@@ -1459,6 +1531,7 @@ mod tests {
         // Press Ctrl+S
         fusion.process_raw(
             RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
                 time,
                 key_code: KeyCode::Character('s'),
                 state: KeyState::Down,
@@ -1500,6 +1573,7 @@ mod tests {
         // Press button at (100, 100)
         fusion.process_raw(
             RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -1513,6 +1587,7 @@ mod tests {
         // Move beyond threshold to start drag
         fusion.process_raw(
             RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 position: Point::new(110.0, 100.0),
@@ -1538,6 +1613,7 @@ mod tests {
         for i in 0..10 {
             fusion.process_raw(
                 RawInputEvent::PointerMoved {
+                    window_id: WindowId::PRIMARY,
                     time,
                     device: PointerDevice::Mouse,
                     position: Point::new(111.0 + i as f32, 100.0),
@@ -1582,6 +1658,7 @@ mod tests {
         // Start drag
         fusion.process_raw(
             RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -1593,6 +1670,7 @@ mod tests {
 
         fusion.process_raw(
             RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 position: Point::new(110.0, 100.0),
@@ -1606,6 +1684,7 @@ mod tests {
         for i in 0..5 {
             fusion.process_raw(
                 RawInputEvent::PointerMoved {
+                    window_id: WindowId::PRIMARY,
                     time,
                     device: PointerDevice::Mouse,
                     position: Point::new(111.0 + i as f32, 100.0),
@@ -1621,6 +1700,7 @@ mod tests {
         // Release button
         fusion.process_raw(
             RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -1681,6 +1761,7 @@ mod tests {
         // Press button
         fusion.process_raw(
             RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 button: PointerButton::Primary,
@@ -1694,6 +1775,7 @@ mod tests {
         // Move beyond threshold
         fusion.process_raw(
             RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
                 time,
                 device: PointerDevice::Mouse,
                 position: Point::new(110.0, 110.0),

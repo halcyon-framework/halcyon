@@ -4,6 +4,41 @@ mod guard;
 use crate::core::math::{Point, RectF};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
+use std::collections::HashMap;
+
+// ============================================================================
+// RFC-HAL-151: Window Identity & Interaction Domains
+// ============================================================================
+
+/// RFC-HAL-151: Opaque window identifier.
+///
+/// Wraps the OS/platform window identity. In single-window mode, all events
+/// use `WindowId::PRIMARY`. Multi-window support requires each window to have
+/// a unique WindowId assigned at creation.
+///
+/// INV-151-WINDOW-ORIGIN: Every input event MUST carry its originating WindowId.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WindowId(pub u64);
+
+impl WindowId {
+    /// The primary (and currently only) window.
+    /// Single-window mode uses this for all events.
+    pub const PRIMARY: WindowId = WindowId(0);
+}
+
+/// RFC-HAL-151: Interaction domain identifier.
+///
+/// An interaction domain is an isolated input routing context. Typically 1:1
+/// with windows, but modal overlays may create nested domains.
+///
+/// INV-151-DOMAIN-ISOLATION: Capture/focus/gesture state MUST NOT leak between domains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InteractionDomainId(pub u64);
+
+impl InteractionDomainId {
+    /// The primary interaction domain (maps to PRIMARY window).
+    pub const PRIMARY: InteractionDomainId = InteractionDomainId(0);
+}
 
 // ============================================================================
 // RFC-HAL-009: Event Types
@@ -1862,15 +1897,20 @@ pub enum ShortcutScope {
 }
 
 /// Raw input event from platform layer (pre-fusion)
+///
+/// RFC-HAL-151: All variants carry window_id to identify the originating window.
+/// INV-151-WINDOW-ORIGIN: Every input event MUST carry its originating WindowId.
 #[derive(Debug, Clone)]
 pub enum RawInputEvent {
     PointerMoved {
+        window_id: WindowId,
         time: Instant,
         device: PointerDevice,
         position: Point,
         delta: (f32, f32),
     },
     PointerButton {
+        window_id: WindowId,
         time: Instant,
         device: PointerDevice,
         button: PointerButton,
@@ -1878,12 +1918,14 @@ pub enum RawInputEvent {
         position: Point,
     },
     PointerWheel {
+        window_id: WindowId,
         time: Instant,
         device: PointerDevice,
         delta: WheelDelta,
         position: Point,
     },
     Key {
+        window_id: WindowId,
         time: Instant,
         key_code: KeyCode,
         state: KeyState,
@@ -1891,19 +1933,37 @@ pub enum RawInputEvent {
         modifiers: Modifiers,
     },
     TextInput {
+        window_id: WindowId,
         time: Instant,
         text: String,
         modifiers: Modifiers,
     },
     FocusChanged {
+        window_id: WindowId,
         time: Instant,
         focused: bool,
     },
     /// RFC-HAL-044: Window resize event for constraint updates
     Resize {
+        window_id: WindowId,
         width: f32,
         height: f32,
     },
+}
+
+impl RawInputEvent {
+    /// RFC-HAL-151: Get the window ID for this event.
+    pub fn window_id(&self) -> WindowId {
+        match self {
+            RawInputEvent::PointerMoved { window_id, .. } => *window_id,
+            RawInputEvent::PointerButton { window_id, .. } => *window_id,
+            RawInputEvent::PointerWheel { window_id, .. } => *window_id,
+            RawInputEvent::Key { window_id, .. } => *window_id,
+            RawInputEvent::TextInput { window_id, .. } => *window_id,
+            RawInputEvent::FocusChanged { window_id, .. } => *window_id,
+            RawInputEvent::Resize { window_id, .. } => *window_id,
+        }
+    }
 }
 
 // ============================================================================
@@ -1952,10 +2012,14 @@ impl PointerButtonsState {
 }
 
 /// Fused input events (post-fusion, ready for routing)
+///
+/// RFC-HAL-151: All variants carry window_id to identify the originating window.
+/// INV-151-WINDOW-ORIGIN: Every fused event MUST carry its originating WindowId.
 #[derive(Debug, Clone)]
 pub enum FusedInputEvent {
     // Pointer events
     PointerMove {
+        window_id: WindowId,
         time: Instant,
         pos: Point,
         delta: (f32, f32),
@@ -1963,6 +2027,7 @@ pub enum FusedInputEvent {
         buttons: PointerButtonsState,
     },
     PointerDown {
+        window_id: WindowId,
         time: Instant,
         pos: Point,
         device: PointerDevice,
@@ -1970,17 +2035,20 @@ pub enum FusedInputEvent {
         click_count: u8, // 1=single, 2=double, 3=triple
     },
     PointerUp {
+        window_id: WindowId,
         time: Instant,
         pos: Point,
         device: PointerDevice,
         button: PointerButton,
     },
     DragStart {
+        window_id: WindowId,
         time: Instant,
         origin: Point,
         button: PointerButton,
     },
     DragUpdate {
+        window_id: WindowId,
         time: Instant,
         origin: Point,
         current: Point,
@@ -1988,6 +2056,7 @@ pub enum FusedInputEvent {
         button: PointerButton,
     },
     DragEnd {
+        window_id: WindowId,
         time: Instant,
         origin: Point,
         current: Point,
@@ -1995,6 +2064,7 @@ pub enum FusedInputEvent {
         cancelled: bool,
     },
     Scroll {
+        window_id: WindowId,
         time: Instant,
         pos: Point,
         delta: (f32, f32), // logical pixels, normalized
@@ -2003,22 +2073,26 @@ pub enum FusedInputEvent {
 
     // Keyboard / shortcuts
     KeyDown {
+        window_id: WindowId,
         time: Instant,
         key_code: KeyCode,
         modifiers: Modifiers,
         repeat: bool,
     },
     KeyUp {
+        window_id: WindowId,
         time: Instant,
         key_code: KeyCode,
         modifiers: Modifiers,
     },
     TextInput {
+        window_id: WindowId,
         time: Instant,
         text: String,
         modifiers: Modifiers,
     },
     Shortcut {
+        window_id: WindowId,
         time: Instant,
         id: ShortcutId,
         scope: ShortcutScope,
@@ -2026,10 +2100,12 @@ pub enum FusedInputEvent {
 
     // Focus + synthetic
     FocusChanged {
+        window_id: WindowId,
         time: Instant,
         focused: bool,
     },
     Tick {
+        window_id: WindowId,
         time: Instant,
         dt: std::time::Duration,
     },
@@ -2037,9 +2113,32 @@ pub enum FusedInputEvent {
     /// RFC-HAL-044: Window resize event for viewport updates
     /// INV-RESIZE-SIGNAL-1: Every resize must be delivered to active Screen
     Resize {
+        window_id: WindowId,
         width: f32,
         height: f32,
     },
+}
+
+impl FusedInputEvent {
+    /// RFC-HAL-151: Get the window ID for this event.
+    pub fn window_id(&self) -> WindowId {
+        match self {
+            FusedInputEvent::PointerMove { window_id, .. } => *window_id,
+            FusedInputEvent::PointerDown { window_id, .. } => *window_id,
+            FusedInputEvent::PointerUp { window_id, .. } => *window_id,
+            FusedInputEvent::DragStart { window_id, .. } => *window_id,
+            FusedInputEvent::DragUpdate { window_id, .. } => *window_id,
+            FusedInputEvent::DragEnd { window_id, .. } => *window_id,
+            FusedInputEvent::Scroll { window_id, .. } => *window_id,
+            FusedInputEvent::KeyDown { window_id, .. } => *window_id,
+            FusedInputEvent::KeyUp { window_id, .. } => *window_id,
+            FusedInputEvent::TextInput { window_id, .. } => *window_id,
+            FusedInputEvent::Shortcut { window_id, .. } => *window_id,
+            FusedInputEvent::FocusChanged { window_id, .. } => *window_id,
+            FusedInputEvent::Tick { window_id, .. } => *window_id,
+            FusedInputEvent::Resize { window_id, .. } => *window_id,
+        }
+    }
 }
 
 // ============================================================================
@@ -2093,4 +2192,185 @@ pub enum ScrollIntent {
         rect: crate::core::math::RectF,
         align: ScrollAlign,
     },
+}
+
+// ============================================================================
+// RFC-HAL-151: Interaction Domain State & Registry
+// ============================================================================
+
+/// RFC-HAL-151: Per-window interaction state.
+///
+/// Contains all state that was previously global in EventRouter.
+/// Each window/domain has its own isolated instance of this state.
+///
+/// INV-151-DOMAIN-ISOLATION: State does not leak between domains.
+/// INV-151-SINGLE-DOMAIN-PER-EVENT: Each event routes to exactly one domain.
+pub struct InteractionDomainState {
+    /// Focus manager for this domain
+    pub focus_manager: FocusManager,
+    /// Legacy pointer capture (retained for compatibility)
+    pub pointer_capture: PointerCapture,
+    /// RFC-HAL-128: Per-pointer capture manager
+    pub pointer_capture_manager: PointerCaptureManager,
+    /// RFC-HAL-128 Stage 2: Gesture candidate registry
+    pub gesture_registry: GestureRegistry,
+    /// Currently hovered widget in this domain
+    pub hovered_widget: Option<TreeWidgetId>,
+    /// RFC-HAL-038: Scroll capture owner (NOT pointer capture)
+    pub scroll_capture_owner: Option<TreeWidgetId>,
+}
+
+impl InteractionDomainState {
+    /// Create a new interaction domain state with default values.
+    pub fn new() -> Self {
+        Self {
+            focus_manager: FocusManager::new(),
+            pointer_capture: PointerCapture::new(),
+            pointer_capture_manager: PointerCaptureManager::new(),
+            gesture_registry: GestureRegistry::new(),
+            hovered_widget: None,
+            scroll_capture_owner: None,
+        }
+    }
+}
+
+impl Default for InteractionDomainState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// RFC-HAL-151: Registry of interaction domains.
+///
+/// Maps windows to their interaction domains and owns domain state.
+/// Provides the lookup required before routing any event.
+///
+/// INV-151-DOMAIN-RESOLVE: Every event MUST resolve to a domain before routing.
+/// INV-151-NO-DEFAULT-DOMAIN: Events without a valid domain are dropped.
+pub struct InteractionDomains {
+    /// Maps WindowId to its primary interaction domain
+    primary_by_window: HashMap<WindowId, InteractionDomainId>,
+    /// Owns the actual domain state
+    state_by_domain: HashMap<InteractionDomainId, InteractionDomainState>,
+    /// Currently active window (receives input)
+    active_window: Option<WindowId>,
+    /// Next domain ID for allocation
+    next_domain_id: u64,
+}
+
+impl InteractionDomains {
+    /// Create a new registry with primary window/domain pre-registered.
+    pub fn new() -> Self {
+        let mut domains = Self {
+            primary_by_window: HashMap::new(),
+            state_by_domain: HashMap::new(),
+            active_window: Some(WindowId::PRIMARY),
+            next_domain_id: 1, // 0 is reserved for PRIMARY
+        };
+
+        // Pre-register the primary window and domain
+        domains
+            .primary_by_window
+            .insert(WindowId::PRIMARY, InteractionDomainId::PRIMARY);
+        domains
+            .state_by_domain
+            .insert(InteractionDomainId::PRIMARY, InteractionDomainState::new());
+
+        domains
+    }
+
+    /// Get the domain ID for a window.
+    pub fn domain_for_window(&self, window_id: WindowId) -> Option<InteractionDomainId> {
+        self.primary_by_window.get(&window_id).copied()
+    }
+
+    /// Get mutable reference to domain state.
+    ///
+    /// INV-151-DOMAIN-RESOLVE: Returns None if domain doesn't exist.
+    pub fn state_mut(
+        &mut self,
+        domain_id: InteractionDomainId,
+    ) -> Option<&mut InteractionDomainState> {
+        self.state_by_domain.get_mut(&domain_id)
+    }
+
+    /// Get immutable reference to domain state.
+    pub fn state(&self, domain_id: InteractionDomainId) -> Option<&InteractionDomainState> {
+        self.state_by_domain.get(&domain_id)
+    }
+
+    /// Resolve window to domain state (convenience method).
+    ///
+    /// Returns None if window has no registered domain.
+    pub fn resolve_window_mut(
+        &mut self,
+        window_id: WindowId,
+    ) -> Option<&mut InteractionDomainState> {
+        let domain_id = self.primary_by_window.get(&window_id).copied()?;
+        self.state_by_domain.get_mut(&domain_id)
+    }
+
+    /// Get the currently active window.
+    pub fn active_window(&self) -> Option<WindowId> {
+        self.active_window
+    }
+
+    /// Set the active window.
+    ///
+    /// Called when window focus changes. Only the active window receives
+    /// pointer/keyboard input. FocusChanged events update this.
+    pub fn set_active_window(&mut self, window_id: Option<WindowId>) {
+        self.active_window = window_id;
+    }
+
+    /// Check if a window is the currently active one.
+    pub fn is_active_window(&self, window_id: WindowId) -> bool {
+        self.active_window == Some(window_id)
+    }
+
+    /// Register a new window with a new domain.
+    ///
+    /// Returns the assigned domain ID.
+    pub fn register_window(&mut self, window_id: WindowId) -> InteractionDomainId {
+        let domain_id = InteractionDomainId(self.next_domain_id);
+        self.next_domain_id += 1;
+
+        self.primary_by_window.insert(window_id, domain_id);
+        self.state_by_domain
+            .insert(domain_id, InteractionDomainState::new());
+
+        domain_id
+    }
+
+    /// Unregister a window and its domain.
+    pub fn unregister_window(&mut self, window_id: WindowId) {
+        if let Some(domain_id) = self.primary_by_window.remove(&window_id) {
+            self.state_by_domain.remove(&domain_id);
+        }
+
+        // Clear active window if it was this one
+        if self.active_window == Some(window_id) {
+            self.active_window = None;
+        }
+    }
+
+    /// Get the primary domain state (convenience for single-window mode).
+    pub fn primary_state_mut(&mut self) -> &mut InteractionDomainState {
+        self.state_by_domain
+            .get_mut(&InteractionDomainId::PRIMARY)
+            .expect("Primary domain must always exist")
+    }
+
+    /// Get the primary domain state immutably.
+    pub fn primary_state(&self) -> &InteractionDomainState {
+        self.state_by_domain
+            .get(&InteractionDomainId::PRIMARY)
+            .expect("Primary domain must always exist")
+    }
+}
+
+impl Default for InteractionDomains {
+    fn default() -> Self {
+        Self::new()
+    }
 }
