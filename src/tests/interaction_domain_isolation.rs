@@ -9,7 +9,11 @@
 // 1. Focus switch cancels drag in window A, no callbacks in window B
 // 2. Non-active window pointer events are ignored (except allowed events)
 
-use crate::core::event::{FusedInputEvent, InteractionDomains, PointerId, PointerType, WindowId};
+use crate::core::event::{
+    FusedInputEvent, InteractionDomains, PointerButton, PointerButtonsState, PointerDevice,
+    PointerId, PointerType, WindowId,
+};
+use std::time::Instant;
 
 /// Test 1: Focus switch cancels drag in window A, window B unaffected.
 ///
@@ -134,8 +138,11 @@ fn test_non_active_window_events_ignored() {
     // Test: PointerMove from window B should be rejected
     let pointer_move_b = FusedInputEvent::PointerMove {
         window_id: window_b,
+        time: Instant::now(),
         pos: crate::core::math::Point::new(100.0, 100.0),
-        modifiers: crate::core::event::Modifiers::default(),
+        delta: (0.0, 0.0),
+        device: PointerDevice::Mouse,
+        buttons: PointerButtonsState::default(),
     };
     assert!(
         !domains.should_route_event(&pointer_move_b),
@@ -145,9 +152,11 @@ fn test_non_active_window_events_ignored() {
     // Test: PointerDown from window B should be rejected
     let pointer_down_b = FusedInputEvent::PointerDown {
         window_id: window_b,
+        time: Instant::now(),
         pos: crate::core::math::Point::new(100.0, 100.0),
-        button: crate::core::event::PointerButton::Primary,
-        modifiers: crate::core::event::Modifiers::default(),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
     };
     assert!(
         !domains.should_route_event(&pointer_down_b),
@@ -157,7 +166,8 @@ fn test_non_active_window_events_ignored() {
     // Test: KeyDown from window B should be rejected
     let key_down_b = FusedInputEvent::KeyDown {
         window_id: window_b,
-        key_code: crate::core::event::KeyCode::KeyA,
+        time: Instant::now(),
+        key_code: crate::core::event::KeyCode::Tab,
         modifiers: crate::core::event::Modifiers::default(),
         repeat: false,
     };
@@ -169,6 +179,7 @@ fn test_non_active_window_events_ignored() {
     // Test: FocusChanged from window B should be ALLOWED (needed to switch focus)
     let focus_changed_b = FusedInputEvent::FocusChanged {
         window_id: window_b,
+        time: Instant::now(),
         focused: true,
     };
     assert!(
@@ -190,7 +201,8 @@ fn test_non_active_window_events_ignored() {
     // Test: Tick from window B should be ALLOWED
     let tick_b = FusedInputEvent::Tick {
         window_id: window_b,
-        dt_ms: 16,
+        time: Instant::now(),
+        dt: std::time::Duration::from_millis(16),
     };
     assert!(
         domains.should_route_event(&tick_b),
@@ -200,8 +212,11 @@ fn test_non_active_window_events_ignored() {
     // Test: Events from active window A should be allowed
     let pointer_move_a = FusedInputEvent::PointerMove {
         window_id: WindowId::PRIMARY,
+        time: Instant::now(),
         pos: crate::core::math::Point::new(100.0, 100.0),
-        modifiers: crate::core::event::Modifiers::default(),
+        delta: (0.0, 0.0),
+        device: PointerDevice::Mouse,
+        buttons: PointerButtonsState::default(),
     };
     assert!(
         domains.should_route_event(&pointer_move_a),
