@@ -1,5 +1,5 @@
 use crate::compositor::{Compositor, SceneKey};
-use crate::core::event::{FusedInputEvent, InteractionDomains, RawInputEvent};
+use crate::core::event::{FusedInputEvent, InteractionDomains, RawInputEvent, WindowId};
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
@@ -2429,6 +2429,14 @@ pub fn run_ui_loop<F>(
         // 8.1 RFC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
         //     After rebuild, widgets may have been removed. Drain pending removals
         //     and notify EventRouter to clean up gesture/capture state.
+        //
+        // RFC-HAL-151: Single widget tree belongs to PRIMARY window.
+        // Multi-window requires per-window widget trees (not yet implemented).
+        debug_assert!(
+            interaction_domains.active_window() == Some(WindowId::PRIMARY)
+                || interaction_domains.active_window().is_none(),
+            "INV-151-PRIMARY-ONLY: Lifecycle cleanup uses primary domain; multi-window requires per-window trees"
+        );
         let removed_widget_ids = widget_tree.drain_pending_removals();
         if !removed_widget_ids.is_empty() {
             event_router
@@ -2438,6 +2446,13 @@ pub fn run_ui_loop<F>(
         // 8.5 RFC-HAL-038 Stage 3: Sync focus scopes with modal state
         //     After rebuild, modals have their mounted_nodes set.
         //     Sync the scope stack to match current modal stack.
+        //
+        // RFC-HAL-151: Focus scopes are primary-window-only until per-window trees exist.
+        debug_assert!(
+            interaction_domains.active_window() == Some(WindowId::PRIMARY)
+                || interaction_domains.active_window().is_none(),
+            "INV-151-PRIMARY-ONLY: Focus scope sync uses primary domain; multi-window requires per-window trees"
+        );
         let modal_nodes = app_root.modal_mounted_nodes();
         event_router.sync_focus_scopes(
             &mut widget_tree,
@@ -4559,6 +4574,14 @@ impl App {
                                 app_root.rebuild_active_view(&mut widget_tree);
 
                                 // RFC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
+                                //
+                                // RFC-HAL-151: Single widget tree belongs to PRIMARY window.
+                                // Multi-window requires per-window widget trees (not yet implemented).
+                                debug_assert!(
+                                    interaction_domains.active_window() == Some(WindowId::PRIMARY)
+                                        || interaction_domains.active_window().is_none(),
+                                    "INV-151-PRIMARY-ONLY: Lifecycle cleanup uses primary domain; multi-window requires per-window trees"
+                                );
                                 let removed_widget_ids = widget_tree.drain_pending_removals();
                                 if !removed_widget_ids.is_empty() {
                                     event_router
@@ -4566,6 +4589,13 @@ impl App {
                                 }
 
                                 // Sync focus scopes with modal state
+                                //
+                                // RFC-HAL-151: Focus scopes are primary-window-only until per-window trees exist.
+                                debug_assert!(
+                                    interaction_domains.active_window() == Some(WindowId::PRIMARY)
+                                        || interaction_domains.active_window().is_none(),
+                                    "INV-151-PRIMARY-ONLY: Focus scope sync uses primary domain; multi-window requires per-window trees"
+                                );
                                 let modal_nodes = app_root.modal_mounted_nodes();
                                 event_router
                                     .sync_focus_scopes(&mut widget_tree, &modal_nodes, interaction_domains.primary_state_mut());
