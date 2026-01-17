@@ -1730,6 +1730,8 @@ fn layout_node(
     // RFC-HAL-026: Update cached values and clear dirty flag
     // RFC-HAL-141: Use guarded setter for geometry field
     tree.set_cached_size(node_id, size);
+    // Store content_size for scroll extent aggregation by parent widgets
+    tree.set_content_size(node_id, result.content_size);
     // RFC-HAL-086 Stage 5: Store scroll_offset from layout result for position computation
     if let Some(node) = tree.node_mut(node_id) {
         node.last_constraints = Some(constraints);

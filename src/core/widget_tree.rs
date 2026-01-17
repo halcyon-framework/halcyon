@@ -106,6 +106,9 @@ pub struct WidgetNode {
     pub last_constraints: Option<Constraints>,
     /// Cached size from last layout pass
     cached_size: Size, // RFC-HAL-141: private
+    /// Content size from last layout pass (for scroll extent calculation)
+    /// This is the intrinsic content size, which may exceed cached_size
+    content_size: Size,
     // RFC-HAL-035: Widget diff optimizer fields
     /// Snapshot from previous frame for diffing. None if never diffed.
     pub last_snapshot: Option<NodeSnapshot>,
@@ -155,9 +158,10 @@ impl WidgetNode {
             // RFC-HAL-024 Stage 3: Initialize absolute paint rect to zero
             absolute_paint_rect: RectF::zero(),
             // RFC-HAL-026: Initialize dirty flags
-            dirty_layout: true,        // New nodes always need initial layout
-            last_constraints: None,    // No constraints yet
-            cached_size: Size::zero(), // No cached size yet
+            dirty_layout: true,         // New nodes always need initial layout
+            last_constraints: None,     // No constraints yet
+            cached_size: Size::zero(),  // No cached size yet
+            content_size: Size::zero(), // No content size yet
             // RFC-HAL-035: Initialize diff optimizer fields
             last_snapshot: None, // No snapshot yet (first frame)
             dirty_flags: WidgetDirty::LayoutAndPaint, // Treat as fully dirty initially
@@ -780,6 +784,20 @@ impl WidgetTree {
     /// RFC-HAL-141: Get cached_size for a node.
     pub fn get_cached_size(&self, node_id: NodeId) -> Option<Size> {
         self.node(node_id).map(|n| n.cached_size)
+    }
+
+    /// Set content_size for a node (for scroll extent calculation).
+    /// This is the intrinsic content size, which may exceed cached_size.
+    pub fn set_content_size(&mut self, node_id: NodeId, size: Size) {
+        assert_rect_mutation_authorized("WidgetTree::set_content_size");
+        if let Some(node) = self.node_mut(node_id) {
+            node.content_size = size;
+        }
+    }
+
+    /// Get content_size for a node (for scroll extent aggregation).
+    pub fn get_content_size(&self, node_id: NodeId) -> Option<Size> {
+        self.node(node_id).map(|n| n.content_size)
     }
 
     /// Find NodeId by TreeWidgetId (for event routing)

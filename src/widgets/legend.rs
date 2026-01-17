@@ -120,13 +120,14 @@ impl Widget for Legend {
         let content_y = extra_above + border_thickness + padding.top;
 
         // 4. Derive inner constraints for content
-        let content_max_height = (constraints.max_height - content_y - padding.bottom).max(0.0);
-
+        // CRITICAL: Always give child INFINITY height so it reports true intrinsic size.
+        // Legend wraps to content - it should never constrain child height.
+        // This fixes width-dependent height changes (FlowGrid rewrap during resize).
         let inner_constraints = Constraints::new(
             0.0,
             (constraints.max_width - padding.left - padding.right).max(0.0),
             0.0,
-            content_max_height,
+            f32::INFINITY,
         );
 
         // FIX #4: Legend MUST NOT shrink content width
@@ -135,36 +136,44 @@ impl Widget for Legend {
         let content_max_width = inner_constraints.max_width;
 
         // 5. Layout content
-        // RFC-HAL-086 Stage 2: Extract size from LayoutResult
-        if let Some((mut content_widget, content_children, _)) = cx.tree.take_widget(self.content) {
-            let result = content_widget.layout(cx, inner_constraints, &content_children);
-            let size = result.size;
+        // RFC-HAL-086 Stage 2: Extract size and content_size from LayoutResult
+        let (child_size, child_content_size) =
+            if let Some((mut content_widget, content_children, _)) =
+                cx.tree.take_widget(self.content)
+            {
+                let result = content_widget.layout(cx, inner_constraints, &content_children);
+                let size = result.size;
+                let content_size = result.content_size;
 
-            // FIX #4: Position content with FULL available width, not content's natural width
-            let content_rect = RectF::new(padding.left, content_y, content_max_width, size.height);
-            cx.tree
-                .restore_widget(self.content, content_widget, content_rect);
+                // FIX #4: Position content with FULL available width, not content's natural width
+                let content_rect =
+                    RectF::new(padding.left, content_y, content_max_width, size.height);
+                cx.tree
+                    .restore_widget(self.content, content_widget, content_rect);
 
-            // DEBUG: Stamp layout epoch (Legend bypasses layout_child, must stamp manually)
-            #[cfg(debug_assertions)]
-            if let Some(node) = cx.tree.node_mut(self.content) {
-                node.layout_epoch = crate::core::app::current_layout_epoch();
-            }
-        }
+                // DEBUG: Stamp layout epoch (Legend bypasses layout_child, must stamp manually)
+                #[cfg(debug_assertions)]
+                if let Some(node) = cx.tree.node_mut(self.content) {
+                    node.layout_epoch = crate::core::app::current_layout_epoch();
+                }
+
+                (size, content_size)
+            } else {
+                (Size::zero(), Size::zero())
+            };
 
         // 7. Compute final size
-        let content_bottom = if let Some(content_rect) = cx.tree.get_rect(self.content) {
-            content_rect.y + content_rect.height
-        } else {
-            content_y
-        };
-
-        let height = content_bottom + padding.bottom;
+        let height = content_y + child_size.height + padding.bottom;
 
         // Width: fill parent (constraints.max_width)
         // Height: actual content height (NOT constrained - parent needs true size for positioning)
         let size = Size::new(constraints.max_width, height);
-        LayoutResult::fit(size)
+
+        // Propagate child's content_size for scroll extent calculation
+        let full_content_height = content_y + child_content_size.height + padding.bottom;
+        let full_content_size = Size::new(constraints.max_width, full_content_height);
+
+        LayoutResult::new(size, full_content_size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

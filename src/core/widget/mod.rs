@@ -140,6 +140,8 @@ impl<'a> LayoutContext<'a> {
         // RFC-HAL-026: Update cached values and clear dirty flag
         // RFC-HAL-141: Use guarded setter for geometry field
         self.tree.set_cached_size(child_id, size);
+        // Store content_size for scroll extent aggregation by parent widgets
+        self.tree.set_content_size(child_id, result.content_size);
         // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
@@ -211,6 +213,8 @@ impl<'a> LayoutContext<'a> {
         // RFC-HAL-026: Update cached values and clear dirty flag
         // RFC-HAL-141: Use guarded setter for geometry field
         self.tree.set_cached_size(child_id, result.size);
+        // Store content_size for scroll extent aggregation by parent widgets
+        self.tree.set_content_size(child_id, result.content_size);
         // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
@@ -275,6 +279,8 @@ impl<'a> LayoutContext<'a> {
         // RFC-HAL-026: Update cached values and clear dirty flag
         // RFC-HAL-141: Use guarded setter for geometry field
         self.tree.set_cached_size(child_id, size);
+        // Store content_size for scroll extent aggregation by parent widgets
+        self.tree.set_content_size(child_id, result.content_size);
         // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
@@ -332,6 +338,8 @@ impl<'a> LayoutContext<'a> {
         // RFC-HAL-026: Update cached values and clear dirty flag
         // RFC-HAL-141: Use guarded setter for geometry field
         self.tree.set_cached_size(child_id, size);
+        // Store content_size for scroll extent aggregation by parent widgets
+        self.tree.set_content_size(child_id, result.content_size);
         // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);

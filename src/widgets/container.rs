@@ -84,20 +84,28 @@ impl Widget for Container {
         }
 
         // RFC-HAL-010: Use canonical box model
-        let child_constraints = shrink_constraints(
+        let mut child_constraints = shrink_constraints(
             effective_constraints,
             Margins::zero(),
             Borders::none(),
             self.padding,
         );
 
+        // CRITICAL: Unless fixed_height is set, give child INFINITY height.
+        // Container wraps to content - it should not constrain child height.
+        // This fixes width-dependent height changes (FlowGrid rewrap during resize).
+        if self.fixed_height.is_none() {
+            child_constraints.max_height = f32::INFINITY;
+        }
+
         // Layout child with reduced constraints
-        let child_size = if let Some((mut child_widget, child_children, _)) =
+        let (child_size, child_content_size) = if let Some((mut child_widget, child_children, _)) =
             cx.tree.take_widget(self.child)
         {
-            // RFC-HAL-086 Stage 2: Extract size from LayoutResult
+            // RFC-HAL-086 Stage 2: Extract size and content_size from LayoutResult
             let result = child_widget.layout(cx, child_constraints, &child_children);
             let size = result.size;
+            let content_size = result.content_size;
 
             // RFC-HAL-010: Compute box model and position child
             let box_model = compute_box_model(size, Margins::zero(), Borders::none(), self.padding);
@@ -115,7 +123,7 @@ impl Widget for Container {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
 
-            size
+            (size, content_size)
         } else {
             // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
             // Container requires a child; missing child is a layout error.
@@ -141,8 +149,20 @@ impl Widget for Container {
             self.fixed_width.unwrap_or(box_model.size.width),
             self.fixed_height.unwrap_or(box_model.size.height),
         );
-        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
-        LayoutResult::fit(size)
+
+        // Propagate child's content_size with padding for scroll extent calculation
+        let content_box_model = compute_box_model(
+            child_content_size,
+            Margins::zero(),
+            Borders::none(),
+            self.padding,
+        );
+        let full_content_size = Size::new(
+            self.fixed_width.unwrap_or(content_box_model.size.width),
+            self.fixed_height.unwrap_or(content_box_model.size.height),
+        );
+
+        LayoutResult::new(size, full_content_size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

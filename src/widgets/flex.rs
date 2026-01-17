@@ -199,7 +199,7 @@ impl Flex {
         cx: &mut LayoutContext,
         constraints: Constraints,
         children: &[NodeId],
-    ) -> Size {
+    ) -> LayoutResult {
         // Box model setup
         let margin = Margins::zero();
         let border = Borders::none();
@@ -480,13 +480,46 @@ impl Flex {
         // INV-FLEX-NOWRAP-SHRINKWRAP: Return intrinsic content size, not constraint.
         // Flex must shrink-wrap to content unless children have grow > 0.
         // max_height/max_width is an upper bound, not a sizing directive.
-        let final_main = total_final_main;
+        //
+        // Use reposition_cursor (minus trailing gap) as the true content size.
+        // This reflects actual heights AFTER the second pass relayout, not measured heights.
+        let actual_content_main = if !items.is_empty() {
+            reposition_cursor - gap // remove trailing gap
+        } else {
+            0.0
+        };
 
-        let content_size = size_from_axes(final_main, cross_size_final, self.axis);
+        let content = size_from_axes(actual_content_main, cross_size_final, self.axis);
 
         // Add box model back
-        let final_bm = compute_box_model(content_size, margin, border, padding);
-        constraints.constrain(final_bm.size)
+        let bm = compute_box_model(content, margin, border, padding);
+
+        // Constrained size (clamped to constraints) - what we render as
+        let constrained_size = constraints.constrain(bm.size);
+
+        // Full content size (unclamped) - for scroll extent calculation
+        // Aggregate children's content_sizes to get true scroll extent
+        let mut total_content_main = 0.0;
+        let mut max_content_cross = 0.0f32;
+        for (idx, it) in items.iter().enumerate() {
+            if let Some(child_content_size) = cx.tree.get_content_size(it.node) {
+                let child_main = main_size(child_content_size, self.axis);
+                let child_cross = cross_size(child_content_size, self.axis);
+                total_content_main += child_main;
+                max_content_cross = max_content_cross.max(child_cross);
+                if idx + 1 < items.len() {
+                    total_content_main += gap;
+                }
+            }
+        }
+        // Use the larger of actual size and aggregated content_size for scroll extent
+        let full_content_main = total_content_main.max(actual_content_main);
+        let full_content_cross = max_content_cross.max(cross_size_final);
+        let full_content = size_from_axes(full_content_main, full_content_cross, self.axis);
+        let full_bm = compute_box_model(full_content, margin, border, padding);
+        let full_content_size = full_bm.size;
+
+        LayoutResult::new(constrained_size, full_content_size)
     }
 
     fn layout_wrap(
@@ -1067,9 +1100,8 @@ impl Widget for Flex {
     ) -> LayoutResult {
         match self.wrap {
             FlexWrap::NoWrap => {
-                // Non-wrapped: content fits in size (no overflow)
-                let size = self.layout_no_wrap(cx, constraints, children);
-                LayoutResult::fit(size)
+                // Non-wrapped: returns LayoutResult with proper content_size for scroll
+                self.layout_no_wrap(cx, constraints, children)
             }
             FlexWrap::Wrap => {
                 // Wrapped: may overflow, returns LayoutResult with proper content_size
