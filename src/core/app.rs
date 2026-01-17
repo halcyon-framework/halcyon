@@ -4128,8 +4128,26 @@ impl App {
         const RESIZE_BURST_THRESHOLD_MS: u64 = 50; // Events <50ms apart = burst
         #[cfg(target_os = "linux")]
         const RESIZE_BURST_EXIT_MS: u64 = 150; // Exit burst after 150ms idle
+        // Adaptive pacing bounds
         #[cfg(target_os = "linux")]
-        const RESIZE_FRAME_INTERVAL_MS: u64 = 16; // ~60Hz cap during resize
+        const RESIZE_MIN_INTERVAL_MS: u64 = 7; // ~144Hz max
+        #[cfg(target_os = "linux")]
+        const RESIZE_MAX_INTERVAL_MS: u64 = 24; // ~42Hz min
+        #[cfg(target_os = "linux")]
+        const RESIZE_TARGET_UTILIZATION: f64 = 0.70;
+        // Quantization bands to prevent interval oscillation
+        #[cfg(target_os = "linux")]
+        const RESIZE_INTERVAL_BANDS: [u64; 6] = [7, 8, 10, 12, 16, 24];
+
+        // Linux-only: redraw gating to ignore compositor-injected RedrawRequested events
+        // INV-LINUX-REDRAW-1: request_redraw() forbidden inside RedrawRequested on Linux;
+        // all redraw scheduling must go through AboutToWait.
+        #[cfg(target_os = "linux")]
+        let mut linux_continuous_redraw_latch: bool = false;
+        #[cfg(target_os = "linux")]
+        let mut linux_redraw_pending: bool = false;
+        #[cfg(target_os = "linux")]
+        let mut linux_frame_cost_ema_ms: Option<f64> = None;
 
         event_loop
             .run(move |event, elwt| {
@@ -4193,7 +4211,19 @@ impl App {
                                 input_fusion.process_raw(raw, &mut fused_events);
                             }
                             last_cursor_pos = new_pos;
-                            window.request_redraw();
+                            #[cfg(target_os = "linux")]
+                            {
+                                if in_resize_burst {
+                                    linux_continuous_redraw_latch = true;
+                                } else {
+                                    linux_redraw_pending = true;
+                                    window.request_redraw();
+                                }
+                            }
+                            #[cfg(not(target_os = "linux"))]
+                            {
+                                window.request_redraw();
+                            }
                         } else if let Some(halcyon_event) = convert_window_event(
                             &win_event,
                             scale_factor,
@@ -4202,7 +4232,19 @@ impl App {
                         ) {
                             if let HalcyonEvent::RawInput(raw) = halcyon_event {
                                 input_fusion.process_raw(raw, &mut fused_events);
-                                window.request_redraw();
+                                #[cfg(target_os = "linux")]
+                                {
+                                    if in_resize_burst {
+                                        linux_continuous_redraw_latch = true;
+                                    } else {
+                                        linux_redraw_pending = true;
+                                        window.request_redraw();
+                                    }
+                                }
+                                #[cfg(not(target_os = "linux"))]
+                                {
+                                    window.request_redraw();
+                                }
                             }
                         }
 
@@ -4227,12 +4269,13 @@ impl App {
                                     };
                                     last_resize_time = Some(now);
 
-                                    if entering_burst || in_resize_burst {
+                                    if entering_burst && !in_resize_burst {
+                                        // Entering burst: set tick ONCE, AboutToWait owns it after
                                         in_resize_burst = true;
-                                        // Schedule next frame tick at 60Hz interval
-                                        let interval = Duration::from_millis(RESIZE_FRAME_INTERVAL_MS);
-                                        next_frame_tick = Some(now + interval);
-                                        // Don't request_redraw immediately; WaitUntil will trigger it
+                                        next_frame_tick = Some(now + Duration::from_millis(16));
+                                    } else if in_resize_burst {
+                                        // Already in burst: do NOT touch next_frame_tick
+                                        // AboutToWait owns tick advancement
                                     } else {
                                         // First resize event, process immediately
                                         window.request_redraw();
@@ -4244,6 +4287,19 @@ impl App {
                                 }
                             }
                             WinitWindowEvent::RedrawRequested => {
+                                // INV-LINUX-REDRAW-2: Skip compositor-injected RedrawRequested during burst
+                                #[cfg(target_os = "linux")]
+                                {
+                                    if in_resize_burst && !linux_redraw_pending {
+                                        return;
+                                    }
+                                    linux_redraw_pending = false;
+                                }
+
+                                // Adaptive pacing: track frame start for duration measurement
+                                #[cfg(target_os = "linux")]
+                                let frame_start = Instant::now();
+
                                 // Stage 42G: Reset continuous frames flag at start of each frame.
                                 // INV-42G-3: Widgets must re-request if still needed.
                                 event_router.reset_continuous_frames_request();
@@ -4377,8 +4433,16 @@ impl App {
                                 // INV-42I-SMOOTH-1: During resize drag, request_redraw() immediately after
                                 // routing to ensure smooth frame cadence. AboutToWait alone is too indirect
                                 // during heavy event traffic.
+                                // INV-LINUX-REDRAW-1: On Linux, latch intent; AboutToWait schedules.
                                 if event_router.continuous_frames_requested() {
-                                    window.request_redraw();
+                                    #[cfg(target_os = "linux")]
+                                    {
+                                        linux_continuous_redraw_latch = true;
+                                    }
+                                    #[cfg(not(target_os = "linux"))]
+                                    {
+                                        window.request_redraw();
+                                    }
                                 }
 
                                 // Process navigation commands
@@ -4517,6 +4581,16 @@ impl App {
 
                                 // HAL_PROFILE_RESIZE: Count completed frames
                                 resize_profiler::inc_frame();
+
+                                // Adaptive pacing: update EMA of frame cost
+                                #[cfg(target_os = "linux")]
+                                {
+                                    let cost_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
+                                    linux_frame_cost_ema_ms = Some(match linux_frame_cost_ema_ms {
+                                        Some(ema) => ema * 0.8 + cost_ms * 0.2,
+                                        None => cost_ms,
+                                    });
+                                }
                             }
                             _ => {}
                         }
@@ -4539,32 +4613,59 @@ impl App {
                                         // Exit resize burst, return to normal mode
                                         in_resize_burst = false;
                                         next_frame_tick = None;
-                                        // Process any final pending resize
-                                        if pending_resize.is_some() {
+                                    }
+                                }
+                            }
+
+                            // Compute needs_redraw including latched intent
+                            let needs_redraw = pending_resize.is_some()
+                                || linux_continuous_redraw_latch
+                                || renderer.is_focused()
+                                || event_router.continuous_frames_requested();
+
+                            // During resize burst, pace frames adaptively based on EMA frame cost
+                            if in_resize_burst {
+                                if needs_redraw {
+                                    if let Some(tick) = next_frame_tick {
+                                        if now >= tick {
+                                            linux_redraw_pending = true;
                                             window.request_redraw();
+                                            linux_continuous_redraw_latch = false;
+
+                                            // Compute adaptive interval using EMA, ceil, clamp, quantize
+                                            let interval_ms = if let Some(ema) = linux_frame_cost_ema_ms {
+                                                let ideal = ema / RESIZE_TARGET_UTILIZATION;
+                                                let ceiled = ideal.ceil() as u64;
+                                                let clamped =
+                                                    ceiled.clamp(RESIZE_MIN_INTERVAL_MS, RESIZE_MAX_INTERVAL_MS);
+                                                // Quantize to stable band
+                                                *RESIZE_INTERVAL_BANDS
+                                                    .iter()
+                                                    .find(|&&b| b >= clamped)
+                                                    .unwrap_or(&RESIZE_MAX_INTERVAL_MS)
+                                            } else {
+                                                16 // Conservative default
+                                            };
+                                            // Advance from tick, not now (prevents drift)
+                                            next_frame_tick = Some(tick + Duration::from_millis(interval_ms));
                                         }
                                     }
                                 }
-                            }
-
-                            // During resize burst, pace frames at 60Hz
-                            if in_resize_burst {
-                                if let Some(tick) = next_frame_tick {
-                                    if now >= tick {
-                                        // Time to render a frame
-                                        window.request_redraw();
-                                        // Schedule next tick
-                                        let interval = Duration::from_millis(RESIZE_FRAME_INTERVAL_MS);
-                                        next_frame_tick = Some(now + interval);
-                                    }
-                                }
-                                // Don't fall through to normal redraw logic during burst
                                 return;
                             }
+
+                            // Not in burst: normal redraw scheduling
+                            if needs_redraw {
+                                linux_redraw_pending = true;
+                                window.request_redraw();
+                                linux_continuous_redraw_latch = false;
+                            }
+                            return;
                         }
 
-                        // Stage 42G: Request redraw if focused OR if continuous frames requested.
+                        // Non-Linux: Stage 42G: Request redraw if focused OR if continuous frames requested.
                         // INV-42G-3: Active resize triggers continuous frames independent of focus.
+                        #[cfg(not(target_os = "linux"))]
                         if renderer.is_focused() || event_router.continuous_frames_requested() {
                             window.request_redraw();
                         }
