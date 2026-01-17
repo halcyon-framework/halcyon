@@ -28,9 +28,12 @@
 //!   (tests private `process_linked_scroll_intents()`)
 //! - `list_item_rebind`: RFC-HAL-134 Phase 8 transient state clearing
 //!   (tests `pub(crate)` accessors for on_rebind() verification)
+//! - `interaction_domain_isolation`: RFC-HAL-151 per-window domain isolation
+//!   (tests active-window gate and focus-loss teardown)
 
 #![cfg(test)]
 
 mod focus_scroll_neutrality;
+mod interaction_domain_isolation;
 mod linked_scroll_engine;
 mod list_item_rebind;

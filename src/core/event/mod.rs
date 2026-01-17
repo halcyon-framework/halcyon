@@ -1027,6 +1027,21 @@ impl PointerCaptureManager {
         self.captures.keys().copied().collect()
     }
 
+    /// RFC-HAL-151: Cancel all captures unconditionally.
+    ///
+    /// Used for domain teardown on focus loss.
+    /// INV-151-FOCUS-TEARDOWN: All captures must be released when window loses focus.
+    pub fn cancel_all_captures(&mut self) {
+        let count = self.captures.len();
+        self.captures.clear();
+        if count > 0 {
+            tracing::debug!(
+                "RFC-HAL-151: Cancelled all {} captures on focus loss",
+                count
+            );
+        }
+    }
+
     /// RFC-HAL-079: Check and auto-release soft captures that pointer has exited.
     ///
     /// Called during PointerMove processing.
@@ -1781,6 +1796,21 @@ impl GestureRegistry {
     pub fn active_pointers(&self) -> Vec<PointerId> {
         self.sessions.keys().copied().collect()
     }
+
+    /// RFC-HAL-151: Clear all gesture sessions unconditionally.
+    ///
+    /// Used for domain teardown on focus loss.
+    /// INV-151-FOCUS-TEARDOWN: All gesture sessions must be cleared when window loses focus.
+    pub fn clear_all(&mut self) {
+        let count = self.sessions.len();
+        self.sessions.clear();
+        if count > 0 {
+            tracing::debug!(
+                "RFC-HAL-151: Cleared all {} gesture sessions on focus loss",
+                count
+            );
+        }
+    }
 }
 
 // ============================================================================
@@ -2366,6 +2396,84 @@ impl InteractionDomains {
         self.state_by_domain
             .get(&InteractionDomainId::PRIMARY)
             .expect("Primary domain must always exist")
+    }
+
+    /// RFC-HAL-151: Check if an event should be routed based on active window.
+    ///
+    /// Returns true if the event should be routed, false if it should be dropped.
+    /// Events from non-active windows are dropped, EXCEPT:
+    /// - FocusChanged (needed to switch active window)
+    /// - Resize (window size changes regardless of focus)
+    /// - Tick (timer events are global)
+    ///
+    /// INV-151-ACTIVE-WINDOW-GATE: Only active window receives input events.
+    pub fn should_route_event(&self, event: &FusedInputEvent) -> bool {
+        // Always route these event types regardless of active window
+        match event {
+            FusedInputEvent::FocusChanged { .. }
+            | FusedInputEvent::Resize { .. }
+            | FusedInputEvent::Tick { .. } => return true,
+            _ => {}
+        }
+
+        // For all other events, check active window
+        let event_window_id = event.window_id();
+        match self.active_window {
+            Some(active) => active == event_window_id,
+            None => false, // No active window, drop all non-exempt events
+        }
+    }
+
+    /// RFC-HAL-151: Handle FocusChanged event and perform domain teardown if needed.
+    ///
+    /// On focus gain: sets active_window to the event's window.
+    /// On focus loss for the active window: clears active_window and tears down domain state.
+    ///
+    /// Returns the domain state for the event's window if it should be routed,
+    /// or None if the domain doesn't exist (event should be dropped).
+    ///
+    /// INV-151-FOCUS-TEARDOWN: Focus loss cancels all pointer sessions and clears state.
+    pub fn handle_focus_changed(
+        &mut self,
+        window_id: WindowId,
+        focused: bool,
+    ) -> Option<&mut InteractionDomainState> {
+        if focused {
+            // Window gained focus - make it active
+            self.active_window = Some(window_id);
+            tracing::debug!(
+                "RFC-HAL-151: Window {:?} gained focus, now active",
+                window_id.0
+            );
+        } else {
+            // Window lost focus
+            if self.active_window == Some(window_id) {
+                // This was the active window - clear active and teardown
+                self.active_window = None;
+                tracing::debug!(
+                    "RFC-HAL-151: Window {:?} lost focus, clearing active",
+                    window_id.0
+                );
+
+                // Perform teardown on the domain state
+                if let Some(domain_state) = self.resolve_window_mut(window_id) {
+                    // INV-151-FOCUS-TEARDOWN: Clear all interaction state
+                    domain_state.pointer_capture_manager.cancel_all_captures();
+                    domain_state.pointer_capture.release();
+                    domain_state.gesture_registry.clear_all();
+                    domain_state.hovered_widget = None;
+                    domain_state.scroll_capture_owner = None;
+                    domain_state.focus_manager.clear_focus();
+                    tracing::debug!(
+                        "RFC-HAL-151: Teardown complete for window {:?}",
+                        window_id.0
+                    );
+                }
+            }
+        }
+
+        // Return domain state for routing
+        self.resolve_window_mut(window_id)
     }
 }
 

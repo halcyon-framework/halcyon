@@ -2353,6 +2353,46 @@ pub fn run_ui_loop<F>(
         event_router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
 
         for event in fused_events.drain(..) {
+            // RFC-HAL-151: Active-window gate - drop events from non-active windows
+            // except FocusChanged, Resize, and Tick which are always routed
+            if !interaction_domains.should_route_event(&event) {
+                tracing::debug!(
+                    "RFC-HAL-151: Dropped event from non-active window {:?}",
+                    event.window_id().0
+                );
+                continue;
+            }
+
+            // RFC-HAL-151: Handle FocusChanged specially for domain teardown
+            let domain_state = if let FusedInputEvent::FocusChanged {
+                window_id, focused, ..
+            } = &event
+            {
+                match interaction_domains.handle_focus_changed(*window_id, *focused) {
+                    Some(state) => state,
+                    None => {
+                        tracing::debug!(
+                            "RFC-HAL-151: No domain for window {:?}, dropping FocusChanged",
+                            window_id.0
+                        );
+                        continue;
+                    }
+                }
+            } else {
+                // RFC-HAL-151: Resolve domain from window_id
+                let window_id = event.window_id();
+                match interaction_domains.resolve_window_mut(window_id) {
+                    Some(state) => state,
+                    None => {
+                        tracing::debug!(
+                            "RFC-HAL-151: No domain for window {:?}, dropping event",
+                            window_id.0
+                        );
+                        continue;
+                    }
+                }
+            };
+
             if app_root.handle_fused_input_modal_first(&event, &mut widget_tree) {
                 // Event fully handled at app/screen level – do not send to widgets
                 continue;
@@ -2372,7 +2412,7 @@ pub fn run_ui_loop<F>(
                 event,
                 Some(active_root),
                 animation,
-                interaction_domains.primary_state_mut(),
+                domain_state,
             );
         }
 
@@ -4421,6 +4461,47 @@ impl App {
 
                                 // Route events through AppRoot first
                                 for event in fused_events.drain(..) {
+                                    // RFC-HAL-151: Active-window gate - drop events from non-active windows
+                                    // except FocusChanged, Resize, and Tick which are always routed
+                                    if !interaction_domains.should_route_event(&event) {
+                                        tracing::debug!(
+                                            "RFC-HAL-151: Dropped event from non-active window {:?}",
+                                            event.window_id().0
+                                        );
+                                        continue;
+                                    }
+
+                                    // RFC-HAL-151: Handle FocusChanged specially for domain teardown
+                                    let domain_state =
+                                        if let FusedInputEvent::FocusChanged { window_id, focused, .. } =
+                                            &event
+                                        {
+                                            match interaction_domains.handle_focus_changed(*window_id, *focused)
+                                            {
+                                                Some(state) => state,
+                                                None => {
+                                                    tracing::debug!(
+                                                        "RFC-HAL-151: No domain for window {:?}, dropping FocusChanged",
+                                                        window_id.0
+                                                    );
+                                                    continue;
+                                                }
+                                            }
+                                        } else {
+                                            // RFC-HAL-151: Resolve domain from window_id
+                                            let window_id = event.window_id();
+                                            match interaction_domains.resolve_window_mut(window_id) {
+                                                Some(state) => state,
+                                                None => {
+                                                    tracing::debug!(
+                                                        "RFC-HAL-151: No domain for window {:?}, dropping event",
+                                                        window_id.0
+                                                    );
+                                                    continue;
+                                                }
+                                            }
+                                        };
+
                                     if app_root
                                         .handle_fused_input_modal_first(&event, &mut widget_tree)
                                     {
@@ -4439,7 +4520,7 @@ impl App {
                                         event,
                                         Some(active_root),
                                         animation,
-                                        interaction_domains.primary_state_mut(),
+                                        domain_state,
                                     );
                                 }
 
