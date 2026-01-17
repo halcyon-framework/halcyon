@@ -477,12 +477,10 @@ impl Flex {
             }
         }
 
-        // Final container size
-        let final_main = if main_max_space.is_finite() {
-            main_max_space
-        } else {
-            total_final_main
-        };
+        // INV-FLEX-NOWRAP-SHRINKWRAP: Return intrinsic content size, not constraint.
+        // Flex must shrink-wrap to content unless children have grow > 0.
+        // max_height/max_width is an upper bound, not a sizing directive.
+        let final_main = total_final_main;
 
         let content_size = size_from_axes(final_main, cross_size_final, self.axis);
 
