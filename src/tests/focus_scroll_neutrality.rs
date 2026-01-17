@@ -12,6 +12,7 @@
 //
 // Fix: request_focus_for_widget only sets pending_focus_reveal when old_focus.is_some()
 
+use crate::core::event::InteractionDomainState;
 use crate::core::event_router::EventRouter;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
@@ -73,8 +74,9 @@ impl Widget for FocusableWidget {
 #[test]
 fn test_first_focus_does_not_set_pending_reveal() {
     let _guard = LayoutAuthorityGuard::enter();
-    // 1. Create EventRouter and WidgetTree
+    // 1. Create EventRouter, InteractionDomainState, and WidgetTree
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
     let mut tree = WidgetTree::new();
 
     // 2. Create ScrollArea with focusable child (simulates List with ListItem)
@@ -100,7 +102,7 @@ fn test_first_focus_does_not_set_pending_reveal() {
 
     // 4. Verify focus is None (precondition)
     assert!(
-        router.focus_manager.focused().is_none(),
+        domain_state.focus_manager.focused().is_none(),
         "Precondition: focus must be None before first focus"
     );
 
@@ -109,7 +111,7 @@ fn test_first_focus_does_not_set_pending_reveal() {
     let child_tree_widget_id = TreeWidgetId(child_widget_id.0);
 
     // 6. Simulate focus request (as if pointer clicked the widget)
-    router.request_focus_for_widget(&mut tree, child_tree_widget_id);
+    router.request_focus_for_widget(&mut tree, child_tree_widget_id, &mut domain_state);
 
     // 7. CRITICAL ASSERTION: pending_focus_reveal must be None
     // This is the invariant that prevents scroll jumps on first focus
@@ -124,7 +126,7 @@ fn test_first_focus_does_not_set_pending_reveal() {
 
     // 8. Verify focus was actually assigned
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(child_tree_widget_id),
         "Focus must be assigned to the widget"
     );
@@ -136,6 +138,7 @@ fn test_first_focus_does_not_set_pending_reveal() {
 fn test_focus_change_does_set_pending_reveal() {
     let _guard = LayoutAuthorityGuard::enter();
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
     let mut tree = WidgetTree::new();
 
     // Create ScrollArea with two focusable children
@@ -159,7 +162,7 @@ fn test_focus_change_does_set_pending_reveal() {
     let child2_widget_id = TreeWidgetId(tree.node(child2_id).unwrap().widget.id().0);
 
     // First focus - should NOT set pending_reveal
-    router.request_focus_for_widget(&mut tree, child1_widget_id);
+    router.request_focus_for_widget(&mut tree, child1_widget_id, &mut domain_state);
     let pending = router.take_pending_focus_reveal();
     assert!(
         pending.is_none(),
@@ -167,7 +170,7 @@ fn test_focus_change_does_set_pending_reveal() {
     );
 
     // Change focus - SHOULD set pending_reveal (for keyboard navigation scroll-into-view)
-    router.request_focus_for_widget(&mut tree, child2_widget_id);
+    router.request_focus_for_widget(&mut tree, child2_widget_id, &mut domain_state);
     let pending = router.take_pending_focus_reveal();
     assert_eq!(
         pending,
@@ -183,6 +186,7 @@ fn test_focus_change_does_set_pending_reveal() {
 fn test_first_focus_scroll_offset_unchanged() {
     let _guard = LayoutAuthorityGuard::enter();
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
     let mut tree = WidgetTree::new();
 
     // Create ScrollArea with focusable child
@@ -209,7 +213,7 @@ fn test_first_focus_scroll_offset_unchanged() {
 
     // Focus the child (first focus, from None)
     let child_widget_id = TreeWidgetId(tree.node(child_id).unwrap().widget.id().0);
-    router.request_focus_for_widget(&mut tree, child_widget_id);
+    router.request_focus_for_widget(&mut tree, child_widget_id, &mut domain_state);
 
     // CRITICAL: pending_focus_reveal must be None on first focus
     // This is the invariant that prevents scroll jumps
@@ -246,6 +250,7 @@ fn test_first_focus_scroll_offset_unchanged() {
 fn test_programmatic_focus_on_scrolled_unfocused_container() {
     let _guard = LayoutAuthorityGuard::enter();
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
     let mut tree = WidgetTree::new();
 
     // Create ScrollArea with focusable child
@@ -279,13 +284,13 @@ fn test_programmatic_focus_on_scrolled_unfocused_container() {
 
     // Precondition: focus is None
     assert!(
-        router.focus_manager.focused().is_none(),
+        domain_state.focus_manager.focused().is_none(),
         "Precondition: focus must be None before programmatic focus"
     );
 
     // Programmatically focus the child (simulates any code path that calls request_focus_for_widget)
     let child_widget_id = TreeWidgetId(tree.node(child_id).unwrap().widget.id().0);
-    router.request_focus_for_widget(&mut tree, child_widget_id);
+    router.request_focus_for_widget(&mut tree, child_widget_id, &mut domain_state);
 
     // ASSERTION 1: pending_focus_reveal must be None (invariant check)
     let pending = router.take_pending_focus_reveal();
@@ -314,7 +319,7 @@ fn test_programmatic_focus_on_scrolled_unfocused_container() {
 
     // Verify focus was assigned
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(child_widget_id),
         "Focus must be assigned to the widget after programmatic focus"
     );

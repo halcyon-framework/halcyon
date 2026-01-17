@@ -1,5 +1,5 @@
 use crate::compositor::{Compositor, SceneKey};
-use crate::core::event::{FusedInputEvent, RawInputEvent};
+use crate::core::event::{FusedInputEvent, InteractionDomains, RawInputEvent};
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
@@ -2222,6 +2222,8 @@ pub fn run_ui_loop<F>(
     let mut ticker = EngineTicker::new(Instant::now());
     let mut input_fusion = InputFusion::new();
     let mut event_router = EventRouter::new();
+    // RFC-HAL-151: Interaction domains own per-window interaction state
+    let mut interaction_domains = InteractionDomains::new();
     // RFC-HAL-046: High-frequency scheduler for animations/charts
     let mut scheduler = HighFreqScheduler::default_120hz();
     // RFC-HAL-133: Scroll link coordinator for synchronized scrolling
@@ -2365,7 +2367,13 @@ pub fn run_ui_loop<F>(
             } else {
                 None
             };
-            event_router.route_input_event(&mut widget_tree, event, Some(active_root), animation);
+            event_router.route_input_event(
+                &mut widget_tree,
+                event,
+                Some(active_root),
+                animation,
+                interaction_domains.primary_state_mut(),
+            );
         }
 
         // 7. RFC-HAL-018 Stage 9: Process queued navigation commands
@@ -2383,14 +2391,19 @@ pub fn run_ui_loop<F>(
         //     and notify EventRouter to clean up gesture/capture state.
         let removed_widget_ids = widget_tree.drain_pending_removals();
         if !removed_widget_ids.is_empty() {
-            event_router.on_widgets_destroyed(&removed_widget_ids);
+            event_router
+                .on_widgets_destroyed(&removed_widget_ids, interaction_domains.primary_state_mut());
         }
 
         // 8.5 RFC-HAL-038 Stage 3: Sync focus scopes with modal state
         //     After rebuild, modals have their mounted_nodes set.
         //     Sync the scope stack to match current modal stack.
         let modal_nodes = app_root.modal_mounted_nodes();
-        event_router.sync_focus_scopes(&mut widget_tree, &modal_nodes);
+        event_router.sync_focus_scopes(
+            &mut widget_tree,
+            &modal_nodes,
+            interaction_domains.primary_state_mut(),
+        );
 
         // 9. Check throttling - just continue, ticker handles pacing
         // RFC-HAL-041: Use frame_time.now, not a separate Instant::now() call
@@ -4081,6 +4094,8 @@ impl App {
         app_root.rebuild_active_view(&mut widget_tree);
 
         let mut event_router = EventRouter::new();
+        // RFC-HAL-151: Interaction domains own per-window interaction state
+        let mut interaction_domains = InteractionDomains::new();
         let mut input_fusion = crate::core::input_fusion::InputFusion::new();
         let mut ticker = EngineTicker::new(Instant::now());
         let mut fused_events = Vec::new();
@@ -4424,6 +4439,7 @@ impl App {
                                         event,
                                         Some(active_root),
                                         animation,
+                                        interaction_domains.primary_state_mut(),
                                     );
                                 }
 
@@ -4464,12 +4480,14 @@ impl App {
                                 // RFC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
                                 let removed_widget_ids = widget_tree.drain_pending_removals();
                                 if !removed_widget_ids.is_empty() {
-                                    event_router.on_widgets_destroyed(&removed_widget_ids);
+                                    event_router
+                                        .on_widgets_destroyed(&removed_widget_ids, interaction_domains.primary_state_mut());
                                 }
 
                                 // Sync focus scopes with modal state
                                 let modal_nodes = app_root.modal_mounted_nodes();
-                                event_router.sync_focus_scopes(&mut widget_tree, &modal_nodes);
+                                event_router
+                                    .sync_focus_scopes(&mut widget_tree, &modal_nodes, interaction_domains.primary_state_mut());
 
                                 // Check throttling
                                 if ticker.should_throttle(frame_time.now) {

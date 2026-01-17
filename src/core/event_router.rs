@@ -17,9 +17,9 @@
 // ============================================================================
 
 use crate::core::event::{
-    CancellationReason, Event, EventPhase, FocusManager, FusedInputEvent, GestureArbiter,
-    GestureRegistry, InputPipelinePhase, KeyCode, KeyEvent, Modifiers, PointerButton,
-    PointerCapture, PointerCaptureManager, PointerEvent, PointerEventKind, PointerId, PointerType,
+    CancellationReason, Event, EventPhase, FusedInputEvent, GestureArbiter, InputPipelinePhase,
+    InteractionDomainState, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEvent,
+    PointerEventKind, PointerId, PointerType,
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
@@ -40,19 +40,17 @@ enum Direction {
 
 /// Event router - coordinates event dispatch through the widget tree
 /// RFC-HAL-033 Phase 2: Click tracking removed - handled by InputFusion
-/// RFC-HAL-128: Added PointerCaptureManager for per-pointer capture tracking
-/// RFC-HAL-128 Stage 2: Added GestureRegistry for candidate tracking
 /// RFC-HAL-128 Stage 3: Added GestureArbiter for commit arbitration
+///
+/// RFC-HAL-151: EventRouter is now STATELESS with respect to interaction state.
+/// All interaction state (focus, capture, gestures, hover, scroll-capture) is
+/// owned by InteractionDomainState and passed explicitly to routing methods.
+///
+/// INV-151-DOMAIN-ISOLATION: Interaction state MUST NOT leak between domains.
+/// INV-151-SINGLE-DOMAIN-PER-EVENT: Each event routes to exactly one domain.
 pub struct EventRouter {
-    pub focus_manager: FocusManager,
-    pub pointer_capture: PointerCapture,
-    /// RFC-HAL-128: Per-pointer capture manager (replaces legacy PointerCapture for routing)
-    pub pointer_capture_manager: PointerCaptureManager,
-    /// RFC-HAL-128 Stage 2: Gesture candidate registry
-    pub gesture_registry: GestureRegistry,
-    /// RFC-HAL-128 Stage 3: Gesture arbiter for commit decisions
+    /// RFC-HAL-128 Stage 3: Gesture arbiter for commit decisions (stateless)
     gesture_arbiter: GestureArbiter,
-    hovered_widget: Option<TreeWidgetId>,
     /// RFC-HAL-101 Stage-4: Current frame time in ms for caret blinking
     frame_time_ms: u64,
     /// RFC-HAL-056: Platform clipboard for copy/paste
@@ -64,10 +62,6 @@ pub struct EventRouter {
     /// Focus reveal: Widget that gained focus this frame, needs scroll reveal post-layout.
     /// Set by request_focus_for_widget(), consumed by post_layout_reveal_focused_widget().
     pending_focus_reveal: Option<TreeWidgetId>,
-    /// RFC-HAL-038: Scroll capture owner (NOT pointer capture).
-    /// When Some(widget_id), that widget has exclusive scroll authority.
-    /// Released only on PointerDown/PointerUp, NOT on PointerMove.
-    scroll_capture_owner: Option<TreeWidgetId>,
     /// Stage 42G: Continuous frame pump requested by a widget.
     ///
     /// INV-42G-3 (Active Resize Frame Pump): While true, the app MUST schedule
@@ -90,18 +84,12 @@ pub struct EventRouter {
 impl EventRouter {
     pub fn new() -> Self {
         Self {
-            focus_manager: FocusManager::new(),
-            pointer_capture: PointerCapture::new(),
-            pointer_capture_manager: PointerCaptureManager::new(),
-            gesture_registry: GestureRegistry::new(),
             gesture_arbiter: GestureArbiter::new(),
-            hovered_widget: None,
             frame_time_ms: 0,
             clipboard: crate::platform::clipboard::Clipboard::new(),
             last_projected_hit: None,
             current_modifiers: Modifiers::default(),
             pending_focus_reveal: None,
-            scroll_capture_owner: None,
             // Stage 42G: No continuous frames requested initially
             continuous_frames_requested: false,
             // RFC-HAL-079: No phase active initially
@@ -320,11 +308,18 @@ impl EventRouter {
     ///
     /// RFC-HAL-128 Stage 3.H: Single resolution point - gesture commit resolution happens
     /// exactly once at the end of this function, after all dispatch phases complete.
+    ///
+    /// RFC-HAL-151: Accepts domain state explicitly for interaction isolation.
     #[deprecated(
         since = "0.1.3",
         note = "Use route_input_event with FusedInputEvent instead"
     )]
-    pub fn route_pointer_event(&mut self, tree: &mut WidgetTree, event: PointerEvent) {
+    pub fn route_pointer_event(
+        &mut self,
+        tree: &mut WidgetTree,
+        event: PointerEvent,
+        domain_state: &mut InteractionDomainState,
+    ) {
         // RFC-HAL-128 Stage 3.H: Track if this is an Up event for session teardown
         let is_up = matches!(event.kind, PointerEventKind::Up);
 
@@ -332,7 +327,7 @@ impl EventRouter {
             // Scroll events: never capture, always hit-test
             // Scroll doesn't participate in gesture system - return early
             PointerEventKind::Scroll { .. } => {
-                self.route_scroll_event(tree, event);
+                self.route_scroll_event(tree, event, domain_state);
                 return;
             }
 
@@ -350,11 +345,12 @@ impl EventRouter {
                 // DoubleClick/TripleClick/DragStart are semantic derivatives, not lifecycle boundaries
                 // RFC-HAL-128 Stage 7 INV-S7-P1: pointer_type is explicit and required
                 if matches!(event.kind, PointerEventKind::Down) {
-                    self.gesture_registry
+                    domain_state
+                        .gesture_registry
                         .begin_session(PointerId::MOUSE, event.pointer_type);
                 }
 
-                if let Some(captured_id) = self
+                if let Some(captured_id) = domain_state
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE)
                 {
@@ -378,7 +374,12 @@ impl EventRouter {
                         }
                     }
 
-                    self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                    self.route_to_widget(
+                        tree,
+                        captured_id,
+                        &Event::Pointer(local_event),
+                        domain_state,
+                    );
                 } else {
                     // No capture: normal hit-test routing
                     let (global_x, global_y) = event.global_pos;
@@ -399,7 +400,7 @@ impl EventRouter {
 
                         // RFC-HAL-038 Stage 7: PointerDown implicitly sets hover to clicked widget
                         // RFC-HAL-021 Stage 4: No animation for click-driven hover (click != hover)
-                        self.update_hover(tree, Some(target_id), None);
+                        self.update_hover(tree, Some(target_id), None, domain_state);
 
                         // Build event path and dispatch through phases
                         let event_path = self.build_event_path(tree, target_id);
@@ -412,10 +413,11 @@ impl EventRouter {
                                 tree,
                                 &event_path,
                                 PointerId::MOUSE,
+                                domain_state,
                             );
                         }
 
-                        self.dispatch_pointer_event(tree, &event_path, event.clone());
+                        self.dispatch_pointer_event(tree, &event_path, event.clone(), domain_state);
                     }
                 }
             }
@@ -425,7 +427,7 @@ impl EventRouter {
             // RFC-HAL-128 Stage 5 INV-PC-UP: PointerUp is delivered BEFORE teardown
             // RFC-HAL-128 Stage 5 INV-PC6: Guaranteed delivery to captured widget
             PointerEventKind::Move | PointerEventKind::Up => {
-                if let Some(captured_id) = self
+                if let Some(captured_id) = domain_state
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE)
                 {
@@ -439,6 +441,7 @@ impl EventRouter {
                         self.cancel_pointer_session(
                             PointerId::MOUSE,
                             CancellationReason::WidgetDestroyed,
+                            domain_state,
                         );
                         // Fall through to non-captured handling
                     } else {
@@ -472,7 +475,12 @@ impl EventRouter {
                         // Dispatch to captured widget
                         // INV-PC6: Guaranteed delivery to captured widget (even outside window)
                         // INV-PC-UP: PointerUp delivered here, BEFORE teardown at end of function
-                        self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                        self.route_to_widget(
+                            tree,
+                            captured_id,
+                            &Event::Pointer(local_event),
+                            domain_state,
+                        );
                     }
                 } else {
                     // No capture: hit-test for Move (hover tracking), drop Up events
@@ -485,15 +493,20 @@ impl EventRouter {
 
                             // RFC-HAL-038 Stage 7: Update hover state with lifecycle calls
                             // RFC-HAL-021 Stage 4: No animation in deprecated path
-                            self.update_hover(tree, Some(target_id), None);
+                            self.update_hover(tree, Some(target_id), None, domain_state);
 
                             // Dispatch hover event
                             let event_path = self.build_event_path(tree, target_id);
-                            self.dispatch_pointer_event(tree, &event_path, event.clone());
+                            self.dispatch_pointer_event(
+                                tree,
+                                &event_path,
+                                event.clone(),
+                                domain_state,
+                            );
                         } else {
                             // RFC-HAL-038 Stage 7: Pointer moved outside all widgets, clear hover
                             // RFC-HAL-021 Stage 4: No animation in deprecated path
-                            self.update_hover(tree, None, None);
+                            self.update_hover(tree, None, None, domain_state);
                         }
                     }
                     // PointerUp without capture: drop (no widget to receive it)
@@ -504,7 +517,7 @@ impl EventRouter {
         // RFC-HAL-128 Stage 3.H: Single resolution point - resolve all pending gesture commits
         // after full dispatch (all phases, all widgets). This is the ONLY place resolution occurs.
         // RFC-HAL-128 Stage 8: Pass tree for commit/cancel callbacks
-        self.resolve_gesture_commits_for_pointer(tree, PointerId::MOUSE);
+        self.resolve_gesture_commits_for_pointer(tree, PointerId::MOUSE, domain_state);
 
         // RFC-HAL-128 Stage 3.H: Session teardown on PointerUp - AFTER resolution
         // RFC-HAL-128 Stage 5 INV-LIFE-ORDER: Teardown order is:
@@ -520,15 +533,23 @@ impl EventRouter {
             tracing::info!(
                 "RFC-HAL-128: Session teardown after PointerUp (INV-LIFE-ORDER steps 3-4)"
             );
-            self.pointer_capture_manager
+            domain_state
+                .pointer_capture_manager
                 .cancel_capture(PointerId::MOUSE);
-            self.pointer_capture.release();
-            self.gesture_registry.clear_candidates(PointerId::MOUSE);
+            domain_state.pointer_capture.release();
+            domain_state
+                .gesture_registry
+                .clear_candidates(PointerId::MOUSE);
         }
     }
 
     /// Route scroll events (never captured, always hit-test)
-    fn route_scroll_event(&mut self, tree: &mut WidgetTree, event: PointerEvent) {
+    fn route_scroll_event(
+        &mut self,
+        tree: &mut WidgetTree,
+        event: PointerEvent,
+        domain_state: &mut InteractionDomainState,
+    ) {
         let (global_x, global_y) = event.global_pos;
         if let Some(hit_result) = tree.hit_test(global_x, global_y) {
             let target_id = hit_result.widget_id;
@@ -542,7 +563,7 @@ impl EventRouter {
             );
 
             let event_path = self.build_event_path(tree, target_id);
-            self.dispatch_pointer_event(tree, &event_path, event);
+            self.dispatch_pointer_event(tree, &event_path, event, domain_state);
         }
     }
 
@@ -552,9 +573,14 @@ impl EventRouter {
         since = "0.1.3",
         note = "Use route_input_event with FusedInputEvent instead"
     )]
-    pub fn route_key_event(&mut self, tree: &mut WidgetTree, event: KeyEvent) {
-        if let Some(focused_id) = self.focus_manager.focused() {
-            self.route_to_widget(tree, focused_id, &Event::Key(event));
+    pub fn route_key_event(
+        &mut self,
+        tree: &mut WidgetTree,
+        event: KeyEvent,
+        domain_state: &mut InteractionDomainState,
+    ) {
+        if let Some(focused_id) = domain_state.focus_manager.focused() {
+            self.route_to_widget(tree, focused_id, &Event::Key(event), domain_state);
         }
         // If no widget is focused, key events are dropped
         // TODO: Could add global key handler here
@@ -595,6 +621,7 @@ impl EventRouter {
         tree: &mut WidgetTree,
         event_path: &[TreeWidgetId],
         event: PointerEvent,
+        domain_state: &mut InteractionDomainState,
     ) {
         if event_path.is_empty() {
             return;
@@ -629,6 +656,7 @@ impl EventRouter {
                             widget_id,
                             &Event::Pointer(local_event),
                             EventPhase::Target,
+                            domain_state,
                         );
                         return;
                     }
@@ -671,6 +699,7 @@ impl EventRouter {
                 widget_id,
                 &Event::Pointer(local_event),
                 EventPhase::Capture,
+                domain_state,
             ) {
                 return; // Event consumed
             }
@@ -696,6 +725,7 @@ impl EventRouter {
             target_id,
             &Event::Pointer(local_event),
             EventPhase::Target,
+            domain_state,
         ) {
             return; // Event consumed
         }
@@ -723,6 +753,7 @@ impl EventRouter {
                     widget_id,
                     &Event::Pointer(local_event),
                     EventPhase::Bubble,
+                    domain_state,
                 ) {
                     return; // Event consumed
                 }
@@ -753,6 +784,7 @@ impl EventRouter {
         tree: &mut WidgetTree,
         event_path: &[TreeWidgetId],
         event: PointerEvent,
+        domain_state: &mut InteractionDomainState,
     ) -> bool {
         if event_path.is_empty() {
             return false;
@@ -780,6 +812,7 @@ impl EventRouter {
                 widget_id,
                 &Event::Pointer(local_event),
                 EventPhase::Capture,
+                domain_state,
             ) {
                 return true; // Event consumed
             }
@@ -798,6 +831,7 @@ impl EventRouter {
         tree: &mut WidgetTree,
         event_path: &[TreeWidgetId],
         event: PointerEvent,
+        domain_state: &mut InteractionDomainState,
     ) {
         if event_path.is_empty() {
             return;
@@ -829,6 +863,7 @@ impl EventRouter {
                             widget_id,
                             &Event::Pointer(local_event),
                             EventPhase::Target,
+                            domain_state,
                         );
                         return;
                     }
@@ -857,6 +892,7 @@ impl EventRouter {
             target_id,
             &Event::Pointer(local_event),
             EventPhase::Target,
+            domain_state,
         ) {
             return;
         }
@@ -881,6 +917,7 @@ impl EventRouter {
                     widget_id,
                     &Event::Pointer(local_event),
                     EventPhase::Bubble,
+                    domain_state,
                 ) {
                     return;
                 }
@@ -898,6 +935,7 @@ impl EventRouter {
         widget_id: TreeWidgetId,
         event: &Event,
         phase: EventPhase,
+        domain_state: &mut InteractionDomainState,
     ) -> bool {
         use crate::core::widget::EventContext;
 
@@ -914,11 +952,11 @@ impl EventRouter {
         // 1. Widget has pointer capture, OR
         // 2. Widget is scroll_capture_owner AND this is a scroll event
         let is_scroll_event = matches!(event, Event::Pointer(pe) if matches!(pe.kind, PointerEventKind::Scroll { .. }));
-        let has_capture = self
+        let has_capture = domain_state
             .pointer_capture_manager
             .current_capture(PointerId::MOUSE)
             == Some(widget_id)
-            || (is_scroll_event && self.scroll_capture_owner == Some(widget_id));
+            || (is_scroll_event && domain_state.scroll_capture_owner == Some(widget_id));
 
         if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
             if let Some(node) = tree.node_mut(node_id) {
@@ -958,11 +996,10 @@ impl EventRouter {
                     // INV-PC1: Explicit capture request from widget
                     // Use PointerId::MOUSE for now (single pointer)
                     let mode = cx.capture_mode_requested();
-                    if let Err(e) = self.pointer_capture_manager.request_capture_with_mode(
-                        PointerId::MOUSE,
-                        widget_id,
-                        mode,
-                    ) {
+                    if let Err(e) = domain_state
+                        .pointer_capture_manager
+                        .request_capture_with_mode(PointerId::MOUSE, widget_id, mode)
+                    {
                         tracing::warn!(
                             "RFC-HAL-128: Capture request denied for {:?}: {:?}",
                             widget_id.0,
@@ -970,7 +1007,7 @@ impl EventRouter {
                         );
                     } else {
                         // Keep legacy pointer_capture in sync
-                        self.pointer_capture.capture(widget_id, button);
+                        domain_state.pointer_capture.capture(widget_id, button);
                     }
                 }
                 if cx.is_release_requested() {
@@ -981,24 +1018,26 @@ impl EventRouter {
                         "INV-079-WIDGET-RELEASE-IN-ROUTING: widget release outside Routing phase"
                     );
                     // INV-PC3: Explicit release from widget
-                    self.pointer_capture_manager
+                    domain_state
+                        .pointer_capture_manager
                         .release_capture(PointerId::MOUSE, widget_id);
-                    self.pointer_capture.release();
+                    domain_state.pointer_capture.release();
                 }
                 if cx.is_focus_requested() {
-                    self.focus_manager.set_focus(Some(widget_id));
+                    domain_state.focus_manager.set_focus(Some(widget_id));
                 }
 
                 // RFC-HAL-128 Stage 3 Fix: Queue commit requests for later resolution
                 // Commit requests are collected during dispatch and resolved once per pointer
                 // after all widgets have processed the event (priority-based arbitration).
                 if cx.take_pending_gesture_commit() {
-                    if let Some(candidate) = self
+                    if let Some(candidate) = domain_state
                         .gesture_registry
                         .get_candidate_for_widget(PointerId::MOUSE, widget_id)
                     {
                         let candidate_id = candidate.candidate_id;
-                        self.gesture_registry
+                        domain_state
+                            .gesture_registry
                             .push_commit_request(PointerId::MOUSE, candidate_id);
                     } else {
                         tracing::warn!(
@@ -1021,8 +1060,14 @@ impl EventRouter {
     }
 
     /// Route event directly to a specific widget (for captured pointer or focused keys)
-    fn route_to_widget(&mut self, tree: &mut WidgetTree, widget_id: TreeWidgetId, event: &Event) {
-        self.dispatch_to_widget(tree, widget_id, event, EventPhase::Target);
+    fn route_to_widget(
+        &mut self,
+        tree: &mut WidgetTree,
+        widget_id: TreeWidgetId,
+        event: &Event,
+        domain_state: &mut InteractionDomainState,
+    ) {
+        self.dispatch_to_widget(tree, widget_id, event, EventPhase::Target, domain_state);
     }
 
     /// RFC-HAL-128 Stage 3 Fix: Resolve all pending gesture commit requests for a pointer.
@@ -1044,26 +1089,38 @@ impl EventRouter {
         &mut self,
         tree: &mut WidgetTree,
         pointer_id: PointerId,
+        domain_state: &mut InteractionDomainState,
     ) {
         // If no active session, nothing to resolve
-        if self.gesture_registry.session_id(pointer_id).is_none() {
+        if domain_state
+            .gesture_registry
+            .session_id(pointer_id)
+            .is_none()
+        {
             return;
         }
 
         // RFC-HAL-128 Stage 7: Get pointer type for priority resolution
-        let pointer_type = match self.gesture_registry.session_pointer_type(pointer_id) {
+        let pointer_type = match domain_state
+            .gesture_registry
+            .session_pointer_type(pointer_id)
+        {
             Some(pt) => pt,
             None => return, // No session, nothing to resolve
         };
 
         // If already committed, drain pending requests and return
-        if self.gesture_registry.is_committed(pointer_id) {
-            let _ = self.gesture_registry.take_commit_requests(pointer_id);
+        if domain_state.gesture_registry.is_committed(pointer_id) {
+            let _ = domain_state
+                .gesture_registry
+                .take_commit_requests(pointer_id);
             return;
         }
 
         // Take all pending commit requests
-        let pending = self.gesture_registry.take_commit_requests(pointer_id);
+        let pending = domain_state
+            .gesture_registry
+            .take_commit_requests(pointer_id);
         if pending.is_empty() {
             return;
         }
@@ -1084,7 +1141,7 @@ impl EventRouter {
         ) = {
             let pending_candidates: Vec<_> = pending
                 .iter()
-                .filter_map(|id| self.gesture_registry.get_candidate(pointer_id, *id))
+                .filter_map(|id| domain_state.gesture_registry.get_candidate(pointer_id, *id))
                 .collect();
 
             // RFC-HAL-128 Stage 7: Pass pointer_type for deterministic arbitration
@@ -1112,17 +1169,19 @@ impl EventRouter {
         let candidate_count = pending.len();
 
         // Commit the winner through the arbiter
-        match self
-            .gesture_arbiter
-            .try_commit(&mut self.gesture_registry, pointer_id, winner_id)
-        {
+        match self.gesture_arbiter.try_commit(
+            &mut domain_state.gesture_registry,
+            pointer_id,
+            winner_id,
+        ) {
             Ok(_result) => {
                 // INV-GA7: Structurally remove losers from registry
-                self.gesture_registry
+                domain_state
+                    .gesture_registry
                     .retain_only_winner(pointer_id, winner_id);
 
                 // INV-GA6: Capture pointer for the winning widget
-                if let Err(e) = self
+                if let Err(e) = domain_state
                     .pointer_capture_manager
                     .request_capture(pointer_id, winner_widget)
                 {
@@ -1132,7 +1191,8 @@ impl EventRouter {
                     );
                 } else {
                     // Keep legacy pointer_capture in sync for compatibility
-                    self.pointer_capture
+                    domain_state
+                        .pointer_capture
                         .capture(winner_widget, PointerButton::Primary);
                     tracing::debug!(
                         "RFC-HAL-128 Stage 3: Pointer captured for widget {:?} after gesture commit (priority-based)",
@@ -1215,6 +1275,7 @@ impl EventRouter {
         tree: &WidgetTree,
         event_path: &[TreeWidgetId],
         pointer_id: PointerId,
+        domain_state: &mut InteractionDomainState,
     ) {
         for &widget_id in event_path {
             if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
@@ -1225,7 +1286,7 @@ impl EventRouter {
                     // Register each declared gesture kind
                     // INV-PT2/PT3: Legality filtering happens in register_candidate_request
                     for &kind in surface {
-                        self.gesture_registry.register_candidate_request(
+                        domain_state.gesture_registry.register_candidate_request(
                             pointer_id, widget_id, kind,
                             None, // No axis constraint in basic declaration
                         );
@@ -1263,6 +1324,7 @@ impl EventRouter {
         tree: &mut WidgetTree,
         pointer_id: PointerId,
         reason: CancellationReason,
+        domain_state: &mut InteractionDomainState,
     ) {
         tracing::info!(
             "RFC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?}",
@@ -1272,15 +1334,18 @@ impl EventRouter {
 
         // INV-GA-CANCEL: Drain any pending commits first (cancellation beats priority)
         // This prevents any commit from happening after cancel is initiated.
-        let _ = self.gesture_registry.take_commit_requests(pointer_id);
+        let _ = domain_state
+            .gesture_registry
+            .take_commit_requests(pointer_id);
 
         // RFC-HAL-128 Stage 8: Collect candidates for cancel callbacks before clearing
-        let candidates_to_cancel: Vec<(TreeWidgetId, crate::core::event::GestureKind)> = self
-            .gesture_registry
-            .candidates(pointer_id)
-            .iter()
-            .map(|c| (c.widget_id, c.kind))
-            .collect();
+        let candidates_to_cancel: Vec<(TreeWidgetId, crate::core::event::GestureKind)> =
+            domain_state
+                .gesture_registry
+                .candidates(pointer_id)
+                .iter()
+                .map(|c| (c.widget_id, c.kind))
+                .collect();
 
         // RFC-HAL-128 Stage 8 INV-GS9: Call on_gesture_cancel for all candidates
         let tree_ptr = tree as *mut WidgetTree;
@@ -1308,17 +1373,19 @@ impl EventRouter {
         }
 
         // INV-PC5: Clear gesture session (removes candidates, committed state, pending_commits)
-        self.gesture_registry.clear_candidates(pointer_id);
+        domain_state.gesture_registry.clear_candidates(pointer_id);
 
         // INV-PC4/PC5: Release pointer capture
-        self.pointer_capture_manager.cancel_capture(pointer_id);
-        self.pointer_capture.release();
+        domain_state
+            .pointer_capture_manager
+            .cancel_capture(pointer_id);
+        domain_state.pointer_capture.release();
 
         tracing::debug!(
             "RFC-HAL-128 Stage 4: Session cancelled - committed={}, captured={}, has_session={}",
-            self.gesture_registry.is_committed(pointer_id),
-            self.pointer_capture_manager.is_captured(pointer_id),
-            self.gesture_registry.has_session(pointer_id)
+            domain_state.gesture_registry.is_committed(pointer_id),
+            domain_state.pointer_capture_manager.is_captured(pointer_id),
+            domain_state.gesture_registry.has_session(pointer_id)
         );
     }
 
@@ -1329,17 +1396,26 @@ impl EventRouter {
     ///
     /// Use this only when tree is not available (e.g., widget destruction cleanup).
     /// For normal cancellation, prefer `cancel_pointer_session_with_tree`.
-    pub fn cancel_pointer_session(&mut self, pointer_id: PointerId, reason: CancellationReason) {
+    pub fn cancel_pointer_session(
+        &mut self,
+        pointer_id: PointerId,
+        reason: CancellationReason,
+        domain_state: &mut InteractionDomainState,
+    ) {
         tracing::info!(
             "RFC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?} (no callbacks)",
             pointer_id.0,
             reason
         );
 
-        let _ = self.gesture_registry.take_commit_requests(pointer_id);
-        self.gesture_registry.clear_candidates(pointer_id);
-        self.pointer_capture_manager.cancel_capture(pointer_id);
-        self.pointer_capture.release();
+        let _ = domain_state
+            .gesture_registry
+            .take_commit_requests(pointer_id);
+        domain_state.gesture_registry.clear_candidates(pointer_id);
+        domain_state
+            .pointer_capture_manager
+            .cancel_capture(pointer_id);
+        domain_state.pointer_capture.release();
     }
 
     /// RFC-HAL-128 Stage 4 INV-PC7: Cancel all pointer sessions (overlay supremacy).
@@ -1356,6 +1432,7 @@ impl EventRouter {
         &mut self,
         tree: &mut WidgetTree,
         reason: CancellationReason,
+        domain_state: &mut InteractionDomainState,
     ) {
         tracing::info!(
             "RFC-HAL-128 Stage 6/8: Cancelling ALL pointer sessions for reason {:?} (with callbacks)",
@@ -1364,12 +1441,12 @@ impl EventRouter {
 
         // RFC-HAL-128 Stage 6: Collect all active pointers from both subsystems
         let mut all_pointers = std::collections::HashSet::new();
-        all_pointers.extend(self.gesture_registry.active_pointers());
-        all_pointers.extend(self.pointer_capture_manager.active_pointers());
+        all_pointers.extend(domain_state.gesture_registry.active_pointers());
+        all_pointers.extend(domain_state.pointer_capture_manager.active_pointers());
 
         // Cancel each pointer session with callbacks
         for pointer_id in all_pointers {
-            self.cancel_pointer_session_with_tree(tree, pointer_id, reason);
+            self.cancel_pointer_session_with_tree(tree, pointer_id, reason, domain_state);
         }
     }
 
@@ -1380,18 +1457,22 @@ impl EventRouter {
     ///
     /// Use this only when tree is not available. For normal cancellation with
     /// callbacks, prefer `cancel_all_pointer_sessions_with_tree`.
-    pub fn cancel_all_pointer_sessions(&mut self, reason: CancellationReason) {
+    pub fn cancel_all_pointer_sessions(
+        &mut self,
+        reason: CancellationReason,
+        domain_state: &mut InteractionDomainState,
+    ) {
         tracing::info!(
             "RFC-HAL-128 Stage 6: Cancelling ALL pointer sessions for reason {:?} (no callbacks)",
             reason
         );
 
         let mut all_pointers = std::collections::HashSet::new();
-        all_pointers.extend(self.gesture_registry.active_pointers());
-        all_pointers.extend(self.pointer_capture_manager.active_pointers());
+        all_pointers.extend(domain_state.gesture_registry.active_pointers());
+        all_pointers.extend(domain_state.pointer_capture_manager.active_pointers());
 
         for pointer_id in all_pointers {
-            self.cancel_pointer_session(pointer_id, reason);
+            self.cancel_pointer_session(pointer_id, reason, domain_state);
         }
     }
 
@@ -1415,7 +1496,11 @@ impl EventRouter {
     ///
     /// This must be called AFTER the widgets are removed from the tree but
     /// while the EventRouter still has their state.
-    pub fn on_widgets_destroyed(&mut self, widget_ids: &[TreeWidgetId]) {
+    pub fn on_widgets_destroyed(
+        &mut self,
+        widget_ids: &[TreeWidgetId],
+        domain_state: &mut InteractionDomainState,
+    ) {
         for &widget_id in widget_ids {
             tracing::debug!(
                 "RFC-HAL-128 Stage 6: Processing destruction of widget {:?}",
@@ -1423,16 +1508,18 @@ impl EventRouter {
             );
 
             // INV-WL1: Release any pointer captures held by this widget (iterates ALL pointers internally)
-            self.pointer_capture_manager
+            domain_state
+                .pointer_capture_manager
                 .release_all_for_widget(widget_id);
 
             // INV-WL1: Remove gesture candidates for this widget (iterates ALL sessions internally)
-            self.gesture_registry
+            domain_state
+                .gesture_registry
                 .remove_candidates_for_widget(widget_id);
 
             // Check if we need to clean up the legacy capture too
-            if self.pointer_capture.captured_widget == Some(widget_id) {
-                self.pointer_capture.release();
+            if domain_state.pointer_capture.captured_widget == Some(widget_id) {
+                domain_state.pointer_capture.release();
             }
         }
 
@@ -1440,14 +1527,19 @@ impl EventRouter {
         #[cfg(debug_assertions)]
         for &widget_id in widget_ids {
             debug_assert!(
-                !self.gesture_registry.has_candidate_for_widget(widget_id),
+                !domain_state
+                    .gesture_registry
+                    .has_candidate_for_widget(widget_id),
                 "RFC-HAL-128 Stage 6 INV-WL2: Dangling candidate for destroyed widget {:?}",
                 widget_id.0
             );
             // RFC-HAL-128 Stage 6: Check ALL active pointers, not just MOUSE
-            for pointer_id in self.pointer_capture_manager.active_pointers() {
+            for pointer_id in domain_state.pointer_capture_manager.active_pointers() {
                 debug_assert!(
-                    self.pointer_capture_manager.current_capture(pointer_id) != Some(widget_id),
+                    domain_state
+                        .pointer_capture_manager
+                        .current_capture(pointer_id)
+                        != Some(widget_id),
                     "RFC-HAL-128 Stage 6 INV-WL2: Dangling capture for pointer {:?} on destroyed widget {:?}",
                     pointer_id.0,
                     widget_id.0
@@ -1466,8 +1558,11 @@ impl EventRouter {
         &mut self,
         tree: &WidgetTree,
         pointer_id: PointerId,
+        domain_state: &mut InteractionDomainState,
     ) -> Option<TreeWidgetId> {
-        let captured_id = self.pointer_capture_manager.current_capture(pointer_id)?;
+        let captured_id = domain_state
+            .pointer_capture_manager
+            .current_capture(pointer_id)?;
 
         // Check if widget still exists in tree
         if tree.find_node_by_widget_id(captured_id).is_some() {
@@ -1478,7 +1573,11 @@ impl EventRouter {
                 "RFC-HAL-128 Stage 5: Captured widget {:?} no longer in tree, cancelling",
                 captured_id.0
             );
-            self.cancel_pointer_session(pointer_id, CancellationReason::WidgetDestroyed);
+            self.cancel_pointer_session(
+                pointer_id,
+                CancellationReason::WidgetDestroyed,
+                domain_state,
+            );
             None
         }
     }
@@ -1520,6 +1619,7 @@ impl EventRouter {
         tree: &mut WidgetTree,
         base_hit: &crate::core::input_projection::ProjectedHitResult,
         next_index: usize,
+        domain_state: &mut InteractionDomainState,
     ) -> Option<crate::core::input_projection::ProjectedHitResult> {
         let mut new_hit = base_hit.clone();
         new_hit.logical_index = Some(next_index);
@@ -1528,7 +1628,7 @@ impl EventRouter {
         ));
 
         let action = crate::core::input_projection::ProjectedAction::Focus;
-        if self.dispatch_projected_input(tree, &new_hit, action) {
+        if self.dispatch_projected_input(tree, &new_hit, action, domain_state) {
             Some(new_hit)
         } else {
             None
@@ -1540,6 +1640,7 @@ impl EventRouter {
         tree: &mut WidgetTree,
         hit: &crate::core::input_projection::ProjectedHitResult,
         action: crate::core::input_projection::ProjectedAction,
+        domain_state: &mut InteractionDomainState,
     ) -> bool {
         use crate::core::input_projection::ProjectedAction;
         use crate::core::widget::EventContext;
@@ -1631,7 +1732,7 @@ impl EventRouter {
                                 self.current_phase.get() == Some(InputPipelinePhase::Routing),
                                 "INV-079-NO-CAPTURE-OUTSIDE-ROUTING: projected capture outside Routing"
                             );
-                            if let Err(e) = self
+                            if let Err(e) = domain_state
                                 .pointer_capture_manager
                                 .request_capture(PointerId::MOUSE, container_id)
                             {
@@ -1642,7 +1743,8 @@ impl EventRouter {
                                 );
                             } else {
                                 // Keep legacy pointer_capture in sync
-                                self.pointer_capture
+                                domain_state
+                                    .pointer_capture
                                     .capture(container_id, PointerButton::Primary);
                             }
                         }
@@ -1680,10 +1782,15 @@ impl EventRouter {
     /// 3. Calls on_focus on the newly focused widget
     ///
     /// Note: Does NOT check if widget is focusable - caller should check first.
-    pub fn request_focus_for_widget(&mut self, tree: &mut WidgetTree, widget_id: TreeWidgetId) {
+    pub fn request_focus_for_widget(
+        &mut self,
+        tree: &mut WidgetTree,
+        widget_id: TreeWidgetId,
+        domain_state: &mut InteractionDomainState,
+    ) {
         use crate::core::widget::EventContext;
 
-        let (old_focus, new_focus) = self.focus_manager.request_focus(widget_id);
+        let (old_focus, new_focus) = domain_state.focus_manager.request_focus(widget_id);
 
         // If no change, nothing to do
         if old_focus.is_none() && new_focus.is_none() {
@@ -1769,11 +1876,15 @@ impl EventRouter {
     /// RFC-HAL-038: Clear focus from the currently focused widget.
     ///
     /// Calls on_blur on the currently focused widget (if any) and clears focus.
-    pub fn clear_focus(&mut self, tree: &mut WidgetTree) {
+    pub fn clear_focus(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+    ) {
         use crate::core::widget::EventContext;
 
         let clipboard_ptr = self.clipboard_ptr();
-        if let Some(old_id) = self.focus_manager.clear_focus() {
+        if let Some(old_id) = domain_state.focus_manager.clear_focus() {
             let tree_ptr = tree as *mut WidgetTree;
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
                 if let Some(node) = tree.node_mut(node_id) {
@@ -1844,15 +1955,19 @@ impl EventRouter {
     ///
     /// If restoration succeeds, the memory is consumed. If it fails, memory is preserved
     /// for a potential later attempt.
-    fn try_restore_focus(&mut self, tree: &mut WidgetTree) {
+    fn try_restore_focus(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+    ) {
         // Check preconditions before consuming the memory
-        let Some(last_focus) = self.focus_manager.take_last_focus() else {
+        let Some(last_focus) = domain_state.focus_manager.take_last_focus() else {
             tracing::debug!("RFC-HAL-038 Stage 10: No focus to restore");
             return;
         };
 
         // Condition 1: No widget currently focused (don't overwrite user-triggered focus)
-        if self.focus_manager.focused().is_some() {
+        if domain_state.focus_manager.focused().is_some() {
             tracing::debug!(
                 "RFC-HAL-089 Stage 2: Restore skipped — user already focused another widget; dropping memory"
             );
@@ -1861,7 +1976,7 @@ impl EventRouter {
         }
 
         // Condition 2: No focus scope is active
-        if self.focus_manager.active_scope().is_some() {
+        if domain_state.focus_manager.active_scope().is_some() {
             tracing::debug!(
                 "RFC-HAL-089 Stage 3: Active focus scope blocks restore — dropping memory"
             );
@@ -1888,7 +2003,7 @@ impl EventRouter {
         }
 
         // All conditions passed - restore focus
-        self.request_focus_for_widget(tree, last_focus);
+        self.request_focus_for_widget(tree, last_focus, domain_state);
         tracing::debug!(
             "RFC-HAL-038 Stage 10: Restored focus to widget {:?}",
             last_focus.0
@@ -1915,12 +2030,13 @@ impl EventRouter {
         tree: &mut WidgetTree,
         root: crate::core::widget_tree::NodeId,
         reverse: bool,
+        domain_state: &mut InteractionDomainState,
     ) -> bool {
         // RFC-HAL-038 Stage 3: Use active scope as effective root if present
-        let effective_root = self.focus_manager.active_scope().unwrap_or(root);
+        let effective_root = domain_state.focus_manager.active_scope().unwrap_or(root);
 
         // INV-FOCUS-VIEWPORT-ENTRY: Check if this is focus entry (no current focus)
-        let is_focus_entry = self.focus_manager.focused().is_none();
+        let is_focus_entry = domain_state.focus_manager.focused().is_none();
 
         if is_focus_entry {
             // Focus entry: use viewport-aware selection
@@ -1932,23 +2048,25 @@ impl EventRouter {
 
             // Try viewport-aware selection first
             // Search within effective_root but compare against window viewport
-            if let Some(target_id) =
-                self.focus_manager
-                    .first_visible_focusable(tree, effective_root, viewport, reverse)
-            {
-                self.request_focus_for_widget(tree, target_id);
+            if let Some(target_id) = domain_state.focus_manager.first_visible_focusable(
+                tree,
+                effective_root,
+                viewport,
+                reverse,
+            ) {
+                self.request_focus_for_widget(tree, target_id, domain_state);
                 return true;
             }
 
             // Fallback: no visible focusables, use tree-order (existing behavior)
-            self.focus_manager.rebuild_focus_chain(tree, root);
+            domain_state.focus_manager.rebuild_focus_chain(tree, root);
             let target = if reverse {
-                self.focus_manager.tab_prev()
+                domain_state.focus_manager.tab_prev()
             } else {
-                self.focus_manager.tab_next()
+                domain_state.focus_manager.tab_next()
             };
             if let Some(target_id) = target {
-                self.request_focus_for_widget(tree, target_id);
+                self.request_focus_for_widget(tree, target_id, domain_state);
                 return true;
             }
             return false;
@@ -1958,18 +2076,18 @@ impl EventRouter {
         // Rebuild focus chain before navigation
         // RFC-HAL-038 Stage 3: rebuild_focus_chain uses active_scope() as
         // effective root if a scope is active
-        self.focus_manager.rebuild_focus_chain(tree, root);
+        domain_state.focus_manager.rebuild_focus_chain(tree, root);
 
         // Get next/prev target
         let target = if reverse {
-            self.focus_manager.tab_prev()
+            domain_state.focus_manager.tab_prev()
         } else {
-            self.focus_manager.tab_next()
+            domain_state.focus_manager.tab_next()
         };
 
         // If we have a target, focus it
         if let Some(target_id) = target {
-            self.request_focus_for_widget(tree, target_id);
+            self.request_focus_for_widget(tree, target_id, domain_state);
             true
         } else {
             // No focusable widgets
@@ -1985,11 +2103,15 @@ impl EventRouter {
     ///
     /// Call this when opening a modal or overlay that should trap Tab focus.
     /// The scope root should be the NodeId of the modal's root widget.
-    pub fn push_focus_scope(&mut self, scope_root: crate::core::widget_tree::NodeId) {
-        self.focus_manager.push_scope(scope_root);
+    pub fn push_focus_scope(
+        &mut self,
+        scope_root: crate::core::widget_tree::NodeId,
+        domain_state: &mut InteractionDomainState,
+    ) {
+        domain_state.focus_manager.push_scope(scope_root);
         tracing::debug!(
             "RFC-HAL-038 Stage 4: Pushed focus scope, stack depth={}",
-            self.focus_manager.scope_depth()
+            domain_state.focus_manager.scope_depth()
         );
     }
 
@@ -1998,12 +2120,18 @@ impl EventRouter {
     /// Call this when closing a modal or overlay. If the currently focused
     /// widget was inside the popped scope, focus is cleared.
     /// RFC-HAL-038 Stage 7: Also clears hover if it was inside the popped scope.
-    pub fn pop_focus_scope(&mut self, tree: &mut WidgetTree) {
+    pub fn pop_focus_scope(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+    ) {
         // Check if focus/hover was inside the scope before popping
         let (should_clear_focus, should_clear_hover) =
-            if let Some(scope_root) = self.focus_manager.active_scope() {
-                let focus_in_scope = self.focus_manager.is_focused_in_scope(tree, scope_root);
-                let hover_in_scope = self
+            if let Some(scope_root) = domain_state.focus_manager.active_scope() {
+                let focus_in_scope = domain_state
+                    .focus_manager
+                    .is_focused_in_scope(tree, scope_root);
+                let hover_in_scope = domain_state
                     .hovered_widget
                     .map(|h| tree.is_descendant_of_node(h, scope_root))
                     .unwrap_or(false);
@@ -2013,7 +2141,7 @@ impl EventRouter {
             };
 
         // Pop the scope
-        if let Some(popped) = self.focus_manager.pop_scope() {
+        if let Some(popped) = domain_state.focus_manager.pop_scope() {
             tracing::debug!(
                 "RFC-HAL-038 Stage 3/7: Popped focus scope {:?}, clear_focus={}, clear_hover={}",
                 popped,
@@ -2023,12 +2151,12 @@ impl EventRouter {
 
             // Clear focus if it was inside the popped scope
             if should_clear_focus {
-                self.clear_focus(tree);
+                self.clear_focus(tree, domain_state);
             }
 
             // RFC-HAL-038 Stage 7: Clear hover if it was inside the popped scope
             if should_clear_hover {
-                self.clear_hover(tree);
+                self.clear_hover(tree, domain_state);
             }
         }
     }
@@ -2047,28 +2175,32 @@ impl EventRouter {
         &mut self,
         tree: &mut WidgetTree,
         modal_nodes: &[crate::core::widget_tree::NodeId],
+        domain_state: &mut InteractionDomainState,
     ) {
         // Early exit: no modals and no existing scopes means nothing to sync
-        if modal_nodes.is_empty() && self.focus_manager.scope_depth() == 0 {
+        if modal_nodes.is_empty() && domain_state.focus_manager.scope_depth() == 0 {
             return;
         }
 
         // Track if focus was in the old scope stack
-        let old_focused_in_scope = if let Some(scope_root) = self.focus_manager.active_scope() {
-            self.focus_manager.is_focused_in_scope(tree, scope_root)
-        } else {
-            false
-        };
+        let old_focused_in_scope =
+            if let Some(scope_root) = domain_state.focus_manager.active_scope() {
+                domain_state
+                    .focus_manager
+                    .is_focused_in_scope(tree, scope_root)
+            } else {
+                false
+            };
 
         // Clear old scopes
-        while self.focus_manager.pop_scope().is_some() {}
+        while domain_state.focus_manager.pop_scope().is_some() {}
 
         // RFC-HAL-038 Stage 4: Filter to only nodes that are actual focus scopes
         let scope_nodes = tree.filter_focus_scopes(modal_nodes);
 
         // Push new scopes (bottom-to-top order)
         for node in &scope_nodes {
-            self.focus_manager.push_scope(*node);
+            domain_state.focus_manager.push_scope(*node);
         }
 
         // RFC-HAL-038 Stage 4: Clear focus when leaving all scopes
@@ -2076,7 +2208,7 @@ impl EventRouter {
         // This ensures that when a modal closes, focus doesn't remain on a widget
         // that was inside the modal.
         if old_focused_in_scope && scope_nodes.is_empty() {
-            self.clear_focus(tree);
+            self.clear_focus(tree, domain_state);
         }
 
         tracing::debug!(
@@ -2101,15 +2233,26 @@ impl EventRouter {
     /// 4. Else: return false (ESC unhandled)
     ///
     /// Returns true if ESC was handled.
-    pub fn handle_escape(&mut self, tree: &mut WidgetTree) -> bool {
+    pub fn handle_escape(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+    ) -> bool {
         // RFC-HAL-128 Stage 6 INV-PC4: First, check if ANY active gesture sessions or captures exist
         // Escape is an intentional global override that cancels ALL pointers.
-        let has_any_session = !self.gesture_registry.active_pointers().is_empty();
-        let has_any_capture = !self.pointer_capture_manager.active_pointers().is_empty();
+        let has_any_session = !domain_state.gesture_registry.active_pointers().is_empty();
+        let has_any_capture = !domain_state
+            .pointer_capture_manager
+            .active_pointers()
+            .is_empty();
 
         if has_any_session || has_any_capture {
             // RFC-HAL-128 Stage 6/8: Cancel ALL pointer sessions with callbacks
-            self.cancel_all_pointer_sessions_with_tree(tree, CancellationReason::Escape);
+            self.cancel_all_pointer_sessions_with_tree(
+                tree,
+                CancellationReason::Escape,
+                domain_state,
+            );
             tracing::debug!(
                 "RFC-HAL-128 Stage 6: ESC cancelled ALL pointer sessions (had_sessions={}, had_captures={})",
                 has_any_session,
@@ -2119,15 +2262,15 @@ impl EventRouter {
         }
 
         // If a scope is active, pop it
-        if self.focus_manager.active_scope().is_some() {
-            self.pop_focus_scope(tree);
+        if domain_state.focus_manager.active_scope().is_some() {
+            self.pop_focus_scope(tree, domain_state);
             tracing::debug!("RFC-HAL-038 Stage 5: ESC popped focus scope");
             return true;
         }
 
         // If a widget is focused, clear focus
-        if self.focus_manager.focused().is_some() {
-            self.clear_focus(tree);
+        if domain_state.focus_manager.focused().is_some() {
+            self.clear_focus(tree, domain_state);
             tracing::debug!("RFC-HAL-038 Stage 5: ESC cleared focus");
             return true;
         }
@@ -2156,12 +2299,13 @@ impl EventRouter {
         tree: &mut WidgetTree,
         root: crate::core::widget_tree::NodeId,
         direction: Direction,
+        domain_state: &mut InteractionDomainState,
     ) -> bool {
         // Rebuild focus chain (respects active scope)
-        self.focus_manager.rebuild_focus_chain(tree, root);
+        domain_state.focus_manager.rebuild_focus_chain(tree, root);
 
         // Get current focused widget
-        let Some(focused_id) = self.focus_manager.focused() else {
+        let Some(focused_id) = domain_state.focus_manager.focused() else {
             // No focus, cannot navigate
             return false;
         };
@@ -2182,7 +2326,9 @@ impl EventRouter {
         // Collect candidates with their geometry and DFS index
         let mut candidates: Vec<(TreeWidgetId, f32, f32, usize)> = Vec::new();
 
-        for (dfs_index, &candidate_id) in self.focus_manager.focus_chain().iter().enumerate() {
+        for (dfs_index, &candidate_id) in
+            domain_state.focus_manager.focus_chain().iter().enumerate()
+        {
             // Skip current focused widget
             if candidate_id == focused_id {
                 continue;
@@ -2259,7 +2405,7 @@ impl EventRouter {
 
         // Focus the best candidate
         let (target_id, _, _, _) = candidates[0];
-        self.request_focus_for_widget(tree, target_id);
+        self.request_focus_for_widget(tree, target_id, domain_state);
 
         tracing::debug!(
             "RFC-HAL-038 Stage 5: Directional {:?} from {:?} to {:?}",
@@ -2281,11 +2427,15 @@ impl EventRouter {
     /// If so, calls `on_keyboard_activate()` on the widget.
     ///
     /// Returns true if activation occurred, false otherwise.
-    pub fn activate_focused_widget(&mut self, tree: &mut WidgetTree) -> bool {
+    pub fn activate_focused_widget(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+    ) -> bool {
         use crate::core::widget::EventContext;
 
         // Get currently focused widget
-        let Some(focused_id) = self.focus_manager.focused() else {
+        let Some(focused_id) = domain_state.focus_manager.focused() else {
             return false;
         };
 
@@ -2352,12 +2502,13 @@ impl EventRouter {
         tree: &mut WidgetTree,
         new_hovered: Option<TreeWidgetId>,
         animation: Option<crate::core::animation::AnimationContext<'_>>,
+        domain_state: &mut InteractionDomainState,
     ) {
         use crate::core::widget::EventContext;
 
         // Check scope boundary: if new_hovered is outside active scope, treat as None
         let effective_new = if let Some(widget_id) = new_hovered {
-            if let Some(scope_root) = self.focus_manager.active_scope() {
+            if let Some(scope_root) = domain_state.focus_manager.active_scope() {
                 // Check if widget is descendant of scope root
                 if !tree.is_descendant_of_node(widget_id, scope_root) {
                     None // Outside scope, hover clears
@@ -2372,7 +2523,7 @@ impl EventRouter {
         };
 
         // No change
-        if self.hovered_widget == effective_new {
+        if domain_state.hovered_widget == effective_new {
             return;
         }
 
@@ -2386,7 +2537,7 @@ impl EventRouter {
 
         // Fire on_hover_leave on previous
         // RFC-HAL-021 Stage 4: Inject animation capability for on_hover_leave
-        if let Some(old_id) = self.hovered_widget {
+        if let Some(old_id) = domain_state.hovered_widget {
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
                 if let Some(node) = tree.node_mut(node_id) {
                     // Take animation for this callback (leaves None for on_hover_enter)
@@ -2433,7 +2584,7 @@ impl EventRouter {
             }
         }
 
-        self.hovered_widget = effective_new;
+        domain_state.hovered_widget = effective_new;
     }
 
     /// RFC-HAL-038 Stage 7: Clear hover state.
@@ -2444,13 +2595,17 @@ impl EventRouter {
     ///
     /// Note: Animation capability is NOT injected here because this is not a
     /// direct hover transition from user pointer movement.
-    pub fn clear_hover(&mut self, tree: &mut WidgetTree) {
-        self.update_hover(tree, None, None);
+    pub fn clear_hover(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+    ) {
+        self.update_hover(tree, None, None, domain_state);
     }
 
     /// RFC-HAL-038 Stage 7: Get the currently hovered widget.
-    pub fn hovered(&self) -> Option<TreeWidgetId> {
-        self.hovered_widget
+    pub fn hovered(&self, domain_state: &InteractionDomainState) -> Option<TreeWidgetId> {
+        domain_state.hovered_widget
     }
 }
 
@@ -2471,7 +2626,9 @@ impl EventRouter {
     /// * `event` - The fused input event to route
     /// * `root` - Optional root node for focus scope (Tab navigation)
     /// * `animation` - Optional animation capability from TransitionLayer
+    /// * `domain_state` - Interaction domain state (RFC-HAL-151)
     ///
+    /// RFC-HAL-151: All interaction state is passed explicitly via domain_state.
     /// INV-TL-2: Router accepts animation capability but does not own or create it.
     /// Animation capability is injected ONLY for on_hover_enter/on_hover_leave.
     pub fn route_input_event(
@@ -2480,6 +2637,7 @@ impl EventRouter {
         event: FusedInputEvent,
         root: Option<crate::core::widget_tree::NodeId>,
         animation: Option<crate::core::animation::AnimationContext<'_>>,
+        domain_state: &mut InteractionDomainState,
     ) {
         match event {
             // RFC-HAL-021 Stage 4: PointerMove with animation injection for hover
@@ -2500,7 +2658,7 @@ impl EventRouter {
                 // ===== PHASE 2: HitTest =====
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
                 // Check capture state (not a hit-test, just a lookup)
-                let captured_id = self
+                let captured_id = domain_state
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE);
                 // Hit-test only if not captured
@@ -2517,16 +2675,15 @@ impl EventRouter {
                 // RFC-HAL-079: Check soft capture exit during Routing phase.
                 // CRITICAL: Queries CURRENT layout rect from tree (not cached).
                 // INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture mutations in Routing only.
-                if self.pointer_capture_manager.check_soft_capture_exit(
-                    PointerId::MOUSE,
-                    (pos.x, pos.y),
-                    tree,
-                ) {
+                if domain_state
+                    .pointer_capture_manager
+                    .check_soft_capture_exit(PointerId::MOUSE, (pos.x, pos.y), tree)
+                {
                     tracing::debug!("RFC-HAL-079: Soft capture auto-released on pointer exit");
                 }
 
                 // Re-check capture after potential soft capture release
-                let captured_id = self
+                let captured_id = domain_state
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE);
 
@@ -2551,7 +2708,12 @@ impl EventRouter {
                                 pos.y + scroll_offset.1 - abs_rect.y,
                             );
                         }
-                        self.route_to_widget(tree, captured_id, &Event::Pointer(pointer_event));
+                        self.route_to_widget(
+                            tree,
+                            captured_id,
+                            &Event::Pointer(pointer_event),
+                            domain_state,
+                        );
                     }
                 } else if let Some(hit_result) = hit_result {
                     // Not captured: hover tracking with animation injection
@@ -2559,7 +2721,7 @@ impl EventRouter {
                     let target_id = hit_result.widget_id;
 
                     // Update hover with animation capability
-                    self.update_hover(tree, Some(target_id), animation);
+                    self.update_hover(tree, Some(target_id), animation, domain_state);
 
                     // Dispatch pointer move event (no animation for move itself)
                     let pointer_event = PointerEvent {
@@ -2572,11 +2734,11 @@ impl EventRouter {
                         pointer_type: PointerType::Mouse,
                     };
                     let event_path = self.build_event_path(tree, target_id);
-                    self.dispatch_pointer_event(tree, &event_path, pointer_event);
+                    self.dispatch_pointer_event(tree, &event_path, pointer_event, domain_state);
                 } else {
                     // Pointer moved outside all widgets, clear hover
                     // RFC-HAL-021 Stage 4: Inject animation for hover leave
-                    self.update_hover(tree, None, animation);
+                    self.update_hover(tree, None, animation, domain_state);
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -2609,9 +2771,9 @@ impl EventRouter {
 
                 // RFC-HAL-038: Release scroll_capture_owner on PointerDown.
                 // Click ends wheel scroll authority.
-                if self.scroll_capture_owner.is_some() {
+                if domain_state.scroll_capture_owner.is_some() {
                     tracing::debug!("RFC-HAL-038: Scroll capture released on PointerDown");
-                    self.scroll_capture_owner = None;
+                    domain_state.scroll_capture_owner = None;
                 }
 
                 // ===== PHASE 1: PreHitTest =====
@@ -2623,7 +2785,9 @@ impl EventRouter {
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
 
                 // Check capture state (not a mutation, just lookup)
-                let is_captured = self.pointer_capture_manager.is_captured(PointerId::MOUSE);
+                let is_captured = domain_state
+                    .pointer_capture_manager
+                    .is_captured(PointerId::MOUSE);
 
                 // Hit-test for focus assignment (primary button, not captured)
                 let focus_hit = if button == PointerButton::Primary && !is_captured {
@@ -2658,7 +2822,7 @@ impl EventRouter {
                         self.find_focusable_ancestor(tree, target_id)
                     };
                     if let Some(widget_id) = focus_target {
-                        self.request_focus_for_widget(tree, widget_id);
+                        self.request_focus_for_widget(tree, widget_id, domain_state);
                     }
                 }
 
@@ -2680,7 +2844,7 @@ impl EventRouter {
                     };
 
                     // RFC-HAL-157 (INV-157-1): Run capture phase first
-                    self.dispatch_capture_phase_only(tree, &event_path, capture_event)
+                    self.dispatch_capture_phase_only(tree, &event_path, capture_event, domain_state)
                 } else {
                     false
                 };
@@ -2707,7 +2871,7 @@ impl EventRouter {
                             )
                         };
                         self.last_projected_hit = Some(hit.clone());
-                        if self.dispatch_projected_input(tree, &hit, action) {
+                        if self.dispatch_projected_input(tree, &hit, action, domain_state) {
                             // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                             self.complete_remaining_phases(
                                 InputPipelinePhase::Routing,
@@ -2747,12 +2911,13 @@ impl EventRouter {
 
                 // RFC-HAL-128 Stage 2.1: Begin gesture session on physical PointerDown
                 if matches!(pointer_event.kind, PointerEventKind::Down) {
-                    self.gesture_registry
+                    domain_state
+                        .gesture_registry
                         .begin_session(PointerId::MOUSE, pointer_event.pointer_type);
                 }
 
                 // Re-check capture after capture phase dispatch
-                if let Some(captured_id) = self
+                if let Some(captured_id) = domain_state
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE)
                 {
@@ -2772,13 +2937,18 @@ impl EventRouter {
                             );
                         }
                     }
-                    self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                    self.route_to_widget(
+                        tree,
+                        captured_id,
+                        &Event::Pointer(local_event),
+                        domain_state,
+                    );
                 } else if let Some(ref hr) = hit_result {
                     // RFC-HAL-157: No capture, run target+bubble (capture already ran)
                     let target_id = hr.widget_id;
 
                     // RFC-HAL-038 Stage 7: PointerDown implicitly sets hover
-                    self.update_hover(tree, Some(target_id), None);
+                    self.update_hover(tree, Some(target_id), None, domain_state);
 
                     let event_path = self.build_event_path(tree, target_id);
 
@@ -2788,11 +2958,17 @@ impl EventRouter {
                             tree,
                             &event_path,
                             PointerId::MOUSE,
+                            domain_state,
                         );
                     }
 
                     // RFC-HAL-157 (INV-157-3): Run target+bubble only
-                    self.dispatch_target_and_bubble(tree, &event_path, pointer_event.clone());
+                    self.dispatch_target_and_bubble(
+                        tree,
+                        &event_path,
+                        pointer_event.clone(),
+                        domain_state,
+                    );
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -2809,9 +2985,9 @@ impl EventRouter {
                 let event_kind = "PointerUp";
 
                 // RFC-HAL-038: Release scroll_capture_owner on PointerUp.
-                if self.scroll_capture_owner.is_some() {
+                if domain_state.scroll_capture_owner.is_some() {
                     tracing::debug!("RFC-HAL-038: Scroll capture released on PointerUp");
-                    self.scroll_capture_owner = None;
+                    domain_state.scroll_capture_owner = None;
                 }
 
                 // ===== PHASE 1: PreHitTest =====
@@ -2820,7 +2996,7 @@ impl EventRouter {
 
                 // ===== PHASE 2: HitTest =====
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
-                let captured_id = self
+                let captured_id = domain_state
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE);
                 let hit_result = if captured_id.is_none() {
@@ -2855,11 +3031,16 @@ impl EventRouter {
                             );
                         }
                     }
-                    self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                    self.route_to_widget(
+                        tree,
+                        captured_id,
+                        &Event::Pointer(local_event),
+                        domain_state,
+                    );
                 } else if let Some(hit_result) = hit_result {
                     // No capture: route through event path
                     let event_path = self.build_event_path(tree, hit_result.widget_id);
-                    self.dispatch_pointer_event(tree, &event_path, pointer_event);
+                    self.dispatch_pointer_event(tree, &event_path, pointer_event, domain_state);
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -2881,15 +3062,20 @@ impl EventRouter {
                     self.current_phase.get() == Some(InputPipelinePhase::PostProcess),
                     "INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: PointerUp teardown outside PostProcess"
                 );
-                self.pointer_capture_manager
+                domain_state
+                    .pointer_capture_manager
                     .cancel_capture(PointerId::MOUSE);
-                self.pointer_capture.release();
-                self.gesture_registry.clear_candidates(PointerId::MOUSE);
+                domain_state.pointer_capture.release();
+                domain_state
+                    .gesture_registry
+                    .clear_candidates(PointerId::MOUSE);
 
                 // INV-PC-3: No capture exists after PostProcess completes
                 #[cfg(debug_assertions)]
                 debug_assert!(
-                    !self.pointer_capture_manager.is_captured(PointerId::MOUSE),
+                    !domain_state
+                        .pointer_capture_manager
+                        .is_captured(PointerId::MOUSE),
                     "INV-PC-3 VIOLATION: Capture persists after PointerUp PostProcess"
                 );
 
@@ -2907,7 +3093,7 @@ impl EventRouter {
 
                 // ===== PHASE 2: HitTest =====
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
-                let captured_id = self
+                let captured_id = domain_state
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE);
                 self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
@@ -2937,7 +3123,12 @@ impl EventRouter {
                             );
                         }
                     }
-                    self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                    self.route_to_widget(
+                        tree,
+                        captured_id,
+                        &Event::Pointer(local_event),
+                        domain_state,
+                    );
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -2960,7 +3151,7 @@ impl EventRouter {
 
                 // ===== PHASE 2: HitTest =====
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
-                let captured_id = self
+                let captured_id = domain_state
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE);
                 self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
@@ -2989,7 +3180,12 @@ impl EventRouter {
                             );
                         }
                     }
-                    self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                    self.route_to_widget(
+                        tree,
+                        captured_id,
+                        &Event::Pointer(local_event),
+                        domain_state,
+                    );
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -3017,7 +3213,7 @@ impl EventRouter {
 
                 // ===== PHASE 2: HitTest =====
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
-                let captured_id = self
+                let captured_id = domain_state
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE);
                 self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
@@ -3047,7 +3243,12 @@ impl EventRouter {
                                 );
                             }
                         }
-                        self.route_to_widget(tree, captured_id, &Event::Pointer(local_event));
+                        self.route_to_widget(
+                            tree,
+                            captured_id,
+                            &Event::Pointer(local_event),
+                            domain_state,
+                        );
                     }
                 }
                 // Note: For cancelled drags, we skip the Up event but still release capture below
@@ -3065,15 +3266,20 @@ impl EventRouter {
                     self.current_phase.get() == Some(InputPipelinePhase::PostProcess),
                     "INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: DragEnd teardown outside PostProcess"
                 );
-                self.pointer_capture_manager
+                domain_state
+                    .pointer_capture_manager
                     .cancel_capture(PointerId::MOUSE);
-                self.pointer_capture.release();
-                self.gesture_registry.clear_candidates(PointerId::MOUSE);
+                domain_state.pointer_capture.release();
+                domain_state
+                    .gesture_registry
+                    .clear_candidates(PointerId::MOUSE);
 
                 // INV-PC-3: No capture exists after PostProcess completes
                 #[cfg(debug_assertions)]
                 debug_assert!(
-                    !self.pointer_capture_manager.is_captured(PointerId::MOUSE),
+                    !domain_state
+                        .pointer_capture_manager
+                        .is_captured(PointerId::MOUSE),
                     "INV-PC-3 VIOLATION: Capture persists after DragEnd PostProcess"
                 );
 
@@ -3091,7 +3297,7 @@ impl EventRouter {
 
                 // ===== PHASE 2: HitTest =====
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
-                let owner_id = self.scroll_capture_owner;
+                let owner_id = domain_state.scroll_capture_owner;
                 let hit_result = if owner_id.is_none() {
                     tree.hit_test(pos.x, pos.y)
                 } else {
@@ -3118,7 +3324,7 @@ impl EventRouter {
                             pointer_type: PointerType::Mouse,
                         };
                         let event_path = self.build_event_path(tree, owner_id);
-                        self.dispatch_pointer_event(tree, &event_path, pointer_event);
+                        self.dispatch_pointer_event(tree, &event_path, pointer_event, domain_state);
                     }
                 } else if let Some(hit_result) = hit_result {
                     // Phase 1: Establish scroll_capture_owner
@@ -3134,7 +3340,7 @@ impl EventRouter {
                                 .unwrap_or(false);
 
                             if wants_scroll {
-                                self.scroll_capture_owner = Some(widget_id);
+                                domain_state.scroll_capture_owner = Some(widget_id);
                                 tracing::debug!(
                                     "RFC-HAL-038: Scroll capture established for {:?}",
                                     widget_id.0
@@ -3194,12 +3400,13 @@ impl EventRouter {
 
                 // RFC-HAL-107: If there's a focused widget, dispatch to it first.
                 // If it handles the key, skip all fallback logic.
-                if let Some(focused_id) = self.focus_manager.focused() {
+                if let Some(focused_id) = domain_state.focus_manager.focused() {
                     let handled = self.dispatch_to_widget(
                         tree,
                         focused_id,
                         &Event::Key(key_event.clone()),
                         EventPhase::Target,
+                        domain_state,
                     );
                     if handled {
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
@@ -3216,7 +3423,7 @@ impl EventRouter {
 
                 // RFC-HAL-038 Stage 5: Intercept ESC for focus reset (before Tab/Arrow)
                 if key_code == KeyCode::Escape {
-                    if self.handle_escape(tree) {
+                    if self.handle_escape(tree, domain_state) {
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                         self.complete_remaining_phases(
                             InputPipelinePhase::Routing,
@@ -3235,9 +3442,9 @@ impl EventRouter {
                     // If we have an active projected hit context, use it for Enter/Space
                     if let Some(hit) = self.last_projected_hit.clone() {
                         // Verify container still has focus
-                        if self.focus_manager.focused() == Some(hit.container_id) {
+                        if domain_state.focus_manager.focused() == Some(hit.container_id) {
                             let action = crate::core::input_projection::ProjectedAction::Activate;
-                            if self.dispatch_projected_input(tree, &hit, action) {
+                            if self.dispatch_projected_input(tree, &hit, action, domain_state) {
                                 // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                                 self.complete_remaining_phases(
                                     InputPipelinePhase::Routing,
@@ -3255,7 +3462,7 @@ impl EventRouter {
                         }
                     }
 
-                    if self.activate_focused_widget(tree) {
+                    if self.activate_focused_widget(tree, domain_state) {
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                         self.complete_remaining_phases(
                             InputPipelinePhase::Routing,
@@ -3271,7 +3478,7 @@ impl EventRouter {
                 if key_code == KeyCode::Tab {
                     if let Some(root_id) = root {
                         let reverse = modifiers.shift;
-                        self.handle_tab_navigation(tree, root_id, reverse);
+                        self.handle_tab_navigation(tree, root_id, reverse, domain_state);
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                         self.complete_remaining_phases(
                             InputPipelinePhase::Routing,
@@ -3288,7 +3495,7 @@ impl EventRouter {
                 if matches!(key_code, KeyCode::Up | KeyCode::Down) {
                     if let Some(hit) = self.last_projected_hit.clone() {
                         // Verify container still has focus
-                        if self.focus_manager.focused() == Some(hit.container_id) {
+                        if domain_state.focus_manager.focused() == Some(hit.container_id) {
                             if let Some(current_index) = hit.logical_index {
                                 // Compute next logical index
                                 // INV-NO-IMPLICIT-REALIZE-1: No realization, just index math
@@ -3299,9 +3506,12 @@ impl EventRouter {
                                 };
 
                                 // Dispatch via helper; update/clear last_projected_hit
-                                if let Some(new_hit) =
-                                    self.dispatch_projected_focus_to_index(tree, &hit, next_index)
-                                {
+                                if let Some(new_hit) = self.dispatch_projected_focus_to_index(
+                                    tree,
+                                    &hit,
+                                    next_index,
+                                    domain_state,
+                                ) {
                                     self.last_projected_hit = Some(new_hit);
                                     // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                                     self.complete_remaining_phases(
@@ -3328,7 +3538,7 @@ impl EventRouter {
                 ) {
                     if let Some(hit) = self.last_projected_hit.clone() {
                         // Verify container still has focus
-                        if self.focus_manager.focused() == Some(hit.container_id) {
+                        if domain_state.focus_manager.focused() == Some(hit.container_id) {
                             if let Some(current_index) = hit.logical_index {
                                 // Query container for item_count and page_size
                                 // INV-NO-IMPLICIT-REALIZE-1: No realization, just queries
@@ -3389,9 +3599,12 @@ impl EventRouter {
 
                                 // Dispatch via helper; update/clear last_projected_hit
                                 if let Some(next_index) = next_index {
-                                    if let Some(new_hit) = self
-                                        .dispatch_projected_focus_to_index(tree, &hit, next_index)
-                                    {
+                                    if let Some(new_hit) = self.dispatch_projected_focus_to_index(
+                                        tree,
+                                        &hit,
+                                        next_index,
+                                        domain_state,
+                                    ) {
                                         self.last_projected_hit = Some(new_hit);
                                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                                         self.complete_remaining_phases(
@@ -3422,7 +3635,7 @@ impl EventRouter {
                 };
                 if let Some(dir) = arrow_direction {
                     if let Some(root_id) = root {
-                        if self.navigate_directional(tree, root_id, dir) {
+                        if self.navigate_directional(tree, root_id, dir, domain_state) {
                             // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                             self.complete_remaining_phases(
                                 InputPipelinePhase::Routing,
@@ -3436,7 +3649,7 @@ impl EventRouter {
                 }
 
                 // No fallback handled it, route normally (will be a no-op if already dispatched)
-                self.route_key_event(tree, key_event);
+                self.route_key_event(tree, key_event, domain_state);
 
                 // ===== End of PHASE 3: Routing =====
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -3476,7 +3689,7 @@ impl EventRouter {
                     modifiers,
                     text: None,
                 };
-                self.route_key_event(tree, key_event);
+                self.route_key_event(tree, key_event, domain_state);
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
@@ -3504,9 +3717,9 @@ impl EventRouter {
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 // RFC-HAL-033 Phase 2: Route text input directly without synthetic KeyEvent
-                if let Some(focused_id) = self.focus_manager.focused() {
+                if let Some(focused_id) = domain_state.focus_manager.focused() {
                     let text_event = crate::core::event::TextInputEvent { text, modifiers };
-                    self.route_to_widget(tree, focused_id, &Event::Text(text_event));
+                    self.route_to_widget(tree, focused_id, &Event::Text(text_event), domain_state);
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -3526,14 +3739,14 @@ impl EventRouter {
                 // RFC-HAL-038 Stage 9/10: Window focus events are internal only (not dispatched to widgets)
                 if !focused {
                     // Window deactivation: remember focus before clearing
-                    if let Some(current_focus) = self.focus_manager.focused() {
-                        self.focus_manager.remember_focus(current_focus);
+                    if let Some(current_focus) = domain_state.focus_manager.focused() {
+                        domain_state.focus_manager.remember_focus(current_focus);
                         tracing::debug!(
                             "RFC-HAL-038 Stage 10: Remembered focus {:?} before deactivation",
                             current_focus.0
                         );
                     }
-                    self.clear_focus(tree);
+                    self.clear_focus(tree, domain_state);
 
                     // Reset modifier state on focus loss.
                     // If user holds SHIFT, loses focus, releases SHIFT outside,
@@ -3544,14 +3757,17 @@ impl EventRouter {
                     // This is a hard cancel - no widget callbacks (on_gesture_cancel not called).
                     // User may be mid-drag when switching windows; capture must not persist.
                     // Uses cancel_pointer_session (no tree) to avoid callbacks.
-                    self.cancel_all_pointer_sessions(CancellationReason::SystemCancel);
+                    self.cancel_all_pointer_sessions(
+                        CancellationReason::SystemCancel,
+                        domain_state,
+                    );
 
                     tracing::debug!(
                         "RFC-HAL-038 Stage 9: Window lost focus, blurred widget, reset modifiers, cancelled captures"
                     );
                 } else {
                     // RFC-HAL-038 Stage 10: Window activation - try to restore focus
-                    self.try_restore_focus(tree);
+                    self.try_restore_focus(tree, domain_state);
                 }
             }
 
@@ -3689,6 +3905,7 @@ mod tests {
         // Simulate a pointer event at absolute (20, 30) - inside grandchild
         // Expected local_pos for grandchild: (20-15, 30-25) = (5, 5)
         let mut router = EventRouter::new();
+        let mut domain_state = InteractionDomainState::new();
         #[allow(deprecated)]
         {
             let pointer_event = PointerEvent {
@@ -3700,7 +3917,7 @@ mod tests {
                 modifiers: Modifiers::default(),
                 pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
             };
-            router.route_pointer_event(&mut tree, pointer_event);
+            router.route_pointer_event(&mut tree, pointer_event, &mut domain_state);
         }
 
         // The grandchild should have received local_pos = (5, 5)
@@ -3778,6 +3995,7 @@ mod tests {
         crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
 
         let mut router = EventRouter::new();
+        let mut domain_state = InteractionDomainState::new();
         let widget_id = TreeWidgetId(1);
 
         // Enter HitTest phase (NOT Routing)
@@ -3797,6 +4015,7 @@ mod tests {
                 pointer_type: PointerType::Mouse,
             }),
             EventPhase::Target,
+            &mut domain_state,
         );
     }
 
