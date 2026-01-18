@@ -47,8 +47,8 @@ mod surface_role;
 // ============================================================================
 
 pub use contract::{
-    AssertBaseContract, BaseContract, Contract, Contracted, SceneKey,
-    assert_base_contract_surface_count,
+    AssertBaseContract, AssertMultiSurfaceContract, BaseContract, Contract, Contracted,
+    MultiSurfaceContract, SceneKey, assert_base_contract_surface_count,
 };
 pub use stack::SurfaceStackSnapshot;
 pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
@@ -189,7 +189,7 @@ impl Compositor {
         self.stack.set_scene_key(id, scene_key);
     }
 
-    /// Get a snapshot of the surface stack for rendering.
+    /// Get a snapshot of the surface stack for rendering (BaseContract).
     ///
     /// Returns an immutable, ordered list of surface descriptors
     /// suitable for consumption by DrawPlanBuilder.
@@ -199,8 +199,26 @@ impl Compositor {
     /// This is the primary interface for downstream consumers
     /// (EventFlow, RenderGraph). The compositor exposes descriptors
     /// but does not execute routing or rendering.
+    ///
+    /// # Contract
+    ///
+    /// Enforces single base surface constraint (RFC-HAL-081A).
+    /// For multi-surface, use `snapshot_multi()`.
     pub fn snapshot(&self) -> SurfaceStackSnapshot {
         self.stack.snapshot()
+    }
+
+    /// Get a snapshot of the surface stack for multi-surface rendering (RFC-HAL-081B).
+    ///
+    /// Returns `SurfaceStackSnapshot<MultiSurfaceContract>`, which permits
+    /// multiple base surfaces. Overlay surfaces are still filtered out.
+    ///
+    /// # INV-COMP-P03 Compliance
+    ///
+    /// Same as `snapshot()` - compositor exposes descriptors without
+    /// executing routing or rendering.
+    pub fn snapshot_multi(&self) -> SurfaceStackSnapshot<MultiSurfaceContract> {
+        self.stack.snapshot_multi()
     }
 
     /// Test-only snapshot that bypasses contract enforcement.

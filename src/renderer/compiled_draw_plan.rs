@@ -27,9 +27,12 @@
 //! - INV-COMP-P04: Surface stack is authoritative for draw order
 //! - Surface stack is MANDATORY (not optional)
 
-use crate::compositor::{BaseContract, Contract, Contracted, SurfaceStackSnapshot};
+use crate::compositor::{
+    BaseContract, Contract, Contracted, MultiSurfaceContract, SurfaceId, SurfaceStackSnapshot,
+};
 use crate::core::scene::TextQuad;
 use crate::renderer::batcher::FrameBatches;
+use crate::renderer::render_target::AcquiredTarget;
 use std::collections::HashMap;
 
 /// RFC-HAL-084: Compile phase output containing GPU-ready data.
@@ -141,4 +144,128 @@ impl<P: Contract> CompiledDrawPlan<P> {
     pub fn has_paths(&self) -> bool {
         !self.frame_batches.paths.is_empty()
     }
+}
+
+// ============================================================================
+// RFC-HAL-081B: Multi-Target Compiled Draw Plan
+// ============================================================================
+
+/// RFC-HAL-081B: Multi-target compile phase output.
+///
+/// This is the multi-surface variant of CompiledDrawPlan. Instead of a single
+/// surface_output, it contains acquired textures for each base surface in the
+/// compositor snapshot.
+///
+/// # Invariants
+///
+/// - INV-MT-001: One AcquiredTarget per base surface in snapshot
+/// - INV-MT-002: Targets are in compositor z-order (lowest to highest)
+/// - INV-MT-003: Overlays are never present (filtered by compositor)
+///
+/// # Usage
+///
+/// ```ignore
+/// // Multi-surface rendering path:
+/// let compiled = renderer.compile_multi(&draw_plan)?;
+/// let outputs = renderer.render_multi(compiled);
+/// for output in outputs {
+///     queue.submit([output.command_buffer]);
+///     output.surface_output.present();
+/// }
+/// ```
+pub struct MultiTargetDrawPlan {
+    // ========================================================================
+    // Acquired Targets (one per base surface)
+    // ========================================================================
+    /// Acquired surface textures, one per base surface in z-order.
+    /// Each target corresponds to a base surface from the compositor snapshot.
+    pub(crate) acquired_targets: Vec<AcquiredTarget>,
+
+    // ========================================================================
+    // Batch Metadata (shared across all targets)
+    // ========================================================================
+    /// Frame batches with draw ranges and pipeline metadata.
+    /// Batches are filtered per-target using scene_key during render.
+    pub(crate) frame_batches: FrameBatches,
+
+    // ========================================================================
+    // Text Pipeline Data (shared across all targets)
+    // ========================================================================
+    /// Text quads built from primitives using glyph atlas.
+    pub(crate) text_quads: Vec<TextQuad>,
+
+    // ========================================================================
+    // Clip State (shared across all targets)
+    // ========================================================================
+    /// Map from clip_state.hash to dynamic uniform buffer offset.
+    pub(crate) rounded_clip_offsets: HashMap<u64, u32>,
+
+    // ========================================================================
+    // Frame Metadata
+    // ========================================================================
+    /// Clear color for all targets.
+    pub(crate) clear_color: wgpu::Color,
+
+    // ========================================================================
+    // RFC-HAL-081B: Surface Stack (Ordering Authority)
+    // ========================================================================
+    /// Compositor surface stack for surface-ordered rendering.
+    /// MultiSurfaceContract permits multiple base surfaces.
+    pub(crate) surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
+
+    /// Phase marker.
+    pub(crate) _phase: Contracted<MultiSurfaceContract>,
+}
+
+impl MultiTargetDrawPlan {
+    /// Get the number of render targets.
+    pub fn target_count(&self) -> usize {
+        self.acquired_targets.len()
+    }
+
+    /// Check if there are any targets to render.
+    pub fn has_targets(&self) -> bool {
+        !self.acquired_targets.is_empty()
+    }
+
+    /// Iterate over acquired targets in z-order.
+    pub fn targets(&self) -> impl Iterator<Item = &AcquiredTarget> {
+        self.acquired_targets.iter()
+    }
+
+    /// Get a target by SurfaceId.
+    pub fn get_target(&self, id: SurfaceId) -> Option<&AcquiredTarget> {
+        self.acquired_targets.iter().find(|t| t.surface_id == id)
+    }
+
+    /// Check if there are any rect batches.
+    pub fn has_rect_batches(&self) -> bool {
+        use crate::renderer::batcher::PipelineId;
+        self.frame_batches
+            .batches
+            .iter()
+            .any(|b| b.key.pipeline == PipelineId::Rect)
+    }
+
+    /// Check if there are any text quads.
+    pub fn has_text(&self) -> bool {
+        !self.text_quads.is_empty()
+    }
+
+    /// Check if there are any path draws.
+    pub fn has_paths(&self) -> bool {
+        !self.frame_batches.paths.is_empty()
+    }
+}
+
+/// RFC-HAL-081B: Render output for a single target in multi-surface rendering.
+///
+/// One of these is produced per target during render_multi().
+pub struct MultiTargetRenderOutput {
+    /// The SurfaceId this output is for.
+    pub surface_id: SurfaceId,
+    /// The command buffer ready for submission.
+    pub command_buffer: wgpu::CommandBuffer,
+    /// The surface texture to present.
+    pub surface_output: wgpu::SurfaceTexture,
 }

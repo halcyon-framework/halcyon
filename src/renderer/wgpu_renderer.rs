@@ -365,6 +365,22 @@ pub struct WgpuRenderer {
     last_atlas_texture_id: GpuResourceId,
     // Track surface format to detect when it changes (reconfigure).
     last_surface_format: wgpu::TextureFormat,
+
+    // ========================================================================
+    // RFC-HAL-081B: Multi-Surface Rendering Support
+    // ========================================================================
+    //
+    // For multi-surface rendering, targets are registered in this registry.
+    // The primary single-surface fields above (surface, surface_config) remain
+    // unchanged for backwards compatibility with existing single-surface code.
+    //
+    // Multi-surface mode is opt-in: call register_render_target() to add
+    // surfaces, then use compile_multi()/render_multi() instead of the
+    // single-surface compile()/render() methods.
+    //
+    /// Registry for multi-surface render targets.
+    /// None means multi-surface mode is not enabled.
+    multi_targets: Option<crate::renderer::render_target::RenderTargetRegistry>,
 }
 
 /// RFC-R-020 Stage 11: Detect if CPU fallback for rounded clips is needed.
@@ -711,6 +727,8 @@ impl WgpuRenderer {
             last_validated_pipeline_generation: 0,
             last_atlas_texture_id: initial_atlas_texture_id,
             last_surface_format: surface_format,
+            // RFC-HAL-081B: Multi-surface disabled by default
+            multi_targets: None,
         }
     }
 
@@ -2094,6 +2112,80 @@ impl WgpuRenderer {
         }
     }
 
+    /// RFC-HAL-081B: Clip rect to scissor with explicit target dimensions.
+    ///
+    /// Same logic as clip_rect_to_scissor but takes dimensions as parameters
+    /// for multi-surface support where each target has different dimensions.
+    fn clip_rect_to_scissor_for_target(
+        clip: Option<&RectF>,
+        logical_width: u32,
+        logical_height: u32,
+        physical_width: u32,
+        physical_height: u32,
+        scale_factor: f32,
+    ) -> (u32, u32, u32, u32) {
+        match clip {
+            Some(rect) => {
+                #[cfg(debug_assertions)]
+                {
+                    debug_assert!(
+                        rect.x.is_finite() && rect.y.is_finite(),
+                        "RFC-R-001: scissor input position must be finite, got ({}, {})",
+                        rect.x,
+                        rect.y
+                    );
+                    debug_assert!(
+                        rect.width.is_finite() && rect.height.is_finite(),
+                        "RFC-R-001: scissor input size must be finite, got ({}, {})",
+                        rect.width,
+                        rect.height
+                    );
+                }
+
+                // Clamp in logical space first
+                let logical_x = rect.x.max(0.0);
+                let logical_y = rect.y.max(0.0);
+                let max_logical_w = (logical_width as f32 - logical_x).max(0.0);
+                let max_logical_h = (logical_height as f32 - logical_y).max(0.0);
+                let logical_w = rect.width.max(0.0).min(max_logical_w);
+                let logical_h = rect.height.max(0.0).min(max_logical_h);
+
+                // Convert to physical pixels for GPU
+                let sx = (logical_x * scale_factor).round().max(0.0) as u32;
+                let sy = (logical_y * scale_factor).round().max(0.0) as u32;
+                let sw = (logical_w * scale_factor).round().max(1.0) as u32;
+                let sh = (logical_h * scale_factor).round().max(1.0) as u32;
+
+                // Clamp position to valid range
+                let sx = sx.min(physical_width.saturating_sub(1));
+                let sy = sy.min(physical_height.saturating_sub(1));
+
+                // Clamp size to fit within render target
+                let max_sw = physical_width.saturating_sub(sx);
+                let max_sh = physical_height.saturating_sub(sy);
+                let sw = sw.min(max_sw).max(1);
+                let sh = sh.min(max_sh).max(1);
+
+                #[cfg(debug_assertions)]
+                {
+                    debug_assert!(
+                        sx + sw <= physical_width && sy + sh <= physical_height,
+                        "RFC-R-001: scissor rect ({}, {}, {}, {}) exceeds physical bounds ({}, {})",
+                        sx,
+                        sy,
+                        sw,
+                        sh,
+                        physical_width,
+                        physical_height
+                    );
+                }
+
+                (sx, sy, sw, sh)
+            }
+            None => (0, 0, physical_width, physical_height),
+        }
+    }
+
     /// RFC-HAL-039: Decide whether we can reuse GPU buffers or must rebuild.
     ///
     /// Strategy v1 ("full_overwrite_same_layout"):
@@ -2902,6 +2994,822 @@ impl WgpuRenderer {
             vertex_offset += path_draw.mesh.vertices.len() as u32;
             index_offset += path_index_count;
             instance_id += 1;
+        }
+    }
+
+    // ========================================================================
+    // RFC-HAL-081B: Multi-Surface Rendering APIs
+    // ========================================================================
+
+    /// RFC-HAL-081B: Enable multi-surface rendering mode.
+    ///
+    /// Creates the render target registry. After calling this, you can register
+    /// additional render targets with `register_render_target()`.
+    ///
+    /// # Note
+    ///
+    /// This does NOT automatically register the primary surface. If you want
+    /// multi-surface rendering, you must register all surfaces explicitly.
+    pub fn enable_multi_surface(&mut self) {
+        if self.multi_targets.is_none() {
+            self.multi_targets = Some(crate::renderer::render_target::RenderTargetRegistry::new());
+        }
+    }
+
+    /// RFC-HAL-081B: Check if multi-surface mode is enabled.
+    pub fn is_multi_surface_enabled(&self) -> bool {
+        self.multi_targets.is_some()
+    }
+
+    /// RFC-HAL-081B: Register a render target for multi-surface rendering.
+    ///
+    /// # Arguments
+    ///
+    /// * `surface_id` - The compositor SurfaceId for this target
+    /// * `surface` - The WGPU surface (created from OS window handle)
+    /// * `physical_size` - (width, height) in physical pixels
+    /// * `scale_factor` - HiDPI scale factor
+    ///
+    /// # Panics
+    ///
+    /// Panics if multi-surface mode is not enabled. Call `enable_multi_surface()` first.
+    pub fn register_render_target(
+        &mut self,
+        surface_id: crate::compositor::SurfaceId,
+        surface: wgpu::Surface<'static>,
+        physical_size: (u32, u32),
+        scale_factor: f32,
+    ) {
+        let registry = self
+            .multi_targets
+            .as_mut()
+            .expect("RFC-HAL-081B: Must call enable_multi_surface() before registering targets");
+
+        // Configure the surface with same format as primary
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: self.surface_config.format,
+            width: physical_size.0,
+            height: physical_size.1,
+            present_mode: self.surface_config.present_mode,
+            alpha_mode: self.surface_config.alpha_mode,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        surface.configure(&self.device, &config);
+
+        let bundle = crate::renderer::render_target::SurfaceBundle::new(
+            surface,
+            config,
+            physical_size,
+            scale_factor,
+        );
+        registry.register(surface_id, bundle);
+    }
+
+    /// RFC-HAL-081B: Unregister a render target.
+    ///
+    /// Returns true if the target was found and removed.
+    pub fn unregister_render_target(&mut self, surface_id: crate::compositor::SurfaceId) -> bool {
+        if let Some(registry) = &mut self.multi_targets {
+            registry.unregister(surface_id).is_some()
+        } else {
+            false
+        }
+    }
+
+    /// RFC-HAL-081B: Resize a registered render target.
+    ///
+    /// # Arguments
+    ///
+    /// * `surface_id` - The target to resize
+    /// * `physical_size` - New (width, height) in physical pixels
+    /// * `scale_factor` - New scale factor
+    ///
+    /// Returns true if the target was found and resized.
+    pub fn resize_render_target(
+        &mut self,
+        surface_id: crate::compositor::SurfaceId,
+        physical_size: (u32, u32),
+        scale_factor: f32,
+    ) -> bool {
+        if let Some(registry) = &mut self.multi_targets {
+            if let Some(bundle) = registry.get_mut(surface_id) {
+                bundle.reconfigure(&self.device, physical_size, scale_factor);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// RFC-HAL-081B: Get the number of registered render targets.
+    pub fn render_target_count(&self) -> usize {
+        self.multi_targets.as_ref().map(|r| r.len()).unwrap_or(0)
+    }
+
+    /// RFC-HAL-081B: Check if a render target is registered.
+    pub fn has_render_target(&self, surface_id: crate::compositor::SurfaceId) -> bool {
+        self.multi_targets
+            .as_ref()
+            .map(|r| r.contains(surface_id))
+            .unwrap_or(false)
+    }
+
+    /// RFC-HAL-081B: Compile draw plan for multi-surface rendering.
+    ///
+    /// This is the multi-surface variant of `compile()`. It acquires textures
+    /// from all registered render targets that appear in the compositor snapshot.
+    ///
+    /// # Arguments
+    ///
+    /// * `draw_plan` - The draw plan with MultiSurfaceContract snapshot
+    ///
+    /// # Returns
+    ///
+    /// * `Ok(Some(plan))` - Successfully compiled, ready for render_multi()
+    /// * `Ok(None)` - Skipped (unfocused or surface error)
+    /// * `Err(e)` - Fatal surface error (out of memory)
+    ///
+    /// # Panics
+    ///
+    /// * In debug builds, panics if a SurfaceId from the snapshot has no registered render target
+    pub fn compile_multi(
+        &mut self,
+        draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
+    ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
+    {
+        use crate::compositor::Contracted;
+        use crate::renderer::compiled_draw_plan::MultiTargetDrawPlan;
+        use crate::renderer::render_target::AcquiredTarget;
+
+        // Skip when unfocused
+        if !self.window_focused {
+            return Ok(None);
+        }
+
+        let registry = self.multi_targets.as_ref().expect(
+            "RFC-HAL-081B: Must call enable_multi_surface() and register targets before compile_multi()",
+        );
+
+        // RFC-HAL-084: Track compile() invocation for phase ordering enforcement
+        #[cfg(debug_assertions)]
+        {
+            self.last_compile_epoch.set(Some(self.frame_epoch.value()));
+            self.compile_consumed.set(false);
+        }
+
+        // Acquire textures for each base surface in the snapshot
+        // INV-MT-003: Only base surfaces are in the snapshot - enforced by type system
+        // (SurfaceStackSnapshot<MultiSurfaceContract> iterates SurfaceDescriptor<BaseSurfaceTag>)
+        let mut acquired_targets = Vec::new();
+        for surface_desc in draw_plan.surface_stack.iter() {
+            let surface_id = surface_desc.id;
+
+            // Get the registered target for this surface
+            let bundle = registry.get(surface_id);
+
+            #[cfg(debug_assertions)]
+            {
+                if bundle.is_none() {
+                    panic!(
+                        "RFC-HAL-081B: No render target registered for SurfaceId {:?}. \
+                         All surfaces in compositor snapshot must have registered targets.",
+                        surface_id
+                    );
+                }
+            }
+
+            let bundle = match bundle {
+                Some(b) => b,
+                None => {
+                    // In release builds, skip unregistered targets (graceful degradation)
+                    tracing::warn!(
+                        "RFC-HAL-081B: Skipping unregistered SurfaceId {:?}",
+                        surface_id
+                    );
+                    continue;
+                }
+            };
+
+            // Acquire the surface texture
+            let surface_output = match bundle.get_current_texture() {
+                Ok(output) => output,
+                Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                    // Surface needs reconfiguration - skip this frame
+                    tracing::warn!(
+                        "RFC-HAL-081B: Surface {:?} lost/outdated, skipping",
+                        surface_id
+                    );
+                    return Ok(None);
+                }
+                Err(wgpu::SurfaceError::Timeout) => {
+                    return Ok(None);
+                }
+                Err(e @ wgpu::SurfaceError::OutOfMemory) => {
+                    return Err(e);
+                }
+                #[allow(unreachable_patterns)]
+                Err(e) => {
+                    return Err(e);
+                }
+            };
+
+            acquired_targets.push(AcquiredTarget {
+                surface_id,
+                surface_output,
+                physical_size: bundle.physical_size,
+                logical_size: bundle.logical_size,
+                scale_factor: bundle.scale_factor,
+            });
+        }
+
+        if acquired_targets.is_empty() {
+            return Ok(None);
+        }
+
+        // RFC-HAL-040 Stage 7: Validate pipelines before buffer operations
+        self.validate_pipelines();
+
+        // NOTE: Globals are uploaded per-target in render_multi(), not here.
+        // Each target may have different dimensions and DPI scale factor.
+        // See RFC-HAL-081B: multi-surface globals must be per-target.
+
+        // Build vertex/index buffers from flattened primitives
+        let (vertices, indices) = self.build_buffers_from_primitives_generic(draw_plan);
+
+        // Create FrameBatches for compatibility with existing update logic
+        let frame_batches = FrameBatches {
+            batches: draw_plan.batches.clone(),
+            total_vertices: draw_plan.total_vertices,
+            total_indices: draw_plan.total_indices,
+            paths: draw_plan.path_draws.clone(),
+            path_clips: draw_plan.path_clips.clone(),
+        };
+
+        // RFC-HAL-039: Update GPU buffers
+        let update = self.build_gpu_update(
+            self.last_batches.as_ref(),
+            &frame_batches,
+            vertices,
+            indices,
+        );
+        self.apply_gpu_update(update);
+
+        // RFC-HAL-084: Build text quads from primitives
+        let text_quads = self.build_text_quads_from_primitives_generic(draw_plan);
+
+        // Build and upload text vertex/index buffers
+        let (text_vertices, text_indices) = self.build_text_buffers(&text_quads);
+        self.update_text_gpu_buffers(&text_vertices, &text_indices);
+
+        // RFC-R-004: Upload path uniforms and prepare path batch
+        self.upload_path_globals();
+        self.upload_path_clips(&frame_batches);
+        self.build_path_batch_from_frame(&frame_batches);
+        self.path_renderer.prepare_frame(&self.device, &self.queue);
+
+        // RFC-R-020 Stage 14: Prepare rounded clips
+        let rounded_clip_offsets = self.prepare_rounded_clips(&frame_batches);
+
+        // Convert clear color
+        let clear_color = wgpu::Color {
+            r: draw_plan.clear_color.r as f64,
+            g: draw_plan.clear_color.g as f64,
+            b: draw_plan.clear_color.b as f64,
+            a: draw_plan.clear_color.a as f64,
+        };
+
+        // Remember batch layout for next frame diff
+        self.last_batches = Some(frame_batches.clone());
+
+        Ok(Some(MultiTargetDrawPlan {
+            acquired_targets,
+            frame_batches,
+            text_quads,
+            rounded_clip_offsets,
+            clear_color,
+            surface_stack: draw_plan.surface_stack.clone(),
+            _phase: Contracted::new(),
+        }))
+    }
+
+    /// RFC-HAL-081B: Generic buffer building for multi-surface DrawPlan.
+    fn build_buffers_from_primitives_generic<P: crate::compositor::Contract>(
+        &self,
+        draw_plan: &crate::renderer::draw_plan::DrawPlan<P>,
+    ) -> (Vec<RectVertex>, Vec<u16>) {
+        // Same logic as build_buffers_from_primitives, but generic over contract
+        let mut vertices = Vec::with_capacity(draw_plan.total_vertices as usize);
+        let mut indices = Vec::with_capacity(draw_plan.total_indices as usize);
+
+        for prim in draw_plan.primitives.iter() {
+            match &prim.data {
+                PrimitiveData::Rect { rect, color } => {
+                    self.add_rect(rect, color, &mut vertices, &mut indices);
+                }
+                PrimitiveData::BorderRect {
+                    rect,
+                    fill_color,
+                    border_color,
+                    border_width,
+                    radius: _,
+                } => {
+                    self.add_rect(rect, fill_color, &mut vertices, &mut indices);
+                    let bw = *border_width;
+                    if bw > 0.0 {
+                        let top = RectF::new(rect.x, rect.y, rect.width, bw);
+                        self.add_rect(&top, border_color, &mut vertices, &mut indices);
+                        let bottom = RectF::new(rect.x, rect.y + rect.height - bw, rect.width, bw);
+                        self.add_rect(&bottom, border_color, &mut vertices, &mut indices);
+                        let left = RectF::new(rect.x, rect.y + bw, bw, rect.height - 2.0 * bw);
+                        self.add_rect(&left, border_color, &mut vertices, &mut indices);
+                        let right = RectF::new(
+                            rect.x + rect.width - bw,
+                            rect.y + bw,
+                            bw,
+                            rect.height - 2.0 * bw,
+                        );
+                        self.add_rect(&right, border_color, &mut vertices, &mut indices);
+                    }
+                }
+                PrimitiveData::RoundedRect { rect, color, .. } => {
+                    self.add_rect(rect, color, &mut vertices, &mut indices);
+                }
+                PrimitiveData::Text { .. } => {}
+                PrimitiveData::Image { .. } => {}
+                PrimitiveData::Circle { .. } => {}
+                PrimitiveData::Ellipse { .. } => {}
+                PrimitiveData::Line { .. } => {}
+                PrimitiveData::Polyline { .. } => {}
+            }
+        }
+
+        (vertices, indices)
+    }
+
+    /// RFC-HAL-081B: Generic text quad building for multi-surface DrawPlan.
+    ///
+    /// Same logic as build_text_quads_from_primitives, but generic over contract.
+    fn build_text_quads_from_primitives_generic<P: crate::compositor::Contract>(
+        &mut self,
+        draw_plan: &crate::renderer::draw_plan::DrawPlan<P>,
+    ) -> Vec<TextQuad> {
+        let mut text_quads = Vec::new();
+
+        for prim in draw_plan.primitives.iter() {
+            if let PrimitiveData::Text {
+                position,
+                text,
+                font_size,
+                color,
+                backgrounds,
+            } = &prim.data
+            {
+                // Get effective clip rect from primitive's clip state
+                let current_clip = if prim.clip_state.is_none() {
+                    None
+                } else {
+                    Some(prim.clip_state.rect)
+                };
+
+                // RFC-EXIT-A1: Emit background quads FIRST (selection/caret)
+                // Background quads use downsample_u = -1.0 to signal solid color mode
+                for bg in backgrounds {
+                    let bg_rect = RectF::new(
+                        position.x + bg.x_offset,
+                        position.y + bg.y_offset,
+                        bg.width,
+                        bg.height,
+                    );
+                    text_quads.push(TextQuad {
+                        pos: bg_rect,
+                        uv: RectF::new(0.0, 0.0, 1.0, 1.0), // Dummy UV (not used)
+                        color: bg.color,
+                        clip_rect: current_clip,
+                        downsample_u: -1.0, // Sentinel: solid color mode
+                    });
+                }
+
+                // Shape text using TextShaper (rustybuzz)
+                let (glyph_run, glyph_keys) = self.text_engine.shape_with_keys(text, *font_size);
+
+                // Get font metrics for baseline calculation
+                let metrics = self
+                    .text_engine
+                    .backend_mut()
+                    .font_metrics(*font_size, self.scale_factor);
+
+                // RFC-066 Fix: single-snap model - snap origin ONCE here
+                let origin_phys_x = (position.x * self.scale_factor).floor();
+                let origin_phys_y = (position.y * self.scale_factor).floor();
+
+                // RFC-HAL-066: Build quad params once per text primitive
+                let quad_params = GlyphToQuadParams {
+                    origin_phys_x,
+                    origin_phys_y,
+                    metrics,
+                    scale_factor: self.scale_factor,
+                    color: *color,
+                };
+
+                // Process each glyph (rasterize if needed, build quads)
+                for (glyph, key) in glyph_run.glyphs.iter().zip(glyph_keys.iter()) {
+                    let atlas_entry = if let Some(entry) = self.glyph_atlas.get(key) {
+                        entry
+                    } else {
+                        // Rasterize glyph via backend
+                        if let Some(bitmap) = self
+                            .text_engine
+                            .backend_mut()
+                            .rasterize_glyph(key, self.scale_factor)
+                        {
+                            #[cfg(debug_assertions)]
+                            {
+                                let count = self.rasterization_count.get();
+                                self.rasterization_count.set(count + 1);
+                            }
+
+                            // R-010B: 2× oversample for sharper LCD text
+                            let oversample = 2.0_f32;
+                            let epoch = self.frame_epoch;
+                            if let Some(entry) = self.glyph_atlas.insert_glyph(
+                                *key,
+                                &bitmap.pixels,
+                                bitmap.format,
+                                bitmap.metrics,
+                                oversample,
+                                &self.device,
+                                &self.queue,
+                                &mut self.gpu_arena,
+                                epoch,
+                            ) {
+                                // Detect atlas texture change and invalidate
+                                if self.glyph_atlas.texture_id != self.last_atlas_texture_id {
+                                    self.pipeline_generation += 1;
+                                    self.last_atlas_texture_id = self.glyph_atlas.texture_id;
+                                }
+                                entry
+                            } else {
+                                continue;
+                            }
+                        } else {
+                            continue;
+                        }
+                    };
+
+                    // Build quad from glyph
+                    if let Some(glyph_quad) =
+                        build_quad_from_glyph(glyph, &atlas_entry, &quad_params)
+                    {
+                        text_quads.push(TextQuad {
+                            pos: RectF::new(
+                                glyph_quad.x,
+                                glyph_quad.y,
+                                glyph_quad.width,
+                                glyph_quad.height,
+                            ),
+                            uv: atlas_entry.uv_rect,
+                            color: *color,
+                            clip_rect: current_clip,
+                            downsample_u: glyph_quad.downsample_u,
+                        });
+                    }
+                }
+            }
+        }
+
+        text_quads
+    }
+
+    /// RFC-HAL-081B: Render multi-target draw plan.
+    ///
+    /// Produces one command buffer per render target. The caller must submit
+    /// each command buffer and present each surface.
+    ///
+    /// # Arguments
+    ///
+    /// * `compiled` - The MultiTargetDrawPlan from compile_multi()
+    ///
+    /// # Returns
+    ///
+    /// A vector of MultiTargetRenderOutput, one per target in z-order.
+    pub fn render_multi(
+        &mut self,
+        compiled: crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
+    ) -> Vec<crate::renderer::compiled_draw_plan::MultiTargetRenderOutput> {
+        use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
+
+        // RFC-HAL-084: Phase ordering enforcement (debug only)
+        #[cfg(debug_assertions)]
+        {
+            let current_epoch = self.frame_epoch.value();
+            debug_assert!(
+                self.last_compile_epoch.get() == Some(current_epoch),
+                "RFC-HAL-084 VIOLATION: render_multi() called without compile_multi() for epoch {}",
+                current_epoch
+            );
+            debug_assert!(
+                !self.compile_consumed.get(),
+                "RFC-HAL-084 VIOLATION: render_multi() called twice for epoch {}",
+                current_epoch
+            );
+            self.compile_consumed.set(true);
+        }
+
+        let mut outputs = Vec::with_capacity(compiled.acquired_targets.len());
+
+        for acquired in compiled.acquired_targets.into_iter() {
+            let surface_id = acquired.surface_id;
+            let surface_output = acquired.surface_output;
+            let logical_size = acquired.logical_size;
+            let physical_size = acquired.physical_size;
+            let target_scale_factor = acquired.scale_factor;
+
+            let view = surface_output
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+
+            // RFC-HAL-081B: Upload per-target globals
+            // Each surface may have different dimensions and DPI scale factor.
+            // Globals MUST be uploaded per-target, not once globally.
+            let globals = Globals::new(
+                logical_size.0 as f32,
+                logical_size.1 as f32,
+                physical_size.0 as f32,
+                physical_size.1 as f32,
+                self.gpu_rounded_clips_enabled,
+            );
+            self.queue
+                .write_buffer(&self.rect_globals_buffer, 0, bytemuck::bytes_of(&globals));
+
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some(&format!("Render Encoder (Surface {:?})", surface_id)),
+                });
+
+            // Find the scene_key for this surface from the snapshot
+            let target_scene_key = compiled
+                .surface_stack
+                .iter()
+                .find(|s| s.id == surface_id)
+                .map(|s| s.scene_key)
+                .unwrap_or(0);
+
+            // Render batches for this target's scene_key
+            self.encode_render_passes_for_target(
+                &mut encoder,
+                &view,
+                target_scene_key,
+                &compiled.frame_batches,
+                &compiled.text_quads,
+                &compiled.rounded_clip_offsets,
+                compiled.clear_color,
+                logical_size,
+                physical_size,
+                target_scale_factor,
+            );
+
+            outputs.push(MultiTargetRenderOutput {
+                surface_id,
+                command_buffer: encoder.finish(),
+                surface_output,
+            });
+        }
+
+        outputs
+    }
+
+    /// RFC-HAL-081B: Encode render passes for a single target.
+    ///
+    /// This is the core rendering logic, extracted to support both single-surface
+    /// and multi-surface modes.
+    ///
+    /// # Arguments
+    ///
+    /// * `logical_size` - Target logical size (width, height)
+    /// * `physical_size` - Target physical size (width, height)
+    /// * `scale_factor` - Target DPI scale factor
+    ///
+    /// These dimensions MUST be per-target, not renderer-global, to support
+    /// multi-surface rendering with different window sizes/DPIs.
+    #[allow(clippy::too_many_arguments)]
+    fn encode_render_passes_for_target(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        target_scene_key: u64,
+        frame_batches: &FrameBatches,
+        text_quads: &[crate::core::scene::TextQuad],
+        rounded_clip_offsets: &std::collections::HashMap<u64, u32>,
+        clear_color: wgpu::Color,
+        logical_size: (u32, u32),
+        physical_size: (u32, u32),
+        scale_factor: f32,
+    ) {
+        // ====================================================================
+        // Background Prepass (non-text batches for LCD-AA)
+        // ====================================================================
+        {
+            let mut bg_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Background Prepass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.text_bg_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear_color),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+
+            // Render rect batches for this target
+            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
+                bg_pass.set_pipeline(&self.rect_pipeline);
+                bg_pass.set_vertex_buffer(0, vb.slice(..));
+                bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
+
+                for batch in frame_batches.batches.iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline == crate::renderer::batcher::PipelineId::Text {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Rect {
+                        continue;
+                    }
+
+                    let clip_offset = rounded_clip_offsets
+                        .get(&batch.clip_state.hash)
+                        .copied()
+                        .unwrap_or(0);
+                    bg_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[clip_offset]);
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    bg_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // Render path draws for this target
+            bg_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
+            for (idx, path) in frame_batches.paths.iter().enumerate() {
+                if path.scene_key.get() != target_scene_key {
+                    continue;
+                }
+
+                let path_batch = self.path_renderer.batch();
+                if idx < path_batch.draw_commands.len() {
+                    let cmd = &path_batch.draw_commands[idx];
+                    if let (Some(vb), Some(ib), Some(inst)) = (
+                        self.path_renderer.pipeline().vertex_buffer(),
+                        self.path_renderer.pipeline().index_buffer(),
+                        self.path_renderer.pipeline().instance_buffer(),
+                    ) {
+                        bg_pass.set_pipeline(self.path_renderer.pipeline().render_pipeline());
+                        bg_pass.set_bind_group(0, &self.path_globals_bind_group, &[]);
+                        bg_pass.set_bind_group(1, &self.path_clips_bind_group, &[]);
+                        bg_pass.set_vertex_buffer(0, vb.slice(..));
+                        bg_pass.set_vertex_buffer(1, inst.slice(..));
+                        bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                        bg_pass.draw_indexed(
+                            cmd.start_index..(cmd.start_index + cmd.index_count),
+                            0,
+                            cmd.instance_id..(cmd.instance_id + 1),
+                        );
+                    }
+                }
+            }
+        }
+
+        // ====================================================================
+        // Main Pass (all content + text with LCD-AA)
+        // ====================================================================
+        {
+            let mut main_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Main Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear_color),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+
+            // Render rect batches
+            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
+                main_pass.set_pipeline(&self.rect_pipeline);
+                main_pass.set_vertex_buffer(0, vb.slice(..));
+                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
+
+                for batch in frame_batches.batches.iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline == crate::renderer::batcher::PipelineId::Text {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Rect {
+                        continue;
+                    }
+
+                    let clip_offset = rounded_clip_offsets
+                        .get(&batch.clip_state.hash)
+                        .copied()
+                        .unwrap_or(0);
+                    main_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[clip_offset]);
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    main_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // Render path draws
+            for (idx, path) in frame_batches.paths.iter().enumerate() {
+                if path.scene_key.get() != target_scene_key {
+                    continue;
+                }
+
+                let path_batch = self.path_renderer.batch();
+                if idx < path_batch.draw_commands.len() {
+                    let cmd = &path_batch.draw_commands[idx];
+                    if let (Some(vb), Some(ib), Some(inst)) = (
+                        self.path_renderer.pipeline().vertex_buffer(),
+                        self.path_renderer.pipeline().index_buffer(),
+                        self.path_renderer.pipeline().instance_buffer(),
+                    ) {
+                        main_pass.set_pipeline(self.path_renderer.pipeline().render_pipeline());
+                        main_pass.set_bind_group(0, &self.path_globals_bind_group, &[]);
+                        main_pass.set_bind_group(1, &self.path_clips_bind_group, &[]);
+                        main_pass.set_vertex_buffer(0, vb.slice(..));
+                        main_pass.set_vertex_buffer(1, inst.slice(..));
+                        main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                        main_pass.draw_indexed(
+                            cmd.start_index..(cmd.start_index + cmd.index_count),
+                            0,
+                            cmd.instance_id..(cmd.instance_id + 1),
+                        );
+                    }
+                }
+            }
+
+            // Render text
+            if !text_quads.is_empty() {
+                if let (Some(tvb), Some(tib)) = (&self.text_vertex_buffer, &self.text_index_buffer)
+                {
+                    main_pass.set_pipeline(&self.text_pipeline.pipeline);
+                    main_pass.set_vertex_buffer(0, tvb.slice(..));
+                    main_pass.set_index_buffer(tib.slice(..), wgpu::IndexFormat::Uint16);
+                    main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
+                    main_pass.set_bind_group(1, &self.text_bind_group, &[]);
+
+                    // TODO: Filter text quads by scene_key when text batching supports it
+                    let text_index_count = (text_quads.len() * 6) as u32;
+                    main_pass.draw_indexed(0..text_index_count, 0, 0..1);
+                }
+            }
         }
     }
 }

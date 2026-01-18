@@ -10,14 +10,16 @@ pub mod path;
 pub mod path_renderer;
 pub mod pipelines;
 pub mod render_graph;
+pub mod render_target;
 pub mod staging_pool;
 pub mod text_vertex;
 pub mod vertex;
 pub mod wgpu_renderer;
 
-pub use compiled_draw_plan::CompiledDrawPlan;
+pub use compiled_draw_plan::{CompiledDrawPlan, MultiTargetDrawPlan, MultiTargetRenderOutput};
 pub use draw_plan::{DrawPlan, RectVertex};
 pub use draw_plan_builder::DrawPlanBuilder;
+pub use render_target::{AcquiredTarget, RenderTarget, RenderTargetRegistry, SurfaceBundle};
 pub use vertex::{BakedVertex, QuadInstance, QuadVertex};
 
 pub use path_renderer::PathRenderer;

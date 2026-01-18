@@ -5,7 +5,8 @@
 //! RFC-HAL-081C: Overlay surface support.
 
 use super::contract::{
-    BaseContract, Contract, Contracted, SceneKey, assert_base_contract_surface_count,
+    BaseContract, Contract, Contracted, MultiSurfaceContract, SceneKey,
+    assert_base_contract_surface_count,
 };
 use super::surface::{SurfaceDescriptor, SurfaceId, SurfaceState, SurfaceVisibility};
 use super::surface_role::BaseSurfaceTag;
@@ -184,7 +185,7 @@ impl SurfaceStack {
         }
     }
 
-    /// Get a snapshot of the surface stack for rendering.
+    /// Get a snapshot of the surface stack for rendering (BaseContract).
     ///
     /// The snapshot is an immutable, ordered list of BASE surface descriptors only.
     /// Overlay surfaces are filtered out (RFC-HAL-081C: renderer invisibility).
@@ -192,7 +193,7 @@ impl SurfaceStack {
     /// # Contract Enforcement
     ///
     /// Returns `SurfaceStackSnapshot<BaseContract>`, which enforces the single-surface
-    /// constraint at the type level. Multi-surface would require a different method.
+    /// constraint. For multi-surface, use `snapshot_multi()`.
     ///
     /// # Renderer Isolation (RFC-HAL-081C)
     ///
@@ -204,12 +205,32 @@ impl SurfaceStack {
         let base_count = self.base_surface_count();
         assert_base_contract_surface_count(base_count);
 
-        // OVERLAY ISOLATION BOUNDARY (RFC-HAL-081C)
-        // ==========================================
-        // The filter below is the ONLY barrier preventing overlay surfaces from
-        // reaching the renderer. If you remove or weaken this filter, overlays
-        // will leak into SurfaceStackSnapshot and violate renderer invisibility.
-        // Test: invariant_snapshot_contains_only_base_surfaces
+        self.build_snapshot()
+    }
+
+    /// Get a snapshot of the surface stack for multi-surface rendering (RFC-HAL-081B).
+    ///
+    /// Returns `SurfaceStackSnapshot<MultiSurfaceContract>`, which permits multiple
+    /// base surfaces. Overlay surfaces are still filtered out.
+    ///
+    /// # Renderer Isolation (RFC-HAL-081C)
+    ///
+    /// This method returns ONLY base surfaces. Overlay surfaces are compositor-internal
+    /// and MUST NOT reach the renderer.
+    pub fn snapshot_multi(&self) -> SurfaceStackSnapshot<MultiSurfaceContract> {
+        // MultiSurfaceContract: no count constraint (MAX_SURFACES = usize::MAX)
+        self.build_snapshot()
+    }
+
+    /// Internal snapshot builder, generic over contract.
+    ///
+    /// # OVERLAY ISOLATION BOUNDARY (RFC-HAL-081C)
+    ///
+    /// The filter below is the ONLY barrier preventing overlay surfaces from
+    /// reaching the renderer. If you remove or weaken this filter, overlays
+    /// will leak into SurfaceStackSnapshot and violate renderer invisibility.
+    /// Test: invariant_snapshot_contains_only_base_surfaces
+    fn build_snapshot<C: Contract>(&self) -> SurfaceStackSnapshot<C> {
         SurfaceStackSnapshot {
             surfaces: self
                 .surfaces
@@ -221,26 +242,16 @@ impl SurfaceStack {
         }
     }
 
-    /// Test-only snapshot that bypasses contract enforcement.
+    /// Test-only snapshot that bypasses BaseContract enforcement.
     ///
     /// This allows testing the SurfaceStack's internal ordering and visibility
-    /// logic with multiple surfaces, which is valid for the data structure
-    /// even though production code enforces single-surface contract.
+    /// logic with multiple surfaces using BaseContract type signature.
     ///
     /// Note: Still filters to base surfaces only for type safety.
     #[cfg(test)]
     pub fn snapshot_unchecked(&self) -> SurfaceStackSnapshot<BaseContract> {
-        // OVERLAY ISOLATION BOUNDARY (same as snapshot())
-        // This filter must match snapshot() - overlays never in snapshots.
-        SurfaceStackSnapshot {
-            surfaces: self
-                .surfaces
-                .iter()
-                .filter(|s| s.is_base())
-                .map(|s| s.to_descriptor())
-                .collect(),
-            _phase: Contracted::new(),
-        }
+        // Bypass BaseContract count assertion, but keep overlay filter
+        self.build_snapshot()
     }
 
     /// Get the total number of surfaces (base + overlay).
@@ -891,5 +902,142 @@ mod tests {
 
         // Final state: 2 surfaces (base2 + overlay2a)
         assert_eq!(stack.len(), 2);
+    }
+
+    // ========================================================================
+    // RFC-HAL-081B Multi-Surface Contract Tests
+    // ========================================================================
+
+    /// RFC-HAL-081B: BaseContract rejects multiple base surfaces.
+    ///
+    /// Under BaseContract, creating a second base surface causes snapshot()
+    /// to panic (in debug builds).
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "RFC-HAL-081A violation")]
+    fn contract_base_rejects_multiple_surfaces() {
+        let mut stack = SurfaceStack::new();
+
+        // Create first base surface - OK
+        let _id1 = stack.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
+
+        // Create second base surface - still OK at creation time
+        let _id2 = stack.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0), 2);
+
+        // snapshot() enforces BaseContract - should panic
+        let _snapshot = stack.snapshot();
+    }
+
+    /// RFC-HAL-081B: MultiSurfaceContract permits multiple base surfaces.
+    ///
+    /// Under MultiSurfaceContract, creating multiple base surfaces is valid
+    /// and snapshot_multi() returns all of them in z-order.
+    #[test]
+    fn contract_multi_surface_permits_multiple() {
+        let mut stack = SurfaceStack::new();
+
+        // Create multiple base surfaces
+        let id1 = stack.create_surface(10, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
+        let id2 = stack.create_surface(5, RectF::new(0.0, 0.0, 100.0, 100.0), 2);
+        let id3 = stack.create_surface(15, RectF::new(0.0, 0.0, 100.0, 100.0), 3);
+
+        // snapshot_multi() should succeed without panic
+        let snapshot = stack.snapshot_multi();
+
+        // Verify all 3 base surfaces are present in z-order
+        assert_eq!(
+            snapshot.len(),
+            3,
+            "MultiSurfaceContract should permit 3 base surfaces"
+        );
+
+        let surfaces: Vec<_> = snapshot.iter().collect();
+        assert_eq!(surfaces[0].id, id2, "First should be z=5");
+        assert_eq!(surfaces[0].z_index, 5);
+        assert_eq!(surfaces[1].id, id1, "Second should be z=10");
+        assert_eq!(surfaces[1].z_index, 10);
+        assert_eq!(surfaces[2].id, id3, "Third should be z=15");
+        assert_eq!(surfaces[2].z_index, 15);
+    }
+
+    /// RFC-HAL-081B: Overlays excluded from MultiSurfaceContract snapshot.
+    ///
+    /// Even under MultiSurfaceContract, overlay surfaces are still filtered
+    /// out of snapshots (RFC-HAL-081C renderer invisibility).
+    #[test]
+    fn contract_multi_surface_excludes_overlays() {
+        let mut stack = SurfaceStack::new();
+
+        // Create two base surfaces
+        let base1 = stack.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
+        let base2 = stack.create_surface(50, RectF::new(0.0, 0.0, 100.0, 100.0), 2);
+
+        // Create overlays for each base
+        let overlay1 = stack
+            .create_overlay_surface(10, RectF::new(0.0, 0.0, 50.0, 50.0), 3, base1)
+            .unwrap();
+        let overlay2 = stack
+            .create_overlay_surface(60, RectF::new(0.0, 0.0, 50.0, 50.0), 4, base2)
+            .unwrap();
+
+        // Stack has 4 surfaces total
+        assert_eq!(stack.len(), 4, "Stack should have 2 bases + 2 overlays");
+
+        // snapshot_multi() should only contain base surfaces
+        let snapshot = stack.snapshot_multi();
+        assert_eq!(
+            snapshot.len(),
+            2,
+            "MultiSurfaceContract snapshot should contain only base surfaces"
+        );
+
+        let snapshot_ids: Vec<_> = snapshot.iter().map(|s| s.id).collect();
+        assert!(snapshot_ids.contains(&base1), "Snapshot must contain base1");
+        assert!(snapshot_ids.contains(&base2), "Snapshot must contain base2");
+        assert!(
+            !snapshot_ids.contains(&overlay1),
+            "Snapshot must NOT contain overlay1"
+        );
+        assert!(
+            !snapshot_ids.contains(&overlay2),
+            "Snapshot must NOT contain overlay2"
+        );
+    }
+
+    /// RFC-HAL-081B: Both contracts filter overlays identically.
+    ///
+    /// Verifies that overlay filtering is contract-independent.
+    #[test]
+    fn contract_both_filter_overlays_identically() {
+        let mut stack = SurfaceStack::new();
+
+        // Create base with overlays (single base for BaseContract compatibility)
+        let base = stack.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), 1);
+        let _overlay1 = stack
+            .create_overlay_surface(10, RectF::new(0.0, 0.0, 50.0, 50.0), 2, base)
+            .unwrap();
+        let _overlay2 = stack
+            .create_overlay_surface(20, RectF::new(0.0, 0.0, 50.0, 50.0), 3, base)
+            .unwrap();
+
+        // BaseContract snapshot (via snapshot_unchecked to avoid panic with overlays)
+        let base_snapshot = stack.snapshot();
+        let multi_snapshot = stack.snapshot_multi();
+
+        // Both should have exactly 1 surface (the base)
+        assert_eq!(
+            base_snapshot.len(),
+            1,
+            "BaseContract snapshot should have 1 surface"
+        );
+        assert_eq!(
+            multi_snapshot.len(),
+            1,
+            "MultiSurfaceContract snapshot should have 1 surface"
+        );
+
+        // Both should have the same base surface
+        assert_eq!(base_snapshot.iter().next().unwrap().id, base);
+        assert_eq!(multi_snapshot.iter().next().unwrap().id, base);
     }
 }

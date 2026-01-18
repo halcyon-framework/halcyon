@@ -1,23 +1,19 @@
-//! RFC-HAL-081A: Compositor Contract Marker Types (FROZEN)
+//! RFC-HAL-081A/081B: Compositor Contract Marker Types
 //!
 //! These marker types encode the compositor's contract at the type level.
 //! They provide compile-time guarantees for architectural boundaries.
 //!
-//! # RFC-HAL-081A Status: FROZEN
+//! # Contract System
 //!
 //! This module defines the **sealed contract system** for the compositor.
-//! `BaseContract` is the ONLY production contract. The `Contract` trait
-//! is sealed via `private::Sealed` - external crates cannot implement it.
+//! The `Contract` trait is sealed via `private::Sealed` - external crates
+//! cannot implement it.
 //!
-//! Future contracts (e.g., `MultiSurfaceContract` for RFC-HAL-081B) must be
-//! defined in this module and explicitly implement `private::Sealed`.
+//! Available contracts:
+//! - `BaseContract` (RFC-HAL-081A): Single base surface, current default
+//! - `MultiSurfaceContract` (RFC-HAL-081B): Multiple base surfaces permitted
 //!
 //! # Design Rationale
-//!
-//! Current compositor contract constraints:
-//! - Single surface (scene_key assigned by compositor)
-//! - O(S×B) batch filtering acceptable for single surface
-//! - No multi-surface routing
 //!
 //! The type system enforces:
 //! - No silent architectural drift
@@ -120,6 +116,7 @@ pub trait Contract: private::Sealed {
 mod private {
     pub trait Sealed {}
     impl Sealed for super::BaseContract {}
+    impl Sealed for super::MultiSurfaceContract {}
 }
 
 // ============================================================================
@@ -150,24 +147,29 @@ impl Contract for BaseContract {
 }
 
 // ============================================================================
-// RFC-HAL-081B Placeholder (NOT IMPLEMENTED)
+// RFC-HAL-081B Multi-Surface Contract
 // ============================================================================
 
-/// Placeholder marker for future multi-surface contract (RFC-HAL-081B).
+/// Multi-surface contract marker (RFC-HAL-081B).
 ///
-/// # NOT IMPLEMENTED
+/// # Contract Constraints
 ///
-/// This type exists solely to reserve the seam for RFC-HAL-081B.
-/// It does NOT implement `Contract` or `private::Sealed`, so it cannot
-/// be used in any generic context that requires `P: Contract`.
+/// - Multiple base surfaces permitted
+/// - Overlay rules unchanged (renderer-invisible, cascade destruction, z-order)
+/// - No upper bound on surface count (practical limit is memory)
 ///
-/// When RFC-HAL-081B is implemented:
-/// 1. Add `impl Sealed for MultiSurfaceContract {}` in `private` module
-/// 2. Implement `Contract for MultiSurfaceContract`
-/// 3. Add corresponding `AssertMultiSurfaceContract` trait
+/// # Compile-Time Guarantees
+///
+/// Types parameterized with `MultiSurfaceContract`:
+/// - May create multiple base surfaces
+/// - Still enforce overlay invariants
+/// - Still enforce authority boundaries (INV-COMP-N*)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MultiSurfaceContract {
-    _private: (), // Prevent external construction
+pub struct MultiSurfaceContract;
+
+impl Contract for MultiSurfaceContract {
+    const NAME: &'static str = "multi-surface-contract";
+    const MAX_SURFACES: usize = usize::MAX;
 }
 
 // ============================================================================
@@ -183,6 +185,16 @@ pub struct MultiSurfaceContract {
 /// ```
 pub trait AssertBaseContract: Contract {}
 impl AssertBaseContract for BaseContract {}
+
+/// Compile-time assertion for multi-surface compositor contract.
+///
+/// Use this in function bounds to restrict APIs to multi-surface contract:
+///
+/// ```ignore
+/// fn multi_surface_only<P: AssertMultiSurfaceContract>() { ... }
+/// ```
+pub trait AssertMultiSurfaceContract: Contract {}
+impl AssertMultiSurfaceContract for MultiSurfaceContract {}
 
 /// Runtime assertion for single-surface invariant.
 ///
@@ -291,7 +303,7 @@ mod tests {
     // RFC-HAL-081A Freeze Guards
     // ========================================================================
 
-    /// Guard: BaseContract is the only Contract implementor.
+    /// Guard: BaseContract implements Contract.
     ///
     /// This test verifies that BaseContract can be used where Contract is required.
     /// If this test compiles, the sealed trait pattern is working correctly.
@@ -303,23 +315,29 @@ mod tests {
 
         // BaseContract implements Contract
         assert_eq!(requires_contract::<BaseContract>(), "current-contract");
-
-        // MultiSurfaceContract does NOT implement Contract (compile-time enforced)
-        // The following would fail to compile if uncommented:
-        // requires_contract::<MultiSurfaceContract>();
     }
 
-    /// Guard: MultiSurfaceContract exists but is not usable as Contract.
+    /// Guard: MultiSurfaceContract implements Contract (RFC-HAL-081B).
     ///
-    /// This verifies the RFC-HAL-081B seam exists without being functional.
+    /// This test verifies that MultiSurfaceContract is sealed and implements Contract.
     #[test]
-    fn guard_multi_surface_contract_placeholder_exists() {
-        // Type exists (compile-time check)
-        let _: std::marker::PhantomData<MultiSurfaceContract> = std::marker::PhantomData;
+    fn guard_multi_surface_contract_implements_contract() {
+        fn requires_contract<P: Contract>() -> &'static str {
+            P::NAME
+        }
 
-        // Cannot be constructed externally (_private field)
-        // Cannot be used as Contract (doesn't implement Sealed)
-        // This is a documentation-only test confirming the seam exists
+        // MultiSurfaceContract implements Contract
+        assert_eq!(
+            requires_contract::<MultiSurfaceContract>(),
+            "multi-surface-contract"
+        );
+    }
+
+    /// Guard: MultiSurfaceContract has correct MAX_SURFACES.
+    #[test]
+    fn guard_multi_surface_contract_allows_multiple() {
+        assert_eq!(MultiSurfaceContract::MAX_SURFACES, usize::MAX);
+        assert!(MultiSurfaceContract::MAX_SURFACES > 1);
     }
 
     /// Guard: Contract trait is sealed (external impl impossible).
@@ -333,5 +351,24 @@ mod tests {
         // This is enforced at compile-time by the trait definition.
         //
         // Evidence: Contract: private::Sealed bound in trait definition
+        //
+        // Both BaseContract and MultiSurfaceContract implement Sealed in the
+        // private module, making them the only valid Contract implementors.
+    }
+
+    /// Guard: AssertMultiSurfaceContract trait works.
+    #[test]
+    fn guard_assert_multi_surface_contract_trait() {
+        fn requires_multi_surface<P: AssertMultiSurfaceContract>() -> &'static str {
+            P::NAME
+        }
+
+        assert_eq!(
+            requires_multi_surface::<MultiSurfaceContract>(),
+            "multi-surface-contract"
+        );
+
+        // The following would fail to compile (BaseContract doesn't implement AssertMultiSurfaceContract):
+        // requires_multi_surface::<BaseContract>();
     }
 }
