@@ -383,12 +383,20 @@ impl RenderTargetRegistry {
         self.targets.contains_key(&id)
     }
 
-    /// Get the number of registered targets.
+    /// Get the number of registered targets (debug-only).
+    ///
+    /// This is a diagnostic helper for debug assertions only.
+    /// Production code should not reason about registry cardinality.
+    #[cfg(debug_assertions)]
     pub fn len(&self) -> usize {
         self.targets.len()
     }
 
-    /// Check if the registry is empty.
+    /// Check if the registry is empty (debug-only).
+    ///
+    /// This is a diagnostic helper for debug assertions only.
+    /// Production code should not reason about registry cardinality.
+    #[cfg(debug_assertions)]
     pub fn is_empty(&self) -> bool {
         self.targets.is_empty()
     }
@@ -506,10 +514,11 @@ mod tests {
     use super::*;
 
     // ========================================================================
-    // Basic Registry Tests
+    // Basic Registry Tests (debug-only, use len/is_empty)
     // ========================================================================
 
     #[test]
+    #[cfg(debug_assertions)]
     fn test_registry_empty_initially() {
         let registry = RenderTargetRegistry::new();
         assert!(registry.is_empty());
@@ -517,6 +526,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
     fn test_registry_default() {
         let registry = RenderTargetRegistry::default();
         assert!(registry.is_empty());

@@ -2087,7 +2087,11 @@ impl WgpuRenderer {
             .resize(surface_id, &self.device, physical_size, scale_factor)
     }
 
-    /// RFC-HAL-081B: Get the number of registered render targets.
+    /// RFC-HAL-081B: Get the number of registered render targets (debug-only).
+    ///
+    /// This is a diagnostic helper for debug assertions only.
+    /// Production code should not reason about registry cardinality.
+    #[cfg(debug_assertions)]
     pub fn render_target_count(&self) -> usize {
         self.multi_targets.len()
     }
