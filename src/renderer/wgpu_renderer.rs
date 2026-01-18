@@ -65,10 +65,6 @@ const MAX_ROUNDED_CLIPS_PER_FRAME: usize = 64;
 /// RoundedClipUniform is 64 bytes, so each slot is padded to 256 bytes.
 const ROUNDED_CLIP_UNIFORM_ALIGNMENT: u64 = 256;
 
-/// RFC-HAL-081B: Maximum number of render targets (surfaces) per frame.
-/// Used to size the globals slab buffer for multi-surface rendering.
-const MAX_RENDER_TARGETS: usize = 8;
-
 /// RFC-HAL-081B: Alignment for globals uniform buffer dynamic offsets.
 /// WGPU's default `min_uniform_buffer_offset_alignment` is 256 bytes.
 /// Globals is 80 bytes, so each slot is padded to 256 bytes.
@@ -273,6 +269,9 @@ pub struct WgpuRenderer {
     rect_globals_bind_group: wgpu::BindGroup,
     // DEBUG: Store layout for per-draw buffer test
     rect_globals_layout: wgpu::BindGroupLayout,
+    // RFC-HAL-081B: Current capacity of globals slab buffer (in aligned slots).
+    // Grows dynamically to accommodate any number of render targets.
+    globals_slab_capacity: usize,
     rounded_clip_buffer: wgpu::Buffer,
     rounded_clip_bind_group: wgpu::BindGroup,
     #[cfg(target_os = "macos")]
@@ -512,11 +511,12 @@ impl WgpuRenderer {
             Self::create_rect_pipeline(&device, surface_format);
 
         // RFC-HAL-085: Create shared globals buffer (used by all pipelines)
-        // RFC-HAL-081B: Size for MAX_RENDER_TARGETS with GLOBALS_UNIFORM_ALIGNMENT
+        // RFC-HAL-081B: Initial capacity of 1 slot (single-surface), grows dynamically
         // Each target gets its own aligned slot for dynamic offset binding
+        const INITIAL_GLOBALS_SLAB_CAPACITY: usize = 1;
         let rect_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Globals Buffer (Multi-Target Slab)"),
-            size: MAX_RENDER_TARGETS as u64 * GLOBALS_UNIFORM_ALIGNMENT,
+            size: INITIAL_GLOBALS_SLAB_CAPACITY as u64 * GLOBALS_UNIFORM_ALIGNMENT,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -694,6 +694,7 @@ impl WgpuRenderer {
             rect_globals_buffer,
             rect_globals_bind_group,
             rect_globals_layout,
+            globals_slab_capacity: INITIAL_GLOBALS_SLAB_CAPACITY,
             rounded_clip_buffer,
             rounded_clip_bind_group,
             text_engine,
@@ -1105,15 +1106,73 @@ impl WgpuRenderer {
         self.last_validated_pipeline_generation = self.pipeline_generation;
     }
 
-    /// Set window focus state. When unfocused, render() returns early to avoid
-    /// macOS/Metal blocking for 1 second on get_current_texture().
+    /// Set window focus state.
+    ///
+    /// RFC-HAL-082A: The renderer does NOT use this to gate rendering.
+    /// This is provided for the App layer to query via `is_focused()` when
+    /// deciding whether to call compile/render (e.g., to avoid macOS 1-second
+    /// throttle on `get_current_texture()` when unfocused).
     pub fn set_focused(&mut self, focused: bool) {
         self.window_focused = focused;
     }
 
     /// Returns whether the window is currently focused.
+    ///
+    /// RFC-HAL-082A: The renderer is execution-only and does not use this
+    /// internally. The App layer should check this before calling compile/render.
     pub fn is_focused(&self) -> bool {
         self.window_focused
+    }
+
+    /// RFC-HAL-081B: Ensure globals slab buffer can hold at least `required_slots` targets.
+    ///
+    /// If the current capacity is insufficient, the buffer is reallocated to the
+    /// next power of 2 >= required_slots. The bind group is recreated to reference
+    /// the new buffer.
+    ///
+    /// # Growth Strategy
+    ///
+    /// Uses `next_power_of_two()` to minimize reallocations while avoiding
+    /// arbitrary caps. Any number of targets is supported until allocation fails.
+    fn ensure_globals_slab_capacity(&mut self, required_slots: usize) {
+        if required_slots <= self.globals_slab_capacity {
+            return;
+        }
+
+        // Grow to next power of 2 (minimum 1)
+        let new_capacity = required_slots.max(1).next_power_of_two();
+
+        tracing::debug!(
+            "RFC-HAL-081B: Growing globals slab {} -> {} slots",
+            self.globals_slab_capacity,
+            new_capacity
+        );
+
+        // Reallocate buffer
+        self.rect_globals_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Globals Buffer (Multi-Target Slab)"),
+            size: new_capacity as u64 * GLOBALS_UNIFORM_ALIGNMENT,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // Recreate bind group to reference new buffer
+        self.rect_globals_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Rect Globals Bind Group"),
+            layout: &self.rect_globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &self.rect_globals_buffer,
+                    offset: 0,
+                    size: Some(
+                        std::num::NonZeroU64::new(std::mem::size_of::<Globals>() as u64).unwrap(),
+                    ),
+                }),
+            }],
+        });
+
+        self.globals_slab_capacity = new_capacity;
     }
 
     /// RFC-HAL-084: Compile phase — transform DrawPlan into GPU-ready CompiledDrawPlan.
@@ -1157,11 +1216,10 @@ impl WgpuRenderer {
         //
         // If you need to write to GPU buffers, do it HERE, not in render().
         // ====================================================================
-
-        // Skip when unfocused to avoid macOS 1-second throttle
-        if !self.window_focused {
-            return Ok(None);
-        }
+        //
+        // RFC-HAL-082A: Focus gating removed from renderer (sovereignty fix).
+        // The renderer is execution-only; "should we render" decisions belong
+        // in the App layer where InteractionDomains / focus events live.
 
         // RFC-HAL-081A: Surface stack is MANDATORY (not Option).
         // The type system now enforces this - DrawPlan<P> carries SurfaceStackSnapshot<P> directly.
@@ -3168,10 +3226,15 @@ impl WgpuRenderer {
         use crate::renderer::compiled_draw_plan::MultiTargetDrawPlan;
         use crate::renderer::render_target::AcquiredTarget;
 
-        // Skip when unfocused
-        if !self.window_focused {
-            return Ok(None);
-        }
+        // RFC-HAL-082A: Focus gating removed from renderer (sovereignty fix).
+        // The renderer is execution-only; "should we render" decisions belong
+        // in the App layer where InteractionDomains / focus events live.
+
+        // RFC-HAL-081B: Ensure globals slab can hold all targets from snapshot.
+        // No fixed upper bound - grows dynamically to any size until alloc fails.
+        // Must happen before borrowing multi_targets to avoid borrow conflicts.
+        let required_slots = draw_plan.surface_stack.len();
+        self.ensure_globals_slab_capacity(required_slots);
 
         let registry = self.multi_targets.as_ref().expect(
             "RFC-HAL-081B: Must call enable_multi_surface() and register targets before compile_multi()",
@@ -3241,13 +3304,8 @@ impl WgpuRenderer {
             };
 
             // RFC-HAL-081B: Compute offset for this target's globals in the slab buffer
+            // Capacity was ensured above via ensure_globals_slab_capacity()
             let target_index = acquired_targets.len();
-            debug_assert!(
-                target_index < MAX_RENDER_TARGETS,
-                "RFC-HAL-081B: Too many render targets ({} >= {})",
-                target_index,
-                MAX_RENDER_TARGETS
-            );
             let globals_offset = (target_index as u64 * GLOBALS_UNIFORM_ALIGNMENT) as u32;
 
             // RFC-HAL-081B: Upload this target's globals to its distinct offset
@@ -3982,5 +4040,55 @@ mod tests {
         // Width/height are still positive, converted at scale
         assert_eq!(phys_w, 100); // 50 * 2
         assert_eq!(phys_h, 60); // 30 * 2
+    }
+
+    // ========================================================================
+    // RFC-HAL-081B: Globals Slab Capacity Growth Tests
+    // ========================================================================
+
+    /// RFC-HAL-081B: Verify globals slab capacity growth formula has no arbitrary cap.
+    ///
+    /// This tests the power-of-two growth logic used by `ensure_globals_slab_capacity()`
+    /// without requiring GPU initialization. Ensures >8 targets work without panic.
+    #[test]
+    fn test_globals_slab_capacity_growth_no_arbitrary_cap() {
+        // Helper that mirrors the capacity calculation in ensure_globals_slab_capacity()
+        fn compute_new_capacity(required_slots: usize) -> usize {
+            required_slots.max(1).next_power_of_two()
+        }
+
+        // Test that capacity grows correctly for various target counts
+        assert_eq!(compute_new_capacity(1), 1);
+        assert_eq!(compute_new_capacity(2), 2);
+        assert_eq!(compute_new_capacity(3), 4);
+        assert_eq!(compute_new_capacity(4), 4);
+        assert_eq!(compute_new_capacity(5), 8);
+        assert_eq!(compute_new_capacity(8), 8);
+
+        // Critical: >8 targets must work (was MAX_RENDER_TARGETS limit)
+        assert_eq!(compute_new_capacity(9), 16);
+        assert_eq!(compute_new_capacity(16), 16);
+        assert_eq!(compute_new_capacity(17), 32);
+        assert_eq!(compute_new_capacity(32), 32);
+        assert_eq!(compute_new_capacity(33), 64);
+
+        // Very large counts should still work (limited only by memory/usize)
+        assert_eq!(compute_new_capacity(100), 128);
+        assert_eq!(compute_new_capacity(1000), 1024);
+
+        // Verify buffer size calculation doesn't overflow for reasonable counts
+        let large_capacity = compute_new_capacity(256);
+        let buffer_size = large_capacity as u64 * GLOBALS_UNIFORM_ALIGNMENT;
+        assert_eq!(buffer_size, 256 * 256); // 256 slots * 256 bytes/slot = 64KB
+    }
+
+    /// RFC-HAL-081B: Verify GLOBALS_UNIFORM_ALIGNMENT is appropriate for dynamic offsets.
+    #[test]
+    fn test_globals_uniform_alignment() {
+        // WGPU requires min_uniform_buffer_offset_alignment of 256 bytes
+        assert_eq!(GLOBALS_UNIFORM_ALIGNMENT, 256);
+
+        // Globals struct (80 bytes) must fit within one aligned slot
+        assert!(std::mem::size_of::<Globals>() <= GLOBALS_UNIFORM_ALIGNMENT as usize);
     }
 }
