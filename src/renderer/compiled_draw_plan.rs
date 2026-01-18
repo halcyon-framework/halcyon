@@ -8,11 +8,11 @@
 //! ```text
 //! DrawPlan (CPU-only, from Build phase)
 //!     ↓
-//! WgpuRenderer::compile()  ← Compile phase
+//! WgpuRenderer::compile_multi()  ← Compile phase
 //!     ↓
-//! CompiledDrawPlan (GPU-ready, this struct)
+//! MultiTargetDrawPlan (GPU-ready)
 //!     ↓
-//! WgpuRenderer::render()  ← Execute phase (command encoding only)
+//! WgpuRenderer::render_multi()  ← Execute phase (command encoding only)
 //! ```
 //!
 //! # Invariants (RFC-HAL-084)
@@ -37,15 +37,12 @@ use std::collections::HashMap;
 
 /// RFC-HAL-084: Compile phase output containing GPU-ready data.
 ///
-/// This is produced by `WgpuRenderer::compile()` and consumed by `WgpuRenderer::render()`.
-/// Contains all the GPU-side state needed to encode draw commands.
+/// **Note:** This generic struct is retained for type-level contract enforcement.
+/// Production rendering uses `MultiTargetDrawPlan` via `compile_multi()`/`render_multi()`.
 ///
 /// # Contract Parameterization (RFC-HAL-081A)
 ///
-/// The `P` type parameter encodes the compositor contract at the type level:
-/// - `CompiledDrawPlan<BaseContract>`: Single-surface constraint enforced
-///
-/// Multi-surface composition would require a different contract marker type.
+/// The `P` type parameter encodes the compositor contract at the type level.
 /// This prevents incompatible code from accidentally using the wrong compiled plans.
 ///
 /// # Lifetime
@@ -61,12 +58,11 @@ use std::collections::HashMap;
 /// 1. **No Clone**: Contains `wgpu::SurfaceTexture` which is not Clone.
 ///    Prevents using the same compiled plan twice.
 ///
-/// 2. **Move semantics**: `render()` takes this by value, not reference.
-///    After render(), the CompiledDrawPlan is consumed and cannot be reused.
-///    Using `&CompiledDrawPlan` would allow illegal reuse across frames.
+/// 2. **Move semantics**: `render_multi()` takes plans by value, not reference.
+///    After render, the plan is consumed and cannot be reused.
 ///
 /// 3. **No public constructor**: All fields are `pub(crate)`.
-///    Only `WgpuRenderer::compile()` can create instances.
+///    Only the renderer can create instances.
 ///
 /// 4. **Frame-scoped**: The `surface_output` field ties this to a specific
 ///    surface texture acquisition, preventing cross-frame storage.

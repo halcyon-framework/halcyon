@@ -39,8 +39,7 @@ pub use render_graph::{
 /// RFC-HAL-040: Monotonically increasing frame counter for GPU resource lifetimes.
 ///
 /// This is the canonical source of truth for resource lifetimes in the renderer.
-/// Each successful call to `WgpuRenderer::render()` that submits GPU work
-/// advances the epoch by exactly 1.
+/// Each successful frame rendered via `render_multi()` advances the epoch by exactly 1.
 ///
 /// ## Semantics
 ///
@@ -54,7 +53,7 @@ pub use render_graph::{
 ///
 /// - Epoch advances only after `queue.submit()` and `output.present()` succeed.
 /// - Epoch does NOT advance on skipped frames (unfocused, surface error before submit).
-/// - Only `WgpuRenderer::render()` may advance the epoch (via private mutation).
+/// - Only `WgpuRenderer::advance_frame()` may advance the epoch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FrameEpoch(pub u64);
 

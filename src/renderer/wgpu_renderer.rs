@@ -32,24 +32,6 @@ use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 
 // ============================================================================
-// RFC-HAL-084: RenderOutput for Platform-Layer Submission
-// ============================================================================
-
-/// Output from render() containing the command buffer and surface texture.
-///
-/// # INV-RG-013 Compliance
-///
-/// This struct is returned from render() so that the platform layer (main.rs)
-/// can perform submission and presentation. The renderer does NOT call
-/// queue.submit() or surface.present() internally.
-pub struct RenderOutput {
-    /// The command buffer ready for submission.
-    pub command_buffer: wgpu::CommandBuffer,
-    /// The surface texture output to present.
-    pub surface_output: wgpu::SurfaceTexture,
-}
-
-// ============================================================================
 // RFC-R-020 Stage 14: Dynamic Uniform Buffer Constants for Per-Batch Clips
 // ============================================================================
 
@@ -357,10 +339,10 @@ pub struct WgpuRenderer {
     rasterization_count: std::cell::Cell<u32>,
 
     // RFC-HAL-084: Phase ordering enforcement (debug only).
-    // Tracks the epoch at which compile() was last called, and whether render() consumed it.
+    // Tracks the epoch at which compile_multi() was last called, and whether render_multi() consumed it.
     // Invariants:
-    // - compile() must be called before render() in a frame
-    // - render() must not be called twice for the same compile() output
+    // - compile_multi() must be called before render_multi() in a frame
+    // - render_multi() must not be called twice for the same compile_multi() output
     #[cfg(debug_assertions)]
     last_compile_epoch: std::cell::Cell<Option<u64>>,
     #[cfg(debug_assertions)]
@@ -514,7 +496,7 @@ impl WgpuRenderer {
             Self::create_rect_pipeline(&device, surface_format);
 
         // RFC-HAL-085: Create shared globals buffer (used by all pipelines)
-        // RFC-HAL-081B: Initial capacity of 1 slot (single-surface), grows dynamically
+        // RFC-HAL-081B: Initial capacity of 1 slot (one window), grows dynamically
         // Each target gets its own aligned slot for dynamic offset binding
         const INITIAL_GLOBALS_SLAB_CAPACITY: usize = 1;
         let rect_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1684,8 +1666,8 @@ impl WgpuRenderer {
     /// RFC-HAL-040 Stage 1: Get the current frame epoch.
     ///
     /// This is a read-only view of the monotonically increasing frame counter.
-    /// The epoch advances by exactly 1 after each successful `render()` call
-    /// that submits GPU work. It does NOT advance on skipped frames (unfocused,
+    /// The epoch advances by exactly 1 via `advance_frame()` after each successful
+    /// frame that submits GPU work. It does NOT advance on skipped frames (unfocused,
     /// surface error before submit).
     ///
     /// Later stages of RFC-HAL-040 will use this for:
@@ -2115,10 +2097,10 @@ impl WgpuRenderer {
         self.multi_targets.contains(surface_id)
     }
 
-    /// RFC-HAL-081B: Compile draw plan for multi-surface rendering.
+    /// RFC-HAL-081B: Compile draw plan for rendering.
     ///
-    /// This is the multi-surface variant of `compile()`. It acquires textures
-    /// from all registered render targets that appear in the compositor snapshot.
+    /// Acquires textures from all registered render targets that appear in the
+    /// compositor snapshot. One window is simply N=1 targets.
     ///
     /// # Arguments
     ///
@@ -2154,7 +2136,7 @@ impl WgpuRenderer {
 
         let registry = &self.multi_targets;
 
-        // RFC-HAL-084: Track compile() invocation for phase ordering enforcement
+        // RFC-HAL-084: Track compile_multi() invocation for phase ordering enforcement
         #[cfg(debug_assertions)]
         {
             self.last_compile_epoch.set(Some(self.frame_epoch.value()));
@@ -2599,8 +2581,8 @@ impl WgpuRenderer {
 
     /// RFC-HAL-081B: Encode render passes for a single target.
     ///
-    /// This is the core rendering logic, extracted to support both single-surface
-    /// and multi-surface modes.
+    /// This is the core rendering logic, used by `render_multi()` for each target
+    /// in the render target set (N ≥ 1).
     ///
     /// # Arguments
     ///

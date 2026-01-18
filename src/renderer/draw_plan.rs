@@ -105,10 +105,8 @@ impl RectVertex {
 ///
 /// # Contract Parameterization (RFC-HAL-081A)
 ///
-/// The `P` type parameter encodes the compositor contract at the type level:
-/// - `DrawPlan<BaseContract>`: Single-surface constraint enforced
-///
-/// Multi-surface composition would require a different contract marker type.
+/// The `P` type parameter encodes the compositor contract at the type level.
+/// Production code uses `DrawPlan<MultiSurfaceContract>` via `build_multi()`.
 #[derive(Debug, Clone)]
 pub struct DrawPlan<P: Contract = BaseContract> {
     // ========================================================================

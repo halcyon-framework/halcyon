@@ -35,11 +35,8 @@ use std::marker::PhantomData;
 ///
 /// # Contract Parameterization (RFC-HAL-081B)
 ///
-/// The `P` type parameter encodes the compositor contract at the type level:
-/// - `DrawPlanBuilder<MultiSurfaceContract>`: Multi-surface rendering (production path)
-/// - `DrawPlanBuilder<BaseContract>`: Single-surface (for testing only)
-///
-/// Use `build_multi()` for production rendering.
+/// The `P` type parameter encodes the compositor contract at the type level.
+/// Use `build_multi()` for all rendering — one window is simply N=1 targets.
 pub struct DrawPlanBuilder<P: Contract = MultiSurfaceContract> {
     batcher: Batcher,
     _phase: PhantomData<P>,
