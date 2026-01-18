@@ -1,3 +1,15 @@
+Status Note:
+
+This RFC defines the original intent and goals of Halcyon’s multi-window architecture.
+
+Structural ownership and authority semantics in this RFC are partially superseded by:
+
+- RFC-HAL-082A (Multi-Window Architecture Amendment)
+- RFC-HAL-002 (Constitution)
+- RFC-HAL-150, RFC-HAL-151, RFC-HAL-081B, RFC-HAL-081C, RFC-HAL-030, RFC-HAL-154
+
+This RFC remains authoritative for intent only.
+
 # **RFC-HAL-082 — Multi-Window Architecture (Halcyon Windowing v1)**
 
 **RFC-HAL-082**
