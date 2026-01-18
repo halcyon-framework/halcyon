@@ -242,6 +242,9 @@ pub struct AcquiredTarget {
     pub logical_size: (u32, u32),
     /// Scale factor at acquisition time.
     pub scale_factor: f32,
+    /// RFC-HAL-081B: Offset into globals buffer for this target (bytes).
+    /// Used for dynamic uniform binding during render.
+    pub globals_offset: u32,
 }
 
 #[cfg(test)]

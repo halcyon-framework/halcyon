@@ -65,6 +65,15 @@ const MAX_ROUNDED_CLIPS_PER_FRAME: usize = 64;
 /// RoundedClipUniform is 64 bytes, so each slot is padded to 256 bytes.
 const ROUNDED_CLIP_UNIFORM_ALIGNMENT: u64 = 256;
 
+/// RFC-HAL-081B: Maximum number of render targets (surfaces) per frame.
+/// Used to size the globals slab buffer for multi-surface rendering.
+const MAX_RENDER_TARGETS: usize = 8;
+
+/// RFC-HAL-081B: Alignment for globals uniform buffer dynamic offsets.
+/// WGPU's default `min_uniform_buffer_offset_alignment` is 256 bytes.
+/// Globals is 80 bytes, so each slot is padded to 256 bytes.
+const GLOBALS_UNIFORM_ALIGNMENT: u64 = 256;
+
 // RectVertex moved to crate::renderer::draw_plan (RFC-HAL-084)
 
 // ============================================================================
@@ -503,19 +512,28 @@ impl WgpuRenderer {
             Self::create_rect_pipeline(&device, surface_format);
 
         // RFC-HAL-085: Create shared globals buffer (used by all pipelines)
+        // RFC-HAL-081B: Size for MAX_RENDER_TARGETS with GLOBALS_UNIFORM_ALIGNMENT
+        // Each target gets its own aligned slot for dynamic offset binding
         let rect_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Globals Buffer"),
-            size: std::mem::size_of::<Globals>() as u64,
+            label: Some("Globals Buffer (Multi-Target Slab)"),
+            size: MAX_RENDER_TARGETS as u64 * GLOBALS_UNIFORM_ALIGNMENT,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
+        // RFC-HAL-081B: Bind only one uniform-sized window for dynamic offset
         let rect_globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rect Globals Bind Group"),
             layout: &rect_globals_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: rect_globals_buffer.as_entire_binding(),
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &rect_globals_buffer,
+                    offset: 0,
+                    size: Some(
+                        std::num::NonZeroU64::new(std::mem::size_of::<Globals>() as u64).unwrap(),
+                    ),
+                }),
             }],
         });
 
@@ -741,6 +759,7 @@ impl WgpuRenderer {
         wgpu::BindGroupLayout,
     ) {
         // RFC-R-020 Stage 4: Create bind group layouts for rect pipeline uniforms
+        // RFC-HAL-081B: Enable dynamic offset for per-target globals in multi-surface mode
         let globals_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Rect Globals Bind Group Layout"),
@@ -749,7 +768,7 @@ impl WgpuRenderer {
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
+                        has_dynamic_offset: true,
                         min_binding_size: None,
                     },
                     count: None,
@@ -1019,12 +1038,19 @@ impl WgpuRenderer {
         self.rect_globals_layout = rect_globals_layout;
 
         // RFC-R-020 Stage 4: Recreate rect bind groups with new layouts
+        // RFC-HAL-081B: Bind only one uniform-sized window for dynamic offset
         self.rect_globals_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rect Globals Bind Group"),
             layout: &self.rect_globals_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: self.rect_globals_buffer.as_entire_binding(),
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &self.rect_globals_buffer,
+                    offset: 0,
+                    size: Some(
+                        std::num::NonZeroU64::new(std::mem::size_of::<Globals>() as u64).unwrap(),
+                    ),
+                }),
             }],
         });
 
@@ -1464,7 +1490,7 @@ impl WgpuRenderer {
                     bg_pass.set_pipeline(&self.rect_pipeline);
                     bg_pass.set_vertex_buffer(0, vb.slice(..));
                     bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                    bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
+                    bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[0]);
 
                     for batch in frame_batches.batches.iter() {
                         // RFC-HAL-081A: Filter by scene_key
@@ -1642,7 +1668,7 @@ impl WgpuRenderer {
                                     pass.set_pipeline(&self.rect_pipeline);
                                     pass.set_vertex_buffer(0, vb.slice(..));
                                     pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                                    pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
+                                    pass.set_bind_group(0, &self.rect_globals_bind_group, &[0]);
                                     *current = CurrentPipeline::Rect;
                                 }
                             }
@@ -1755,7 +1781,7 @@ impl WgpuRenderer {
                 if !text_quads.is_empty() {
                     render_pass.set_pipeline(&self.text_pipeline.pipeline);
                     // RFC-HAL-085: group(0) = shared Globals, group(1) = text resources
-                    render_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
+                    render_pass.set_bind_group(0, &self.rect_globals_bind_group, &[0]);
                     render_pass.set_bind_group(1, &self.text_bind_group, &[]);
                     render_pass.set_vertex_buffer(0, vb.slice(..));
                     render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
@@ -3214,12 +3240,43 @@ impl WgpuRenderer {
                 }
             };
 
+            // RFC-HAL-081B: Compute offset for this target's globals in the slab buffer
+            let target_index = acquired_targets.len();
+            debug_assert!(
+                target_index < MAX_RENDER_TARGETS,
+                "RFC-HAL-081B: Too many render targets ({} >= {})",
+                target_index,
+                MAX_RENDER_TARGETS
+            );
+            let globals_offset = (target_index as u64 * GLOBALS_UNIFORM_ALIGNMENT) as u32;
+
+            // RFC-HAL-081B: Upload this target's globals to its distinct offset
+            // This must happen during compile, not render, because all command buffers
+            // will be submitted together and must reference different buffer regions.
+            let globals = Globals::new(
+                bundle.logical_size.0 as f32,
+                bundle.logical_size.1 as f32,
+                bundle.physical_size.0 as f32,
+                bundle.physical_size.1 as f32,
+                self.gpu_rounded_clips_enabled,
+            );
+            // Pad to GLOBALS_UNIFORM_ALIGNMENT bytes
+            let mut globals_data = [0u8; GLOBALS_UNIFORM_ALIGNMENT as usize];
+            globals_data[..std::mem::size_of::<Globals>()]
+                .copy_from_slice(bytemuck::bytes_of(&globals));
+            self.queue.write_buffer(
+                &self.rect_globals_buffer,
+                globals_offset as u64,
+                &globals_data,
+            );
+
             acquired_targets.push(AcquiredTarget {
                 surface_id,
                 surface_output,
                 physical_size: bundle.physical_size,
                 logical_size: bundle.logical_size,
                 scale_factor: bundle.scale_factor,
+                globals_offset,
             });
         }
 
@@ -3229,10 +3286,6 @@ impl WgpuRenderer {
 
         // RFC-HAL-040 Stage 7: Validate pipelines before buffer operations
         self.validate_pipelines();
-
-        // NOTE: Globals are uploaded per-target in render_multi(), not here.
-        // Each target may have different dimensions and DPI scale factor.
-        // See RFC-HAL-081B: multi-surface globals must be per-target.
 
         // Build vertex/index buffers from flattened primitives
         let (vertices, indices) = self.build_buffers_from_primitives_generic(draw_plan);
@@ -3524,23 +3577,14 @@ impl WgpuRenderer {
             let logical_size = acquired.logical_size;
             let physical_size = acquired.physical_size;
             let target_scale_factor = acquired.scale_factor;
+            let globals_offset = acquired.globals_offset;
 
             let view = surface_output
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
 
-            // RFC-HAL-081B: Upload per-target globals
-            // Each surface may have different dimensions and DPI scale factor.
-            // Globals MUST be uploaded per-target, not once globally.
-            let globals = Globals::new(
-                logical_size.0 as f32,
-                logical_size.1 as f32,
-                physical_size.0 as f32,
-                physical_size.1 as f32,
-                self.gpu_rounded_clips_enabled,
-            );
-            self.queue
-                .write_buffer(&self.rect_globals_buffer, 0, bytemuck::bytes_of(&globals));
+            // RFC-HAL-081B: Globals were uploaded to distinct offsets during compile_multi().
+            // We just use the pre-computed offset for dynamic uniform binding.
 
             let mut encoder = self
                 .device
@@ -3565,6 +3609,7 @@ impl WgpuRenderer {
                 &compiled.text_quads,
                 &compiled.rounded_clip_offsets,
                 compiled.clear_color,
+                globals_offset,
                 logical_size,
                 physical_size,
                 target_scale_factor,
@@ -3587,11 +3632,12 @@ impl WgpuRenderer {
     ///
     /// # Arguments
     ///
+    /// * `globals_offset` - Dynamic offset into globals buffer (bytes)
     /// * `logical_size` - Target logical size (width, height)
     /// * `physical_size` - Target physical size (width, height)
     /// * `scale_factor` - Target DPI scale factor
     ///
-    /// These dimensions MUST be per-target, not renderer-global, to support
+    /// These dimensions and offset MUST be per-target, not renderer-global, to support
     /// multi-surface rendering with different window sizes/DPIs.
     #[allow(clippy::too_many_arguments)]
     fn encode_render_passes_for_target(
@@ -3603,6 +3649,7 @@ impl WgpuRenderer {
         text_quads: &[crate::core::scene::TextQuad],
         rounded_clip_offsets: &std::collections::HashMap<u64, u32>,
         clear_color: wgpu::Color,
+        globals_offset: u32,
         logical_size: (u32, u32),
         physical_size: (u32, u32),
         scale_factor: f32,
@@ -3631,7 +3678,7 @@ impl WgpuRenderer {
                 bg_pass.set_pipeline(&self.rect_pipeline);
                 bg_pass.set_vertex_buffer(0, vb.slice(..));
                 bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
+                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
 
                 for batch in frame_batches.batches.iter() {
                     if batch.scene_key.get() != target_scene_key {
@@ -3726,7 +3773,7 @@ impl WgpuRenderer {
                 main_pass.set_pipeline(&self.rect_pipeline);
                 main_pass.set_vertex_buffer(0, vb.slice(..));
                 main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
+                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
 
                 for batch in frame_batches.batches.iter() {
                     if batch.scene_key.get() != target_scene_key {
@@ -3802,7 +3849,7 @@ impl WgpuRenderer {
                     main_pass.set_pipeline(&self.text_pipeline.pipeline);
                     main_pass.set_vertex_buffer(0, tvb.slice(..));
                     main_pass.set_index_buffer(tib.slice(..), wgpu::IndexFormat::Uint16);
-                    main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[]);
+                    main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
                     main_pass.set_bind_group(1, &self.text_bind_group, &[]);
 
                     // TODO: Filter text quads by scene_key when text batching supports it
