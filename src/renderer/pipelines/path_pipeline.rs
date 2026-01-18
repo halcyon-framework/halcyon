@@ -702,7 +702,7 @@ impl PathPipeline {
             view_formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
         };
 
-        Self::create(&device, &queue, &config)
+        Self::create_with_format(&device, &queue, config.format)
     }
 }
 
@@ -769,7 +769,7 @@ mod tests {
             view_formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
         };
 
-        let mut pipeline = PathPipeline::create(&device, &queue, &dummy_config);
+        let mut pipeline = PathPipeline::create_with_format(&device, &queue, dummy_config.format);
 
         // vertex
         pipeline.ensure_vertex_capacity(&device, 10);
@@ -848,7 +848,7 @@ mod tests {
             view_formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
         };
 
-        let mut pipeline = PathPipeline::create(&device, &queue, &dummy_config);
+        let mut pipeline = PathPipeline::create_with_format(&device, &queue, dummy_config.format);
 
         let vertices = [
             PathVertex {
@@ -941,7 +941,7 @@ mod tests {
             view_formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
         };
 
-        let mut pipeline = PathPipeline::create(&device, &queue, &dummy_config);
+        let mut pipeline = PathPipeline::create_with_format(&device, &queue, dummy_config.format);
         let (globals_bg, clips_bg) =
             create_test_bind_groups(&device, pipeline.bind_group_layouts());
 
@@ -1011,7 +1011,7 @@ mod tests {
             view_formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
         };
 
-        let mut pipeline = PathPipeline::create(&device, &queue, &dummy_config);
+        let mut pipeline = PathPipeline::create_with_format(&device, &queue, dummy_config.format);
         let (globals_bg, clips_bg) =
             create_test_bind_groups(&device, pipeline.bind_group_layouts());
 
