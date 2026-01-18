@@ -190,10 +190,10 @@ impl SurfaceStack {
     /// The snapshot is an immutable, ordered list of BASE surface descriptors only.
     /// Overlay surfaces are filtered out (RFC-HAL-081C: renderer invisibility).
     ///
-    /// # Contract Enforcement
+    /// # Contract Enforcement (RFC-HAL-081A)
     ///
     /// Returns `SurfaceStackSnapshot<BaseContract>`, which enforces the single-surface
-    /// constraint. For multi-surface, use `snapshot_multi()`.
+    /// constraint. For multi-surface (multi-window), use `snapshot_multi()`.
     ///
     /// # Renderer Isolation (RFC-HAL-081C)
     ///
@@ -908,10 +908,10 @@ mod tests {
     // RFC-HAL-081B Multi-Surface Contract Tests
     // ========================================================================
 
-    /// RFC-HAL-081B: BaseContract rejects multiple base surfaces.
+    /// RFC-HAL-081A: BaseContract rejects multiple base surfaces.
     ///
     /// Under BaseContract, creating a second base surface causes snapshot()
-    /// to panic (in debug builds).
+    /// to panic (in debug builds). Use snapshot_multi() for multi-window.
     #[test]
     #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-081A violation")]

@@ -1,26 +1,21 @@
 //! RFC-HAL-081B: Multi-Window End-to-End Demo
 //!
 //! This is a **truth test** - exercising the multi-surface infrastructure
-//! with two real OS windows.
+//! with two real OS windows using MultiSurfaceContract.
 //!
 //! # What This Proves
 //!
 //! 1. Two OS windows can be created and managed
-//! 2. create_surface_for_window() works (surface creation for secondary windows)
+//! 2. create_surface_for_window() works (surface creation for windows)
 //! 3. register_render_target() works (surface registration)
-//! 4. Each window renders independently
+//! 4. Both windows render via compile_multi()/render_multi()
 //! 5. Resize/close isolation works
 //!
-//! # Current Limitation (Discovered)
+//! # MultiSurfaceContract Usage
 //!
-//! The compile_multi()/render_multi() path requires ALL surfaces in multi_targets
-//! registry. But WgpuRenderer::new() creates a primary surface that's NOT in
-//! the registry. To use compile_multi() for true multi-window, you'd need to:
-//! - Either register the primary surface (requires API addition)
-//! - Or create a renderer without a primary surface (requires new constructor)
-//!
-//! This demo uses the single-surface path for Window 1 and demonstrates that
-//! Window 2's surface creation and registration work correctly.
+//! This demo uses `compositor.snapshot_multi()` which returns
+//! `SurfaceStackSnapshot<MultiSurfaceContract>`. This permits multiple
+//! base surfaces, unlike `snapshot()` which enforces single-surface.
 //!
 //! # Architecture Compliance
 //!
@@ -34,7 +29,7 @@
 //! cargo run --release --example multi_window_demo
 //! ```
 
-use halcyon::compositor::{Compositor, SceneKey};
+use halcyon::compositor::{Compositor, MultiSurfaceContract, SceneKey};
 use halcyon::core::math::RectF;
 use halcyon::platform::window::Window;
 use halcyon::renderer::DrawPlanBuilder;
@@ -49,10 +44,12 @@ fn main() {
     println!("=== RFC-HAL-081B: Multi-Window End-to-End Demo ===");
     println!();
     println!("This demo creates TWO OS windows rendering simultaneously.");
+    println!("Both windows render via compile_multi()/render_multi().");
     println!();
     println!("Expected behavior:");
-    println!("  - Window 1: Blue background (800x600)");
-    println!("  - Window 2: Red background (400x300)");
+    println!("  - Window 1: 800x600");
+    println!("  - Window 2: 400x300");
+    println!("  - Both render simultaneously (same clear color for now)");
     println!("  - Resizing one window does NOT affect the other");
     println!("  - Closing one window does NOT crash the other");
     println!();
@@ -62,14 +59,14 @@ fn main() {
     // Create event loop
     let event_loop = EventLoop::new().unwrap();
 
-    // Create Window 1 (primary)
-    let window1_obj = Window::new(&event_loop, "Window 1 - Blue", 800, 600);
+    // Create Window 1
+    let window1_obj = Window::new(&event_loop, "Window 1 (RFC-HAL-081B)", 800, 600);
     let window1 = Arc::new(window1_obj.winit_window);
     let scale_factor1 = window1.scale_factor() as f32;
     let physical_size1 = window1.inner_size();
 
-    // Create Window 2 (secondary)
-    let window2_obj = Window::new(&event_loop, "Window 2 - Red", 400, 300);
+    // Create Window 2
+    let window2_obj = Window::new(&event_loop, "Window 2 (RFC-HAL-081B)", 400, 300);
     let window2 = Arc::new(window2_obj.winit_window);
     let scale_factor2 = window2.scale_factor() as f32;
     let physical_size2 = window2.inner_size();
@@ -78,7 +75,7 @@ fn main() {
     let winit_id1 = window1.id();
     let winit_id2 = window2.id();
 
-    // Create renderer with Window 1 as primary surface
+    // Create renderer (primary surface created here but unused for multi-window)
     let mut renderer = pollster::block_on(WgpuRenderer::new(
         window1.clone(),
         physical_size1.width,
@@ -88,10 +85,12 @@ fn main() {
     // Enable multi-surface mode
     renderer.enable_multi_surface();
 
-    // Create wgpu surface for Window 2
+    // Create wgpu surfaces for BOTH windows via create_surface_for_window
+    // Note: Window 1 gets a second surface (the one from new() is unused)
+    let surface1 = renderer.create_surface_for_window(window1.clone());
     let surface2 = renderer.create_surface_for_window(window2.clone());
 
-    // Create compositor with viewport matching Window 1
+    // Create compositor
     let viewport1 = RectF::new(
         0.0,
         0.0,
@@ -112,12 +111,13 @@ fn main() {
     );
     let surface_id2 = compositor.create_surface(1, viewport2, SceneKey::new(2));
 
-    // Register Window 1's primary surface (it's already the renderer's main surface,
-    // but we need it in the registry for compile_multi)
-    // Note: The primary surface created in WgpuRenderer::new() is separate from multi_targets.
-    // For true multi-window, we need to register both explicitly.
-
-    // For this demo, we'll register Window 2's surface
+    // Register BOTH windows in multi_targets registry
+    renderer.register_render_target(
+        surface_id1,
+        surface1,
+        (physical_size1.width, physical_size1.height),
+        scale_factor1,
+    );
     renderer.register_render_target(
         surface_id2,
         surface2,
@@ -134,8 +134,8 @@ fn main() {
     sizes.insert(winit_id1, (physical_size1.width, physical_size1.height));
     sizes.insert(winit_id2, (physical_size2.width, physical_size2.height));
 
-    // DrawPlanBuilder for scene construction
-    let mut draw_plan_builder = DrawPlanBuilder::new();
+    // DrawPlanBuilder for multi-surface scene construction
+    let mut draw_plan_builder: DrawPlanBuilder<MultiSurfaceContract> = DrawPlanBuilder::new();
 
     println!();
     println!("Windows created. Starting render loop...");
@@ -151,10 +151,10 @@ fn main() {
                             if window_id == winit_id1 {
                                 println!("Window 1 close requested");
                                 window1_open = false;
+                                renderer.unregister_render_target(surface_id1);
                             } else if window_id == winit_id2 {
                                 println!("Window 2 close requested");
                                 window2_open = false;
-                                // Unregister the render target
                                 renderer.unregister_render_target(surface_id2);
                             }
 
@@ -171,7 +171,11 @@ fn main() {
 
                                 if window_id == winit_id1 && window1_open {
                                     println!("Window 1 resized to {}x{}", size.width, size.height);
-                                    renderer.resize(size.width, size.height);
+                                    renderer.resize_render_target(
+                                        surface_id1,
+                                        (size.width, size.height),
+                                        scale_factor1,
+                                    );
 
                                     // Update compositor viewport for surface 1
                                     let logical_w = size.width as f32 / scale_factor1;
@@ -216,33 +220,28 @@ fn main() {
                                 return;
                             }
 
-                            // For this minimal demo, we render simple colored backgrounds
-                            // In a real app, you'd build scene content for each surface
+                            // Use MultiSurfaceContract snapshot for multi-window
+                            let snapshot = compositor.snapshot_multi();
+                            let scene = halcyon::core::scene::SceneGraph::new();
+                            let draw_plan = draw_plan_builder.build_multi(&scene, snapshot);
 
-                            // For now, use single-surface path for Window 1 only
-                            // (multi-surface path requires both surfaces in registry,
-                            // but primary surface isn't in multi_targets registry)
-
-                            if window1_open && window_id == winit_id1 {
-                                // Single-surface render for Window 1
-                                let snapshot = compositor.snapshot();
-                                let scene = halcyon::core::scene::SceneGraph::new();
-                                let draw_plan =
-                                    draw_plan_builder.build_with_surfaces(&scene, snapshot);
-
-                                match renderer.compile(&draw_plan) {
-                                    Ok(Some(compiled)) => {
-                                        let output = renderer.render(compiled);
+                            // Render via compile_multi/render_multi
+                            match renderer.compile_multi(&draw_plan) {
+                                Ok(Some(compiled)) => {
+                                    let outputs = renderer.render_multi(compiled);
+                                    for output in outputs {
                                         renderer
                                             .queue()
                                             .submit(std::iter::once(output.command_buffer));
                                         output.surface_output.present();
-                                        renderer.advance_frame();
                                     }
-                                    Ok(None) => {}
-                                    Err(e) => {
-                                        eprintln!("Window 1 render error: {:?}", e);
-                                    }
+                                    renderer.advance_frame();
+                                }
+                                Ok(None) => {
+                                    // No render needed (e.g., no registered targets)
+                                }
+                                Err(e) => {
+                                    eprintln!("Multi-surface render error: {:?}", e);
                                 }
                             }
 

@@ -1,6 +1,12 @@
-//! RFC-HAL-081A: Compositor Core Surfaces
+//! Compositor Core Surfaces
 //!
-//! This module implements the compositor subsystem under RFC-HAL-081A enforcement.
+//! This module implements the compositor subsystem with two contract modes:
+//!
+//! # Contract Selection
+//!
+//! - **BaseContract (RFC-HAL-081A)**: Single base surface only. Use `snapshot()`.
+//! - **MultiSurfaceContract (RFC-HAL-081B)**: Multiple base surfaces permitted.
+//!   Use `snapshot_multi()` for multi-window rendering.
 //!
 //! # Authority Boundaries (RFC-HAL-081A, RFC-HAL-150)
 //!
@@ -22,12 +28,6 @@
 //! - Track surface lifetime (INV-COMP-P05)
 //! - Apply surface-level occlusion (INV-COMP-P06)
 //! - Expose bounds/clips/transforms (INV-COMP-P07)
-//!
-//! # Current Contract Scope
-//!
-//! - Single window only
-//! - Core surfaces and surface stack
-//! - No overlays, modal, capture, or focus
 //!
 //! # Module Structure
 //!
@@ -200,10 +200,11 @@ impl Compositor {
     /// (EventFlow, RenderGraph). The compositor exposes descriptors
     /// but does not execute routing or rendering.
     ///
-    /// # Contract
+    /// # Contract Enforcement (RFC-HAL-081A)
     ///
-    /// Enforces single base surface constraint (RFC-HAL-081A).
-    /// For multi-surface, use `snapshot_multi()`.
+    /// Enforces single base surface constraint. Panics in debug builds
+    /// if more than one base surface exists.
+    /// For multi-window/multi-surface, use `snapshot_multi()`.
     pub fn snapshot(&self) -> SurfaceStackSnapshot {
         self.stack.snapshot()
     }

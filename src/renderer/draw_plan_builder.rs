@@ -160,6 +160,61 @@ impl<P: AssertBaseContract> DrawPlanBuilder<P> {
     }
 }
 
+// ============================================================================
+// RFC-HAL-081B Multi-Surface Contract APIs
+// ============================================================================
+
+use crate::compositor::MultiSurfaceContract;
+
+impl DrawPlanBuilder<MultiSurfaceContract> {
+    /// Build a DrawPlan for multi-surface rendering (RFC-HAL-081B).
+    ///
+    /// # Multi-Surface Contract
+    ///
+    /// Unlike `build_with_surfaces()`, this method permits multiple base surfaces.
+    /// Each surface has its own scene_key for content routing during render.
+    ///
+    /// # Arguments
+    ///
+    /// * `scene` - The scene graph to build from
+    /// * `surface_stack` - Compositor surface stack with multiple surfaces
+    pub fn build_multi(
+        &mut self,
+        scene: &SceneGraph,
+        surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
+    ) -> DrawPlan<MultiSurfaceContract> {
+        // RFC-HAL-081B: Multiple surfaces permitted. Pick first visible for batching.
+        // In a full implementation, content would be routed per-surface by scene_key.
+        let visible_surfaces: Vec<_> = surface_stack.iter().filter(|s| s.is_visible()).collect();
+
+        // Use first visible surface's scene_key for batching
+        let scene_key = if let Some(first) = visible_surfaces.first() {
+            SceneKey::try_new(first.scene_key)
+                .expect("RFC-HAL-081B violation: compositor provided scene_key = 0")
+        } else {
+            // No visible surfaces - use BASE as fallback
+            SceneKey::BASE
+        };
+
+        self.batcher.begin_frame(scene_key);
+        self.batcher.flatten_scene(&scene.root);
+        let frame_batches = self.batcher.build_batches();
+
+        let primitives = self.batcher.primitives().to_vec();
+
+        DrawPlan {
+            primitives,
+            path_draws: frame_batches.paths.clone(),
+            path_clips: frame_batches.path_clips.clone(),
+            batches: frame_batches.batches.clone(),
+            total_vertices: frame_batches.total_vertices,
+            total_indices: frame_batches.total_indices,
+            clear_color: scene.clear_color,
+            surface_stack,
+        }
+    }
+}
+
 impl<P: Contract> Default for DrawPlanBuilder<P> {
     fn default() -> Self {
         Self::new()
