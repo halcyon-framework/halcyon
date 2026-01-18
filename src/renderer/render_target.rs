@@ -91,13 +91,14 @@ impl RenderTarget {
 
 /// RFC-HAL-081B: Per-surface GPU state bundle.
 ///
-/// Contains all the WGPU state needed to render to a single surface.
+/// Contains the WGPU surface needed to render to a single target.
 /// Multiple SurfaceBundles can coexist, sharing the same Device and Queue.
 ///
-/// # RFC-HAL-030 Compliance
+/// # Configuration Authority
 ///
-/// Each bundle tracks its own present policy and surface configuration,
-/// following the per-surface swapchain semantics from RFC-HAL-030.
+/// SurfaceBundle does NOT store SurfaceConfiguration. The renderer is the
+/// single authority for swapchain configuration. The registry applies
+/// configurations verbatim when instructed.
 ///
 /// # Size Authority
 ///
@@ -107,8 +108,6 @@ impl RenderTarget {
 pub struct SurfaceBundle {
     /// The WGPU surface for this target.
     pub surface: wgpu::Surface<'static>,
-    /// Current surface configuration (includes physical size as width/height).
-    pub config: wgpu::SurfaceConfiguration,
 }
 
 impl SurfaceBundle {
@@ -116,22 +115,22 @@ impl SurfaceBundle {
     ///
     /// # Arguments
     ///
-    /// * `surface` - The WGPU surface (already configured)
-    /// * `config` - Surface configuration (width/height are physical pixels)
-    pub fn new(surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration) -> Self {
-        Self { surface, config }
+    /// * `surface` - The WGPU surface
+    pub fn new(surface: wgpu::Surface<'static>) -> Self {
+        Self { surface }
     }
 
-    /// Reconfigure the surface with new physical size.
+    /// Configure the surface with the provided configuration.
+    ///
+    /// The registry applies configurations verbatim. The renderer is the
+    /// single authority for swapchain policy; this method just executes.
     ///
     /// # Arguments
     ///
     /// * `device` - GPU device (shared)
-    /// * `physical_size` - New (width, height) in physical pixels
-    pub fn reconfigure(&mut self, device: &wgpu::Device, physical_size: (u32, u32)) {
-        self.config.width = physical_size.0;
-        self.config.height = physical_size.1;
-        self.surface.configure(device, &self.config);
+    /// * `config` - Surface configuration (renderer-provided)
+    pub fn configure(&self, device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) {
+        self.surface.configure(device, config);
     }
 
     /// Get the current texture for this frame.
@@ -243,22 +242,25 @@ impl RenderTargetRegistry {
         Ok(entry.bundle)
     }
 
-    /// INV-RT-004: Resize a registered render target.
+    /// INV-RT-004: Configure a registered render target.
+    ///
+    /// The registry applies configurations verbatim. The renderer is the
+    /// single authority for swapchain policy.
     ///
     /// # Returns
     ///
-    /// * `Ok(())` - Target resized successfully
+    /// * `Ok(())` - Target configured successfully
     /// * `Err(NotRegistered)` - SurfaceId not found
     /// * `Err(ResizeWhileAcquired)` - Target is currently acquired
-    pub fn resize(
-        &mut self,
+    pub fn configure(
+        &self,
         id: SurfaceId,
         device: &wgpu::Device,
-        physical_size: (u32, u32),
+        config: &wgpu::SurfaceConfiguration,
     ) -> Result<(), RenderTargetError> {
         let entry = self
             .targets
-            .get_mut(&id)
+            .get(&id)
             .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
 
         // INV-RT-004: Check if acquired
@@ -266,7 +268,7 @@ impl RenderTargetRegistry {
             return Err(RenderTargetError::ResizeWhileAcquired { surface_id: id });
         }
 
-        entry.bundle.reconfigure(device, physical_size);
+        entry.bundle.configure(device, config);
         Ok(())
     }
 

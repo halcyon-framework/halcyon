@@ -1,40 +1,50 @@
-# RFC-HAL-081B: Multi-Surface Compositor (Phase-2 Design)
+# RFC-HAL-081B: Multi-Surface Compositor
 
-**Status:** Type-Level Complete (Implementation Design-Only)
+**Status:** CLOSED (Fully Implemented)
+**Closure Date:** 2026-01-18
 **Freeze Date:** 2026-01-16
 **Author:** Design Document
 **Date:** 2026-01-16
-**Depends On:** RFC-HAL-081A (Phase-1, frozen)
+**Depends On:** RFC-HAL-081A (closed)
 **Related:** RFC-HAL-081C (Overlay Surface Integration)
+
+> **CLOSURE NOTICE:** This RFC is fully implemented and permanently closed as of 2026-01-18.
+> The multi-window rendering execution model is complete. No provisional state remains.
+> No changes permitted without a new RFC explicitly reopening this area.
 
 ## Abstract
 
-This RFC defines Phase-2 of the compositor subsystem: multi-surface composition. It specifies the routing model, batcher
-changes, renderer contract, and compile-time boundaries without modifying any Phase-1 code.
+This RFC defines the multi-surface compositor execution model. It specifies the routing model, batcher
+changes, renderer contract, and compile-time boundaries.
 
 **Scope clarification:**
 
-- This RFC (081B) covers: batching, scene_key partitioning, renderer contracts
+- This RFC (081B) covers: batching, scene_key partitioning, renderer contracts, render target registry
 - Overlay surface contract (roles, provenance, lifetime, z-order) is defined in RFC-HAL-081C
-
-Phase-1 remains frozen.
 
 ## Implementation Status
 
-**Type-Level Preparation (COMPLETE):**
+**FULLY IMPLEMENTED AND CLOSED.**
+
+All components are production-ready:
+
 - `SurfaceRole` sealed trait with `BaseSurfaceTag` and `OverlaySurfaceTag` implementations
 - `SurfaceDescriptor<R: SurfaceRole>` generic parameter (default=BaseSurfaceTag)
 - `SurfaceStackSnapshot` typed to expose only `BaseSurfaceTag` surfaces under BaseContract
 - ABI guard updated to enforce exhaustive field destructuring
-- Overlay types exist as markers but are unconstructible in renderer paths
+- Multi-surface batching via `compile_multi()` / `render_multi()`
+- Scene-key partitioning in batcher
+- `RenderTargetRegistry` with RAII acquisition model
+- Swapchain configuration authority solely in `WgpuRenderer`
+- All debug-only diagnostics properly gated
 
-**Behavior Implementation (DESIGN-ONLY):**
-- Multi-surface batching: NOT IMPLEMENTED
-- Scene-key partitioning: NOT IMPLEMENTED
-- Partitioned DrawPlan: NOT IMPLEMENTED
-- Phase2 contract marker: NOT IMPLEMENTED
+**Binding Invariants (INV-RT-00x series):**
 
-The behavior sections below remain design documentation for future implementation.
+- INV-RT-004: No configure while acquired
+- INV-RT-005/007/008: Acquire-only rendering, RAII enforced
+- No registry introspection in release builds
+- No size/scale/config state in registry
+- Renderer is sole authority for `wgpu::SurfaceConfiguration`
 
 ---
 

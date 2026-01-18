@@ -175,7 +175,6 @@ fn main() {
                                     let _ = renderer.resize_render_target(
                                         surface_id1,
                                         (size.width, size.height),
-                                        scale_factor1,
                                     );
 
                                     // Update compositor viewport for surface 1
@@ -190,7 +189,6 @@ fn main() {
                                     let _ = renderer.resize_render_target(
                                         surface_id2,
                                         (size.width, size.height),
-                                        scale_factor2,
                                     );
 
                                     // Update compositor viewport for surface 2

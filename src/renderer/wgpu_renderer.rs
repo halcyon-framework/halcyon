@@ -2028,7 +2028,7 @@ impl WgpuRenderer {
         physical_size: (u32, u32),
         scale_factor: f32,
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
-        // Configure the surface with renderer's format
+        // Build configuration (renderer is the single authority)
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: self.surface_format,
@@ -2039,9 +2039,12 @@ impl WgpuRenderer {
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
+
+        // Configure surface before registration
         surface.configure(&self.device, &config);
 
-        let bundle = crate::renderer::render_target::SurfaceBundle::new(surface, config);
+        // Register bundle (stores only surface, not config)
+        let bundle = crate::renderer::render_target::SurfaceBundle::new(surface);
         self.multi_targets.register(surface_id, bundle)
     }
 
@@ -2061,6 +2064,9 @@ impl WgpuRenderer {
 
     /// RFC-HAL-081B: Resize a registered render target.
     ///
+    /// Renderer builds the full configuration and passes it to the registry.
+    /// The registry applies it verbatim.
+    ///
     /// # Arguments
     ///
     /// * `surface_id` - The target to resize
@@ -2072,12 +2078,25 @@ impl WgpuRenderer {
     /// * `Err(NotRegistered)` - SurfaceId not found
     /// * `Err(ResizeWhileAcquired)` - Target is currently acquired (INV-RT-004)
     pub fn resize_render_target(
-        &mut self,
+        &self,
         surface_id: crate::compositor::SurfaceId,
         physical_size: (u32, u32),
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
+        // Build configuration (renderer is the single authority)
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: self.surface_format,
+            width: physical_size.0,
+            height: physical_size.1,
+            present_mode: self.default_present_mode,
+            alpha_mode: self.default_alpha_mode,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+
+        // Registry applies config verbatim
         self.multi_targets
-            .resize(surface_id, &self.device, physical_size)
+            .configure(surface_id, &self.device, &config)
     }
 
     /// RFC-HAL-081B: Get the number of registered render targets (debug-only).
@@ -2519,13 +2538,39 @@ impl WgpuRenderer {
                  compile_multi() should have verified this",
             );
 
-            // Debug assertion: target is now acquired
+            // Debug assertion: target is now acquired.
+            // While acquired, configure() will fail with ResizeWhileAcquired,
+            // enforcing swapchain immutability during encoding.
             #[cfg(debug_assertions)]
-            debug_assert!(
-                self.multi_targets.is_acquired(surface_id),
-                "INV-RT-008: Target {:?} must be acquired before encoding render passes",
-                surface_id
-            );
+            {
+                debug_assert!(
+                    self.multi_targets.is_acquired(surface_id),
+                    "INV-RT-008: Target {:?} must be acquired before encoding render passes",
+                    surface_id
+                );
+                // INV-RT-004: Configuration is blocked while acquired.
+                // Any call to configure() for this surface_id will fail.
+                debug_assert!(
+                    self.multi_targets
+                        .configure(
+                            surface_id,
+                            &self.device,
+                            &wgpu::SurfaceConfiguration {
+                                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                                format: self.surface_format,
+                                width: 1,
+                                height: 1,
+                                present_mode: self.default_present_mode,
+                                alpha_mode: self.default_alpha_mode,
+                                view_formats: vec![],
+                                desired_maximum_frame_latency: 2,
+                            }
+                        )
+                        .is_err(),
+                    "INV-RT-004 VIOLATION: configure() must fail while target {:?} is acquired",
+                    surface_id
+                );
+            }
 
             // Acquire the surface texture just-in-time via the guard
             let surface_output = match guard.get_current_texture() {
