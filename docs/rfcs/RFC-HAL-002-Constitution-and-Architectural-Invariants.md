@@ -64,9 +64,118 @@ Widgets receive data in read-only form and return mutations through explicit, co
 Scene graph must always reflect a stable, deterministic GPU command stream.
 No mid-frame mutation of layout or widget tree is allowed.
 
+### **Pillar F — Engine Sovereignty**
+
+Halcyon is the **exclusive authority** over all semantic interpretation.
+The operating system is **transport only** — it delivers events and presents frames, but owns no semantics.
+No OS callback, platform signal, or external system may directly mutate focus, capture, modality, routing, layout, composition, draw order, or frame loop semantics.
+
+#### Sovereignty Invariants
+
+The following invariants establish Halcyon's exclusive semantic authority. These invariants **take precedence** over any conflicting RFC text, implementation, or extension. If conflict exists, these invariants govern.
+
+**INV-SOV-OS-TRANSPORT-ONLY**
+
+The operating system layer MUST be treated as transport primitives only:
+* Event ingress (raw input delivery)
+* Surface allocation (windows, GPU contexts)
+* Presentation (frame submission to display)
+* Integration hooks (clipboard, IME, accessibility bridges)
+
+The OS MUST NOT be treated as authoritative for any semantic domain.
+
+**INV-SOV-SEMANTIC-OWNERSHIP**
+
+Halcyon is the **exclusive owner** of the following semantic domains:
+
+| Domain | Description |
+|--------|-------------|
+| Focus | Which widget/window has keyboard focus |
+| Capture | Pointer capture state and lifetime |
+| Modality | Modal behavior and input blocking |
+| Routing | Event dispatch targets and order |
+| Layout | All geometry computation (positions, sizes, constraints) |
+| Composition | Surface ordering, layering, overlay management |
+| Draw Order | Paint order within and across surfaces |
+| Frame Loop Semantics | Frame timing, throttling, phase execution |
+
+No external system may claim authority over these domains.
+
+**INV-SOV-NO-OS-FALLBACK**
+
+Halcyon MUST NOT implement "fallback" paths that delegate semantic authority to the OS:
+* No "let OS handle focus" paths
+* No "let OS manage capture" paths
+* No "let OS decide modality" paths
+* No platform-specific semantic shortcuts
+
+All semantic decisions MUST be made within Halcyon's engine layer.
+
+**INV-SOV-ADVISORY-SIGNALS**
+
+OS signals (window focus events, activation events, etc.) are **advisory inputs** that Halcyon MAY:
+* Accept and project into engine state
+* Ignore entirely
+* Transform before projection
+* Defer to a later frame
+* Reinterpret based on engine context
+
+The engine is never obligated to honor OS signals verbatim.
+
+#### Sovereignty Prohibitions
+
+**FORBID-SOV-AUTHORITY-BLEED**
+
+Direct platform callbacks MUST NOT mutate semantic state.
+
+Forbidden patterns:
+* OS focus callback directly setting `focused_widget`
+* OS activation callback directly modifying capture state
+* Platform event handler directly mutating routing tables
+* Window manager callback directly changing modal stack
+
+All semantic mutations MUST be performed by engine-owned mechanisms, not directly inside platform callbacks.
+
+**FORBID-SOV-IMPLICIT-SEMANTICS**
+
+Halcyon MUST NOT infer semantic intent from OS window state beyond explicitly projected signals.
+
+Forbidden patterns:
+* Assuming "window active = all widgets focusable"
+* Assuming "window minimized = pause all interaction"
+* Assuming "OS modal flag = engine modal behavior"
+* Deriving capture state from OS cursor confinement
+
+Semantic state MUST be explicitly computed from Halcyon's own state model.
+
+#### Sovereignty Precedence and Cross-References
+
+**Precedence Statement**
+
+If any RFC, implementation, or extension implies OS semantic authority over focus, capture, modality, routing, layout, composition, draw order, or frame loop semantics, that implication is **invalid** and MUST be corrected to comply with this Constitution.
+
+**Dependent Constraints**
+
+The sovereignty invariants are enforced by and constrain:
+
+* **RFC-HAL-150** — Compositor Authority and Limits: compositor is projection-only, receives authorized geometry, does not own semantics
+* **RFC-HAL-151** — Interaction Domains: focus/capture/routing are Halcyon-scoped, not OS-scoped
+* **RFC-HAL-139** — OS Mediation / Capability Gating: Halcyon requests capabilities; OS mediates access but does not own semantic interpretation
+* **RFC-HAL-030** — Presentation Policy: visual presentation is separate from engine semantics; presentation follows engine authority
+* **RFC-HAL-081B / 081C** — Surface Stack / Overlays: surface ordering is compositor-internal, not OS-managed
+
+**Authority Bleed Examples (Non-Normative)**
+
+The following are examples of authority bleed violations that MUST be prevented:
+
+1. **Focus bleed**: OS `WM_SETFOCUS` directly calling `focus_manager.set_focus(widget_id)` — violates FORBID-SOV-AUTHORITY-BLEED
+2. **Capture bleed**: OS `WM_CAPTURECHANGED` directly releasing engine capture state — violates INV-SOV-SEMANTIC-OWNERSHIP
+3. **Modal bleed**: OS dialog callback directly pushing to engine modal stack — violates FORBID-SOV-IMPLICIT-SEMANTICS
+4. **Routing bleed**: Platform-specific input handler bypassing EventRouter — violates INV-SOV-NO-OS-FALLBACK
+
 ---
 
-# 3. Permanent Prohibitions (“Poisons”)
+# 3. Permanent Prohibitions ("Poisons")
 
 These are the actions that **must never occur** anywhere in Halcyon.
 Each one is paired with its required antidote in Section 4.

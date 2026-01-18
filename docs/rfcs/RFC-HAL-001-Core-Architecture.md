@@ -64,6 +64,54 @@ This document describes how these parts interrelate.
 
 ---
 
+# 2.5 Sovereignty Boundary (Binding)
+
+Halcyon operates under a strict **sovereignty model** that defines the boundary between OS/platform primitives and engine-owned semantics.
+
+### 2.5.1 OS Role: Transport Only
+
+The operating system and platform layer MUST be treated as **transport primitives only**:
+
+* **Event ingress** — OS delivers raw input events (pointer, keyboard, touch, focus signals)
+* **Surface allocation** — OS provides drawable surfaces (windows, GPU contexts)
+* **Presentation** — OS presents rendered frames to display
+* **Integration hooks** — OS provides clipboard, IME, accessibility bridges
+
+The OS role is **non-authoritative**. OS signals are advisory inputs that Halcyon MAY ignore, transform, defer, or reinterpret.
+
+### 2.5.2 Halcyon Role: Exclusive Semantic Authority
+
+Halcyon is the **exclusive owner** of all semantic interpretation within the engine. The following domains are Halcyon-owned:
+
+| Semantic Domain | Authority |
+|-----------------|-----------|
+| **Focus** | Halcyon determines which widget/window has focus |
+| **Capture** | Halcyon owns pointer capture state and lifetime |
+| **Modality** | Halcyon defines modal behavior and input blocking |
+| **Routing** | Halcyon decides event dispatch targets and order |
+| **Layout** | Halcyon computes all geometry (positions, sizes, constraints) |
+| **Composition** | Halcyon orders surfaces, layers, and overlays |
+| **Draw Order** | Halcyon determines paint order within and across surfaces |
+| **Frame Loop Semantics** | Halcyon controls frame timing, throttling, and phase execution |
+
+No OS callback, platform signal, or external system may directly mutate these semantic domains.
+
+### 2.5.3 Precedence
+
+If any RFC, implementation, or extension implies OS semantic authority over any domain listed above, that implication is **invalid** under RFC-HAL-002 (Constitution).
+
+### 2.5.4 Dependent RFCs
+
+The sovereignty boundary constrains and is enforced by:
+
+* **RFC-HAL-150** — Compositor authority limits (compositor is projection-only)
+* **RFC-HAL-151** — Interaction domains (focus scoped to Halcyon, not OS)
+* **RFC-HAL-139** — OS mediation / capability gating (Halcyon requests capabilities; OS mediates but does not own semantics)
+* **RFC-HAL-030** — Presentation policy (visual presentation separate from engine semantics)
+* **RFC-HAL-081B / 081C** — Surface stack / overlays (compositor-internal, not OS-managed)
+
+---
+
 # 3. The App
 
 The **App** is the root of the entire UI system.
