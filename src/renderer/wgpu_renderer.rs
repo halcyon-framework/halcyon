@@ -2092,7 +2092,11 @@ impl WgpuRenderer {
         self.multi_targets.len()
     }
 
-    /// RFC-HAL-081B: Check if a render target is registered.
+    /// RFC-HAL-081B: Check if a render target is registered (debug-only).
+    ///
+    /// This is a diagnostic helper for debug assertions only.
+    /// Production code should not query registration state.
+    #[cfg(debug_assertions)]
     pub fn has_render_target(&self, surface_id: crate::compositor::SurfaceId) -> bool {
         self.multi_targets.contains(surface_id)
     }

@@ -373,7 +373,12 @@ impl RenderTargetRegistry {
         self.targets.get_mut(&id).map(|e| &mut e.bundle)
     }
 
-    /// Check if a target is registered.
+    /// Check if a target is registered (debug-only).
+    ///
+    /// This is a diagnostic helper for debug assertions only.
+    /// Production code should not query registration state; use `acquire()`
+    /// which returns an error if the target is not registered.
+    #[cfg(debug_assertions)]
     pub fn contains(&self, id: SurfaceId) -> bool {
         self.targets.contains_key(&id)
     }
