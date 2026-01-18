@@ -145,7 +145,7 @@ fn main() {
                         WinitWindowEvent::Resized(size) => {
                             // Resize render target if registered
                             if let Some(id) = base_surface_id {
-                                renderer.resize_render_target(
+                                let _ = renderer.resize_render_target(
                                     id,
                                     (size.width, size.height),
                                     scale_factor,
@@ -187,14 +187,18 @@ fn main() {
                                     if let Some(first_surface) = frame.surface_stack.iter().next() {
                                         let id = first_surface.id;
                                         let physical_size = window.inner_size();
-                                        renderer.register_render_target(
-                                            id,
-                                            wgpu_surface
-                                                .take()
-                                                .expect("wgpu_surface already consumed"),
-                                            (physical_size.width, physical_size.height),
-                                            scale_factor,
-                                        );
+                                        renderer
+                                            .register_render_target(
+                                                id,
+                                                wgpu_surface
+                                                    .take()
+                                                    .expect("wgpu_surface already consumed"),
+                                                (physical_size.width, physical_size.height),
+                                                scale_factor,
+                                            )
+                                            .expect(
+                                                "RFC-HAL-081B: Failed to register render target",
+                                            );
                                         base_surface_id = Some(id);
                                         render_target_registered = true;
                                     }

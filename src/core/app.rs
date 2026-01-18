@@ -4179,12 +4179,14 @@ impl App {
             compositor.create_surface(0, viewport_rect, crate::compositor::SceneKey::BASE);
 
         // RFC-HAL-081B: Register the render target for the base surface
-        renderer.register_render_target(
-            base_surface_id,
-            wgpu_surface,
-            (physical_size.width, physical_size.height),
-            scale_factor as f32,
-        );
+        renderer
+            .register_render_target(
+                base_surface_id,
+                wgpu_surface,
+                (physical_size.width, physical_size.height),
+                scale_factor as f32,
+            )
+            .expect("RFC-HAL-081B: Failed to register render target");
         // RFC-HAL-083 Phase-4: Identity-only snapshot for scene diff (no heavy data)
         // Only used in debug builds for diff logging.
         #[cfg(debug_assertions)]
@@ -4402,7 +4404,7 @@ impl App {
                                 // This reduces 100-200+ resize events/second to 1 per frame
                                 if let Some(size) = pending_resize.take() {
                                     // RFC-HAL-081B: Resize via render target registry
-                                    renderer.resize_render_target(
+                                    let _ = renderer.resize_render_target(
                                         base_surface_id,
                                         (size.width, size.height),
                                         scale_factor as f32,

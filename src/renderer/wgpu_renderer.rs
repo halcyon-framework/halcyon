@@ -2034,13 +2034,18 @@ impl WgpuRenderer {
     /// * `surface` - The WGPU surface (created from OS window handle)
     /// * `physical_size` - (width, height) in physical pixels
     /// * `scale_factor` - HiDPI scale factor
+    ///
+    /// # Returns
+    ///
+    /// * `Ok(())` - Target registered successfully
+    /// * `Err(DuplicateRegistration)` - SurfaceId already registered (INV-RT-002)
     pub fn register_render_target(
         &mut self,
         surface_id: crate::compositor::SurfaceId,
         surface: wgpu::Surface<'static>,
         physical_size: (u32, u32),
         scale_factor: f32,
-    ) {
+    ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
         // Configure the surface with renderer's format
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -2060,14 +2065,21 @@ impl WgpuRenderer {
             physical_size,
             scale_factor,
         );
-        self.multi_targets.register(surface_id, bundle);
+        self.multi_targets.register(surface_id, bundle)
     }
 
     /// RFC-HAL-081B: Unregister a render target.
     ///
-    /// Returns true if the target was found and removed.
-    pub fn unregister_render_target(&mut self, surface_id: crate::compositor::SurfaceId) -> bool {
-        self.multi_targets.unregister(surface_id).is_some()
+    /// # Returns
+    ///
+    /// * `Ok(())` - Target removed successfully
+    /// * `Err(NotRegistered)` - SurfaceId not found
+    /// * `Err(UnregisterWhileAcquired)` - Target is currently acquired (INV-RT-009)
+    pub fn unregister_render_target(
+        &mut self,
+        surface_id: crate::compositor::SurfaceId,
+    ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
+        self.multi_targets.unregister(surface_id).map(|_| ())
     }
 
     /// RFC-HAL-081B: Resize a registered render target.
@@ -2078,18 +2090,19 @@ impl WgpuRenderer {
     /// * `physical_size` - New (width, height) in physical pixels
     /// * `scale_factor` - New scale factor
     ///
-    /// Returns true if the target was found and resized.
+    /// # Returns
+    ///
+    /// * `Ok(())` - Target resized successfully
+    /// * `Err(NotRegistered)` - SurfaceId not found
+    /// * `Err(ResizeWhileAcquired)` - Target is currently acquired (INV-RT-004)
     pub fn resize_render_target(
         &mut self,
         surface_id: crate::compositor::SurfaceId,
         physical_size: (u32, u32),
         scale_factor: f32,
-    ) -> bool {
-        if let Some(bundle) = self.multi_targets.get_mut(surface_id) {
-            bundle.reconfigure(&self.device, physical_size, scale_factor);
-            return true;
-        }
-        false
+    ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
+        self.multi_targets
+            .resize(surface_id, &self.device, physical_size, scale_factor)
     }
 
     /// RFC-HAL-081B: Get the number of registered render targets.

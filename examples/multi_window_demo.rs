@@ -109,18 +109,22 @@ fn main() {
     let surface_id2 = compositor.create_surface(1, viewport2, SceneKey::new(2));
 
     // Register BOTH windows in multi_targets registry
-    renderer.register_render_target(
-        surface_id1,
-        surface1,
-        (physical_size1.width, physical_size1.height),
-        scale_factor1,
-    );
-    renderer.register_render_target(
-        surface_id2,
-        surface2,
-        (physical_size2.width, physical_size2.height),
-        scale_factor2,
-    );
+    renderer
+        .register_render_target(
+            surface_id1,
+            surface1,
+            (physical_size1.width, physical_size1.height),
+            scale_factor1,
+        )
+        .expect("RFC-HAL-081B: Failed to register surface 1");
+    renderer
+        .register_render_target(
+            surface_id2,
+            surface2,
+            (physical_size2.width, physical_size2.height),
+            scale_factor2,
+        )
+        .expect("RFC-HAL-081B: Failed to register surface 2");
 
     // Track which windows are still open
     let mut window1_open = true;
@@ -148,11 +152,11 @@ fn main() {
                             if window_id == winit_id1 {
                                 println!("Window 1 close requested");
                                 window1_open = false;
-                                renderer.unregister_render_target(surface_id1);
+                                let _ = renderer.unregister_render_target(surface_id1);
                             } else if window_id == winit_id2 {
                                 println!("Window 2 close requested");
                                 window2_open = false;
-                                renderer.unregister_render_target(surface_id2);
+                                let _ = renderer.unregister_render_target(surface_id2);
                             }
 
                             // Exit if both windows closed
@@ -168,7 +172,7 @@ fn main() {
 
                                 if window_id == winit_id1 && window1_open {
                                     println!("Window 1 resized to {}x{}", size.width, size.height);
-                                    renderer.resize_render_target(
+                                    let _ = renderer.resize_render_target(
                                         surface_id1,
                                         (size.width, size.height),
                                         scale_factor1,
@@ -183,7 +187,7 @@ fn main() {
                                     );
                                 } else if window_id == winit_id2 && window2_open {
                                     println!("Window 2 resized to {}x{}", size.width, size.height);
-                                    renderer.resize_render_target(
+                                    let _ = renderer.resize_render_target(
                                         surface_id2,
                                         (size.width, size.height),
                                         scale_factor2,

@@ -42,12 +42,14 @@ fn main() {
     );
     let mut compositor = Compositor::new(viewport);
     let base_surface_id = compositor.create_surface(0, viewport, SceneKey::BASE);
-    renderer.register_render_target(
-        base_surface_id,
-        wgpu_surface,
-        (physical_size.width, physical_size.height),
-        scale_factor,
-    );
+    renderer
+        .register_render_target(
+            base_surface_id,
+            wgpu_surface,
+            (physical_size.width, physical_size.height),
+            scale_factor,
+        )
+        .expect("RFC-HAL-081B: Failed to register render target");
 
     // RFC-HAL-084: DrawPlanBuilder owns Build phase
     let mut draw_plan_builder = DrawPlanBuilder::new();
@@ -204,7 +206,7 @@ fn main() {
                             elwt.exit();
                         }
                         WinitWindowEvent::Resized(size) => {
-                            renderer.resize_render_target(
+                            let _ = renderer.resize_render_target(
                                 base_surface_id,
                                 (size.width, size.height),
                                 scale_factor,

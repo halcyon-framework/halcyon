@@ -3,15 +3,69 @@
 //! This module provides the types needed to support rendering to multiple
 //! compositor surfaces. Each surface gets its own WGPU surface and configuration.
 //!
-//! # Invariants
+//! # Invariants (Hardened)
 //!
-//! - INV-RT-001: Each RenderTarget is keyed by SurfaceId from compositor
-//! - INV-RT-002: Device/Queue are shared across all targets (single GPU context)
-//! - INV-RT-003: Each target owns its own Surface + SurfaceConfiguration
-//! - INV-RT-004: Overlays never reach render targets (compositor filters them)
+//! - INV-RT-001: Registry owns all SurfaceBundles; no external handles
+//! - INV-RT-002: SurfaceId uniqueness - no duplicate registration (returns error)
+//! - INV-RT-003: Unregister removes target atomically
+//! - INV-RT-004: Resize only valid for registered, non-acquired targets
+//! - INV-RT-005: Acquire returns RAII guard; target locked until guard dropped
+//! - INV-RT-006: Double-acquire same target is error
+//! - INV-RT-007: Release via guard Drop only (no manual release)
+//! - INV-RT-008: Render only through acquired targets
+//! - INV-RT-009: Unregister while acquired is error
+//! - INV-RT-010: Registry iteration excludes acquired targets
 
 use crate::compositor::SurfaceId;
+use std::cell::Cell;
 use std::collections::HashMap;
+
+// ============================================================================
+// Error Types (INV-RT-002, INV-RT-004, INV-RT-006, INV-RT-009)
+// ============================================================================
+
+/// Typed errors for RenderTargetRegistry operations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderTargetError {
+    /// INV-RT-002: Attempted to register a SurfaceId that already exists.
+    DuplicateRegistration { surface_id: SurfaceId },
+    /// Target not found in registry.
+    NotRegistered { surface_id: SurfaceId },
+    /// INV-RT-006: Target is already acquired (double-acquire).
+    AlreadyAcquired { surface_id: SurfaceId },
+    /// INV-RT-009: Cannot unregister while target is acquired.
+    UnregisterWhileAcquired { surface_id: SurfaceId },
+    /// INV-RT-004: Cannot resize while target is acquired.
+    ResizeWhileAcquired { surface_id: SurfaceId },
+}
+
+impl std::fmt::Display for RenderTargetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RenderTargetError::DuplicateRegistration { surface_id } => {
+                write!(f, "Duplicate registration for SurfaceId {:?}", surface_id)
+            }
+            RenderTargetError::NotRegistered { surface_id } => {
+                write!(f, "SurfaceId {:?} not registered", surface_id)
+            }
+            RenderTargetError::AlreadyAcquired { surface_id } => {
+                write!(f, "SurfaceId {:?} already acquired", surface_id)
+            }
+            RenderTargetError::UnregisterWhileAcquired { surface_id } => {
+                write!(
+                    f,
+                    "Cannot unregister SurfaceId {:?} while acquired",
+                    surface_id
+                )
+            }
+            RenderTargetError::ResizeWhileAcquired { surface_id } => {
+                write!(f, "Cannot resize SurfaceId {:?} while acquired", surface_id)
+            }
+        }
+    }
+}
+
+impl std::error::Error for RenderTargetError {}
 
 /// RFC-HAL-081B: Render target keyed by compositor surface identity.
 ///
@@ -117,20 +171,50 @@ impl SurfaceBundle {
     }
 }
 
-/// RFC-HAL-081B: Registry of render targets.
+// ============================================================================
+// Registry Entry (per-target state)
+// ============================================================================
+
+/// Per-target entry in the registry.
+///
+/// Contains the GPU surface bundle and acquisition state.
+/// Acquisition state is per-entry, not global.
+struct RenderTargetEntry {
+    /// The GPU surface bundle.
+    bundle: SurfaceBundle,
+    /// Whether this target is currently acquired.
+    /// Uses Cell for interior mutability (guard drops can release).
+    acquired: Cell<bool>,
+}
+
+impl RenderTargetEntry {
+    fn new(bundle: SurfaceBundle) -> Self {
+        Self {
+            bundle,
+            acquired: Cell::new(false),
+        }
+    }
+}
+
+/// RFC-HAL-081B: Registry of render targets (hardened).
 ///
 /// Maps compositor SurfaceIds to their corresponding GPU surface bundles.
 /// This is the central registry for all active render targets.
 ///
-/// # Invariants
+/// # Invariants (Hardened)
 ///
-/// - Only base surfaces (from compositor snapshot) should be registered
-/// - Overlays are filtered by compositor and never reach this registry
+/// - INV-RT-001: Registry owns all SurfaceBundles; no external handles
+/// - INV-RT-002: SurfaceId uniqueness enforced (no duplicates)
+/// - INV-RT-005: Acquire returns RAII guard
+/// - INV-RT-010: Iteration excludes acquired targets
+///
+/// # State Model
+///
+/// Acquisition state is per-target (stored in RenderTargetEntry), not global.
+/// No allocations occur during acquire/release/iteration.
 pub struct RenderTargetRegistry {
-    /// Map from SurfaceId to SurfaceBundle.
-    targets: HashMap<SurfaceId, SurfaceBundle>,
-    /// The primary (default) surface ID, used for single-surface compatibility.
-    primary_id: Option<SurfaceId>,
+    /// Map from SurfaceId to RenderTargetEntry (bundle + acquired flag).
+    targets: HashMap<SurfaceId, RenderTargetEntry>,
 }
 
 impl RenderTargetRegistry {
@@ -138,60 +222,142 @@ impl RenderTargetRegistry {
     pub fn new() -> Self {
         Self {
             targets: HashMap::new(),
-            primary_id: None,
         }
     }
 
-    /// Register a new render target.
+    /// INV-RT-002: Register a new render target.
     ///
     /// # Arguments
     ///
     /// * `id` - The compositor SurfaceId for this target
     /// * `bundle` - The GPU surface bundle
     ///
-    /// If this is the first target registered, it becomes the primary.
-    pub fn register(&mut self, id: SurfaceId, bundle: SurfaceBundle) {
-        if self.primary_id.is_none() {
-            self.primary_id = Some(id);
+    /// # Returns
+    ///
+    /// * `Ok(())` - Target registered successfully
+    /// * `Err(DuplicateRegistration)` - SurfaceId already registered
+    pub fn register(
+        &mut self,
+        id: SurfaceId,
+        bundle: SurfaceBundle,
+    ) -> Result<(), RenderTargetError> {
+        if self.targets.contains_key(&id) {
+            return Err(RenderTargetError::DuplicateRegistration { surface_id: id });
         }
-        self.targets.insert(id, bundle);
+        self.targets.insert(id, RenderTargetEntry::new(bundle));
+        Ok(())
     }
 
-    /// Unregister a render target.
+    /// INV-RT-003/009: Unregister a render target.
     ///
-    /// Returns the removed bundle if it existed.
-    pub fn unregister(&mut self, id: SurfaceId) -> Option<SurfaceBundle> {
-        let bundle = self.targets.remove(&id);
-        if self.primary_id == Some(id) {
-            // Pick a new primary if we removed the current one
-            self.primary_id = self.targets.keys().next().copied();
+    /// # Returns
+    ///
+    /// * `Ok(bundle)` - Target removed successfully
+    /// * `Err(NotRegistered)` - SurfaceId not found
+    /// * `Err(UnregisterWhileAcquired)` - Target is currently acquired
+    pub fn unregister(&mut self, id: SurfaceId) -> Result<SurfaceBundle, RenderTargetError> {
+        // Check if registered first
+        let entry = self
+            .targets
+            .get(&id)
+            .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
+
+        // INV-RT-009: Check if acquired
+        if entry.acquired.get() {
+            return Err(RenderTargetError::UnregisterWhileAcquired { surface_id: id });
         }
-        bundle
+
+        // Remove atomically (INV-RT-003)
+        let entry = self.targets.remove(&id).expect("entry exists");
+        Ok(entry.bundle)
+    }
+
+    /// INV-RT-004: Resize a registered render target.
+    ///
+    /// # Returns
+    ///
+    /// * `Ok(())` - Target resized successfully
+    /// * `Err(NotRegistered)` - SurfaceId not found
+    /// * `Err(ResizeWhileAcquired)` - Target is currently acquired
+    pub fn resize(
+        &mut self,
+        id: SurfaceId,
+        device: &wgpu::Device,
+        physical_size: (u32, u32),
+        scale_factor: f32,
+    ) -> Result<(), RenderTargetError> {
+        let entry = self
+            .targets
+            .get_mut(&id)
+            .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
+
+        // INV-RT-004: Check if acquired
+        if entry.acquired.get() {
+            return Err(RenderTargetError::ResizeWhileAcquired { surface_id: id });
+        }
+
+        entry
+            .bundle
+            .reconfigure(device, physical_size, scale_factor);
+        Ok(())
+    }
+
+    /// INV-RT-005/006: Acquire a target for rendering.
+    ///
+    /// Returns an RAII guard that releases the target when dropped.
+    ///
+    /// # Returns
+    ///
+    /// * `Ok(guard)` - Target acquired, guard provides access
+    /// * `Err(NotRegistered)` - SurfaceId not found
+    /// * `Err(AlreadyAcquired)` - Target is already acquired (double-acquire)
+    pub fn acquire(&self, id: SurfaceId) -> Result<AcquiredTargetGuard<'_>, RenderTargetError> {
+        let entry = self
+            .targets
+            .get(&id)
+            .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
+
+        // INV-RT-006: Check for double-acquire
+        if entry.acquired.get() {
+            return Err(RenderTargetError::AlreadyAcquired { surface_id: id });
+        }
+
+        // Mark as acquired
+        entry.acquired.set(true);
+
+        Ok(AcquiredTargetGuard {
+            registry: self,
+            surface_id: id,
+        })
+    }
+
+    /// INV-RT-007: Release a target (internal, called by guard Drop).
+    fn release(&self, id: SurfaceId) {
+        if let Some(entry) = self.targets.get(&id) {
+            entry.acquired.set(false);
+        }
+    }
+
+    /// Check if a target is currently acquired.
+    pub fn is_acquired(&self, id: SurfaceId) -> bool {
+        self.targets
+            .get(&id)
+            .map(|e| e.acquired.get())
+            .unwrap_or(false)
     }
 
     /// Get a reference to a target's bundle.
+    ///
+    /// Note: For rendering, prefer `acquire()` which returns an RAII guard.
     pub fn get(&self, id: SurfaceId) -> Option<&SurfaceBundle> {
-        self.targets.get(&id)
+        self.targets.get(&id).map(|e| &e.bundle)
     }
 
     /// Get a mutable reference to a target's bundle.
+    ///
+    /// Note: For rendering, prefer `acquire()` which returns an RAII guard.
     pub fn get_mut(&mut self, id: SurfaceId) -> Option<&mut SurfaceBundle> {
-        self.targets.get_mut(&id)
-    }
-
-    /// Get the primary (default) surface ID.
-    pub fn primary_id(&self) -> Option<SurfaceId> {
-        self.primary_id
-    }
-
-    /// Get the primary (default) surface bundle.
-    pub fn primary(&self) -> Option<&SurfaceBundle> {
-        self.primary_id.and_then(|id| self.targets.get(&id))
-    }
-
-    /// Get a mutable reference to the primary surface bundle.
-    pub fn primary_mut(&mut self) -> Option<&mut SurfaceBundle> {
-        self.primary_id.and_then(|id| self.targets.get_mut(&id))
+        self.targets.get_mut(&id).map(|e| &mut e.bundle)
     }
 
     /// Check if a target is registered.
@@ -209,14 +375,83 @@ impl RenderTargetRegistry {
         self.targets.is_empty()
     }
 
-    /// Iterate over all registered targets.
+    /// INV-RT-010: Iterate over all registered targets (excludes acquired).
+    ///
+    /// No allocation during iteration.
     pub fn iter(&self) -> impl Iterator<Item = (&SurfaceId, &SurfaceBundle)> {
-        self.targets.iter()
+        self.targets
+            .iter()
+            .filter(|(_, e)| !e.acquired.get())
+            .map(|(id, e)| (id, &e.bundle))
     }
 
-    /// Iterate mutably over all registered targets.
+    /// Iterate over ALL registered targets (includes acquired).
+    ///
+    /// Use this when you need to see all targets regardless of acquisition state.
+    pub fn iter_all(&self) -> impl Iterator<Item = (&SurfaceId, &SurfaceBundle)> {
+        self.targets.iter().map(|(id, e)| (id, &e.bundle))
+    }
+
+    /// Iterate mutably over all registered targets (excludes acquired).
+    ///
+    /// No allocation during iteration.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&SurfaceId, &mut SurfaceBundle)> {
-        self.targets.iter_mut()
+        self.targets
+            .iter_mut()
+            .filter(|(_, e)| !e.acquired.get())
+            .map(|(id, e)| (id, &mut e.bundle))
+    }
+}
+
+// ============================================================================
+// RAII Guard (INV-RT-005, INV-RT-007)
+// ============================================================================
+
+/// INV-RT-005/007: RAII guard for an acquired render target.
+///
+/// The guard provides access to the acquired target and automatically
+/// releases it when dropped. This ensures targets cannot be leaked
+/// in an acquired state.
+///
+/// # Invariants
+///
+/// - INV-RT-007: Release happens ONLY via Drop (no manual release API)
+/// - The guard holds a reference to the registry, preventing concurrent modification
+pub struct AcquiredTargetGuard<'a> {
+    registry: &'a RenderTargetRegistry,
+    surface_id: SurfaceId,
+}
+
+impl<'a> AcquiredTargetGuard<'a> {
+    /// Get the SurfaceId of the acquired target.
+    pub fn surface_id(&self) -> SurfaceId {
+        self.surface_id
+    }
+
+    /// Get a reference to the acquired target's bundle.
+    pub fn bundle(&self) -> &SurfaceBundle {
+        // SAFETY: We verified the target exists in acquire(), and we hold a reference
+        // to the registry preventing removal.
+        &self
+            .registry
+            .targets
+            .get(&self.surface_id)
+            .expect("INV-RT-005: acquired target must exist")
+            .bundle
+    }
+
+    /// Get the current texture for rendering.
+    ///
+    /// INV-RT-008: This is the ONLY way to get a texture for rendering.
+    pub fn get_current_texture(&self) -> Result<wgpu::SurfaceTexture, wgpu::SurfaceError> {
+        self.bundle().get_current_texture()
+    }
+}
+
+impl Drop for AcquiredTargetGuard<'_> {
+    fn drop(&mut self) {
+        // INV-RT-007: Release via Drop only
+        self.registry.release(self.surface_id);
     }
 }
 
@@ -251,31 +486,118 @@ pub struct AcquiredTarget {
 mod tests {
     use super::*;
 
+    // ========================================================================
+    // Basic Registry Tests
+    // ========================================================================
+
     #[test]
     fn test_registry_empty_initially() {
         let registry = RenderTargetRegistry::new();
         assert!(registry.is_empty());
         assert_eq!(registry.len(), 0);
-        assert!(registry.primary_id().is_none());
     }
 
     #[test]
     fn test_registry_default() {
-        let mut registry = RenderTargetRegistry::default();
+        let registry = RenderTargetRegistry::default();
         assert!(registry.is_empty());
-        assert!(registry.primary().is_none());
-        assert!(registry.primary_mut().is_none());
+    }
+
+    // ========================================================================
+    // Error Type Tests
+    // ========================================================================
+
+    #[test]
+    fn test_error_display() {
+        use crate::compositor::SurfaceId;
+
+        // Create a test SurfaceId (using internal constructor for test)
+        let id = unsafe { std::mem::transmute::<u32, SurfaceId>(42) };
+
+        let err = RenderTargetError::DuplicateRegistration { surface_id: id };
+        assert!(err.to_string().contains("Duplicate registration"));
+        assert!(err.to_string().contains("42"));
+
+        let err = RenderTargetError::NotRegistered { surface_id: id };
+        assert!(err.to_string().contains("not registered"));
+
+        let err = RenderTargetError::AlreadyAcquired { surface_id: id };
+        assert!(err.to_string().contains("already acquired"));
+
+        let err = RenderTargetError::UnregisterWhileAcquired { surface_id: id };
+        assert!(err.to_string().contains("Cannot unregister"));
+
+        let err = RenderTargetError::ResizeWhileAcquired { surface_id: id };
+        assert!(err.to_string().contains("Cannot resize"));
     }
 
     #[test]
-    fn test_registry_no_primary_when_empty() {
+    fn test_error_is_error_trait() {
+        fn assert_error<T: std::error::Error>() {}
+        assert_error::<RenderTargetError>();
+    }
+
+    // ========================================================================
+    // Lifecycle Tests (require GPU context - documented behavior only)
+    // ========================================================================
+    //
+    // The following invariants are tested at compile-time via the type system:
+    //
+    // - INV-RT-001: Registry owns SurfaceBundles (no Clone on SurfaceBundle)
+    // - INV-RT-007: Release via Drop only (no public release method)
+    //
+    // The following invariants require GPU context for full integration testing
+    // and are verified in wgpu_renderer integration tests:
+    //
+    // - INV-RT-002: Duplicate registration returns error
+    // - INV-RT-003: Unregister removes atomically
+    // - INV-RT-004: Resize requires non-acquired state
+    // - INV-RT-005: Acquire returns RAII guard
+    // - INV-RT-006: Double-acquire returns error
+    // - INV-RT-009: Unregister while acquired returns error
+    // - INV-RT-010: Iteration excludes acquired targets
+
+    #[test]
+    fn test_acquire_not_registered() {
         let registry = RenderTargetRegistry::new();
-        assert!(registry.primary_id().is_none());
-        assert!(registry.primary().is_none());
+        let id = unsafe { std::mem::transmute::<u32, SurfaceId>(1) };
+
+        let result = registry.acquire(id);
+        assert!(matches!(
+            result,
+            Err(RenderTargetError::NotRegistered { .. })
+        ));
+    }
+
+    #[test]
+    fn test_unregister_not_registered() {
+        let mut registry = RenderTargetRegistry::new();
+        let id = unsafe { std::mem::transmute::<u32, SurfaceId>(1) };
+
+        let result = registry.unregister(id);
+        assert!(matches!(
+            result,
+            Err(RenderTargetError::NotRegistered { .. })
+        ));
+    }
+
+    #[test]
+    fn test_is_acquired_false_when_not_registered() {
+        let registry = RenderTargetRegistry::new();
+        let id = unsafe { std::mem::transmute::<u32, SurfaceId>(1) };
+
+        assert!(!registry.is_acquired(id));
     }
 
     // Note: Full integration tests require GPU context and are in wgpu_renderer tests.
-    // Tests requiring SurfaceId construction must be in compositor module due to
-    // SurfaceId::new being pub(super). RenderTarget/SurfaceBundle creation requires
-    // a real compositor and GPU context.
+    // Tests requiring SurfaceBundle creation must use a real GPU context.
+    //
+    // Lifecycle invariants that require GPU context:
+    // - register() + unregister() roundtrip
+    // - register() duplicate detection (INV-RT-002)
+    // - acquire() + guard drop release (INV-RT-005, INV-RT-007)
+    // - acquire() double-acquire detection (INV-RT-006)
+    // - unregister() while acquired (INV-RT-009)
+    // - resize() while acquired (INV-RT-004)
+    // - iter() excludes acquired (INV-RT-010)
 }
