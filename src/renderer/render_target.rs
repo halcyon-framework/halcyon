@@ -256,18 +256,18 @@ impl RenderTargetRegistry {
     /// * `Err(NotRegistered)` - SurfaceId not found
     /// * `Err(UnregisterWhileAcquired)` - Target is currently acquired
     pub fn unregister(&mut self, id: SurfaceId) -> Result<SurfaceBundle, RenderTargetError> {
-        // Check if registered first
-        let entry = self
-            .targets
-            .get(&id)
-            .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
+        // Check registration and acquired state in one lookup
+        let is_acquired = match self.targets.get(&id) {
+            None => return Err(RenderTargetError::NotRegistered { surface_id: id }),
+            Some(entry) => entry.acquired.get(),
+        };
 
-        // INV-RT-009: Check if acquired
-        if entry.acquired.get() {
+        // INV-RT-009: Error if acquired
+        if is_acquired {
             return Err(RenderTargetError::UnregisterWhileAcquired { surface_id: id });
         }
 
-        // Remove atomically (INV-RT-003)
+        // Remove atomically (INV-RT-003) - entry exists, not acquired
         let entry = self.targets.remove(&id).expect("entry exists");
         Ok(entry.bundle)
     }
@@ -333,9 +333,11 @@ impl RenderTargetRegistry {
 
     /// INV-RT-007: Release a target (internal, called by guard Drop).
     fn release(&self, id: SurfaceId) {
-        if let Some(entry) = self.targets.get(&id) {
-            entry.acquired.set(false);
-        }
+        let entry = self
+            .targets
+            .get(&id)
+            .expect("INV-RT-007: release on missing target");
+        entry.acquired.set(false);
     }
 
     /// Check if a target is currently acquired.
@@ -512,7 +514,7 @@ mod tests {
         use crate::compositor::SurfaceId;
 
         // Create a test SurfaceId (using internal constructor for test)
-        let id = unsafe { std::mem::transmute::<u32, SurfaceId>(42) };
+        let id = unsafe { std::mem::transmute::<u64, SurfaceId>(42) };
 
         let err = RenderTargetError::DuplicateRegistration { surface_id: id };
         assert!(err.to_string().contains("Duplicate registration"));
@@ -560,7 +562,7 @@ mod tests {
     #[test]
     fn test_acquire_not_registered() {
         let registry = RenderTargetRegistry::new();
-        let id = unsafe { std::mem::transmute::<u32, SurfaceId>(1) };
+        let id = unsafe { std::mem::transmute::<u64, SurfaceId>(1) };
 
         let result = registry.acquire(id);
         assert!(matches!(
@@ -572,7 +574,7 @@ mod tests {
     #[test]
     fn test_unregister_not_registered() {
         let mut registry = RenderTargetRegistry::new();
-        let id = unsafe { std::mem::transmute::<u32, SurfaceId>(1) };
+        let id = unsafe { std::mem::transmute::<u64, SurfaceId>(1) };
 
         let result = registry.unregister(id);
         assert!(matches!(
@@ -584,7 +586,7 @@ mod tests {
     #[test]
     fn test_is_acquired_false_when_not_registered() {
         let registry = RenderTargetRegistry::new();
-        let id = unsafe { std::mem::transmute::<u32, SurfaceId>(1) };
+        let id = unsafe { std::mem::transmute::<u64, SurfaceId>(1) };
 
         assert!(!registry.is_acquired(id));
     }
