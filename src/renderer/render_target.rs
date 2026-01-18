@@ -463,23 +463,24 @@ impl Default for RenderTargetRegistry {
     }
 }
 
-/// RFC-HAL-081B: Acquired frame state for a single target.
+/// RFC-HAL-081B: Neutral target descriptor for compiled plans.
 ///
-/// Contains the surface texture acquired during compile phase.
-/// One of these is produced per target during multi-surface compile.
-#[derive(Debug)]
-pub struct AcquiredTarget {
-    /// The SurfaceId this frame is for.
+/// Contains only render-relevant metadata for a target. No acquisition state,
+/// no ownership, no GPU resources. Texture acquisition happens exclusively
+/// in `render_multi()` via `RenderTargetRegistry::acquire()`.
+///
+/// This is a purely declarative description of what to render, not how or when.
+#[derive(Debug, Clone)]
+pub struct TargetDescriptor {
+    /// The SurfaceId identifying this target.
     pub surface_id: SurfaceId,
-    /// The acquired surface texture.
-    pub surface_output: wgpu::SurfaceTexture,
-    /// Physical size at acquisition time.
+    /// Physical size (width, height) in physical pixels.
     pub physical_size: (u32, u32),
-    /// Logical size at acquisition time.
+    /// Logical size (width, height) in logical pixels.
     pub logical_size: (u32, u32),
-    /// Scale factor at acquisition time.
+    /// Scale factor for this target.
     pub scale_factor: f32,
-    /// RFC-HAL-081B: Offset into globals buffer for this target (bytes).
+    /// Offset into globals buffer for this target (bytes).
     /// Used for dynamic uniform binding during render.
     pub globals_offset: u32,
 }

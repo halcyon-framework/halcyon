@@ -20,8 +20,8 @@ pub use compiled_draw_plan::{CompiledDrawPlan, MultiTargetDrawPlan, MultiTargetR
 pub use draw_plan::{DrawPlan, RectVertex};
 pub use draw_plan_builder::DrawPlanBuilder;
 pub use render_target::{
-    AcquiredTarget, AcquiredTargetGuard, RenderTarget, RenderTargetError, RenderTargetRegistry,
-    SurfaceBundle,
+    AcquiredTargetGuard, RenderTarget, RenderTargetError, RenderTargetRegistry, SurfaceBundle,
+    TargetDescriptor,
 };
 pub use vertex::{BakedVertex, QuadInstance, QuadVertex};
 

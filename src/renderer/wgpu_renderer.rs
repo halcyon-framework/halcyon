@@ -2122,7 +2122,7 @@ impl WgpuRenderer {
     {
         use crate::compositor::Contracted;
         use crate::renderer::compiled_draw_plan::MultiTargetDrawPlan;
-        use crate::renderer::render_target::AcquiredTarget;
+        use crate::renderer::render_target::TargetDescriptor;
 
         // RFC-HAL-082A: Focus gating removed from renderer (sovereignty fix).
         // The renderer is execution-only; "should we render" decisions belong
@@ -2143,14 +2143,18 @@ impl WgpuRenderer {
             self.compile_consumed.set(false);
         }
 
-        // Acquire textures for each base surface in the snapshot
+        // Build target descriptors for each base surface in the snapshot.
         // INV-MT-003: Only base surfaces are in the snapshot - enforced by type system
         // (SurfaceStackSnapshot<MultiSurfaceContract> iterates SurfaceDescriptor<BaseSurfaceTag>)
-        let mut acquired_targets = Vec::new();
+        //
+        // NOTE: No texture acquisition here. Acquisition is an execution-time concern
+        // handled exclusively by render_multi(). compile_multi() produces purely
+        // declarative GPU work descriptions.
+        let mut target_descriptors = Vec::new();
         for surface_desc in draw_plan.surface_stack.iter() {
             let surface_id = surface_desc.id;
 
-            // Get the registered target for this surface
+            // Get the registered target for this surface (metadata only, no acquisition)
             let bundle = registry.get(surface_id);
 
             #[cfg(debug_assertions)]
@@ -2176,32 +2180,9 @@ impl WgpuRenderer {
                 }
             };
 
-            // Acquire the surface texture
-            let surface_output = match bundle.get_current_texture() {
-                Ok(output) => output,
-                Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                    // Surface needs reconfiguration - skip this frame
-                    tracing::warn!(
-                        "RFC-HAL-081B: Surface {:?} lost/outdated, skipping",
-                        surface_id
-                    );
-                    return Ok(None);
-                }
-                Err(wgpu::SurfaceError::Timeout) => {
-                    return Ok(None);
-                }
-                Err(e @ wgpu::SurfaceError::OutOfMemory) => {
-                    return Err(e);
-                }
-                #[allow(unreachable_patterns)]
-                Err(e) => {
-                    return Err(e);
-                }
-            };
-
             // RFC-HAL-081B: Compute offset for this target's globals in the slab buffer
             // Capacity was ensured above via ensure_globals_slab_capacity()
-            let target_index = acquired_targets.len();
+            let target_index = target_descriptors.len();
             let globals_offset = (target_index as u64 * GLOBALS_UNIFORM_ALIGNMENT) as u32;
 
             // RFC-HAL-081B: Upload this target's globals to its distinct offset
@@ -2224,9 +2205,8 @@ impl WgpuRenderer {
                 &globals_data,
             );
 
-            acquired_targets.push(AcquiredTarget {
+            target_descriptors.push(TargetDescriptor {
                 surface_id,
-                surface_output,
                 physical_size: bundle.physical_size,
                 logical_size: bundle.logical_size,
                 scale_factor: bundle.scale_factor,
@@ -2234,7 +2214,7 @@ impl WgpuRenderer {
             });
         }
 
-        if acquired_targets.is_empty() {
+        if target_descriptors.is_empty() {
             return Ok(None);
         }
 
@@ -2290,7 +2270,7 @@ impl WgpuRenderer {
         self.last_batches = Some(frame_batches.clone());
 
         Ok(Some(MultiTargetDrawPlan {
-            acquired_targets,
+            target_descriptors,
             frame_batches,
             text_quads,
             rounded_clip_offsets,
@@ -2523,15 +2503,15 @@ impl WgpuRenderer {
             self.compile_consumed.set(true);
         }
 
-        let mut outputs = Vec::with_capacity(compiled.acquired_targets.len());
+        let mut outputs = Vec::with_capacity(compiled.target_descriptors.len());
 
-        for acquired in compiled.acquired_targets.into_iter() {
-            let surface_id = acquired.surface_id;
+        for descriptor in compiled.target_descriptors.iter() {
+            let surface_id = descriptor.surface_id;
 
             // INV-RT-005/008: Acquire the target via Registry before encoding.
-            // This enforces that all render passes are for properly acquired targets.
+            // This is the ONLY place where texture acquisition happens.
             // The guard is held for the entire encoding of this target.
-            let _guard = self.multi_targets.acquire(surface_id).expect(
+            let guard = self.multi_targets.acquire(surface_id).expect(
                 "INV-RT-008: render_multi() target must be registered; \
                  compile_multi() should have verified this",
             );
@@ -2544,11 +2524,32 @@ impl WgpuRenderer {
                 surface_id
             );
 
-            let surface_output = acquired.surface_output;
-            let logical_size = acquired.logical_size;
-            let physical_size = acquired.physical_size;
-            let target_scale_factor = acquired.scale_factor;
-            let globals_offset = acquired.globals_offset;
+            // Acquire the surface texture just-in-time via the guard
+            let surface_output = match guard.get_current_texture() {
+                Ok(output) => output,
+                Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                    // Surface needs reconfiguration - skip this target
+                    tracing::warn!(
+                        "RFC-HAL-081B: Surface {:?} lost/outdated, skipping",
+                        surface_id
+                    );
+                    continue;
+                }
+                Err(wgpu::SurfaceError::Timeout) => {
+                    // Timeout - skip this target
+                    continue;
+                }
+                Err(e) => {
+                    // Fatal error - log and skip
+                    tracing::error!("Surface {:?} error: {:?}", surface_id, e);
+                    continue;
+                }
+            };
+
+            let logical_size = descriptor.logical_size;
+            let physical_size = descriptor.physical_size;
+            let target_scale_factor = descriptor.scale_factor;
+            let globals_offset = descriptor.globals_offset;
 
             let view = surface_output
                 .texture
@@ -2592,7 +2593,7 @@ impl WgpuRenderer {
                 surface_output,
             });
 
-            // _guard drops here, releasing the target (INV-RT-007)
+            // guard drops here, releasing the target (INV-RT-007)
         }
 
         // Debug assertion: all guards dropped, no targets left acquired

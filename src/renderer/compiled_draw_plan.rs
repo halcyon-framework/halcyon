@@ -32,7 +32,7 @@ use crate::compositor::{
 };
 use crate::core::scene::TextQuad;
 use crate::renderer::batcher::FrameBatches;
-use crate::renderer::render_target::AcquiredTarget;
+use crate::renderer::render_target::TargetDescriptor;
 use std::collections::HashMap;
 
 /// RFC-HAL-084: Compile phase output containing GPU-ready data.
@@ -148,13 +148,13 @@ impl<P: Contract> CompiledDrawPlan<P> {
 
 /// RFC-HAL-081B: Multi-target compile phase output.
 ///
-/// This is the multi-surface variant of CompiledDrawPlan. Instead of a single
-/// surface_output, it contains acquired textures for each base surface in the
-/// compositor snapshot.
+/// A purely declarative GPU work description. Contains target descriptors
+/// (metadata only) and batch data, but NO acquired textures or ownership.
+/// Texture acquisition is an execution-time concern handled by `render_multi()`.
 ///
 /// # Invariants
 ///
-/// - INV-MT-001: One AcquiredTarget per base surface in snapshot
+/// - INV-MT-001: One TargetDescriptor per base surface in snapshot
 /// - INV-MT-002: Targets are in compositor z-order (lowest to highest)
 /// - INV-MT-003: Overlays are never present (filtered by compositor)
 ///
@@ -171,11 +171,11 @@ impl<P: Contract> CompiledDrawPlan<P> {
 /// ```
 pub struct MultiTargetDrawPlan {
     // ========================================================================
-    // Acquired Targets (one per base surface)
+    // Target Descriptors (one per base surface)
     // ========================================================================
-    /// Acquired surface textures, one per base surface in z-order.
-    /// Each target corresponds to a base surface from the compositor snapshot.
-    pub(crate) acquired_targets: Vec<AcquiredTarget>,
+    /// Target descriptors (metadata only), one per base surface in z-order.
+    /// No acquired textures - acquisition happens in render_multi().
+    pub(crate) target_descriptors: Vec<TargetDescriptor>,
 
     // ========================================================================
     // Batch Metadata (shared across all targets)
@@ -216,22 +216,22 @@ pub struct MultiTargetDrawPlan {
 impl MultiTargetDrawPlan {
     /// Get the number of render targets.
     pub fn target_count(&self) -> usize {
-        self.acquired_targets.len()
+        self.target_descriptors.len()
     }
 
     /// Check if there are any targets to render.
     pub fn has_targets(&self) -> bool {
-        !self.acquired_targets.is_empty()
+        !self.target_descriptors.is_empty()
     }
 
-    /// Iterate over acquired targets in z-order.
-    pub fn targets(&self) -> impl Iterator<Item = &AcquiredTarget> {
-        self.acquired_targets.iter()
+    /// Iterate over target descriptors in z-order.
+    pub fn targets(&self) -> impl Iterator<Item = &TargetDescriptor> {
+        self.target_descriptors.iter()
     }
 
-    /// Get a target by SurfaceId.
-    pub fn get_target(&self, id: SurfaceId) -> Option<&AcquiredTarget> {
-        self.acquired_targets.iter().find(|t| t.surface_id == id)
+    /// Get a target descriptor by SurfaceId.
+    pub fn get_target(&self, id: SurfaceId) -> Option<&TargetDescriptor> {
+        self.target_descriptors.iter().find(|t| t.surface_id == id)
     }
 
     /// Check if there are any rect batches.
