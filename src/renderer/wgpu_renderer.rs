@@ -19,10 +19,7 @@ use crate::core::math::RectF;
 #[cfg(target_arch = "wasm32")]
 use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::FrameEpoch;
-use crate::renderer::batcher::{
-    FrameBatches, PipelineId, PrimitiveData, primitive_vertex_index_count,
-};
-use crate::renderer::compiled_draw_plan::CompiledDrawPlan;
+use crate::renderer::batcher::{FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::draw_plan::RectVertex;
 use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId};
@@ -258,13 +255,28 @@ enum GpuUpdate {
 }
 
 /// WGPU-based renderer
+///
+/// # Multi-Surface Architecture (RFC-HAL-081B)
+///
+/// The renderer operates in multi-surface mode only. All rendering goes through
+/// registered render targets via `compile_multi()` / `render_multi()`.
+///
+/// To render to a window:
+/// 1. Create surface: `renderer.create_surface_for_window(window)`
+/// 2. Register target: `renderer.register_render_target(surface_id, surface, size, scale)`
+/// 3. Build draw plan: `draw_plan_builder.build_multi(&scene, compositor.snapshot_multi())`
+/// 4. Compile: `renderer.compile_multi(&draw_plan)`
+/// 5. Render: `renderer.render_multi(compiled)`
 pub struct WgpuRenderer {
     // RFC-HAL-081B: Persistent instance for creating additional surfaces (multi-window)
     instance: wgpu::Instance,
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
-    surface: wgpu::Surface<'static>,
-    surface_config: wgpu::SurfaceConfiguration,
+    // Surface format determined at construction (from adapter capabilities)
+    surface_format: wgpu::TextureFormat,
+    // Present mode and alpha mode defaults (can be overridden per-target)
+    default_present_mode: wgpu::PresentMode,
+    default_alpha_mode: wgpu::CompositeAlphaMode,
     rect_pipeline: wgpu::RenderPipeline,
     // RFC-R-020 Stage 4: Rect pipeline uniform buffers and bind groups
     rect_globals_buffer: wgpu::Buffer,
@@ -377,20 +389,14 @@ pub struct WgpuRenderer {
     last_surface_format: wgpu::TextureFormat,
 
     // ========================================================================
-    // RFC-HAL-081B: Multi-Surface Rendering Support
+    // RFC-HAL-081B: Multi-Surface Rendering (Unified Path)
     // ========================================================================
     //
-    // For multi-surface rendering, targets are registered in this registry.
-    // The primary single-surface fields above (surface, surface_config) remain
-    // unchanged for backwards compatibility with existing single-surface code.
+    // All rendering goes through registered render targets.
+    // There is no implicit primary surface.
     //
-    // Multi-surface mode is opt-in: call register_render_target() to add
-    // surfaces, then use compile_multi()/render_multi() instead of the
-    // single-surface compile()/render() methods.
-    //
-    /// Registry for multi-surface render targets.
-    /// None means multi-surface mode is not enabled.
-    multi_targets: Option<crate::renderer::render_target::RenderTargetRegistry>,
+    /// Registry for all render targets.
+    multi_targets: crate::renderer::render_target::RenderTargetRegistry,
 }
 
 /// RFC-R-020 Stage 11: Detect if CPU fallback for rounded clips is needed.
@@ -484,6 +490,9 @@ impl WgpuRenderer {
         let logical_width = (physical_width as f32 / scale_factor).round() as u32;
         let logical_height = (physical_height as f32 / scale_factor).round() as u32;
 
+        // RFC-HAL-081B: Query surface capabilities for format selection.
+        // The temporary surface is used only for adapter/format discovery.
+        // Actual render targets are registered via register_render_target().
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_format = surface_caps
             .formats
@@ -492,22 +501,14 @@ impl WgpuRenderer {
             .find(|f| f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
 
-        let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: surface_format,
-            width: physical_width,
-            height: physical_height,
-            present_mode: wgpu::PresentMode::AutoVsync,
-            alpha_mode: surface_caps.alpha_modes[0],
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-        };
+        // Store defaults for render target configuration
+        let default_present_mode = wgpu::PresentMode::AutoVsync;
+        let default_alpha_mode = surface_caps.alpha_modes[0];
 
-        // RFC-HAL-040 Stage 6: Initial surface configuration via centralized path
-        // Note: We must call configure directly here since reconfigure_surface()
-        // requires &self and we're still building Self. After construction,
-        // all reconfigures go through reconfigure_surface().
-        surface.configure(&device, &surface_config);
+        // RFC-HAL-081B: Drop the temporary surface - all rendering goes through
+        // registered render targets. The surface was only used for adapter selection
+        // and capability querying.
+        drop(surface);
 
         let (rect_pipeline, rect_globals_layout, rect_rounded_clip_layout) =
             Self::create_rect_pipeline(&device, surface_format);
@@ -648,7 +649,7 @@ impl WgpuRenderer {
         text_engine.set_shaper(shaper, font_id);
 
         // RFC-R-004: Create path renderer and its bind groups
-        let path_renderer = PathRenderer::new(&device, &queue, &surface_config);
+        let path_renderer = PathRenderer::new(&device, &queue, surface_format);
 
         // Create globals buffer for path rendering
         // RFC-HAL-085: Path pipeline uses same Globals struct as rect pipeline
@@ -691,8 +692,9 @@ impl WgpuRenderer {
             instance,
             device,
             queue,
-            surface,
-            surface_config,
+            surface_format,
+            default_present_mode,
+            default_alpha_mode,
             rect_pipeline,
             rect_globals_buffer,
             rect_globals_bind_group,
@@ -749,8 +751,8 @@ impl WgpuRenderer {
             last_validated_pipeline_generation: 0,
             last_atlas_texture_id: initial_atlas_texture_id,
             last_surface_format: surface_format,
-            // RFC-HAL-081B: Multi-surface disabled by default
-            multi_targets: None,
+            // RFC-HAL-081B: Multi-surface is the only mode
+            multi_targets: crate::renderer::render_target::RenderTargetRegistry::new(),
         }
     }
 
@@ -926,42 +928,6 @@ impl WgpuRenderer {
         })
     }
 
-    pub fn resize(&mut self, physical_width: u32, physical_height: u32) {
-        // RFC-HAL-024: Store both physical and logical dimensions
-        self.physical_width = physical_width;
-        self.physical_height = physical_height;
-        self.width = (physical_width as f32 / self.scale_factor).round() as u32;
-        self.height = (physical_height as f32 / self.scale_factor).round() as u32;
-
-        // RFC-HAL-040 Stage 6: Update config and reconfigure via single path
-        if physical_width > 0 && physical_height > 0 {
-            self.surface_config.width = physical_width;
-            self.surface_config.height = physical_height;
-
-            // RFC-HAL-064 Phase 5: Recreate background texture to match new surface size
-            let (new_bg_texture, new_bg_view) = Self::create_bg_texture(
-                &self.device,
-                physical_width,
-                physical_height,
-                self.surface_config.format,
-            );
-            self.text_bg_texture = new_bg_texture;
-            self.text_bg_view = new_bg_view;
-
-            // RFC-HAL-064 Phase 5: Rebuild text bind group with new background view
-            self.text_bind_group = Self::create_text_bind_group(
-                &self.device,
-                &self.text_pipeline.resources_bind_group_layout,
-                &self.glyph_atlas,
-                &self.text_bg_view,
-                &self.text_bg_sampler,
-                &self.text_globals_buffer,
-            );
-
-            self.reconfigure_surface();
-        }
-    }
-
     /// RFC-R-020 Stage 10: Enable or disable GPU rounded clipping globally.
     ///
     /// When disabled, the shader takes a trivial pass-through path and clipping
@@ -997,27 +963,6 @@ impl WgpuRenderer {
             .write_buffer(&self.text_globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
 
-    /// RFC-HAL-040 Stage 6: Centralized surface reconfiguration.
-    ///
-    /// Uses the current stored surface_config (which must already have correct
-    /// width/height) to configure the surface. This is the ONLY place that
-    /// calls `surface.configure()` after construction.
-    ///
-    /// Called by:
-    /// - `resize()` after updating surface_config dimensions
-    /// - `render()` on SurfaceError::Lost or SurfaceError::Outdated
-    ///
-    /// RFC-HAL-040 Stage 7: Only increments pipeline_generation if format changed.
-    /// Resize-only reconfigures do NOT invalidate pipelines (format unchanged).
-    fn reconfigure_surface(&mut self) {
-        self.surface.configure(&self.device, &self.surface_config);
-        // RFC-HAL-040 Stage 7: Only invalidate pipelines if format actually changed
-        // (happens on monitor switch or color space change, NOT on resize)
-        if self.surface_config.format != self.last_surface_format {
-            self.pipeline_generation += 1;
-        }
-    }
-
     /// RFC-HAL-040 Stage 7: Central pipeline/bind group validation.
     ///
     /// Checks if any GPU resource has changed in a way that requires pipeline
@@ -1029,7 +974,7 @@ impl WgpuRenderer {
     /// - **Always correct**: rebuilds everything needed
     /// - **Idempotent**: safe to call multiple times
     ///
-    /// Called once per frame at the start of `render()`, before encoding passes.
+    /// Called once per frame at the start of compile_multi(), before encoding passes.
     fn validate_pipelines(&mut self) {
         if self.last_validated_pipeline_generation == self.pipeline_generation {
             return; // Everything up to date
@@ -1037,7 +982,7 @@ impl WgpuRenderer {
 
         // Rebuild rect pipeline with current surface format
         let (rect_pipeline, rect_globals_layout, rect_rounded_clip_layout) =
-            Self::create_rect_pipeline(&self.device, self.surface_config.format);
+            Self::create_rect_pipeline(&self.device, self.surface_format);
         self.rect_pipeline = rect_pipeline;
         self.rect_globals_layout = rect_globals_layout;
 
@@ -1076,19 +1021,16 @@ impl WgpuRenderer {
         });
 
         // RFC-HAL-085: Rebuild text pipeline with shared globals layout
-        self.text_pipeline = create_text_pipeline(
-            &self.device,
-            self.surface_config.format,
-            &self.rect_globals_layout,
-        );
+        self.text_pipeline =
+            create_text_pipeline(&self.device, self.surface_format, &self.rect_globals_layout);
 
         // RFC-HAL-064 Phase 5: Recreate BG texture if surface format changed
         // Background texture must match swapchain format for correct sampling
         let (new_bg_tex, new_bg_view) = Self::create_bg_texture(
             &self.device,
-            self.surface_config.width,
-            self.surface_config.height,
-            self.surface_config.format,
+            self.physical_width,
+            self.physical_height,
+            self.surface_format,
         );
         self.text_bg_texture = new_bg_tex;
         self.text_bg_view = new_bg_view;
@@ -1105,7 +1047,7 @@ impl WgpuRenderer {
         );
 
         // Update tracking
-        self.last_surface_format = self.surface_config.format;
+        self.last_surface_format = self.surface_format;
         self.last_validated_pipeline_generation = self.pipeline_generation;
     }
 
@@ -1178,770 +1120,6 @@ impl WgpuRenderer {
         self.globals_slab_capacity = new_capacity;
     }
 
-    /// RFC-HAL-084: Compile phase — transform DrawPlan into GPU-ready CompiledDrawPlan.
-    ///
-    /// This method performs all GPU-dependent preparation:
-    /// - Surface texture acquisition
-    /// - Pipeline validation
-    /// - Text quad building (requires glyph atlas)
-    /// - Vertex/index buffer generation and upload
-    /// - Clip state preparation
-    ///
-    /// # Arguments
-    ///
-    /// * `draw_plan` - The DrawPlan produced by `DrawPlanBuilder::build()`.
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(Some(CompiledDrawPlan))` - Compilation successful, ready for execute
-    /// - `Ok(None)` - Frame skipped (unfocused, timeout, surface error handled)
-    /// - `Err(SurfaceError)` - Fatal error (OutOfMemory)
-    ///
-    /// # INV-COMPILE-001
-    ///
-    /// All GPU buffer uploads happen here. The execute phase does NO buffer writes.
-    ///
-    /// # INV-COMPILE-002
-    ///
-    /// This is the only place where DrawPlan is consumed by GPU operations.
-    pub fn compile(
-        &mut self,
-        draw_plan: &crate::renderer::DrawPlan,
-    ) -> Result<Option<CompiledDrawPlan>, wgpu::SurfaceError> {
-        // ====================================================================
-        // RFC-HAL-084: COMPILE PHASE — ALL GPU WRITES HAPPEN HERE
-        //
-        // INV-COMPILE-002: This is the ONLY function that performs:
-        // - queue.write_buffer() calls
-        // - Buffer allocations via GPU arena
-        // - Texture uploads (glyph atlas)
-        // - Uniform buffer updates
-        //
-        // If you need to write to GPU buffers, do it HERE, not in render().
-        // ====================================================================
-        //
-        // RFC-HAL-082A: Focus gating removed from renderer (sovereignty fix).
-        // The renderer is execution-only; "should we render" decisions belong
-        // in the App layer where InteractionDomains / focus events live.
-
-        // RFC-HAL-081A: Surface stack is MANDATORY (not Option).
-        // The type system now enforces this - DrawPlan<P> carries SurfaceStackSnapshot<P> directly.
-        tracing::trace!(
-            "RFC-HAL-081A: Rendering with {} surfaces (phase: {})",
-            draw_plan.surface_stack.len(),
-            draw_plan.surface_stack.phase_name()
-        );
-
-        // RFC-HAL-081A: scene_key integrity is now enforced by SceneKey type at compile-time.
-        // SceneKey wraps NonZeroU64, making it impossible for scene_key to be 0.
-        // No runtime validation needed - the type system guarantees non-zero.
-
-        #[cfg(debug_assertions)]
-        self.rasterization_count.set(0);
-
-        // RFC-HAL-084: Track compile() invocation for phase ordering enforcement
-        #[cfg(debug_assertions)]
-        {
-            self.last_compile_epoch.set(Some(self.frame_epoch.value()));
-            self.compile_consumed.set(false);
-        }
-
-        // RFC-HAL-040 Stage 6: Consistent SurfaceError handling
-        let surface_output = match self.surface.get_current_texture() {
-            Ok(output) => output,
-            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                self.reconfigure_surface();
-                return Ok(None);
-            }
-            Err(wgpu::SurfaceError::Timeout) => {
-                return Ok(None);
-            }
-            Err(e @ wgpu::SurfaceError::OutOfMemory) => {
-                return Err(e);
-            }
-            #[allow(unreachable_patterns)]
-            Err(e) => {
-                return Err(e);
-            }
-        };
-
-        // RFC-HAL-040 Stage 7: Validate pipelines before buffer operations
-        self.validate_pipelines();
-
-        // RFC-HAL-085: Upload shared globals uniform (used by all pipelines)
-        let logical_width = self.physical_width as f32 / self.scale_factor;
-        let logical_height = self.physical_height as f32 / self.scale_factor;
-        let globals = Globals::new(
-            logical_width,
-            logical_height,
-            self.physical_width as f32,
-            self.physical_height as f32,
-            self.gpu_rounded_clips_enabled,
-        );
-        self.queue
-            .write_buffer(&self.rect_globals_buffer, 0, bytemuck::bytes_of(&globals));
-
-        // Build vertex/index buffers from flattened primitives
-        let (vertices, indices) = self.build_buffers_from_primitives(draw_plan);
-
-        // Create FrameBatches for compatibility with existing update logic
-        let frame_batches = FrameBatches {
-            batches: draw_plan.batches.clone(),
-            total_vertices: draw_plan.total_vertices,
-            total_indices: draw_plan.total_indices,
-            paths: draw_plan.path_draws.clone(),
-            path_clips: draw_plan.path_clips.clone(),
-        };
-
-        // RFC-HAL-039: Update GPU buffers
-        let update = self.build_gpu_update(
-            self.last_batches.as_ref(),
-            &frame_batches,
-            vertices,
-            indices,
-        );
-        self.apply_gpu_update(update);
-
-        // RFC-HAL-084: Build text quads from primitives (requires glyph atlas)
-        let text_quads = self.build_text_quads_from_primitives(draw_plan);
-
-        // Build and upload text vertex/index buffers
-        let (text_vertices, text_indices) = self.build_text_buffers(&text_quads);
-        self.update_text_gpu_buffers(&text_vertices, &text_indices);
-
-        // RFC-HAL-040 Stage 5: Touch atlas texture if text is being drawn
-        if !text_quads.is_empty() {
-            let atlas_texture_id = self.glyph_atlas.texture_id;
-            self.gpu_arena.touch(atlas_texture_id, self.frame_epoch);
-        }
-
-        // RFC-R-004: Upload path uniforms and prepare path batch
-        self.upload_path_globals();
-        self.upload_path_clips(&frame_batches);
-        self.build_path_batch_from_frame(&frame_batches);
-        self.path_renderer.prepare_frame(&self.device, &self.queue);
-
-        // RFC-R-020 Stage 14: Prepare rounded clips
-        let rounded_clip_offsets = self.prepare_rounded_clips(&frame_batches);
-
-        // Convert clear color to wgpu format
-        let clear_color = wgpu::Color {
-            r: draw_plan.clear_color.r as f64,
-            g: draw_plan.clear_color.g as f64,
-            b: draw_plan.clear_color.b as f64,
-            a: draw_plan.clear_color.a as f64,
-        };
-
-        // Remember batch layout for next frame diff
-        self.last_batches = Some(frame_batches.clone());
-
-        // RFC-HAL-081A: Surface stack is authoritative for draw order (INV-COMP-P04).
-        // No Option unwrapping needed - the type system guarantees it's present.
-        let surface_stack = draw_plan.surface_stack.clone();
-
-        Ok(Some(CompiledDrawPlan {
-            surface_output,
-            frame_batches,
-            text_quads,
-            rounded_clip_offsets,
-            clear_color,
-            surface_stack,
-            _phase: crate::compositor::Contracted::new(),
-        }))
-    }
-
-    /// RFC-HAL-084: Execute phase — encode draw commands from CompiledDrawPlan.
-    ///
-    /// This method performs ONLY command encoding. All GPU buffer uploads
-    /// have already been done in the compile() phase.
-    ///
-    /// # Arguments
-    ///
-    /// * `compiled` - The CompiledDrawPlan produced by `compile()`.
-    ///
-    /// # Returns
-    ///
-    /// - `RenderOutput` - Command buffer and surface for platform-layer submission
-    ///
-    /// # INV-COMPILE-003 Compliance
-    ///
-    /// This method does NO buffer writes. All uploads happen in compile().
-    ///
-    /// # INV-RG-013 Compliance
-    ///
-    /// This method does NOT call queue.submit() or surface.present().
-    /// The caller must use the returned RenderOutput to:
-    /// 1. Call queue.submit() with the command buffer
-    /// 2. Call surface_output.present()
-    /// 3. Call renderer.advance_frame() to update epoch
-    pub fn render(&mut self, compiled: CompiledDrawPlan) -> RenderOutput {
-        // ====================================================================
-        // RFC-HAL-084: EXECUTE PHASE — COMMAND ENCODING ONLY
-        //
-        // INV-COMPILE-003: This function performs ZERO buffer writes.
-        // - No queue.write_buffer() calls
-        // - No buffer allocations
-        // - No texture uploads
-        //
-        // All GPU data was prepared in compile(). This function only:
-        // - Creates command encoder
-        // - Sets pipelines and bind groups
-        // - Issues draw calls
-        // - Returns command buffer for submission
-        //
-        // If you need GPU writes, add them to compile(), not here.
-        // ====================================================================
-
-        // RFC-HAL-084: Phase ordering enforcement (debug only)
-        // Asserts:
-        // 1. compile() was called for this epoch (prevents render without compile)
-        // 2. render() is not called twice for the same compile output
-        #[cfg(debug_assertions)]
-        {
-            let current_epoch = self.frame_epoch.value();
-            debug_assert!(
-                self.last_compile_epoch.get() == Some(current_epoch),
-                "RFC-HAL-084 VIOLATION: render() called without compile() for epoch {}. \
-                 Last compile was for epoch {:?}",
-                current_epoch,
-                self.last_compile_epoch.get()
-            );
-            debug_assert!(
-                !self.compile_consumed.get(),
-                "RFC-HAL-084 VIOLATION: render() called twice for epoch {}. \
-                 Each compile() output must be consumed exactly once.",
-                current_epoch
-            );
-            self.compile_consumed.set(true);
-        }
-
-        // ====================================================================
-        // RFC-HAL-081A: Surface Stack Authority Enforcement
-        //
-        // INV-COMP-P04: The compositor surface stack is authoritative for
-        // draw order. Rendering MUST iterate surfaces in stack order, not
-        // raw batch order.
-        //
-        // Implementation: Build scene_key → batch index mapping, then iterate
-        // surfaces in stack order and submit batches per surface.
-        // ====================================================================
-        let surface_stack = &compiled.surface_stack;
-
-        // Contract Guard: surface_stack must not be empty
-        #[cfg(debug_assertions)]
-        debug_assert!(
-            !surface_stack.is_empty(),
-            "RFC-HAL-081A violation: surface_stack is empty. \
-             Compositor must provide at least one surface for rendering."
-        );
-
-        // Contract Guard: Must have a visible surface with non-zero scene_key
-        #[cfg(debug_assertions)]
-        {
-            let has_valid_surface = surface_stack
-                .iter()
-                .any(|s| s.scene_key != 0 && s.is_visible());
-            debug_assert!(
-                has_valid_surface,
-                "RFC-HAL-081A violation: No visible surface with valid scene_key (non-zero). \
-                 Current contract requires at least one visible surface with explicit scene_key."
-            );
-        }
-
-        // RFC-HAL-081A: scene_key integrity is now enforced by SceneKey type.
-        // Collect valid scene_keys from surface stack for authority validation
-        let valid_scene_keys: std::collections::HashSet<u64> =
-            surface_stack.iter().map(|s| s.scene_key).collect();
-
-        let view = compiled
-            .surface_output
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Render Encoder"),
-            });
-
-        // Extract references from compiled for readability
-        let frame_batches = &compiled.frame_batches;
-        let text_quads = &compiled.text_quads;
-        let rounded_clip_offsets = &compiled.rounded_clip_offsets;
-        let clear_color = compiled.clear_color;
-
-        // ====================================================================
-        // RFC-HAL-081A: Validate all batch scene_keys before rendering
-        //
-        // INV-COMP-P04: Any batch referencing a scene_key not in the surface
-        // stack is a contract violation. Panic in debug builds.
-        // ====================================================================
-        #[cfg(debug_assertions)]
-        {
-            for batch in frame_batches.batches.iter() {
-                if !valid_scene_keys.contains(&batch.scene_key.get()) {
-                    panic!(
-                        "RFC-HAL-081A violation: DrawBatch references scene_key {} \
-                         which is not present in surface_stack. \
-                         Valid scene_keys: {:?}",
-                        batch.scene_key.get(),
-                        valid_scene_keys
-                    );
-                }
-            }
-            for path in frame_batches.paths.iter() {
-                if !valid_scene_keys.contains(&path.scene_key.get()) {
-                    panic!(
-                        "RFC-HAL-081A violation: PathDraw references scene_key {} \
-                         which is not present in surface_stack. \
-                         Valid scene_keys: {:?}",
-                        path.scene_key.get(),
-                        valid_scene_keys
-                    );
-                }
-            }
-        }
-
-        // ====================================================================
-        // RFC-HAL-064 Phase 5: Background Prepass
-        //
-        // Render ALL non-text batches to the background texture.
-        // This texture is sampled by the text shader for LCD-AA compositing.
-        //
-        // RFC-HAL-081A: Surface-ordered submission - iterate surfaces in
-        // stack order and render batches matching each surface's scene_key.
-        // ====================================================================
-        {
-            let mut bg_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Background Prepass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.text_bg_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-
-            // RFC-HAL-081A: Single-surface rendering only.
-            // This surface→batch filtering is O(S×B) by design.
-            // Future multi-surface support (RFC-HAL-081B) requires pre-partitioned per-surface buckets.
-            #[cfg(debug_assertions)]
-            debug_assert!(
-                surface_stack.len() <= 1,
-                "RFC-HAL-081A: Multiple surfaces not supported. Current contract enforces single surface."
-            );
-
-            // RFC-HAL-081A: Surface-ordered submission
-            // Iterate surfaces in z-order (lowest to highest)
-            for surface in surface_stack.iter() {
-                // Skip hidden surfaces
-                if !surface.is_visible() {
-                    continue;
-                }
-
-                let target_scene_key = surface.scene_key;
-
-                // Render rect batches for this surface
-                if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
-                    bg_pass.set_pipeline(&self.rect_pipeline);
-                    bg_pass.set_vertex_buffer(0, vb.slice(..));
-                    bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                    bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[0]);
-
-                    for batch in frame_batches.batches.iter() {
-                        // RFC-HAL-081A: Filter by scene_key
-                        if batch.scene_key.get() != target_scene_key {
-                            continue;
-                        }
-
-                        // Skip text batches - background prepass is for non-text only
-                        if batch.key.pipeline == PipelineId::Text {
-                            continue;
-                        }
-
-                        // Only render rect pipeline for now (others have their own pipelines)
-                        if batch.key.pipeline != PipelineId::Rect {
-                            continue;
-                        }
-
-                        // RFC-R-020 Stage 14: Use dynamic offset to bind per-batch clip
-                        let clip_offset = rounded_clip_offsets
-                            .get(&batch.clip_state.hash)
-                            .copied()
-                            .unwrap_or(0);
-
-                        bg_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[clip_offset]);
-
-                        let clip_ref = if batch.clip_state.is_none() {
-                            None
-                        } else {
-                            Some(&batch.clip_state.rect)
-                        };
-                        let (sx, sy, sw, sh) = self.clip_rect_to_scissor(clip_ref);
-                        bg_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                        let start = batch.index_range.start;
-                        let end = batch.index_range.end();
-                        bg_pass.draw_indexed(start..end, 0, 0..1);
-                    }
-                }
-
-                // Render path draws for this surface
-                bg_pass.set_scissor_rect(0, 0, self.physical_width, self.physical_height);
-                for (idx, path) in frame_batches.paths.iter().enumerate() {
-                    // RFC-HAL-081A: Filter by scene_key
-                    if path.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-
-                    let path_batch = self.path_renderer.batch();
-                    if idx < path_batch.draw_commands.len() {
-                        let cmd = &path_batch.draw_commands[idx];
-                        if let (Some(vb), Some(ib), Some(inst)) = (
-                            self.path_renderer.pipeline().vertex_buffer(),
-                            self.path_renderer.pipeline().index_buffer(),
-                            self.path_renderer.pipeline().instance_buffer(),
-                        ) {
-                            bg_pass.set_pipeline(self.path_renderer.pipeline().render_pipeline());
-                            bg_pass.set_bind_group(0, &self.path_globals_bind_group, &[]);
-                            bg_pass.set_bind_group(1, &self.path_clips_bind_group, &[]);
-                            bg_pass.set_vertex_buffer(0, vb.slice(..));
-                            bg_pass.set_vertex_buffer(1, inst.slice(..));
-                            bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                            bg_pass.draw_indexed(
-                                cmd.start_index..(cmd.start_index + cmd.index_count),
-                                0,
-                                cmd.instance_id..(cmd.instance_id + 1),
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        // ====================================================================
-        // RFC-HAL-064 Phase 5: Main Pass (to swapchain)
-        //
-        // 1. Render all non-text batches to swapchain
-        // 2. Render text using background texture for LCD-AA compositing
-        //
-        // RFC-HAL-081A: Surface-ordered submission - iterate surfaces in
-        // stack order and render batches matching each surface's scene_key.
-        // ====================================================================
-        {
-            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Main Render Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        // Use theme-driven clear color (formerly hardcoded BLACK)
-                        load: wgpu::LoadOp::Clear(clear_color),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-
-            // ================================================================
-            // RFC-HAL-081A: Surface-Ordered Rendering
-            //
-            // INV-COMP-P04: Surface stack order is authoritative for draw
-            // submission. We iterate surfaces in z-order and for each surface,
-            // render batches matching that surface's scene_key.
-            //
-            // Within each surface, batches maintain their z-ordering from
-            // the batcher. The surface ordering provides the outer z-grouping.
-            // ================================================================
-
-            // RFC-HAL-081A: Single-surface rendering only.
-            // This surface→batch filtering is O(S×B) by design.
-            // Future multi-surface support (RFC-HAL-081B) requires pre-partitioned per-surface buckets.
-            #[cfg(debug_assertions)]
-            debug_assert!(
-                surface_stack.len() <= 1,
-                "RFC-HAL-081A: Multiple surfaces not supported. Current contract enforces single surface."
-            );
-
-            // RFC-HAL-081A: Iterate surfaces in z-order (lowest to highest)
-            for surface in surface_stack.iter() {
-                // Skip hidden surfaces
-                if !surface.is_visible() {
-                    continue;
-                }
-
-                let target_scene_key = surface.scene_key;
-
-                // ============================================================
-                // Interleaved Z-Ordered Rendering for this surface
-                // ============================================================
-                {
-                    // Filter rect batches for this surface's scene_key
-                    let rect_batches: Vec<_> = frame_batches
-                        .batches
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, b)| {
-                            b.key.pipeline == PipelineId::Rect
-                                && b.scene_key.get() == target_scene_key
-                        })
-                        .collect();
-
-                    // Filter path indices for this surface's scene_key
-                    let path_indices: Vec<usize> = frame_batches
-                        .paths
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, p)| p.scene_key.get() == target_scene_key)
-                        .map(|(i, _)| i)
-                        .collect();
-
-                    // Get path draw commands
-                    let path_batch = self.path_renderer.batch();
-                    let path_cmds = &path_batch.draw_commands;
-
-                    let mut rect_idx = 0usize;
-                    let mut path_iter_idx = 0usize;
-
-                    // Track current pipeline to minimize switches
-                    #[derive(PartialEq, Eq, Clone, Copy)]
-                    enum CurrentPipeline {
-                        None,
-                        Rect,
-                        Path,
-                    }
-                    let mut current_pipeline = CurrentPipeline::None;
-
-                    // Helper: set up rect pipeline if not already active
-                    let setup_rect_pipeline =
-                        |pass: &mut wgpu::RenderPass<'_>, current: &mut CurrentPipeline| {
-                            if *current != CurrentPipeline::Rect {
-                                if let (Some(vb), Some(ib)) =
-                                    (&self.vertex_buffer, &self.index_buffer)
-                                {
-                                    pass.set_pipeline(&self.rect_pipeline);
-                                    pass.set_vertex_buffer(0, vb.slice(..));
-                                    pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                                    pass.set_bind_group(0, &self.rect_globals_bind_group, &[0]);
-                                    *current = CurrentPipeline::Rect;
-                                }
-                            }
-                        };
-
-                    // Helper: set up path pipeline if not already active
-                    let setup_path_pipeline =
-                        |pass: &mut wgpu::RenderPass<'_>, current: &mut CurrentPipeline| {
-                            if *current != CurrentPipeline::Path {
-                                if let (Some(vb), Some(ib), Some(inst)) = (
-                                    self.path_renderer.pipeline().vertex_buffer(),
-                                    self.path_renderer.pipeline().index_buffer(),
-                                    self.path_renderer.pipeline().instance_buffer(),
-                                ) {
-                                    pass.set_pipeline(
-                                        self.path_renderer.pipeline().render_pipeline(),
-                                    );
-                                    pass.set_bind_group(0, &self.path_globals_bind_group, &[]);
-                                    pass.set_bind_group(1, &self.path_clips_bind_group, &[]);
-                                    pass.set_vertex_buffer(0, vb.slice(..));
-                                    pass.set_vertex_buffer(1, inst.slice(..));
-                                    pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                                    *current = CurrentPipeline::Path;
-                                }
-                            }
-                        };
-
-                    // Two-pointer merge within this surface
-                    while rect_idx < rect_batches.len() || path_iter_idx < path_indices.len() {
-                        // Get z_index for next rect batch and next path draw
-                        let rect_z = rect_batches
-                            .get(rect_idx)
-                            .map(|(_, b)| b.key.z_layer as u32);
-                        let path_z = path_indices
-                            .get(path_iter_idx)
-                            .and_then(|&pi| frame_batches.paths.get(pi).map(|p| p.z_index));
-
-                        // Decide which to render next (lower z first, rect wins ties)
-                        let render_rect = match (rect_z, path_z) {
-                            (Some(rz), Some(pz)) => rz <= pz,
-                            (Some(_), None) => true,
-                            (None, Some(_)) => false,
-                            (None, None) => break,
-                        };
-
-                        if render_rect {
-                            let (_, batch) = rect_batches[rect_idx];
-                            rect_idx += 1;
-
-                            setup_rect_pipeline(&mut render_pass, &mut current_pipeline);
-
-                            // Set clip uniform
-                            let clip_offset = rounded_clip_offsets
-                                .get(&batch.clip_state.hash)
-                                .copied()
-                                .unwrap_or(0);
-                            render_pass.set_bind_group(
-                                1,
-                                &self.rounded_clip_bind_group,
-                                &[clip_offset],
-                            );
-
-                            // Set scissor
-                            let clip_ref = if batch.clip_state.is_none() {
-                                None
-                            } else {
-                                Some(&batch.clip_state.rect)
-                            };
-                            let (sx, sy, sw, sh) = self.clip_rect_to_scissor(clip_ref);
-                            render_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                            // Draw
-                            let start = batch.index_range.start;
-                            let end = batch.index_range.end();
-                            render_pass.draw_indexed(start..end, 0, 0..1);
-                        } else {
-                            // Render path
-                            let path_idx = path_indices[path_iter_idx];
-                            path_iter_idx += 1;
-
-                            if path_idx < path_cmds.len() {
-                                let cmd = &path_cmds[path_idx];
-
-                                setup_path_pipeline(&mut render_pass, &mut current_pipeline);
-
-                                // Reset scissor to full viewport for path rendering
-                                render_pass.set_scissor_rect(
-                                    0,
-                                    0,
-                                    self.physical_width,
-                                    self.physical_height,
-                                );
-
-                                // Draw single path
-                                render_pass.draw_indexed(
-                                    cmd.start_index..(cmd.start_index + cmd.index_count),
-                                    0,
-                                    cmd.instance_id..(cmd.instance_id + 1),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-
-            // RFC-HAL-064 Phase 5 + RFC-HAL-029 + RFC-R-020: Render text with LCD-AA
-            // Text shader samples background texture for per-channel compositing
-            // RFC-R-001 Stage 3: Text scissor path uses TextQuad.clip_rect via clip_rect_to_scissor()
-            if let (Some(vb), Some(ib)) = (&self.text_vertex_buffer, &self.text_index_buffer) {
-                if !text_quads.is_empty() {
-                    render_pass.set_pipeline(&self.text_pipeline.pipeline);
-                    // RFC-HAL-085: group(0) = shared Globals, group(1) = text resources
-                    render_pass.set_bind_group(0, &self.rect_globals_bind_group, &[0]);
-                    render_pass.set_bind_group(1, &self.text_bind_group, &[]);
-                    render_pass.set_vertex_buffer(0, vb.slice(..));
-                    render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-
-                    // RFC-R-001 Stage 3: Debug assertion - total indices must be 6 per quad
-                    #[cfg(debug_assertions)]
-                    let text_total_indices = text_quads.len() as u32 * 6;
-
-                    // RFC-R-020: Group consecutive quads by clip_rect and render with scissor
-                    // Each quad contributes 6 indices (2 triangles)
-                    let mut batch_start_quad: usize = 0;
-                    let mut current_clip: Option<Option<RectF>> = None;
-
-                    for (quad_idx, quad) in text_quads.iter().enumerate() {
-                        let is_last = quad_idx == text_quads.len() - 1;
-                        let clip_changed =
-                            current_clip.is_some() && current_clip != Some(quad.clip_rect);
-
-                        if clip_changed {
-                            // Emit draw call for previous batch
-                            let batch_end_quad = quad_idx;
-                            let index_start = (batch_start_quad * 6) as u32;
-                            let index_end = (batch_end_quad * 6) as u32;
-
-                            // RFC-R-001 Stage 3: Debug assertions for text batch indices
-                            #[cfg(debug_assertions)]
-                            {
-                                debug_assert!(
-                                    index_start < index_end,
-                                    "RFC-R-020: text batch index_start ({}) must be < index_end ({})",
-                                    index_start,
-                                    index_end
-                                );
-                                debug_assert!(
-                                    index_end <= text_total_indices,
-                                    "RFC-R-020: text batch index_end ({}) exceeds total ({})",
-                                    index_end,
-                                    text_total_indices
-                                );
-                            }
-
-                            if index_start < index_end {
-                                let prev_clip = current_clip.unwrap();
-                                // RFC-R-001 Stage 3: Canonical scissor path for text
-                                let (sx, sy, sw, sh) =
-                                    self.clip_rect_to_scissor(prev_clip.as_ref());
-                                render_pass.set_scissor_rect(sx, sy, sw, sh);
-                                render_pass.draw_indexed(index_start..index_end, 0, 0..1);
-                            }
-
-                            batch_start_quad = quad_idx;
-                        }
-
-                        current_clip = Some(quad.clip_rect);
-
-                        // On last quad, emit final batch
-                        if is_last {
-                            let index_start = (batch_start_quad * 6) as u32;
-                            let index_end = ((quad_idx + 1) * 6) as u32;
-
-                            // RFC-R-001 Stage 3: Debug assertions for final text batch
-                            #[cfg(debug_assertions)]
-                            {
-                                debug_assert!(
-                                    index_start < index_end,
-                                    "RFC-R-020: final text batch index_start ({}) must be < index_end ({})",
-                                    index_start,
-                                    index_end
-                                );
-                                debug_assert!(
-                                    index_end <= text_total_indices,
-                                    "RFC-R-020: final text batch index_end ({}) exceeds total ({})",
-                                    index_end,
-                                    text_total_indices
-                                );
-                            }
-
-                            if index_start < index_end {
-                                // RFC-R-001 Stage 3: Canonical scissor path for text
-                                let (sx, sy, sw, sh) =
-                                    self.clip_rect_to_scissor(quad.clip_rect.as_ref());
-                                render_pass.set_scissor_rect(sx, sy, sw, sh);
-                                render_pass.draw_indexed(index_start..index_end, 0, 0..1);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // RFC-HAL-084: Return command buffer and surface for platform-layer submission
-        // INV-RG-013: RenderGraph does not call queue.submit() or surface.present()
-        // Note: last_batches is updated in compile(), not here
-        RenderOutput {
-            command_buffer: encoder.finish(),
-            surface_output: compiled.surface_output,
-        }
-    }
-
     /// RFC-HAL-084: Advance frame epoch after successful GPU submission.
     ///
     /// This MUST be called by the platform layer after:
@@ -1970,136 +1148,6 @@ impl WgpuRenderer {
     /// This is intentionally exposed so submission happens outside the renderer.
     pub fn queue(&self) -> &wgpu::Queue {
         &self.queue
-    }
-
-    /// RFC-HAL-027: Build vertex and index buffers from flattened primitives.
-    ///
-    /// Uses FrameBatches totals to pre-allocate buffers so geometry layout matches
-    /// the batch index ranges exactly. Geometry order strictly follows the
-    /// flattened primitive order produced by the batcher.
-    ///
-    /// # Architectural Constraint (PERMANENT)
-    ///
-    /// **Rect pipeline must NEVER own shape semantics.**
-    ///
-    /// The rect pipeline is a dumb, batchable quad renderer. It must NOT:
-    /// - Contain SDF math for shape computation
-    /// - Have per-primitive masking logic
-    /// - Define silhouettes (shape boundaries)
-    ///
-    /// Shape (silhouette) ownership belongs to:
-    /// - Clip/mask system (preferred)
-    /// - Path primitive with per-batch scissor
-    ///
-    /// If you are tempted to add shape semantics to rect vertices or shader,
-    /// **STOP**. That path is architecturally invalid. See RFC-R-021.
-    fn build_buffers_from_primitives(
-        &self,
-        draw_plan: &crate::renderer::DrawPlan,
-    ) -> (Vec<RectVertex>, Vec<u16>) {
-        let mut vertices = Vec::with_capacity(draw_plan.total_vertices as usize);
-        let mut indices = Vec::with_capacity(draw_plan.total_indices as usize);
-
-        for (prim_idx, prim) in draw_plan.primitives.iter().enumerate() {
-            // Debug invariant: capture counts before emission
-            #[cfg(debug_assertions)]
-            let (v_before, i_before) = (vertices.len() as u32, indices.len() as u32);
-            #[cfg(debug_assertions)]
-            let (expected_v, expected_i) = primitive_vertex_index_count(&prim.data);
-
-            match &prim.data {
-                PrimitiveData::Rect { rect, color } => {
-                    self.add_rect(rect, color, &mut vertices, &mut indices);
-                }
-                PrimitiveData::BorderRect {
-                    rect,
-                    fill_color,
-                    border_color,
-                    border_width,
-                    radius: _,
-                } => {
-                    // Draw fill first
-                    self.add_rect(rect, fill_color, &mut vertices, &mut indices);
-                    // Draw border as 4 rectangles (inside stroke)
-                    let bw = *border_width;
-                    if bw > 0.0 {
-                        // Top border
-                        let top = RectF::new(rect.x, rect.y, rect.width, bw);
-                        self.add_rect(&top, border_color, &mut vertices, &mut indices);
-                        // Bottom border
-                        let bottom = RectF::new(rect.x, rect.y + rect.height - bw, rect.width, bw);
-                        self.add_rect(&bottom, border_color, &mut vertices, &mut indices);
-                        // Left border
-                        let left = RectF::new(rect.x, rect.y + bw, bw, rect.height - 2.0 * bw);
-                        self.add_rect(&left, border_color, &mut vertices, &mut indices);
-                        // Right border
-                        let right = RectF::new(
-                            rect.x + rect.width - bw,
-                            rect.y + bw,
-                            bw,
-                            rect.height - 2.0 * bw,
-                        );
-                        self.add_rect(&right, border_color, &mut vertices, &mut indices);
-                    }
-                }
-                PrimitiveData::RoundedRect {
-                    rect,
-                    color,
-                    radius,
-                } => {
-                    // RFC-HAL-085/RFC-R-021: RoundedRect routes through rect pipeline.
-                    // Corner AA is applied via rounded_clip shader when clip matches rect.
-                    // TODO: Per-primitive radius support (currently uses clip-based AA).
-                    let _ = radius; // Radius passed to shader via rounded clip uniform
-                    self.add_rect(rect, color, &mut vertices, &mut indices);
-                }
-                PrimitiveData::Text { .. } => {
-                    // Text is handled by NativeFontBackend via collect_text_quads.
-                }
-                PrimitiveData::Image { .. } => {
-                    // Image rendering will be wired once image pipelines land.
-                }
-                // RFC-R-003: Shape primitives (Stage 1 - no rendering yet)
-                PrimitiveData::Circle { .. } => {
-                    // TODO (Stage 2+): SDF-based circle rendering
-                }
-                PrimitiveData::Ellipse { .. } => {
-                    // TODO (Stage 2+): SDF-based ellipse rendering
-                }
-                PrimitiveData::Line { .. } => {
-                    // TODO (Stage 2+): Line segment rendering
-                }
-                PrimitiveData::Polyline { .. } => {
-                    // TODO (Stage 2+): Polyline rendering
-                }
-            }
-
-            // Debug invariant: verify counts after emission
-            #[cfg(debug_assertions)]
-            {
-                let actual_v = vertices.len() as u32 - v_before;
-                let actual_i = indices.len() as u32 - i_before;
-                if (actual_v, actual_i) != (expected_v, expected_i) {
-                    panic!(
-                        "PRIMITIVE COUNT MISMATCH at index {}!\n\
-                         Primitive: {:?}\n\
-                         Order key: {}\n\
-                         Expected: ({} vertices, {} indices)\n\
-                         Actual: ({} vertices, {} indices)\n\
-                         This causes GPU buffer corruption!",
-                        prim_idx,
-                        std::mem::discriminant(&prim.data),
-                        prim.order_key,
-                        expected_v,
-                        expected_i,
-                        actual_v,
-                        actual_i
-                    );
-                }
-            }
-        }
-
-        (vertices, indices)
     }
 
     /// RFC-R-001 Stage 3: Canonical scissor conversion helper.
@@ -2417,142 +1465,6 @@ impl WgpuRenderer {
                 }
             }
         }
-    }
-
-    /// RFC-HAL-084: Build text quads from primitives.
-    ///
-    /// This is part of the Compile phase - it requires glyph atlas (GPU).
-    /// Text primitives contain position/text/font_size/color, and this method
-    /// shapes them via text_engine and builds TextQuads with atlas UV coords.
-    fn build_text_quads_from_primitives(
-        &mut self,
-        draw_plan: &crate::renderer::DrawPlan,
-    ) -> Vec<TextQuad> {
-        let mut text_quads = Vec::new();
-
-        for prim in &draw_plan.primitives {
-            if let PrimitiveData::Text {
-                position,
-                text,
-                font_size,
-                color,
-                backgrounds,
-            } = &prim.data
-            {
-                // Get effective clip rect from primitive's clip state
-                let current_clip = if prim.clip_state.is_none() {
-                    None
-                } else {
-                    Some(prim.clip_state.rect)
-                };
-
-                // RFC-EXIT-A1: Emit background quads FIRST (selection/caret)
-                // Background quads use downsample_u = -1.0 to signal solid color mode
-                for bg in backgrounds {
-                    let bg_rect = RectF::new(
-                        position.x + bg.x_offset,
-                        position.y + bg.y_offset,
-                        bg.width,
-                        bg.height,
-                    );
-                    text_quads.push(TextQuad {
-                        pos: bg_rect,
-                        uv: RectF::new(0.0, 0.0, 1.0, 1.0), // Dummy UV (not used)
-                        color: bg.color,
-                        clip_rect: current_clip,
-                        downsample_u: -1.0, // Sentinel: solid color mode
-                    });
-                }
-
-                // Shape text using TextShaper (rustybuzz)
-                let (glyph_run, glyph_keys) = self.text_engine.shape_with_keys(text, *font_size);
-
-                // Get font metrics for baseline calculation
-                let metrics = self
-                    .text_engine
-                    .backend_mut()
-                    .font_metrics(*font_size, self.scale_factor);
-
-                // RFC-066 Fix: single-snap model - snap origin ONCE here
-                let origin_phys_x = (position.x * self.scale_factor).floor();
-                let origin_phys_y = (position.y * self.scale_factor).floor();
-
-                // RFC-HAL-066: Build quad params once per text primitive
-                let quad_params = GlyphToQuadParams {
-                    origin_phys_x,
-                    origin_phys_y,
-                    metrics,
-                    scale_factor: self.scale_factor,
-                    color: *color,
-                };
-
-                // Process each glyph (rasterize if needed, build quads)
-                for (glyph, key) in glyph_run.glyphs.iter().zip(glyph_keys.iter()) {
-                    let atlas_entry = if let Some(entry) = self.glyph_atlas.get(key) {
-                        entry
-                    } else {
-                        // Rasterize glyph via backend
-                        if let Some(bitmap) = self
-                            .text_engine
-                            .backend_mut()
-                            .rasterize_glyph(key, self.scale_factor)
-                        {
-                            #[cfg(debug_assertions)]
-                            {
-                                let count = self.rasterization_count.get();
-                                self.rasterization_count.set(count + 1);
-                            }
-
-                            // R-010B: 2× oversample for sharper LCD text
-                            let oversample = 2.0_f32;
-                            let epoch = self.frame_epoch;
-                            if let Some(entry) = self.glyph_atlas.insert_glyph(
-                                *key,
-                                &bitmap.pixels,
-                                bitmap.format,
-                                bitmap.metrics,
-                                oversample,
-                                &self.device,
-                                &self.queue,
-                                &mut self.gpu_arena,
-                                epoch,
-                            ) {
-                                // Detect atlas texture change and invalidate
-                                if self.glyph_atlas.texture_id != self.last_atlas_texture_id {
-                                    self.pipeline_generation += 1;
-                                    self.last_atlas_texture_id = self.glyph_atlas.texture_id;
-                                }
-                                entry
-                            } else {
-                                continue;
-                            }
-                        } else {
-                            continue;
-                        }
-                    };
-
-                    // Build quad from glyph
-                    if let Some(glyph_quad) =
-                        build_quad_from_glyph(glyph, &atlas_entry, &quad_params)
-                    {
-                        text_quads.push(TextQuad {
-                            pos: RectF::new(
-                                glyph_quad.x,
-                                glyph_quad.y,
-                                glyph_quad.width,
-                                glyph_quad.height,
-                            ),
-                            uv: atlas_entry.uv_rect,
-                            color: *color,
-                            clip_rect: current_clip,
-                            downsample_u: glyph_quad.downsample_u,
-                        });
-                    }
-                }
-            }
-        }
-
-        text_quads
     }
 
     /// RFC-HAL-029: Build text vertex and index buffers from text quads.
@@ -3088,27 +2000,7 @@ impl WgpuRenderer {
     // RFC-HAL-081B: Multi-Surface Rendering APIs
     // ========================================================================
 
-    /// RFC-HAL-081B: Enable multi-surface rendering mode.
-    ///
-    /// Creates the render target registry. After calling this, you can register
-    /// additional render targets with `register_render_target()`.
-    ///
-    /// # Note
-    ///
-    /// This does NOT automatically register the primary surface. If you want
-    /// multi-surface rendering, you must register all surfaces explicitly.
-    pub fn enable_multi_surface(&mut self) {
-        if self.multi_targets.is_none() {
-            self.multi_targets = Some(crate::renderer::render_target::RenderTargetRegistry::new());
-        }
-    }
-
-    /// RFC-HAL-081B: Check if multi-surface mode is enabled.
-    pub fn is_multi_surface_enabled(&self) -> bool {
-        self.multi_targets.is_some()
-    }
-
-    /// RFC-HAL-081B: Create a wgpu::Surface for an additional OS window.
+    /// RFC-HAL-081B: Create a wgpu::Surface for an OS window.
     ///
     /// This is transport infrastructure for multi-window rendering. The returned
     /// surface can be passed to `register_render_target()` to enable rendering
@@ -3134,7 +2026,7 @@ impl WgpuRenderer {
             .expect("RFC-HAL-081B: Failed to create surface for window")
     }
 
-    /// RFC-HAL-081B: Register a render target for multi-surface rendering.
+    /// RFC-HAL-081B: Register a render target for rendering.
     ///
     /// # Arguments
     ///
@@ -3142,10 +2034,6 @@ impl WgpuRenderer {
     /// * `surface` - The WGPU surface (created from OS window handle)
     /// * `physical_size` - (width, height) in physical pixels
     /// * `scale_factor` - HiDPI scale factor
-    ///
-    /// # Panics
-    ///
-    /// Panics if multi-surface mode is not enabled. Call `enable_multi_surface()` first.
     pub fn register_render_target(
         &mut self,
         surface_id: crate::compositor::SurfaceId,
@@ -3153,19 +2041,14 @@ impl WgpuRenderer {
         physical_size: (u32, u32),
         scale_factor: f32,
     ) {
-        let registry = self
-            .multi_targets
-            .as_mut()
-            .expect("RFC-HAL-081B: Must call enable_multi_surface() before registering targets");
-
-        // Configure the surface with same format as primary
+        // Configure the surface with renderer's format
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: self.surface_config.format,
+            format: self.surface_format,
             width: physical_size.0,
             height: physical_size.1,
-            present_mode: self.surface_config.present_mode,
-            alpha_mode: self.surface_config.alpha_mode,
+            present_mode: self.default_present_mode,
+            alpha_mode: self.default_alpha_mode,
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
         };
@@ -3177,18 +2060,14 @@ impl WgpuRenderer {
             physical_size,
             scale_factor,
         );
-        registry.register(surface_id, bundle);
+        self.multi_targets.register(surface_id, bundle);
     }
 
     /// RFC-HAL-081B: Unregister a render target.
     ///
     /// Returns true if the target was found and removed.
     pub fn unregister_render_target(&mut self, surface_id: crate::compositor::SurfaceId) -> bool {
-        if let Some(registry) = &mut self.multi_targets {
-            registry.unregister(surface_id).is_some()
-        } else {
-            false
-        }
+        self.multi_targets.unregister(surface_id).is_some()
     }
 
     /// RFC-HAL-081B: Resize a registered render target.
@@ -3206,26 +2085,21 @@ impl WgpuRenderer {
         physical_size: (u32, u32),
         scale_factor: f32,
     ) -> bool {
-        if let Some(registry) = &mut self.multi_targets {
-            if let Some(bundle) = registry.get_mut(surface_id) {
-                bundle.reconfigure(&self.device, physical_size, scale_factor);
-                return true;
-            }
+        if let Some(bundle) = self.multi_targets.get_mut(surface_id) {
+            bundle.reconfigure(&self.device, physical_size, scale_factor);
+            return true;
         }
         false
     }
 
     /// RFC-HAL-081B: Get the number of registered render targets.
     pub fn render_target_count(&self) -> usize {
-        self.multi_targets.as_ref().map(|r| r.len()).unwrap_or(0)
+        self.multi_targets.len()
     }
 
     /// RFC-HAL-081B: Check if a render target is registered.
     pub fn has_render_target(&self, surface_id: crate::compositor::SurfaceId) -> bool {
-        self.multi_targets
-            .as_ref()
-            .map(|r| r.contains(surface_id))
-            .unwrap_or(false)
+        self.multi_targets.contains(surface_id)
     }
 
     /// RFC-HAL-081B: Compile draw plan for multi-surface rendering.
@@ -3265,9 +2139,7 @@ impl WgpuRenderer {
         let required_slots = draw_plan.surface_stack.len();
         self.ensure_globals_slab_capacity(required_slots);
 
-        let registry = self.multi_targets.as_ref().expect(
-            "RFC-HAL-081B: Must call enable_multi_surface() and register targets before compile_multi()",
-        );
+        let registry = &self.multi_targets;
 
         // RFC-HAL-084: Track compile() invocation for phase ordering enforcement
         #[cfg(debug_assertions)]

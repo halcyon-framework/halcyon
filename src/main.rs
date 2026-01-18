@@ -40,6 +40,13 @@ fn main() {
         physical_size.height,
     ));
 
+    // RFC-HAL-081B: Multi-surface setup
+    // Create wgpu surface, but defer registration until we receive the first frame
+    // from the UI thread to get the correct surface_id.
+    let mut wgpu_surface = Some(renderer.create_surface_for_window(window.clone()));
+    let mut render_target_registered = false;
+    let mut base_surface_id = None;
+
     // RFC-HAL-084: DrawPlanBuilder owns Build phase (consumes SceneGraph, produces DrawPlan)
     let mut draw_plan_builder = DrawPlanBuilder::new();
 
@@ -152,7 +159,14 @@ fn main() {
                             elwt.exit();
                         }
                         WinitWindowEvent::Resized(size) => {
-                            renderer.resize(size.width, size.height);
+                            // Resize render target if registered
+                            if let Some(id) = base_surface_id {
+                                renderer.resize_render_target(
+                                    id,
+                                    (size.width, size.height),
+                                    scale_factor,
+                                );
+                            }
 
                             // RFC-HAL-044: Send resize to UI thread for constraint update
                             let logical_w = size.width as f32 / scale_factor;
@@ -193,27 +207,48 @@ fn main() {
                         WinitWindowEvent::RedrawRequested => {
                             // RFC-HAL-045: Get latest frame from swapchain
                             if let Some(frame) = scene_swapchain.latest() {
+                                // RFC-HAL-081B: Register render target on first frame
+                                // We use the surface_id from the UI thread's compositor to ensure IDs match.
+                                if !render_target_registered {
+                                    if let Some(first_surface) = frame.surface_stack.iter().next() {
+                                        let id = first_surface.id;
+                                        let physical_size = window.inner_size();
+                                        renderer.register_render_target(
+                                            id,
+                                            wgpu_surface
+                                                .take()
+                                                .expect("wgpu_surface already consumed"),
+                                            (physical_size.width, physical_size.height),
+                                            scale_factor,
+                                        );
+                                        base_surface_id = Some(id);
+                                        render_target_registered = true;
+                                    }
+                                }
+
                                 // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
-                                // RFC-HAL-081: Pass compositor surface stack for renderer consumption
+                                // RFC-HAL-081B: Use frame's surface_stack (MultiSurfaceContract)
                                 let draw_plan = draw_plan_builder
-                                    .build_with_surfaces(&frame.scene, frame.surface_stack.clone());
-                                // RFC-HAL-084: Compile phase — GPU buffer uploads
-                                match renderer.compile(&draw_plan) {
+                                    .build_multi(&frame.scene, frame.surface_stack.clone());
+                                // RFC-HAL-084: Compile phase (multi-target) — GPU buffer uploads
+                                match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {
-                                        // RFC-HAL-084: Execute phase — command encoding only
-                                        let output = renderer.render(compiled);
-                                        // Platform-layer submission (INV-RG-013)
-                                        renderer
-                                            .queue()
-                                            .submit(std::iter::once(output.command_buffer));
-                                        output.surface_output.present();
+                                        // RFC-HAL-084: Execute phase (multi-target) — command encoding
+                                        let outputs = renderer.render_multi(compiled);
+                                        // Platform-layer submission (INV-RG-013) for each target
+                                        for output in outputs {
+                                            renderer
+                                                .queue()
+                                                .submit(std::iter::once(output.command_buffer));
+                                            output.surface_output.present();
+                                        }
                                         renderer.advance_frame();
                                     }
                                     Ok(None) => {
-                                        // Frame skipped (unfocused, timeout, etc.)
+                                        // Frame skipped (no registered targets)
                                     }
                                     Err(e) => {
-                                        tracing::error!("Compile error: {:?}", e);
+                                        tracing::error!("Multi-surface compile error: {:?}", e);
                                     }
                                 }
                             }

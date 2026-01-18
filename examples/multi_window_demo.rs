@@ -82,9 +82,6 @@ fn main() {
         physical_size1.height,
     ));
 
-    // Enable multi-surface mode
-    renderer.enable_multi_surface();
-
     // Create wgpu surfaces for BOTH windows via create_surface_for_window
     // Note: Window 1 gets a second surface (the one from new() is unused)
     let surface1 = renderer.create_surface_for_window(window1.clone());

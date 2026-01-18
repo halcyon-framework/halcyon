@@ -51,20 +51,20 @@ mod tests {
     use super::super::resources::{AttachmentHandle, BufferHandle};
     use super::super::topology::RenderGraphTopology;
 
-    use crate::compositor::{Compositor, SceneKey};
+    use crate::compositor::{Compositor, MultiSurfaceContract, SceneKey};
     use crate::core::math::RectF;
     use crate::core::scene::{Color, SceneGraph};
     use crate::renderer::draw_plan::DrawPlan;
     use crate::renderer::draw_plan_builder::DrawPlanBuilder;
     use std::collections::HashMap;
 
-    /// Helper to create a DrawPlan via compositor path (RFC-HAL-081A mandatory).
-    fn make_draw_plan() -> DrawPlan {
+    /// Helper to create a DrawPlan via compositor path (RFC-HAL-081B mandatory).
+    fn make_draw_plan() -> DrawPlan<MultiSurfaceContract> {
         let scene = SceneGraph::new();
         let mut plan_builder = DrawPlanBuilder::new();
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-        plan_builder.build_with_surfaces(&scene, compositor.snapshot())
+        plan_builder.build_multi(&scene, compositor.snapshot_multi())
     }
 
     // ========================================================================
@@ -449,7 +449,7 @@ mod tests {
     /// This enforces the one-way dependency at the type level.
     #[test]
     fn render_graph_consumes_draw_plan_only() {
-        let plan: DrawPlan = make_draw_plan();
+        let plan: DrawPlan<MultiSurfaceContract> = make_draw_plan();
 
         let graph_builder = RenderGraphBuilder::new();
 

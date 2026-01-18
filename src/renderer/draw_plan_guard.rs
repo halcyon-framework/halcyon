@@ -32,6 +32,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::compositor::MultiSurfaceContract;
     use crate::core::math::RectF;
     use crate::core::scene::{Color, SceneGraph};
     use crate::renderer::batcher::{DrawBatch, FlatPrimitive};
@@ -49,7 +50,7 @@ mod tests {
     /// DrawPlan, this test will FAIL TO COMPILE with:
     /// `error[E0027]: pattern does not mention field `<new_field>``
     ///
-    /// Allowed fields (RFC-HAL-084 + RFC-HAL-081A):
+    /// Allowed fields (RFC-HAL-084 + RFC-HAL-081B):
     /// - primitives, path_draws, path_clips, batches
     /// - total_vertices, total_indices, clear_color, surface_stack
     #[test]
@@ -58,12 +59,11 @@ mod tests {
 
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
-        // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
-        // Current contract requires exactly 1 visible surface with explicit scene_key
+        // RFC-HAL-081B: Use build_multi() - compositor path is mandatory
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let _surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-        let plan = builder.build_with_surfaces(&scene, compositor.snapshot());
+        let plan = builder.build_multi(&scene, compositor.snapshot_multi());
 
         // Exhaustive destructuring - compile fails if fields added/removed
         let DrawPlan {
@@ -84,7 +84,7 @@ mod tests {
     /// A large size increase indicates unexpected field additions.
     #[test]
     fn draw_plan_size_bounded() {
-        let size = std::mem::size_of::<DrawPlan>();
+        let size = std::mem::size_of::<DrawPlan<MultiSurfaceContract>>();
         // DrawPlan contains:
         // - Vec<FlatPrimitive> (24 bytes)
         // - Vec<PathDraw> (24 bytes)
@@ -92,7 +92,7 @@ mod tests {
         // - Vec<DrawBatch> (24 bytes)
         // - u32 x2 (8 bytes)
         // - Color (16 bytes)
-        // - SurfaceStackSnapshot (~24 bytes) - MANDATORY per RFC-HAL-081A
+        // - SurfaceStackSnapshot (~24 bytes) - MANDATORY per RFC-HAL-081B
         // Allow generous headroom
         assert!(
             size <= 256,
@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn draw_plan_is_cpu_only() {
         fn assert_cpu_traits<T: Clone + Send + Sync + 'static>() {}
-        assert_cpu_traits::<DrawPlan>();
+        assert_cpu_traits::<DrawPlan<MultiSurfaceContract>>();
     }
 
     /// Verify DrawPlan field types are CPU-only.
@@ -127,12 +127,12 @@ mod tests {
         assert_send_sync::<Vec<DrawBatch>>();
         assert_send_sync::<u32>();
         assert_send_sync::<Color>();
-        assert_send_sync::<SurfaceStackSnapshot>(); // MANDATORY per RFC-HAL-081A
+        assert_send_sync::<SurfaceStackSnapshot<MultiSurfaceContract>>(); // MANDATORY per RFC-HAL-081B
     }
 
-    /// Verify DrawPlanBuilder::build_with_surfaces() produces correct output.
+    /// Verify DrawPlanBuilder::build_multi() produces correct output.
     ///
-    /// RFC-HAL-081A: build_with_surfaces() is the canonical path.
+    /// RFC-HAL-081B: build_multi() is the canonical path.
     #[test]
     fn draw_plan_builder_with_surfaces() {
         use crate::compositor::{Compositor, SceneKey};
@@ -140,21 +140,20 @@ mod tests {
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
 
-        // build_with_surfaces() with surfaces - mandatory path per RFC-HAL-081A
-        // Current contract requires exactly 1 visible surface with explicit scene_key
+        // build_multi() with surfaces - mandatory path per RFC-HAL-081B
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let _surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
-        let snapshot = compositor.snapshot();
+        let snapshot = compositor.snapshot_multi();
 
-        let plan = builder.build_with_surfaces(&scene, snapshot);
-        // RFC-HAL-081A: surface_stack is mandatory (not Option), verify it has data
+        let plan = builder.build_multi(&scene, snapshot);
+        // RFC-HAL-081B: surface_stack is mandatory (not Option), verify it has data
         assert!(!plan.surface_stack.is_empty());
     }
 
     // NOTE: Previous test `draw_plan_builder_legacy_panics` was removed because
-    // the legacy `build()` method no longer exists. RFC-HAL-081A enforcement is now
-    // by construction: only `build_with_surfaces()` exists, making the non-compositor
+    // the legacy `build()` method no longer exists. RFC-HAL-081B enforcement is now
+    // by construction: only `build_multi()` exists, making the non-compositor
     // path unrepresentable at the API level.
 
     // ========================================================================
@@ -219,24 +218,24 @@ mod tests {
     /// Verify the Build → Compile boundary is clean.
     ///
     /// DrawPlan (CPU-only) → CompiledDrawPlan (GPU-ready)
-    /// The transition happens in WgpuRenderer::compile() which we can't
+    /// The transition happens in WgpuRenderer::compile_multi() which we can't
     /// call in tests without GPU. But we can verify the types are correct.
     #[test]
     fn build_compile_boundary_types() {
         use crate::compositor::{Compositor, SceneKey};
 
         // DrawPlan is the input to compile phase
-        fn takes_draw_plan(_plan: DrawPlan) {}
+        fn takes_draw_plan(_plan: DrawPlan<MultiSurfaceContract>) {}
 
         // DrawPlanBuilder produces DrawPlan
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
-        // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
-        // Current contract requires exactly 1 visible surface with explicit scene_key
+        // RFC-HAL-081B: Use build_multi() - compositor path is mandatory
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let _surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-        let plan: DrawPlan = builder.build_with_surfaces(&scene, compositor.snapshot());
+        let plan: DrawPlan<MultiSurfaceContract> =
+            builder.build_multi(&scene, compositor.snapshot_multi());
 
         // DrawPlan can be passed to compile phase (by value)
         takes_draw_plan(plan);
@@ -254,12 +253,11 @@ mod tests {
 
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
-        // RFC-HAL-081A: Use build_with_surfaces() - compositor path is mandatory
-        // Current contract requires exactly 1 visible surface with explicit scene_key
+        // RFC-HAL-081B: Use build_multi() - compositor path is mandatory
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let _surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-        let plan = builder.build_with_surfaces(&scene, compositor.snapshot());
+        let plan = builder.build_multi(&scene, compositor.snapshot_multi());
 
         // Access all public/crate-visible fields to verify they're CPU types
         // If any GPU types were added, the Send + Sync test would fail

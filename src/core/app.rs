@@ -1538,6 +1538,11 @@ pub fn build_scene(
 ///
 /// RFC-HAL-044: Now delegates to build_scene for layout/paint, then renders.
 /// RFC-HAL-084: DrawPlanBuilder now owns Build phase (SceneGraph consumption).
+///
+/// # Arguments
+///
+/// * `compositor` - Compositor with at least one surface created. The surface_id from
+///   `compositor.create_surface()` must match what was registered via `renderer.register_render_target()`.
 pub fn run_single_frame(
     widget_tree: &mut WidgetTree,
     root: NodeId,
@@ -1545,6 +1550,7 @@ pub fn run_single_frame(
     theme: &Theme,
     renderer: &mut WgpuRenderer,
     draw_plan_builder: &mut crate::renderer::DrawPlanBuilder,
+    compositor: &crate::compositor::Compositor,
 ) {
     // Build scene (layout + paint)
     // Note: frame_time_ms = 0 since this is a single-frame render without ticker
@@ -1568,32 +1574,31 @@ pub fn run_single_frame(
         )
     };
 
-    // RFC-HAL-081A: Create minimal compositor for single-frame render
-    // Current contract requires surface_stack to be present.
-    let viewport = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
-    let mut compositor = crate::compositor::Compositor::new(viewport);
-    let _base_surface = compositor.create_surface(0, viewport, crate::compositor::SceneKey::BASE);
-    let surface_stack = compositor.snapshot();
+    // RFC-HAL-081B: Use caller's compositor for multi-surface rendering
+    // The compositor must have a surface whose ID matches a registered render target.
+    let surface_stack = compositor.snapshot_multi();
 
-    // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
-    let draw_plan = draw_plan_builder.build_with_surfaces(&scene, surface_stack);
-    // RFC-HAL-084: Compile phase — GPU buffer uploads
-    match renderer.compile(&draw_plan) {
+    // RFC-HAL-081B: Build phase — consume scene to produce DrawPlan
+    let draw_plan = draw_plan_builder.build_multi(&scene, surface_stack);
+    // RFC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
+    match renderer.compile_multi(&draw_plan) {
         Ok(Some(compiled)) => {
-            // RFC-HAL-084: Execute phase — command encoding only
-            let output = renderer.render(compiled);
-            // Platform-layer submission (INV-RG-013)
-            renderer
-                .queue()
-                .submit(std::iter::once(output.command_buffer));
-            output.surface_output.present();
+            // RFC-HAL-081B: Execute phase — command encoding per target
+            let outputs = renderer.render_multi(compiled);
+            // Platform-layer submission (INV-RG-013) for each target
+            for output in outputs {
+                renderer
+                    .queue()
+                    .submit(std::iter::once(output.command_buffer));
+                output.surface_output.present();
+            }
             renderer.advance_frame();
         }
         Ok(None) => {
-            // Frame skipped
+            // Frame skipped (no registered targets)
         }
         Err(e) => {
-            tracing::error!("Compile error: {:?}", e);
+            tracing::error!("Multi-surface compile error: {:?}", e);
         }
     }
 }
@@ -2499,8 +2504,8 @@ pub fn run_ui_loop<F>(
 
         // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
         // RFC-HAL-041: Use frame_time.now for scene timestamp
-        // RFC-HAL-081A: surface_stack is MANDATORY (type system enforces this)
-        let surface_snapshot = compositor.snapshot();
+        // RFC-HAL-081B: surface_stack is MANDATORY (MultiSurfaceContract)
+        let surface_snapshot = compositor.snapshot_multi();
         let frame = SceneFrame::new(frame_time.now, frame_id, scene, surface_snapshot);
 
         frame_id += 1;
@@ -4128,8 +4133,12 @@ impl App {
             physical_size.height,
         ));
 
+        // RFC-HAL-081B: Create wgpu surface for the window and register as render target
+        let wgpu_surface = renderer.create_surface_for_window(window.clone());
+
         // RFC-HAL-084: DrawPlanBuilder owns Build phase (consumes SceneGraph, produces DrawPlan)
-        let mut draw_plan_builder = DrawPlanBuilder::new();
+        let mut draw_plan_builder: DrawPlanBuilder<crate::compositor::MultiSurfaceContract> =
+            DrawPlanBuilder::new();
 
         let theme = self.config.theme.clone();
 
@@ -4162,12 +4171,20 @@ impl App {
         // RFC-HAL-078 Stage 3: Engine-owned storage for active layout transitions
         // RFC-HAL-078 FIX: Now mutable since binding happens inside build_scene
         let mut active_layout_transitions = ActiveLayoutTransitions::new();
-        // RFC-HAL-081A: Create compositor for surface-ordered rendering
-        // Current contract: Single base surface covering viewport with scene_key=1
+        // RFC-HAL-081B: Create compositor for surface-ordered rendering
+        // Multi-surface contract: base surface covering viewport with scene_key=BASE
         let viewport_rect = RectF::new(0.0, 0.0, self.config.width, self.config.height);
         let mut compositor = crate::compositor::Compositor::new(viewport_rect);
-        let _base_surface =
+        let base_surface_id =
             compositor.create_surface(0, viewport_rect, crate::compositor::SceneKey::BASE);
+
+        // RFC-HAL-081B: Register the render target for the base surface
+        renderer.register_render_target(
+            base_surface_id,
+            wgpu_surface,
+            (physical_size.width, physical_size.height),
+            scale_factor as f32,
+        );
         // RFC-HAL-083 Phase-4: Identity-only snapshot for scene diff (no heavy data)
         // Only used in debug builds for diff logging.
         #[cfg(debug_assertions)]
@@ -4384,8 +4401,13 @@ impl App {
                                 // Process coalesced resize events (once per frame)
                                 // This reduces 100-200+ resize events/second to 1 per frame
                                 if let Some(size) = pending_resize.take() {
-                                    renderer.resize(size.width, size.height);
-                                    // RFC-HAL-081A: Update compositor viewport on resize
+                                    // RFC-HAL-081B: Resize via render target registry
+                                    renderer.resize_render_target(
+                                        base_surface_id,
+                                        (size.width, size.height),
+                                        scale_factor as f32,
+                                    );
+                                    // RFC-HAL-081B: Update compositor viewport on resize
                                     let logical_w = size.width as f32 / scale_factor;
                                     let logical_h = size.height as f32 / scale_factor;
                                     compositor.set_viewport(RectF::new(0.0, 0.0, logical_w, logical_h));
@@ -4688,25 +4710,27 @@ impl App {
                                     prev_scene_keys = Some(current_keys);
                                 }
 
-                                // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
-                                // RFC-HAL-081A: Pass compositor surface stack for surface-ordered rendering
-                                let surface_stack = compositor.snapshot();
-                                let draw_plan = draw_plan_builder.build_with_surfaces(&scene, surface_stack);
-                                // RFC-HAL-084: Compile phase — GPU buffer uploads
-                                match renderer.compile(&draw_plan) {
+                                // RFC-HAL-081B: Build phase — consume scene to produce DrawPlan
+                                // Multi-surface path via snapshot_multi() and build_multi()
+                                let surface_stack = compositor.snapshot_multi();
+                                let draw_plan = draw_plan_builder.build_multi(&scene, surface_stack);
+                                // RFC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
+                                match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {
-                                        // RFC-HAL-084: Execute phase — command encoding only
-                                        let output = renderer.render(compiled);
-                                        // Platform-layer submission (INV-RG-013)
-                                        renderer.queue().submit(std::iter::once(output.command_buffer));
-                                        output.surface_output.present();
+                                        // RFC-HAL-081B: Execute phase — command encoding per target
+                                        let outputs = renderer.render_multi(compiled);
+                                        // Platform-layer submission (INV-RG-013) for each target
+                                        for output in outputs {
+                                            renderer.queue().submit(std::iter::once(output.command_buffer));
+                                            output.surface_output.present();
+                                        }
                                         renderer.advance_frame();
                                     }
                                     Ok(None) => {
-                                        // Frame skipped
+                                        // Frame skipped (no registered targets)
                                     }
                                     Err(e) => {
-                                        tracing::error!("Compile error: {:?}", e);
+                                        tracing::error!("Multi-surface compile error: {:?}", e);
                                     }
                                 }
 

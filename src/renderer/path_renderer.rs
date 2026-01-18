@@ -21,10 +21,10 @@ impl PathRenderer {
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        config: &wgpu::SurfaceConfiguration,
+        surface_format: wgpu::TextureFormat,
     ) -> Self {
         Self {
-            pipeline: PathPipeline::create(device, queue, config),
+            pipeline: PathPipeline::create_with_format(device, queue, surface_format),
             batch: PathBatchOwned::default(),
         }
     }
@@ -155,7 +155,7 @@ mod tests {
         };
         let config = create_test_config();
 
-        let mut renderer = PathRenderer::new(&device, &queue, &config);
+        let mut renderer = PathRenderer::new(&device, &queue, config.format);
 
         // Fill the batch
         {
@@ -239,7 +239,7 @@ mod tests {
         };
         let config = create_test_config();
 
-        let mut renderer = PathRenderer::new(&device, &queue, &config);
+        let mut renderer = PathRenderer::new(&device, &queue, config.format);
 
         // Fill batch with a triangle for a real draw
         {

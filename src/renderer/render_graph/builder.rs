@@ -132,9 +132,9 @@ impl RenderGraphBuilder {
     /// - Missing resource reference
     /// - Missing pass dependency
     /// - Duplicate pass name
-    pub fn build(
+    pub fn build<P: crate::compositor::Contract>(
         self,
-        _draw_plan: &super::super::draw_plan::DrawPlan,
+        _draw_plan: &super::super::draw_plan::DrawPlan<P>,
     ) -> Result<RenderGraphTopology, GraphError> {
         // Validate pass names are unique
         // (Already enforced by HashSet, but check for duplicates in passes vec)

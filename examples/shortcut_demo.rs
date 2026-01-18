@@ -1,10 +1,12 @@
 // RFC-HAL-033: Shortcut Demo Example
 // Demonstrates keyboard shortcut registration and detection
 
+use halcyon::compositor::{Compositor, SceneKey};
 use halcyon::core::app::{EngineTicker, FrameReason, run_single_frame};
 use halcyon::core::event::{FusedInputEvent, KeyCode, Modifiers, ShortcutScope};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::input_fusion::{InputFusion, KeyChord};
+use halcyon::core::math::RectF;
 use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
 use halcyon::prelude::*;
 use halcyon::renderer::DrawPlanBuilder;
@@ -29,6 +31,23 @@ fn main() {
         physical_size.width,
         physical_size.height,
     ));
+
+    // RFC-HAL-081B: Multi-surface setup
+    let wgpu_surface = renderer.create_surface_for_window(window.clone());
+    let viewport = RectF::new(
+        0.0,
+        0.0,
+        physical_size.width as f32 / scale_factor,
+        physical_size.height as f32 / scale_factor,
+    );
+    let mut compositor = Compositor::new(viewport);
+    let base_surface_id = compositor.create_surface(0, viewport, SceneKey::BASE);
+    renderer.register_render_target(
+        base_surface_id,
+        wgpu_surface,
+        (physical_size.width, physical_size.height),
+        scale_factor,
+    );
 
     // RFC-HAL-084: DrawPlanBuilder owns Build phase
     let mut draw_plan_builder = DrawPlanBuilder::new();
@@ -185,7 +204,18 @@ fn main() {
                             elwt.exit();
                         }
                         WinitWindowEvent::Resized(size) => {
-                            renderer.resize(size.width, size.height);
+                            renderer.resize_render_target(
+                                base_surface_id,
+                                (size.width, size.height),
+                                scale_factor,
+                            );
+                            // Update compositor viewport
+                            let logical_w = size.width as f32 / scale_factor;
+                            let logical_h = size.height as f32 / scale_factor;
+                            compositor.set_surface_bounds(
+                                base_surface_id,
+                                RectF::new(0.0, 0.0, logical_w, logical_h),
+                            );
                             ticker.notify_reason(FrameReason::Forced); // Resize always forces a frame
                             window.request_redraw();
                         }
@@ -206,7 +236,7 @@ fn main() {
                             }
 
                             // RFC-HAL-042 Phase-2: Canonical layout + paint + render
-                            run_single_frame(&mut widget_tree, root, constraints, &theme, &mut renderer, &mut draw_plan_builder);
+                            run_single_frame(&mut widget_tree, root, constraints, &theme, &mut renderer, &mut draw_plan_builder, &compositor);
 
                             // RFC-HAL-043: Mark that we actually rendered
                             ticker.mark_rendered(frame_time.now);

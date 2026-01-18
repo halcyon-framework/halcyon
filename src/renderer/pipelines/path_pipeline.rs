@@ -283,10 +283,11 @@ impl PathPipeline {
     /// * `device` - The wgpu device for resource creation
     /// * `_queue` - The wgpu queue (unused in Stage 4)
     /// * `config` - Surface configuration for format
-    pub fn create(
+    /// Create a path pipeline for the given surface format.
+    pub fn create_with_format(
         device: &wgpu::Device,
         _queue: &wgpu::Queue,
-        config: &wgpu::SurfaceConfiguration,
+        surface_format: wgpu::TextureFormat,
     ) -> Self {
         // Create bind group layout for globals (viewport uniforms)
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -361,7 +362,7 @@ impl PathPipeline {
                 // Alpha model: PREMULTIPLIED - shader outputs (r*a, g*a, b*a, a)
                 // BlendComponent::OVER = One / OneMinusSrcAlpha (premultiplied blending)
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: config.format,
+                    format: surface_format,
                     blend: Some(wgpu::BlendState {
                         color: wgpu::BlendComponent::OVER,
                         alpha: wgpu::BlendComponent::OVER,

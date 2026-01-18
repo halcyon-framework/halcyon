@@ -1,7 +1,7 @@
 mod forbidden;
 mod guard;
 
-use crate::compositor::SurfaceStackSnapshot;
+use crate::compositor::{MultiSurfaceContract, SurfaceStackSnapshot};
 use crate::core::math::{Point, RectF};
 use crate::core::paint::{self, PaintSink};
 use crate::core::scene_identity::{SceneNodeKey, SceneNodeKind};
@@ -29,26 +29,27 @@ pub struct SceneFrame {
     pub frame_id: u64,
     /// The scene graph to render
     pub scene: SceneGraph,
-    /// RFC-HAL-081A: Compositor surface stack (MANDATORY).
+    /// RFC-HAL-081B: Compositor surface stack (MANDATORY, MultiSurfaceContract).
     ///
     /// The renderer uses this for surface-level composition.
     /// Widgets push scene content; renderer consumes surfaces for ordering.
     /// This establishes the one-way data flow: Compositor → Renderer.
     ///
     /// This field is mandatory, not optional. The compositor path
-    /// is the only valid path.
-    pub surface_stack: SurfaceStackSnapshot,
+    /// is the only valid path. Uses MultiSurfaceContract to support
+    /// multi-window rendering.
+    pub surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
 }
 
 impl SceneFrame {
     /// Create a new scene frame with compositor surface stack.
     ///
-    /// RFC-HAL-081A: surface_stack is MANDATORY.
+    /// RFC-HAL-081B: surface_stack is MANDATORY (MultiSurfaceContract).
     pub fn new(
         build_time: Instant,
         frame_id: u64,
         scene: SceneGraph,
-        surface_stack: SurfaceStackSnapshot,
+        surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
     ) -> Self {
         Self {
             build_time,

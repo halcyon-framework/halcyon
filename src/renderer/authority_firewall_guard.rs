@@ -32,6 +32,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::compositor::MultiSurfaceContract;
     use crate::renderer::{DrawPlan, DrawPlanBuilder};
 
     /// Verify DrawPlanBuilder is Send + Sync + 'static.
@@ -52,12 +53,12 @@ mod tests {
     #[test]
     fn draw_plan_is_cpu_only() {
         fn assert_clone_send_sync<T: Clone + Send + Sync + 'static>() {}
-        assert_clone_send_sync::<DrawPlan>();
+        assert_clone_send_sync::<DrawPlan<MultiSurfaceContract>>();
     }
 
     /// Verify DrawPlanBuilder does not expose compositor mutators.
     ///
-    /// RFC-HAL-081A: build_with_surfaces() takes SurfaceStackSnapshot directly
+    /// RFC-HAL-081B: build_multi() takes SurfaceStackSnapshot directly
     /// (MANDATORY, not Option). This is an IMMUTABLE snapshot. It does NOT take
     /// &mut Compositor or any compositor mutator.
     ///
@@ -76,16 +77,14 @@ mod tests {
         // Create a minimal scene for testing
         let scene = SceneGraph::new();
 
-        // RFC-HAL-081A: build() is deprecated and panics
-        // Only build_with_surfaces() is valid
+        // RFC-HAL-081B: build_multi() is the only valid path
 
-        // build_with_surfaces() takes SurfaceStackSnapshot (immutable, mandatory)
-        // RFC-HAL-081A: Must have exactly one visible surface with explicit scene_key
+        // build_multi() takes SurfaceStackSnapshot<MultiSurfaceContract> (immutable, mandatory)
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let _surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-        let snapshot: SurfaceStackSnapshot = compositor.snapshot();
-        let _plan: DrawPlan = builder.build_with_surfaces(&scene, snapshot);
+        let snapshot: SurfaceStackSnapshot<MultiSurfaceContract> = compositor.snapshot_multi();
+        let _plan: DrawPlan<MultiSurfaceContract> = builder.build_multi(&scene, snapshot);
 
         // If the signature changes to require mutable compositor access,
         // this test will fail to compile.
@@ -101,7 +100,7 @@ mod tests {
         use crate::compositor::SurfaceStackSnapshot;
 
         fn assert_snapshot_is_clean<T: Clone + Send + Sync + 'static>() {}
-        assert_snapshot_is_clean::<SurfaceStackSnapshot>();
+        assert_snapshot_is_clean::<SurfaceStackSnapshot<MultiSurfaceContract>>();
 
         // The following imports would be FORBIDDEN if they existed in renderer:
         // - use crate::compositor::stack::SurfaceStack; // internal
@@ -126,7 +125,7 @@ mod tests {
 
         // All renderer types should be CPU-safe and not entangled with compositor
         fn assert_clean<T: Send + Sync + 'static>() {}
-        assert_clean::<DrawPlan>();
+        assert_clean::<DrawPlan<MultiSurfaceContract>>();
         assert_clean::<DrawPlanBuilder>();
         assert_clean::<CompiledDrawPlan>();
         assert_clean::<FrameEpoch>();
@@ -150,13 +149,12 @@ mod tests {
         use crate::core::math::RectF;
 
         // Create compositor and surface (simulating upstream preparation)
-        // RFC-HAL-081A: Only ONE surface allowed
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let _surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
 
         // Take snapshot (this is what SceneFrame carries to renderer)
-        let snapshot: SurfaceStackSnapshot = compositor.snapshot();
+        let snapshot: SurfaceStackSnapshot<MultiSurfaceContract> = compositor.snapshot_multi();
 
         // Renderer iterates snapshot READ-ONLY
         for descriptor in snapshot.iter() {
@@ -178,7 +176,7 @@ mod tests {
         let _empty: bool = snapshot.is_empty();
     }
 
-    /// RFC-HAL-081A: Verify scene_key flows from compositor to batches.
+    /// RFC-HAL-081B: Verify scene_key flows from compositor to batches.
     ///
     /// This guard test ensures the scene_key plumbing is explicit:
     /// 1. scene_key is set on compositor surface (not defaulted)
@@ -199,7 +197,7 @@ mod tests {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let _surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), test_scene_key);
-        let snapshot = compositor.snapshot();
+        let snapshot = compositor.snapshot_multi();
 
         // Verify the snapshot carries the scene_key
         let surface = snapshot
@@ -222,7 +220,7 @@ mod tests {
         }));
 
         let mut builder = DrawPlanBuilder::new();
-        let plan = builder.build_with_surfaces(&scene, snapshot);
+        let plan = builder.build_multi(&scene, snapshot);
 
         // Step 3: Verify batches carry the compositor's scene_key
         assert!(
@@ -249,39 +247,34 @@ mod tests {
         }
     }
 
-    /// RFC-HAL-081A Enforcement Test: Verify BaseContract is the current contract.
+    /// RFC-HAL-081B Enforcement Test: Verify MultiSurfaceContract is the current contract.
     ///
-    /// This test verifies BaseContract constants are correct.
+    /// This test verifies MultiSurfaceContract constants are correct.
     #[test]
-    fn base_contract_is_current_contract() {
-        use crate::compositor::{BaseContract, Contract};
+    fn multi_surface_contract_is_current_contract() {
+        use crate::compositor::Contract;
 
-        // Verify BaseContract constants - NAME is contract-focused, not type name
-        assert_eq!(BaseContract::NAME, "current-contract");
-        assert_eq!(BaseContract::MAX_SURFACES, 1);
+        // Verify MultiSurfaceContract constants
+        assert_eq!(MultiSurfaceContract::NAME, "multi-surface");
+        assert_eq!(MultiSurfaceContract::MAX_SURFACES, usize::MAX);
     }
 
-    /// RFC-HAL-081A: Verify DrawPlanBuilder requires AssertBaseContract for build methods.
+    /// RFC-HAL-081B: Verify DrawPlanBuilder uses MultiSurfaceContract by default.
     ///
-    /// This test documents that build_with_surfaces() requires current contract.
-    /// The test compiles only if BaseContract satisfies AssertBaseContract.
+    /// This test documents that build_multi() is the only valid build path.
     #[test]
-    fn draw_plan_builder_requires_current_contract() {
-        use crate::compositor::{AssertBaseContract, BaseContract, Compositor, SceneKey};
+    fn draw_plan_builder_uses_multi_surface_contract() {
+        use crate::compositor::{Compositor, SceneKey};
         use crate::core::math::RectF;
         use crate::core::scene::SceneGraph;
 
-        // Compile-time assertion: BaseContract must satisfy AssertBaseContract
-        fn _assert_base_contract_is_assert_base_contract<P: AssertBaseContract>() {}
-        _assert_base_contract_is_assert_base_contract::<BaseContract>();
-
-        // Verify build_with_surfaces works with BaseContract (current contract)
-        let mut builder = DrawPlanBuilder::<BaseContract>::new();
+        // Verify build_multi works with default DrawPlanBuilder (MultiSurfaceContract)
+        let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let _surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-        // This compiles because DrawPlanBuilder<BaseContract>::build_with_surfaces requires AssertBaseContract
-        let _plan = builder.build_with_surfaces(&scene, compositor.snapshot());
+        // This compiles because DrawPlanBuilder defaults to MultiSurfaceContract
+        let _plan = builder.build_multi(&scene, compositor.snapshot_multi());
     }
 }
