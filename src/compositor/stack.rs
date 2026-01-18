@@ -230,7 +230,21 @@ impl SurfaceStack {
     /// reaching the renderer. If you remove or weaken this filter, overlays
     /// will leak into SurfaceStackSnapshot and violate renderer invisibility.
     /// Test: invariant_snapshot_contains_only_base_surfaces
+    ///
+    /// # Z-ORDER INVARIANT
+    ///
+    /// Surfaces in the snapshot are in ascending z-index order (lowest first).
+    /// This is enforced by `ensure_sorted()` after any mutation, and verified
+    /// here with a debug assertion.
     fn build_snapshot<C: Contract>(&self) -> SurfaceStackSnapshot<C> {
+        // INV-ZORD: Verify z-order invariant (surfaces must be sorted by z_index)
+        debug_assert!(
+            self.surfaces
+                .windows(2)
+                .all(|w| w[0].z_index <= w[1].z_index),
+            "Z-order invariant violation: surfaces not sorted by z_index"
+        );
+
         SurfaceStackSnapshot {
             surfaces: self
                 .surfaces
@@ -911,9 +925,8 @@ mod tests {
     /// RFC-HAL-081A: BaseContract rejects multiple base surfaces.
     ///
     /// Under BaseContract, creating a second base surface causes snapshot()
-    /// to panic (in debug builds). Use snapshot_multi() for multi-window.
+    /// to panic (in BOTH debug and release builds). Use snapshot_multi() for multi-window.
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-081A violation")]
     fn contract_base_rejects_multiple_surfaces() {
         let mut stack = SurfaceStack::new();

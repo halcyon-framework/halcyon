@@ -200,20 +200,22 @@ impl AssertMultiSurfaceContract for MultiSurfaceContract {}
 ///
 /// # Panics
 ///
-/// Panics in debug builds if surface_count > 1.
+/// Panics if surface_count > 1 (in BOTH debug and release builds).
+///
+/// # Contract Enforcement
+///
+/// This is a hard enforcement point for RFC-HAL-081A. The single-surface
+/// invariant is architectural, not a debugging aid. Violating it in release
+/// builds would cause undefined rendering behavior.
 #[inline]
 pub fn assert_base_contract_surface_count(surface_count: usize) {
-    #[cfg(debug_assertions)]
-    {
-        debug_assert!(
-            surface_count <= BaseContract::MAX_SURFACES,
-            "RFC-HAL-081A violation: {} surfaces created, but current contract allows at most {}. \
-             Multi-surface composition is not supported under current contract.",
-            surface_count,
-            BaseContract::MAX_SURFACES
-        );
-    }
-    let _ = surface_count; // Suppress unused warning in release builds
+    assert!(
+        surface_count <= BaseContract::MAX_SURFACES,
+        "RFC-HAL-081A violation: {} surfaces created, but current contract allows at most {}. \
+         Multi-surface composition is not supported under current contract.",
+        surface_count,
+        BaseContract::MAX_SURFACES
+    );
 }
 
 // ============================================================================
@@ -293,7 +295,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(debug_assertions)]
     #[should_panic(expected = "RFC-HAL-081A violation")]
     fn assert_rejects_multiple_surfaces() {
         assert_base_contract_surface_count(2);
