@@ -4404,11 +4404,8 @@ impl App {
                                 // This reduces 100-200+ resize events/second to 1 per frame
                                 if let Some(size) = pending_resize.take() {
                                     // RFC-HAL-081B: Resize via render target registry
-                                    let _ = renderer.resize_render_target(
-                                        base_surface_id,
-                                        (size.width, size.height),
-                                        scale_factor as f32,
-                                    );
+                                    let _ = renderer
+                                        .resize_render_target(base_surface_id, (size.width, size.height));
                                     // RFC-HAL-081B: Update compositor viewport on resize
                                     let logical_w = size.width as f32 / scale_factor;
                                     let logical_h = size.height as f32 / scale_factor;

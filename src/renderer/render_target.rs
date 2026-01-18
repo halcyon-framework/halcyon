@@ -98,17 +98,17 @@ impl RenderTarget {
 ///
 /// Each bundle tracks its own present policy and surface configuration,
 /// following the per-surface swapchain semantics from RFC-HAL-030.
+///
+/// # Size Authority
+///
+/// SurfaceBundle does NOT store logical/physical size or scale factor.
+/// Size data is compositor + renderer concern, not registry concern.
+/// The registry only stores what's needed for execution-time acquisition.
 pub struct SurfaceBundle {
     /// The WGPU surface for this target.
     pub surface: wgpu::Surface<'static>,
-    /// Current surface configuration.
+    /// Current surface configuration (includes physical size as width/height).
     pub config: wgpu::SurfaceConfiguration,
-    /// Logical size (width, height) in logical pixels.
-    pub logical_size: (u32, u32),
-    /// Physical size (width, height) in physical pixels.
-    pub physical_size: (u32, u32),
-    /// Scale factor for this surface.
-    pub scale_factor: f32,
 }
 
 impl SurfaceBundle {
@@ -116,48 +116,19 @@ impl SurfaceBundle {
     ///
     /// # Arguments
     ///
-    /// * `surface` - The WGPU surface
-    /// * `config` - Initial surface configuration
-    /// * `physical_size` - (width, height) in physical pixels
-    /// * `scale_factor` - HiDPI scale factor
-    pub fn new(
-        surface: wgpu::Surface<'static>,
-        config: wgpu::SurfaceConfiguration,
-        physical_size: (u32, u32),
-        scale_factor: f32,
-    ) -> Self {
-        let logical_size = (
-            (physical_size.0 as f32 / scale_factor).round() as u32,
-            (physical_size.1 as f32 / scale_factor).round() as u32,
-        );
-        Self {
-            surface,
-            config,
-            logical_size,
-            physical_size,
-            scale_factor,
-        }
+    /// * `surface` - The WGPU surface (already configured)
+    /// * `config` - Surface configuration (width/height are physical pixels)
+    pub fn new(surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration) -> Self {
+        Self { surface, config }
     }
 
-    /// Reconfigure the surface with new size.
+    /// Reconfigure the surface with new physical size.
     ///
     /// # Arguments
     ///
     /// * `device` - GPU device (shared)
     /// * `physical_size` - New (width, height) in physical pixels
-    /// * `scale_factor` - New scale factor
-    pub fn reconfigure(
-        &mut self,
-        device: &wgpu::Device,
-        physical_size: (u32, u32),
-        scale_factor: f32,
-    ) {
-        self.physical_size = physical_size;
-        self.scale_factor = scale_factor;
-        self.logical_size = (
-            (physical_size.0 as f32 / scale_factor).round() as u32,
-            (physical_size.1 as f32 / scale_factor).round() as u32,
-        );
+    pub fn reconfigure(&mut self, device: &wgpu::Device, physical_size: (u32, u32)) {
         self.config.width = physical_size.0;
         self.config.height = physical_size.1;
         self.surface.configure(device, &self.config);
@@ -284,7 +255,6 @@ impl RenderTargetRegistry {
         id: SurfaceId,
         device: &wgpu::Device,
         physical_size: (u32, u32),
-        scale_factor: f32,
     ) -> Result<(), RenderTargetError> {
         let entry = self
             .targets
@@ -296,9 +266,7 @@ impl RenderTargetRegistry {
             return Err(RenderTargetError::ResizeWhileAcquired { surface_id: id });
         }
 
-        entry
-            .bundle
-            .reconfigure(device, physical_size, scale_factor);
+        entry.bundle.reconfigure(device, physical_size);
         Ok(())
     }
 

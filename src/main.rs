@@ -161,11 +161,8 @@ fn main() {
                         WinitWindowEvent::Resized(size) => {
                             // Resize render target if registered
                             if let Some(id) = base_surface_id {
-                                let _ = renderer.resize_render_target(
-                                    id,
-                                    (size.width, size.height),
-                                    scale_factor,
-                                );
+                                let _ =
+                                    renderer.resize_render_target(id, (size.width, size.height));
                             }
 
                             // RFC-HAL-044: Send resize to UI thread for constraint update

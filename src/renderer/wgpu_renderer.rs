@@ -2041,12 +2041,7 @@ impl WgpuRenderer {
         };
         surface.configure(&self.device, &config);
 
-        let bundle = crate::renderer::render_target::SurfaceBundle::new(
-            surface,
-            config,
-            physical_size,
-            scale_factor,
-        );
+        let bundle = crate::renderer::render_target::SurfaceBundle::new(surface, config);
         self.multi_targets.register(surface_id, bundle)
     }
 
@@ -2070,7 +2065,6 @@ impl WgpuRenderer {
     ///
     /// * `surface_id` - The target to resize
     /// * `physical_size` - New (width, height) in physical pixels
-    /// * `scale_factor` - New scale factor
     ///
     /// # Returns
     ///
@@ -2081,10 +2075,9 @@ impl WgpuRenderer {
         &mut self,
         surface_id: crate::compositor::SurfaceId,
         physical_size: (u32, u32),
-        scale_factor: f32,
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
         self.multi_targets
-            .resize(surface_id, &self.device, physical_size, scale_factor)
+            .resize(surface_id, &self.device, physical_size)
     }
 
     /// RFC-HAL-081B: Get the number of registered render targets (debug-only).
