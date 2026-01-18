@@ -2527,6 +2527,23 @@ impl WgpuRenderer {
 
         for acquired in compiled.acquired_targets.into_iter() {
             let surface_id = acquired.surface_id;
+
+            // INV-RT-005/008: Acquire the target via Registry before encoding.
+            // This enforces that all render passes are for properly acquired targets.
+            // The guard is held for the entire encoding of this target.
+            let _guard = self.multi_targets.acquire(surface_id).expect(
+                "INV-RT-008: render_multi() target must be registered; \
+                 compile_multi() should have verified this",
+            );
+
+            // Debug assertion: target is now acquired
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                self.multi_targets.is_acquired(surface_id),
+                "INV-RT-008: Target {:?} must be acquired before encoding render passes",
+                surface_id
+            );
+
             let surface_output = acquired.surface_output;
             let logical_size = acquired.logical_size;
             let physical_size = acquired.physical_size;
@@ -2574,6 +2591,18 @@ impl WgpuRenderer {
                 command_buffer: encoder.finish(),
                 surface_output,
             });
+
+            // _guard drops here, releasing the target (INV-RT-007)
+        }
+
+        // Debug assertion: all guards dropped, no targets left acquired
+        #[cfg(debug_assertions)]
+        for output in &outputs {
+            debug_assert!(
+                !self.multi_targets.is_acquired(output.surface_id),
+                "INV-RT-007: Target {:?} must be released after render_multi() completes",
+                output.surface_id
+            );
         }
 
         outputs
