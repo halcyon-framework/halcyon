@@ -340,7 +340,12 @@ impl RenderTargetRegistry {
         entry.acquired.set(false);
     }
 
-    /// Check if a target is currently acquired.
+    /// Check if a target is currently acquired (debug-only).
+    ///
+    /// This is a diagnostic helper for debug assertions only.
+    /// Production code should not query acquisition state; the ownership
+    /// model enforces correctness via RAII guards.
+    #[cfg(debug_assertions)]
     pub fn is_acquired(&self, id: SurfaceId) -> bool {
         self.targets
             .get(&id)
@@ -348,16 +353,22 @@ impl RenderTargetRegistry {
             .unwrap_or(false)
     }
 
-    /// Get a reference to a target's bundle.
+    /// Get a reference to a target's bundle (debug-only).
     ///
-    /// Note: For rendering, prefer `acquire()` which returns an RAII guard.
+    /// This is a diagnostic helper for debug assertions only.
+    /// Production code should use `acquire()` which returns an RAII guard
+    /// and properly enforces the ownership model.
+    #[cfg(debug_assertions)]
     pub fn get(&self, id: SurfaceId) -> Option<&SurfaceBundle> {
         self.targets.get(&id).map(|e| &e.bundle)
     }
 
-    /// Get a mutable reference to a target's bundle.
+    /// Get a mutable reference to a target's bundle (debug-only).
     ///
-    /// Note: For rendering, prefer `acquire()` which returns an RAII guard.
+    /// This is a diagnostic helper for debug assertions only.
+    /// Production code should use `acquire()` which returns an RAII guard
+    /// and properly enforces the ownership model.
+    #[cfg(debug_assertions)]
     pub fn get_mut(&mut self, id: SurfaceId) -> Option<&mut SurfaceBundle> {
         self.targets.get_mut(&id).map(|e| &mut e.bundle)
     }
@@ -514,8 +525,8 @@ mod tests {
     fn test_error_display() {
         use crate::compositor::SurfaceId;
 
-        // Create a test SurfaceId (using internal constructor for test)
-        let id = unsafe { std::mem::transmute::<u64, SurfaceId>(42) };
+        // Create a test SurfaceId using the test-only helper
+        let id = SurfaceId::test_id(42);
 
         let err = RenderTargetError::DuplicateRegistration { surface_id: id };
         assert!(err.to_string().contains("Duplicate registration"));
@@ -562,8 +573,10 @@ mod tests {
 
     #[test]
     fn test_acquire_not_registered() {
+        use crate::compositor::SurfaceId;
+
         let registry = RenderTargetRegistry::new();
-        let id = unsafe { std::mem::transmute::<u64, SurfaceId>(1) };
+        let id = SurfaceId::test_id(1);
 
         let result = registry.acquire(id);
         assert!(matches!(
@@ -574,8 +587,10 @@ mod tests {
 
     #[test]
     fn test_unregister_not_registered() {
+        use crate::compositor::SurfaceId;
+
         let mut registry = RenderTargetRegistry::new();
-        let id = unsafe { std::mem::transmute::<u64, SurfaceId>(1) };
+        let id = SurfaceId::test_id(1);
 
         let result = registry.unregister(id);
         assert!(matches!(
@@ -585,9 +600,12 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
     fn test_is_acquired_false_when_not_registered() {
+        use crate::compositor::SurfaceId;
+
         let registry = RenderTargetRegistry::new();
-        let id = unsafe { std::mem::transmute::<u64, SurfaceId>(1) };
+        let id = SurfaceId::test_id(1);
 
         assert!(!registry.is_acquired(id));
     }

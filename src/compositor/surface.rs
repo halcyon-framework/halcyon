@@ -48,6 +48,20 @@ impl SurfaceId {
     pub fn raw(&self) -> u64 {
         self.0
     }
+
+    /// Test-only: Create a deterministic SurfaceId for unit tests.
+    ///
+    /// This allows tests in other modules to construct SurfaceIds without
+    /// using unsafe transmute. The helper is `pub(crate)` and `#[cfg(test)]`
+    /// so it's not part of the public API.
+    ///
+    /// # Arguments
+    ///
+    /// * `n` - Raw value for the SurfaceId
+    #[cfg(test)]
+    pub(crate) fn test_id(n: u64) -> Self {
+        Self(n)
+    }
 }
 
 /// Surface visibility state.

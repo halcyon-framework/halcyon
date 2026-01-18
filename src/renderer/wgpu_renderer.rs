@@ -2130,11 +2130,8 @@ impl WgpuRenderer {
 
         // RFC-HAL-081B: Ensure globals slab can hold all targets from snapshot.
         // No fixed upper bound - grows dynamically to any size until alloc fails.
-        // Must happen before borrowing multi_targets to avoid borrow conflicts.
         let required_slots = draw_plan.surface_stack.len();
         self.ensure_globals_slab_capacity(required_slots);
-
-        let registry = &self.multi_targets;
 
         // RFC-HAL-084: Track compile_multi() invocation for phase ordering enforcement
         #[cfg(debug_assertions)]
@@ -2150,16 +2147,20 @@ impl WgpuRenderer {
         // NOTE: No texture acquisition here. Acquisition is an execution-time concern
         // handled exclusively by render_multi(). compile_multi() produces purely
         // declarative GPU work descriptions.
+        //
+        // NOTE: TargetDescriptor is built ONLY from compositor snapshot data.
+        // Registry lookups are debug-only assertions. In release builds, sizes are
+        // derived from compositor bounds and renderer scale_factor.
         let mut target_descriptors = Vec::new();
         for surface_desc in draw_plan.surface_stack.iter() {
             let surface_id = surface_desc.id;
 
-            // Get the registered target for this surface (metadata only, no acquisition)
-            let bundle = registry.get(surface_id);
-
+            // Debug-only: verify target is registered
+            // In release builds, no registry access - we trust compositor snapshot validity.
+            // If a target is missing, render_multi() will handle it via acquire() error.
             #[cfg(debug_assertions)]
             {
-                if bundle.is_none() {
+                if !self.multi_targets.contains(surface_id) {
                     panic!(
                         "RFC-HAL-081B: No render target registered for SurfaceId {:?}. \
                          All surfaces in compositor snapshot must have registered targets.",
@@ -2168,17 +2169,18 @@ impl WgpuRenderer {
                 }
             }
 
-            let bundle = match bundle {
-                Some(b) => b,
-                None => {
-                    // In release builds, skip unregistered targets (graceful degradation)
-                    tracing::warn!(
-                        "RFC-HAL-081B: Skipping unregistered SurfaceId {:?}",
-                        surface_id
-                    );
-                    continue;
-                }
-            };
+            // Build sizes from compositor snapshot data only (no registry.get())
+            // Logical size comes from compositor surface bounds
+            let logical_w = surface_desc.bounds.width as u32;
+            let logical_h = surface_desc.bounds.height as u32;
+            let logical_size = (logical_w, logical_h);
+
+            // Physical size derived from logical size * renderer scale_factor
+            let physical_w = (surface_desc.bounds.width * self.scale_factor) as u32;
+            let physical_h = (surface_desc.bounds.height * self.scale_factor) as u32;
+            let physical_size = (physical_w, physical_h);
+
+            let scale_factor = self.scale_factor;
 
             // RFC-HAL-081B: Compute offset for this target's globals in the slab buffer
             // Capacity was ensured above via ensure_globals_slab_capacity()
@@ -2189,10 +2191,10 @@ impl WgpuRenderer {
             // This must happen during compile, not render, because all command buffers
             // will be submitted together and must reference different buffer regions.
             let globals = Globals::new(
-                bundle.logical_size.0 as f32,
-                bundle.logical_size.1 as f32,
-                bundle.physical_size.0 as f32,
-                bundle.physical_size.1 as f32,
+                logical_size.0 as f32,
+                logical_size.1 as f32,
+                physical_size.0 as f32,
+                physical_size.1 as f32,
                 self.gpu_rounded_clips_enabled,
             );
             // Pad to GLOBALS_UNIFORM_ALIGNMENT bytes
@@ -2207,9 +2209,9 @@ impl WgpuRenderer {
 
             target_descriptors.push(TargetDescriptor {
                 surface_id,
-                physical_size: bundle.physical_size,
-                logical_size: bundle.logical_size,
-                scale_factor: bundle.scale_factor,
+                physical_size,
+                logical_size,
+                scale_factor,
                 globals_offset,
             });
         }
