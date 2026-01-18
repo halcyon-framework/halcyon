@@ -259,6 +259,8 @@ enum GpuUpdate {
 
 /// WGPU-based renderer
 pub struct WgpuRenderer {
+    // RFC-HAL-081B: Persistent instance for creating additional surfaces (multi-window)
+    instance: wgpu::Instance,
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
     surface: wgpu::Surface<'static>,
@@ -686,6 +688,7 @@ impl WgpuRenderer {
         });
 
         Self {
+            instance,
             device,
             queue,
             surface,
@@ -3103,6 +3106,32 @@ impl WgpuRenderer {
     /// RFC-HAL-081B: Check if multi-surface mode is enabled.
     pub fn is_multi_surface_enabled(&self) -> bool {
         self.multi_targets.is_some()
+    }
+
+    /// RFC-HAL-081B: Create a wgpu::Surface for an additional OS window.
+    ///
+    /// This is transport infrastructure for multi-window rendering. The returned
+    /// surface can be passed to `register_render_target()` to enable rendering
+    /// to the window.
+    ///
+    /// # Arguments
+    ///
+    /// * `window` - Arc-wrapped winit window handle
+    ///
+    /// # Returns
+    ///
+    /// A wgpu::Surface bound to the window, ready for configuration and registration.
+    ///
+    /// # Panics
+    ///
+    /// Panics if surface creation fails (e.g., unsupported platform).
+    pub fn create_surface_for_window(
+        &self,
+        window: std::sync::Arc<winit::window::Window>,
+    ) -> wgpu::Surface<'static> {
+        self.instance
+            .create_surface(window)
+            .expect("RFC-HAL-081B: Failed to create surface for window")
     }
 
     /// RFC-HAL-081B: Register a render target for multi-surface rendering.
