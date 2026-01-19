@@ -357,6 +357,16 @@ impl RenderTargetRegistry {
             })
     }
 
+    /// Iterate over all (SurfaceId, configured_size_px) pairs (debug-only).
+    ///
+    /// Used for debug assertions that validate shared attachment sizing.
+    #[cfg(debug_assertions)]
+    pub fn iter_configured_sizes(&self) -> impl Iterator<Item = (SurfaceId, (u32, u32))> + '_ {
+        self.targets
+            .iter()
+            .map(|(id, e)| (*id, e.configured_size_px.get()))
+    }
+
     /// Check if a target is currently acquired (debug-only).
     ///
     /// This is a diagnostic helper for debug assertions only.

@@ -157,6 +157,7 @@ This invariant governs the relationship between render phases within a single fr
 **Cross-References:**
 * RFC-HAL-020 — No hidden global state principle
 * RFC-HAL-150 — Render authority boundaries
+* RFC-HAL-081B — INV-RENDER-SHARED-ATTACHMENT (shared attachment sizing)
 * INV-SCISSOR-001 — text_bg_texture must match physical dimensions (wgpu_renderer.rs)
 
 ---

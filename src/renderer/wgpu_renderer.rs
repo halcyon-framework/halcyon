@@ -1019,11 +1019,31 @@ impl WgpuRenderer {
         // RFC-HAL-064 Phase 5: Recreate BG texture if surface format changed
         // Background texture must match swapchain format for correct sampling
         // RFC-HAL-081B: Size to max of all surfaces to support multi-window rendering
+        // NOTE: text_bg_texture is currently a shared attachment sized to registry max.
+        // Per-surface ownership is the long-term correct architecture.
         let (max_w, max_h) = self.multi_targets.max_configured_size_px();
         let (new_bg_tex, new_bg_view) =
             Self::create_bg_texture(&self.device, max_w, max_h, self.surface_format);
         self.text_bg_texture = new_bg_tex;
         self.text_bg_view = new_bg_view;
+
+        // INV-RENDER-SHARED-ATTACHMENT: Assert BG texture >= all target sizes
+        #[cfg(debug_assertions)]
+        {
+            let bg_w = self.text_bg_texture.width();
+            let bg_h = self.text_bg_texture.height();
+            for (surface_id, (target_w, target_h)) in self.multi_targets.iter_configured_sizes() {
+                debug_assert!(
+                    bg_w >= target_w && bg_h >= target_h,
+                    "INV-RENDER-SHARED-ATTACHMENT: text_bg_texture ({}, {}) < target {:?} ({}, {})",
+                    bg_w,
+                    bg_h,
+                    surface_id,
+                    target_w,
+                    target_h
+                );
+            }
+        }
 
         // RFC-HAL-064 Phase 5: Rebuild text bind group with all 5 bindings
         // (atlas_tex, atlas_sampler, bg_tex, bg_sampler, text_globals)
@@ -2899,6 +2919,18 @@ impl WgpuRenderer {
             });
 
             // INV-RENDER-SURFACE-STATE-RESET: Establish per-surface scissor baseline.
+            // Attachment is text_bg_texture (shared, sized to max of all surfaces).
+            let bg_attach_w = self.text_bg_texture.width();
+            let bg_attach_h = self.text_bg_texture.height();
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                physical_size.0 <= bg_attach_w && physical_size.1 <= bg_attach_h,
+                "INV-SCISSOR-ATTACHMENT (bg baseline): scissor ({}, {}) > attachment ({}, {})",
+                physical_size.0,
+                physical_size.1,
+                bg_attach_w,
+                bg_attach_h
+            );
             bg_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
 
             // Render rect batches for this target
@@ -2938,6 +2970,17 @@ impl WgpuRenderer {
                         physical_size.1,
                         scale_factor,
                     );
+                    #[cfg(debug_assertions)]
+                    debug_assert!(
+                        sx + sw <= bg_attach_w && sy + sh <= bg_attach_h,
+                        "INV-SCISSOR-ATTACHMENT (bg rect): scissor ({},{},{},{}) > attachment ({}, {})",
+                        sx,
+                        sy,
+                        sw,
+                        sh,
+                        bg_attach_w,
+                        bg_attach_h
+                    );
                     bg_pass.set_scissor_rect(sx, sy, sw, sh);
 
                     let start = batch.index_range.start;
@@ -2947,6 +2990,15 @@ impl WgpuRenderer {
             }
 
             // Render path draws for this target
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                physical_size.0 <= bg_attach_w && physical_size.1 <= bg_attach_h,
+                "INV-SCISSOR-ATTACHMENT (bg path): scissor ({}, {}) > attachment ({}, {})",
+                physical_size.0,
+                physical_size.1,
+                bg_attach_w,
+                bg_attach_h
+            );
             bg_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
             for (idx, path) in frame_batches.paths.iter().enumerate() {
                 if path.scene_key.get() != target_scene_key {
@@ -2999,6 +3051,7 @@ impl WgpuRenderer {
             // INV-RENDER-SURFACE-STATE-RESET: Establish per-surface scissor baseline.
             // Each surface must initialize scissor state before any draw.
             // This prevents scissor leaking across surfaces in multi-window scenarios.
+            // Attachment is surface view; scissor = attachment size (trivially valid).
             main_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
 
             // Render rect batches
@@ -3037,6 +3090,17 @@ impl WgpuRenderer {
                         physical_size.0,
                         physical_size.1,
                         scale_factor,
+                    );
+                    #[cfg(debug_assertions)]
+                    debug_assert!(
+                        sx + sw <= physical_size.0 && sy + sh <= physical_size.1,
+                        "INV-SCISSOR-ATTACHMENT (main rect): scissor ({},{},{},{}) > attachment ({}, {})",
+                        sx,
+                        sy,
+                        sw,
+                        sh,
+                        physical_size.0,
+                        physical_size.1
                     );
                     main_pass.set_scissor_rect(sx, sy, sw, sh);
 
@@ -3118,6 +3182,17 @@ impl WgpuRenderer {
                                     scale_factor,
                                 ),
                             };
+                            #[cfg(debug_assertions)]
+                            debug_assert!(
+                                sx + sw <= physical_size.0 && sy + sh <= physical_size.1,
+                                "INV-SCISSOR-ATTACHMENT (main text): scissor ({},{},{},{}) > attachment ({}, {})",
+                                sx,
+                                sy,
+                                sw,
+                                sh,
+                                physical_size.0,
+                                physical_size.1
+                            );
                             main_pass.set_scissor_rect(sx, sy, sw, sh);
 
                             current_clip = Some(quad_clip);

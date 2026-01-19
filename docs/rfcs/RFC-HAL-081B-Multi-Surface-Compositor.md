@@ -326,6 +326,23 @@ pub struct DrawPlan<Phase2> {
 | O(B) renderer            | Yes                       | O(S + B) but S is small      |
 | AssertBaseContract bound | Required on build APIs    | Forbidden on Phase-2 APIs    |
 
+### 5.4 Shared Attachment Sizing Invariant
+
+**INV-RENDER-SHARED-ATTACHMENT**
+
+Any renderer-owned attachment whose dimensions participate in scissor or viewport
+validity MUST be either:
+(a) owned per surface, or
+(b) explicitly sized to the maximum configured dimensions across all registered surfaces.
+
+Forbidden:
+- sizing such attachments from `self.physical_width/height`
+- deriving size from "last configured surface"
+
+Violation is a renderer bug.
+
+Cross-reference: RFC-R-020 (GPU Scissoring) for scissor validity requirements.
+
 ---
 
 ## 6. Compile Boundaries

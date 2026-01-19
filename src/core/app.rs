@@ -178,7 +178,6 @@ pub fn is_anchor_resolution_active() -> bool {
 // HAL_PROFILE_RESIZE: Performance counters for resize analysis
 // ============================================================================
 mod resize_profiler {
-    use super::*;
     use std::cell::RefCell;
     use std::time::Instant;
 
