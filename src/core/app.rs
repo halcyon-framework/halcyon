@@ -1947,6 +1947,13 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // RFC-HAL-035: If neither this node nor any ancestor is dirty, skip entirely
     // This is a conservative check - we only skip when we're certain nothing changed
     if !subtree_dirty {
+        // HAL_DEBUG_BG_PREPASS: Log paint skip
+        if hal_dbg_enabled("HAL_DEBUG_BG_PREPASS") {
+            eprintln!(
+                "[PAINT_SKIP] node={:?} dirty_flags={:?} ancestor_dirty={}",
+                node_id, dirty_flags, ancestor_dirty
+            );
+        }
         return;
     }
 

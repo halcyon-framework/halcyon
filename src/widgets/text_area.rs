@@ -207,6 +207,9 @@ pub struct TextArea {
     blink_last_ms: Cell<u64>,
     /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
     blink_caret_visible: Cell<bool>,
+    /// Accumulated time for dt-based blink update in update() phase.
+    /// Reset on focus acquisition and user activity.
+    blink_accumulated_secs: Cell<f32>,
     config: TextAreaConfig,
     // RFC-HAL-109 Stage F: Single-line vs multi-line editing policy
     editing_policy: TextEditingPolicy,
@@ -278,6 +281,7 @@ impl TextArea {
             hover: false,
             blink_last_ms: Cell::new(0),
             blink_caret_visible: Cell::new(false),
+            blink_accumulated_secs: Cell::new(0.0),
             config: TextAreaConfig::default(),
             editing_policy: TextEditingPolicy::multi_line(),
             layout_dirty: Cell::new(true),
@@ -358,6 +362,7 @@ impl TextArea {
                 &self.blink_caret_visible,
                 cx.frame_time_ms(),
             );
+            self.blink_accumulated_secs.set(0.0); // Reset dt-based timer
         }
     }
 
@@ -401,6 +406,7 @@ impl TextArea {
             &self.blink_caret_visible,
             cx.frame_time_ms(),
         );
+        self.blink_accumulated_secs.set(0.0); // Reset dt-based timer
     }
 
     fn capture_snapshot(&self) -> EditSnapshot {
@@ -1305,6 +1311,22 @@ impl Widget for TextArea {
 
         // Store dt for next frame's selection hit-test anticipation
         self.last_frame_dt.set(dt);
+
+        // Caret blink: dt-based timing (530ms = 0.530 seconds interval)
+        // This ensures blink is independent of paint frequency.
+        if self.focused {
+            const BLINK_INTERVAL_SECS: f32 = 0.530;
+            let accumulated = self.blink_accumulated_secs.get() + dt;
+            if accumulated >= BLINK_INTERVAL_SECS {
+                self.blink_caret_visible
+                    .set(!self.blink_caret_visible.get());
+                // Subtract interval to preserve timing accuracy
+                self.blink_accumulated_secs
+                    .set(accumulated - BLINK_INTERVAL_SECS);
+            } else {
+                self.blink_accumulated_secs.set(accumulated);
+            }
+        }
     }
 
     fn layout(
@@ -1499,8 +1521,7 @@ impl Widget for TextArea {
         // RFC-HAL-141: layout_rect is now set in layout(), not here.
         // Paint only reads layout_rect, never writes it.
         // The paint `rect` parameter is the canonical rect for this paint call.
-
-        self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530);
+        // Blink state is now updated in update() via dt-based timing, not here.
 
         let t = cx.theme;
         let geom = t.geometry.text_field; // Reuse text_field geometry for now
@@ -1696,6 +1717,12 @@ impl Widget for TextArea {
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
+        }
+
+        // Request continuous frames while focused to ensure caret blink updates
+        // This must be called every frame (flag is per-frame and reset by event router)
+        if self.focused {
+            cx.request_continuous_frames();
         }
 
         // Reset caret to visible on any user activity (event phase, not paint phase)
@@ -2555,6 +2582,7 @@ impl Widget for TextArea {
         self.focused = true;
         self.blink_caret_visible.set(true);
         self.blink_last_ms.set(cx.frame_time_ms());
+        self.blink_accumulated_secs.set(0.0); // Reset dt-based timer
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {

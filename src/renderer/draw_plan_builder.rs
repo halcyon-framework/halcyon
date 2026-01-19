@@ -90,6 +90,59 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
         self.batcher.flatten_scene(&scene.root);
         let frame_batches = self.batcher.build_batches();
 
+        // HAL_DEBUG_BG_PREPASS: Log scene and batch counts
+        let rect_nodes = scene
+            .root
+            .iter()
+            .filter(|n| {
+                matches!(
+                    n,
+                    crate::core::scene::SceneNode::Rect(_)
+                        | crate::core::scene::SceneNode::RoundedRect(_)
+                )
+            })
+            .count();
+        let path_count = frame_batches.paths.len();
+        let text_prims = self
+            .batcher
+            .primitives()
+            .iter()
+            .filter(|p| matches!(p.data, crate::renderer::batcher::PrimitiveData::Text { .. }))
+            .count();
+        let bg_affecting_count = rect_nodes + path_count;
+
+        if std::env::var("HAL_DEBUG_BG_PREPASS").is_ok() {
+            let rect_prims = self
+                .batcher
+                .primitives()
+                .iter()
+                .filter(|p| matches!(p.data, crate::renderer::batcher::PrimitiveData::Rect { .. }))
+                .count();
+            eprintln!(
+                "[BUILD_MULTI] scene_nodes={} rect_nodes={} paths={} primitives={} rect_prims={} text_prims={} batches={} bg_affecting={}",
+                scene.root.len(),
+                rect_nodes,
+                path_count,
+                self.batcher.primitives().len(),
+                rect_prims,
+                text_prims,
+                frame_batches.batches.len(),
+                bg_affecting_count
+            );
+        }
+
+        // INV-BG-TEXT-COHERENCE: If text primitives exist, BG-affecting nodes must also exist.
+        // Text rendering samples the BG prepass texture. If BG nodes are missing,
+        // text will sample cleared/stale content → visual corruption.
+        #[cfg(debug_assertions)]
+        if text_prims > 0 && bg_affecting_count == 0 {
+            panic!(
+                "INV-BG-TEXT-COHERENCE: {} text primitives but {} BG-affecting nodes (rect_nodes={}, paths={}). \
+                 Scene compile skipped BG content that text requires for LCD-AA sampling.",
+                text_prims, bg_affecting_count, rect_nodes, path_count
+            );
+        }
+
         let primitives = self.batcher.primitives().to_vec();
 
         DrawPlan {

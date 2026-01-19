@@ -318,17 +318,16 @@ pub struct WgpuRenderer {
     // RFC-HAL-029: Glyph atlas and text rendering pipeline
     glyph_atlas: GlyphAtlas,
     text_pipeline: TextPipeline,
-    text_bind_group: wgpu::BindGroup,
+    // NOTE: text_bind_group is now per-surface, stored in RenderTargetRegistry.
+    // This is because bg_view (binding 2) differs per surface.
     text_vertex_buffer: Option<wgpu::Buffer>,
     text_index_buffer: Option<wgpu::Buffer>,
     text_vertex_capacity: u32,
     text_index_capacity: u32,
 
-    // RFC-HAL-064 Phase 5: Background prepass texture for LCD-AA compositing
-    // Format = same as swapchain, Size = physical surface size
-    // Usage = TEXTURE_BINDING | RENDER_ATTACHMENT
-    text_bg_texture: wgpu::Texture,
-    text_bg_view: wgpu::TextureView,
+    // RFC-HAL-064 Phase 5: Background prepass for LCD-AA compositing
+    // NOTE: text_bg_texture/view are now per-surface, stored in RenderTargetRegistry.
+    // This eliminates cross-window coupling and max-size waste.
     // Dedicated sampler for background (NOT atlas sampler)
     // Linear filtering, ClampToEdge addressing
     text_bg_sampler: wgpu::Sampler,
@@ -571,12 +570,10 @@ impl WgpuRenderer {
         // RFC-HAL-085: Text pipeline uses shared globals layout
         let text_pipeline = create_text_pipeline(&device, surface_format, &rect_globals_layout);
 
-        // RFC-HAL-064 Phase 5: Create background prepass texture for LCD-AA compositing
-        let (text_bg_texture, text_bg_view) =
-            Self::create_bg_texture(&device, physical_width, physical_height, surface_format);
-
         // RFC-HAL-064 Phase 5: Create dedicated background sampler
         // MUST be separate from atlas sampler - Linear filtering, ClampToEdge
+        // NOTE: text_bg_texture/view are now per-surface (RenderTargetRegistry).
+        // NOTE: text_bind_group is now per-surface (includes per-surface bg_view).
         let text_bg_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Text Background Sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -600,16 +597,6 @@ impl WgpuRenderer {
             contents: bytemuck::bytes_of(&text_globals),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-
-        // RFC-HAL-064 Phase 5: Create text bind group with all 5 bindings
-        let text_bind_group = Self::create_text_bind_group(
-            &device,
-            &text_pipeline.resources_bind_group_layout,
-            &glyph_atlas,
-            &text_bg_view,
-            &text_bg_sampler,
-            &text_globals_buffer,
-        );
 
         // RFC-HAL-103 Stage 3: Bootstrap text engine with SystemUI (falls back to Inter)
         // Renderer consumes the engine's identity verbatim - no recomputation
@@ -711,14 +698,12 @@ impl WgpuRenderer {
             rounded_clip_aa_radius: 1.0,                  // RFC-R-020 Stage 12: Default AA radius
             glyph_atlas,
             text_pipeline,
-            text_bind_group,
+            // NOTE: text_bind_group is now per-surface (RenderTargetRegistry)
             text_vertex_buffer: None,
             text_index_buffer: None,
             text_vertex_capacity: 0,
             text_index_capacity: 0,
-            // RFC-HAL-064 Phase 5: Background prepass texture + sampler
-            text_bg_texture,
-            text_bg_view,
+            // RFC-HAL-064 Phase 5: Background sampler only (texture/view per-surface)
             text_bg_sampler,
             // R-010: Text globals buffer
             text_globals_buffer,
@@ -845,34 +830,8 @@ impl WgpuRenderer {
         )
     }
 
-    /// RFC-HAL-064 Phase 5: Create background prepass texture.
-    ///
-    /// Format = same as swapchain
-    /// Size = physical surface size
-    /// Usage = TEXTURE_BINDING | RENDER_ATTACHMENT
-    fn create_bg_texture(
-        device: &wgpu::Device,
-        width: u32,
-        height: u32,
-        format: wgpu::TextureFormat,
-    ) -> (wgpu::Texture, wgpu::TextureView) {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Text Background Texture"),
-            size: wgpu::Extent3d {
-                width: width.max(1),
-                height: height.max(1),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        (texture, view)
-    }
+    // NOTE: create_bg_texture removed - BG texture creation is now per-surface
+    // in RenderTargetRegistry::ensure_bg_attachment()
 
     /// RFC-HAL-064 Phase 5: Create bind group for text pipeline with 4 bindings.
     ///
@@ -1017,45 +976,57 @@ impl WgpuRenderer {
         self.text_pipeline =
             create_text_pipeline(&self.device, self.surface_format, &self.rect_globals_layout);
 
-        // RFC-HAL-064 Phase 5: Recreate BG texture if surface format changed
-        // Background texture must match swapchain format for correct sampling
-        // RFC-HAL-081B: Size to max of all surfaces to support multi-window rendering
-        // NOTE: text_bg_texture is currently a shared attachment sized to registry max.
-        // Per-surface ownership is the long-term correct architecture.
-        let (max_w, max_h) = self.multi_targets.max_configured_size_px();
-        let (new_bg_tex, new_bg_view) =
-            Self::create_bg_texture(&self.device, max_w, max_h, self.surface_format);
-        self.text_bg_texture = new_bg_tex;
-        self.text_bg_view = new_bg_view;
+        // RFC-HAL-081B: Per-surface BG attachment management
+        // Each surface gets its own BG texture sized to its configured physical size.
+        // This eliminates cross-window coupling and max-size waste.
+        let surface_ids: Vec<_> = self.multi_targets.surface_ids().collect();
+        for surface_id in surface_ids {
+            // Get this surface's configured size
+            let size_px = self
+                .multi_targets
+                .configured_size_px(surface_id)
+                .unwrap_or((1, 1));
 
-        // INV-RENDER-SHARED-ATTACHMENT: Assert BG texture >= all target sizes
-        #[cfg(debug_assertions)]
-        {
-            let bg_w = self.text_bg_texture.width();
-            let bg_h = self.text_bg_texture.height();
-            for (surface_id, (target_w, target_h)) in self.multi_targets.iter_configured_sizes() {
-                debug_assert!(
-                    bg_w >= target_w && bg_h >= target_h,
-                    "INV-RENDER-SHARED-ATTACHMENT: text_bg_texture ({}, {}) < target {:?} ({}, {})",
-                    bg_w,
-                    bg_h,
-                    surface_id,
-                    target_w,
-                    target_h
-                );
+            // Ensure BG attachment exists and matches size/format
+            let recreated = self
+                .multi_targets
+                .ensure_bg_attachment(surface_id, &self.device, self.surface_format, size_px)
+                .unwrap_or(false);
+
+            // If BG attachment was (re)created, or text_bind_group is missing, create it
+            let needs_bind_group =
+                recreated || self.multi_targets.get_text_bind_group(surface_id).is_none();
+
+            if needs_bind_group {
+                if let Some(bg_view) = self.multi_targets.get_bg_view(surface_id) {
+                    let bind_group = Self::create_text_bind_group(
+                        &self.device,
+                        &self.text_pipeline.resources_bind_group_layout,
+                        &self.glyph_atlas,
+                        bg_view,
+                        &self.text_bg_sampler,
+                        &self.text_globals_buffer,
+                    );
+                    let _ = self
+                        .multi_targets
+                        .set_text_bind_group(surface_id, bind_group);
+                }
+            }
+
+            // Debug assertion: per-surface BG matches configured size
+            #[cfg(debug_assertions)]
+            {
+                if let Some(bg_size) = self.multi_targets.get_bg_size(surface_id) {
+                    debug_assert!(
+                        bg_size == size_px,
+                        "INV-RENDER-PER-SURFACE-BG: surface {:?} bg_size {:?} != configured_size {:?}",
+                        surface_id,
+                        bg_size,
+                        size_px
+                    );
+                }
             }
         }
-
-        // RFC-HAL-064 Phase 5: Rebuild text bind group with all 5 bindings
-        // (atlas_tex, atlas_sampler, bg_tex, bg_sampler, text_globals)
-        self.text_bind_group = Self::create_text_bind_group(
-            &self.device,
-            &self.text_pipeline.resources_bind_group_layout,
-            &self.glyph_atlas,
-            &self.text_bg_view,
-            &self.text_bg_sampler,
-            &self.text_globals_buffer,
-        );
 
         // Update tracking
         self.last_surface_format = self.surface_format;
@@ -1751,15 +1722,9 @@ impl WgpuRenderer {
         // Invalidate glyph atlas - all glyphs are scale-dependent
         self.glyph_atlas.clear(&self.queue);
 
-        // RFC-HAL-064 Phase 5: Recreate bind group with all 5 bindings
-        self.text_bind_group = Self::create_text_bind_group(
-            &self.device,
-            &self.text_pipeline.resources_bind_group_layout,
-            &self.glyph_atlas,
-            &self.text_bg_view,
-            &self.text_bg_sampler,
-            &self.text_globals_buffer,
-        );
+        // RFC-HAL-081B: Per-surface text_bind_groups need recreation (atlas cleared).
+        // Trigger pipeline validation which will recreate all per-surface bind groups.
+        self.pipeline_generation += 1;
 
         // Update text engine scale (clears its internal shape cache)
         self.text_engine.set_scale(sf);
@@ -2905,11 +2870,87 @@ impl WgpuRenderer {
         // ====================================================================
         // Background Prepass (non-text batches for LCD-AA)
         // ====================================================================
+        // RFC-HAL-081B: Get per-surface BG attachment
+        let bg_view = self
+            .multi_targets
+            .get_bg_view(surface_id)
+            .expect("INV-RENDER-PER-SURFACE-BG: BG attachment must exist for surface");
+        let bg_size = self.multi_targets.get_bg_size(surface_id).unwrap_or((1, 1));
+
+        // HAL_DEBUG_BG_PREPASS: Count batches that will be rendered in BG pass
+        let bg_rect_batch_count = frame_batches
+            .batches
+            .iter()
+            .filter(|b| {
+                b.scene_key.get() == target_scene_key
+                    && b.key.pipeline != crate::renderer::batcher::PipelineId::Text
+                    && b.key.pipeline == crate::renderer::batcher::PipelineId::Rect
+            })
+            .count();
+        let bg_path_count = frame_batches
+            .paths
+            .iter()
+            .filter(|p| p.scene_key.get() == target_scene_key)
+            .count();
+        let bg_total_draws = bg_rect_batch_count + bg_path_count;
+
+        if hal_dbg_enabled("HAL_DEBUG_BG_PREPASS") {
+            let total_batches = frame_batches.batches.len();
+            let rect_batches_any_key = frame_batches
+                .batches
+                .iter()
+                .filter(|b| b.key.pipeline == crate::renderer::batcher::PipelineId::Rect)
+                .count();
+            let path_draw_cmds = self.path_renderer.batch().draw_commands.len();
+            let rect_buf_state = if self.vertex_buffer.is_some() && self.index_buffer.is_some() {
+                "Some"
+            } else {
+                "None"
+            };
+            let path_buf_state = if self.path_renderer.pipeline().vertex_buffer().is_some()
+                && self.path_renderer.pipeline().index_buffer().is_some()
+                && self.path_renderer.pipeline().instance_buffer().is_some()
+            {
+                "Some"
+            } else {
+                "None"
+            };
+            eprintln!(
+                "[BG_PREPASS] surface={} scene_key={} text_quads={} total_batches={} rect_any_key={} bg_rect={} paths={}/{} rect_buf={} path_buf={} clear=({:.2},{:.2},{:.2},{:.2})",
+                surface_id.raw(),
+                target_scene_key,
+                text_quads.len(),
+                total_batches,
+                rect_batches_any_key,
+                bg_rect_batch_count,
+                bg_path_count,
+                path_draw_cmds,
+                rect_buf_state,
+                path_buf_state,
+                clear_color.r,
+                clear_color.g,
+                clear_color.b,
+                clear_color.a,
+            );
+        }
+
+        // INV-BG-PREPASS: If text uses BG sampling (text_quads > 0), BG pass must have draws
+        #[cfg(debug_assertions)]
+        if !text_quads.is_empty() && bg_total_draws == 0 {
+            debug_assert!(
+                false,
+                "INV-BG-PREPASS: sampling bg_view ({} text_quads) but bg pass has 0 draws (surface={}, scene_key={})",
+                text_quads.len(),
+                surface_id.raw(),
+                target_scene_key
+            );
+        }
+
         {
             let mut bg_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Background Prepass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.text_bg_view,
+                    view: bg_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(clear_color),
@@ -2922,9 +2963,9 @@ impl WgpuRenderer {
             });
 
             // INV-RENDER-SURFACE-STATE-RESET: Establish per-surface scissor baseline.
-            // Attachment is text_bg_texture (shared, sized to max of all surfaces).
-            let bg_attach_w = self.text_bg_texture.width();
-            let bg_attach_h = self.text_bg_texture.height();
+            // Attachment is per-surface bg_texture, sized exactly to configured physical size.
+            let bg_attach_w = bg_size.0;
+            let bg_attach_h = bg_size.1;
             #[cfg(debug_assertions)]
             debug_assert!(
                 physical_size.0 <= bg_attach_w && physical_size.1 <= bg_attach_h,
@@ -3011,8 +3052,13 @@ impl WgpuRenderer {
                 bg_attach_h
             );
             bg_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
+            let mut bg_paths_drawn = 0u32;
+            let mut bg_paths_skipped_key = 0u32;
+            let mut bg_paths_skipped_idx = 0u32;
+            let mut bg_paths_skipped_buf = 0u32;
             for (idx, path) in frame_batches.paths.iter().enumerate() {
                 if path.scene_key.get() != target_scene_key {
+                    bg_paths_skipped_key += 1;
                     continue;
                 }
 
@@ -3035,8 +3081,22 @@ impl WgpuRenderer {
                             0,
                             cmd.instance_id..(cmd.instance_id + 1),
                         );
+                        bg_paths_drawn += 1;
+                    } else {
+                        bg_paths_skipped_buf += 1;
                     }
+                } else {
+                    bg_paths_skipped_idx += 1;
                 }
+            }
+            if hal_dbg_enabled("HAL_DEBUG_BG_PREPASS") {
+                eprintln!(
+                    "[BG_PASS_PATHS] drawn={} skipped_key={} skipped_idx={} skipped_buf={}",
+                    bg_paths_drawn,
+                    bg_paths_skipped_key,
+                    bg_paths_skipped_idx,
+                    bg_paths_skipped_buf
+                );
             }
         }
 
@@ -3128,8 +3188,13 @@ impl WgpuRenderer {
             }
 
             // Render path draws
+            let mut main_paths_drawn = 0u32;
+            let mut main_paths_skipped_key = 0u32;
+            let mut main_paths_skipped_idx = 0u32;
+            let mut main_paths_skipped_buf = 0u32;
             for (idx, path) in frame_batches.paths.iter().enumerate() {
                 if path.scene_key.get() != target_scene_key {
+                    main_paths_skipped_key += 1;
                     continue;
                 }
 
@@ -3152,8 +3217,22 @@ impl WgpuRenderer {
                             0,
                             cmd.instance_id..(cmd.instance_id + 1),
                         );
+                        main_paths_drawn += 1;
+                    } else {
+                        main_paths_skipped_buf += 1;
                     }
+                } else {
+                    main_paths_skipped_idx += 1;
                 }
+            }
+            if hal_dbg_enabled("HAL_DEBUG_BG_PREPASS") {
+                eprintln!(
+                    "[MAIN_PASS_PATHS] drawn={} skipped_key={} skipped_idx={} skipped_buf={}",
+                    main_paths_drawn,
+                    main_paths_skipped_key,
+                    main_paths_skipped_idx,
+                    main_paths_skipped_buf
+                );
             }
 
             // Render text with per-clip-region batching
@@ -3161,13 +3240,18 @@ impl WgpuRenderer {
             // Quads with clip_rect=None use fullscreen scissor.
             // Quads with clip_rect=Some(rect) use that rect as scissor.
             if !text_quads.is_empty() {
+                // RFC-HAL-081B: Get per-surface text bind group (includes per-surface bg_view)
+                let text_bind_group = self
+                    .multi_targets
+                    .get_text_bind_group(surface_id)
+                    .expect("INV-RENDER-PER-SURFACE-BG: text_bind_group must exist for surface");
                 if let (Some(tvb), Some(tib)) = (&self.text_vertex_buffer, &self.text_index_buffer)
                 {
                     main_pass.set_pipeline(&self.text_pipeline.pipeline);
                     main_pass.set_vertex_buffer(0, tvb.slice(..));
                     main_pass.set_index_buffer(tib.slice(..), wgpu::IndexFormat::Uint16);
                     main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-                    main_pass.set_bind_group(1, &self.text_bind_group, &[]);
+                    main_pass.set_bind_group(1, text_bind_group, &[]);
 
                     // Batch text quads by clip_rect for proper scissoring
                     // Track current clip to minimize scissor changes
