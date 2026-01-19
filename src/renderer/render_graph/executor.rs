@@ -103,6 +103,45 @@ impl FrameConstants {
             None => (0, 0, self.physical_width, self.physical_height),
         }
     }
+
+    /// Clamp a scissor rect to the physical render target bounds.
+    ///
+    /// INVARIANT (INV-SCISSOR-001): Every scissor rect must fit within the render target.
+    /// wgpu requires (x + w) <= target_w and (y + h) <= target_h.
+    ///
+    /// # Arguments
+    /// * `x, y, w, h` - Scissor rect in physical pixels.
+    ///
+    /// # Returns
+    /// (x, y, width, height) clamped to physical bounds, with minimum 1×1 size.
+    pub fn clamp_scissor(&self, x: u32, y: u32, w: u32, h: u32) -> (u32, u32, u32, u32) {
+        // Clamp position to be within target (leave at least 1 pixel for size)
+        let clamped_x = x.min(self.physical_width.saturating_sub(1));
+        let clamped_y = y.min(self.physical_height.saturating_sub(1));
+
+        // Clamp size to fit within remaining space
+        let max_w = self.physical_width.saturating_sub(clamped_x);
+        let max_h = self.physical_height.saturating_sub(clamped_y);
+        let clamped_w = w.min(max_w).max(1);
+        let clamped_h = h.min(max_h).max(1);
+
+        #[cfg(debug_assertions)]
+        {
+            debug_assert!(
+                clamped_x + clamped_w <= self.physical_width
+                    && clamped_y + clamped_h <= self.physical_height,
+                "INV-SCISSOR-001: clamped scissor ({}, {}, {}, {}) still exceeds bounds ({}, {})",
+                clamped_x,
+                clamped_y,
+                clamped_w,
+                clamped_h,
+                self.physical_width,
+                self.physical_height
+            );
+        }
+
+        (clamped_x, clamped_y, clamped_w, clamped_h)
+    }
 }
 
 /// Per-frame draw data from the Batcher.

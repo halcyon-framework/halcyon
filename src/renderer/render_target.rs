@@ -147,7 +147,7 @@ impl SurfaceBundle {
 
 /// Per-target entry in the registry.
 ///
-/// Contains the GPU surface bundle and acquisition state.
+/// Contains the GPU surface bundle, acquisition state, and configured size.
 /// Acquisition state is per-entry, not global.
 struct RenderTargetEntry {
     /// The GPU surface bundle.
@@ -155,13 +155,18 @@ struct RenderTargetEntry {
     /// Whether this target is currently acquired.
     /// Uses Cell for interior mutability (guard drops can release).
     acquired: Cell<bool>,
+    /// INV-SCISSOR-001: Authoritative configured size in physical pixels.
+    /// This is the exact (width, height) last passed to Surface::configure().
+    /// Updated ONLY in configure(). Uses Cell for interior mutability.
+    configured_size_px: Cell<(u32, u32)>,
 }
 
 impl RenderTargetEntry {
-    fn new(bundle: SurfaceBundle) -> Self {
+    fn new(bundle: SurfaceBundle, initial_size: (u32, u32)) -> Self {
         Self {
             bundle,
             acquired: Cell::new(false),
+            configured_size_px: Cell::new(initial_size),
         }
     }
 }
@@ -201,6 +206,7 @@ impl RenderTargetRegistry {
     ///
     /// * `id` - The compositor SurfaceId for this target
     /// * `bundle` - The GPU surface bundle
+    /// * `configured_size` - Initial physical size (width, height) from Surface::configure()
     ///
     /// # Returns
     ///
@@ -210,11 +216,13 @@ impl RenderTargetRegistry {
         &mut self,
         id: SurfaceId,
         bundle: SurfaceBundle,
+        configured_size: (u32, u32),
     ) -> Result<(), RenderTargetError> {
         if self.targets.contains_key(&id) {
             return Err(RenderTargetError::DuplicateRegistration { surface_id: id });
         }
-        self.targets.insert(id, RenderTargetEntry::new(bundle));
+        self.targets
+            .insert(id, RenderTargetEntry::new(bundle, configured_size));
         Ok(())
     }
 
@@ -247,6 +255,10 @@ impl RenderTargetRegistry {
     /// The registry applies configurations verbatim. The renderer is the
     /// single authority for swapchain policy.
     ///
+    /// INV-SCISSOR-001: Updates the stored configured_size_px to match the
+    /// config dimensions. This is the ONLY place where configured_size_px
+    /// is updated after registration.
+    ///
     /// # Returns
     ///
     /// * `Ok(())` - Target configured successfully
@@ -267,6 +279,10 @@ impl RenderTargetRegistry {
         if entry.acquired.get() {
             return Err(RenderTargetError::ResizeWhileAcquired { surface_id: id });
         }
+
+        // INV-SCISSOR-001: Update authoritative configured size BEFORE calling configure.
+        // This ensures the stored size always matches what Surface::configure() receives.
+        entry.configured_size_px.set((config.width, config.height));
 
         entry.bundle.configure(device, config);
         Ok(())
@@ -308,6 +324,20 @@ impl RenderTargetRegistry {
             .get(&id)
             .expect("INV-RT-007: release on missing target");
         entry.acquired.set(false);
+    }
+
+    /// INV-SCISSOR-001: Get the authoritative configured size for a surface.
+    ///
+    /// Returns the exact (width, height) in physical pixels that was last
+    /// passed to `wgpu::Surface::configure()` for this target. This is the
+    /// ONLY source of truth for scissor clamp bounds.
+    ///
+    /// # Returns
+    ///
+    /// * `Some((width, height))` - The configured physical size
+    /// * `None` - Surface not registered
+    pub fn configured_size_px(&self, id: SurfaceId) -> Option<(u32, u32)> {
+        self.targets.get(&id).map(|e| e.configured_size_px.get())
     }
 
     /// Check if a target is currently acquired (debug-only).

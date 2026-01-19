@@ -4179,6 +4179,12 @@ impl App {
         let mut compositor = crate::compositor::Compositor::new(viewport_rect);
         let base_surface_id =
             compositor.create_surface(0, viewport_rect, crate::compositor::SceneKey::BASE);
+        // INV-SCISSOR-001: Set authoritative physical size immediately after creation.
+        // This is the exact size that will be passed to Surface::configure().
+        compositor.set_surface_physical_size(
+            base_surface_id,
+            (physical_size.width, physical_size.height),
+        );
 
         // RFC-HAL-081B: Register the render target for the base surface
         renderer
@@ -4408,6 +4414,13 @@ impl App {
                                     // RFC-HAL-081B: Resize via render target registry
                                     let _ = renderer
                                         .resize_render_target(base_surface_id, (size.width, size.height));
+                                    // INV-SCISSOR-001: Set authoritative physical size in compositor.
+                                    // This is the exact size passed to Surface::configure() - NOT
+                                    // derived from logical bounds × scale factor (causes float drift).
+                                    compositor.set_surface_physical_size(
+                                        base_surface_id,
+                                        (size.width, size.height),
+                                    );
                                     // INV-RSZ-002: Use renderer.scale_factor() to ensure same scale
                                     // factor is used for compositor bounds as compile_multi uses.
                                     let sf = renderer.scale_factor();

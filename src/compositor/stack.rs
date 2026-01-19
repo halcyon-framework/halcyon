@@ -11,6 +11,7 @@ use super::contract::{
 use super::surface::{SurfaceDescriptor, SurfaceId, SurfaceState, SurfaceVisibility};
 use super::surface_role::BaseSurfaceTag;
 use crate::core::math::RectF;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Global surface ID counter.
@@ -185,6 +186,22 @@ impl SurfaceStack {
         }
     }
 
+    /// INV-SCISSOR-001: Set the authoritative physical size for a surface.
+    ///
+    /// This MUST be called whenever the surface is resized, using the exact
+    /// (u32, u32) values passed to `wgpu::Surface::configure()`. The physical
+    /// size MUST NOT be derived from logical bounds × scale factor.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - Surface to update
+    /// * `physical_size_px` - Exact physical size in pixels (width, height)
+    pub fn set_physical_size(&mut self, id: SurfaceId, physical_size_px: (u32, u32)) {
+        if let Some(idx) = self.find_index(id) {
+            self.surfaces[idx].physical_size_px = physical_size_px;
+        }
+    }
+
     /// Get a snapshot of the surface stack for rendering (BaseContract).
     ///
     /// The snapshot is an immutable, ordered list of BASE surface descriptors only.
@@ -245,6 +262,14 @@ impl SurfaceStack {
             "Z-order invariant violation: surfaces not sorted by z_index"
         );
 
+        // INV-SCISSOR-001: Collect authoritative physical sizes for base surfaces
+        let physical_sizes: HashMap<SurfaceId, (u32, u32)> = self
+            .surfaces
+            .iter()
+            .filter(|s| s.is_base())
+            .map(|s| (s.id, s.physical_size_px))
+            .collect();
+
         SurfaceStackSnapshot {
             surfaces: self
                 .surfaces
@@ -252,6 +277,7 @@ impl SurfaceStack {
                 .filter(|s| s.is_base())
                 .map(|s| s.to_descriptor())
                 .collect(),
+            physical_sizes,
             _phase: Contracted::new(),
         }
     }
@@ -387,10 +413,19 @@ impl SurfaceStack {
 /// The snapshot provides "ordered, inspectable SurfaceStack descriptors"
 /// that upstream systems consume without compositor involvement in
 /// the actual routing or rendering execution.
+///
+/// # INV-SCISSOR-001
+///
+/// The snapshot includes authoritative physical sizes for each surface.
+/// This is the exact (u32, u32) size used for `Surface::configure()`, NOT
+/// derived from logical bounds × scale factor (which causes float drift).
 #[derive(Debug, Clone)]
 pub struct SurfaceStackSnapshot<P: Contract = BaseContract> {
     /// Base surfaces (always present under any contract).
     surfaces: Vec<SurfaceDescriptor<BaseSurfaceTag>>,
+    /// INV-SCISSOR-001: Authoritative physical sizes per surface.
+    /// Key: SurfaceId, Value: (width_px, height_px) as passed to Surface::configure().
+    physical_sizes: HashMap<SurfaceId, (u32, u32)>,
     /// Phase marker for compile-time enforcement.
     _phase: Contracted<P>,
 }
@@ -436,6 +471,18 @@ impl<P: Contract> SurfaceStackSnapshot<P> {
     /// Get the phase name for debugging.
     pub fn phase_name(&self) -> &'static str {
         P::NAME
+    }
+
+    /// INV-SCISSOR-001: Get the authoritative physical size for a surface.
+    ///
+    /// Returns the exact (width, height) in pixels that was used for
+    /// `wgpu::Surface::configure()`. This value MUST be used for scissor
+    /// bounds, NOT derived from logical bounds × scale factor.
+    ///
+    /// Returns `None` if the surface is not in this snapshot or physical
+    /// size was never set.
+    pub fn physical_size(&self, id: SurfaceId) -> Option<(u32, u32)> {
+        self.physical_sizes.get(&id).copied()
     }
 }
 

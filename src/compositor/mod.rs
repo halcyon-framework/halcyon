@@ -189,6 +189,21 @@ impl Compositor {
         self.stack.set_scene_key(id, scene_key);
     }
 
+    /// INV-SCISSOR-001: Set the authoritative physical size for a surface.
+    ///
+    /// This MUST be called whenever the surface is resized, using the exact
+    /// (u32, u32) values passed to `wgpu::Surface::configure()`. The physical
+    /// size MUST NOT be derived from logical bounds × scale factor (causes
+    /// float drift → scissor panics).
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - Surface to update
+    /// * `physical_size_px` - Exact physical size in pixels (width, height)
+    pub fn set_surface_physical_size(&mut self, id: SurfaceId, physical_size_px: (u32, u32)) {
+        self.stack.set_physical_size(id, physical_size_px);
+    }
+
     /// Get a snapshot of the surface stack for rendering (BaseContract).
     ///
     /// Returns an immutable, ordered list of surface descriptors

@@ -1303,6 +1303,77 @@ impl WgpuRenderer {
         }
     }
 
+    /// INV-SCISSOR-001: Clamp a scissor rect to fit within the render target.
+    ///
+    /// This is the FINAL defensive clamp applied at every `set_scissor_rect` callsite.
+    /// Guarantees: `x + w <= target_w` and `y + h <= target_h`.
+    ///
+    /// # Arguments
+    ///
+    /// * `physical_size` - (width, height) of the render target attachment in pixels
+    /// * `scissor` - (x, y, w, h) requested scissor rect
+    /// * `pass_label` - label for debug logging (e.g., "bg-rect-pass", "main-rect-pass")
+    /// * `surface_id` - surface ID for debug logging
+    ///
+    /// # Returns
+    ///
+    /// Clamped scissor rect that is guaranteed to fit within the render target.
+    fn clamp_scissor_to_target(
+        physical_size: (u32, u32),
+        scissor: (u32, u32, u32, u32),
+        pass_label: &str,
+        surface_id: crate::compositor::SurfaceId,
+    ) -> (u32, u32, u32, u32) {
+        let (target_w, target_h) = physical_size;
+        let (x, y, w, h) = scissor;
+
+        // Clamp position into [0..target_w/h)
+        let clamped_x = x.min(target_w.saturating_sub(1));
+        let clamped_y = y.min(target_h.saturating_sub(1));
+
+        // Clamp size so x+w <= target_w and y+h <= target_h
+        let max_w = target_w.saturating_sub(clamped_x);
+        let max_h = target_h.saturating_sub(clamped_y);
+        let clamped_w = w.min(max_w).max(1); // min 1 to keep wgpu happy
+        let clamped_h = h.min(max_h).max(1);
+
+        // HAL_DEBUG_SCISSOR: Log scissor clamping for debugging resize issues
+        if std::env::var_os("HAL_DEBUG_SCISSOR").is_some() {
+            let was_clamped = (x, y, w, h) != (clamped_x, clamped_y, clamped_w, clamped_h);
+            eprintln!(
+                "[HAL_DEBUG_SCISSOR] {} surface={:?} target=({},{}) requested=({},{},{},{}) clamped=({},{},{},{}){}",
+                pass_label,
+                surface_id,
+                target_w,
+                target_h,
+                x,
+                y,
+                w,
+                h,
+                clamped_x,
+                clamped_y,
+                clamped_w,
+                clamped_h,
+                if was_clamped { " [CLAMPED]" } else { "" }
+            );
+        }
+
+        // Debug assertion: after clamping, rect MUST fit
+        debug_assert!(
+            clamped_x + clamped_w <= target_w && clamped_y + clamped_h <= target_h,
+            "INV-SCISSOR-001: clamped scissor ({},{},{},{}) still exceeds target ({},{}) in {}",
+            clamped_x,
+            clamped_y,
+            clamped_w,
+            clamped_h,
+            target_w,
+            target_h,
+            pass_label
+        );
+
+        (clamped_x, clamped_y, clamped_w, clamped_h)
+    }
+
     /// RFC-HAL-039: Decide whether we can reuse GPU buffers or must rebuild.
     ///
     /// Strategy v1 ("full_overwrite_same_layout"):
@@ -2083,9 +2154,10 @@ impl WgpuRenderer {
         // Configure surface before registration
         surface.configure(&self.device, &config);
 
-        // Register bundle (stores only surface, not config)
+        // Register bundle with the configured size (INV-SCISSOR-001)
         let bundle = crate::renderer::render_target::SurfaceBundle::new(surface);
-        self.multi_targets.register(surface_id, bundle)
+        self.multi_targets
+            .register(surface_id, bundle, physical_size)
     }
 
     /// RFC-HAL-081B: Unregister a render target.
@@ -2147,6 +2219,11 @@ impl WgpuRenderer {
         self.physical_height = physical_size.1;
         self.width = (physical_size.0 as f32 / self.scale_factor).round() as u32;
         self.height = (physical_size.1 as f32 / self.scale_factor).round() as u32;
+
+        // INV-SCISSOR-001: Force pipeline validation to recreate text_bg_texture.
+        // The text_bg_texture must match the new physical dimensions, otherwise
+        // scissor rects clamped to the new size will exceed the old texture bounds.
+        self.pipeline_generation += 1;
 
         Ok(())
     }
@@ -2220,9 +2297,11 @@ impl WgpuRenderer {
         // handled exclusively by render_multi(). compile_multi() produces purely
         // declarative GPU work descriptions.
         //
-        // NOTE: TargetDescriptor is built ONLY from compositor snapshot data.
-        // Registry lookups are debug-only assertions. In release builds, sizes are
-        // derived from compositor bounds and renderer scale_factor.
+        // NOTE: TargetDescriptor is built from compositor snapshot (logical bounds)
+        // and registry (physical size). Registry lookups for contains() are debug-only.
+        // INV-SCISSOR-001: Physical size comes from authoritative REGISTRY storage
+        // (the value passed to Surface::configure()), NOT from compositor snapshot,
+        // and NOT derived from bounds × scale_factor (which causes float drift).
         let mut target_descriptors = Vec::new();
         for surface_desc in draw_plan.surface_stack.iter() {
             let surface_id = surface_desc.id;
@@ -2247,10 +2326,23 @@ impl WgpuRenderer {
             let logical_h = surface_desc.bounds.height as u32;
             let logical_size = (logical_w, logical_h);
 
-            // Physical size derived from logical size * renderer scale_factor
-            let physical_w = (surface_desc.bounds.width * self.scale_factor) as u32;
-            let physical_h = (surface_desc.bounds.height * self.scale_factor) as u32;
-            let physical_size = (physical_w, physical_h);
+            // INV-SCISSOR-001: Physical size from authoritative REGISTRY storage.
+            // This is the exact (u32, u32) last passed to Surface::configure().
+            // FORBIDDEN: deriving physical size from bounds × scale_factor (causes float drift).
+            // The registry is the single source of truth because it calls Surface::configure().
+            let physical_size = self
+                .multi_targets
+                .configured_size_px(surface_id)
+                .unwrap_or_else(|| {
+                    // This should never happen if register_render_target was called.
+                    debug_assert!(
+                        false,
+                        "INV-SCISSOR-001: configured_size_px not available for surface {:?}. \
+                         Target must be registered before compile_multi().",
+                        surface_id
+                    );
+                    (0, 0)
+                });
 
             let scale_factor = self.scale_factor;
 
@@ -2695,6 +2787,7 @@ impl WgpuRenderer {
                 logical_size,
                 physical_size,
                 target_scale_factor,
+                surface_id,
             );
 
             outputs.push(MultiTargetRenderOutput {
@@ -2747,6 +2840,7 @@ impl WgpuRenderer {
         logical_size: (u32, u32),
         physical_size: (u32, u32),
         scale_factor: f32,
+        surface_id: crate::compositor::SurfaceId,
     ) {
         // INV-SCISSOR-001: Verify per-target dimensions are valid before encoding.
         // All scissor rects will be clamped to physical_size. If physical_size is
@@ -2826,6 +2920,13 @@ impl WgpuRenderer {
                         physical_size.1,
                         scale_factor,
                     );
+                    // INV-SCISSOR-001: Final defensive clamp before wgpu call
+                    let (sx, sy, sw, sh) = Self::clamp_scissor_to_target(
+                        physical_size,
+                        (sx, sy, sw, sh),
+                        "bg-rect-pass",
+                        surface_id,
+                    );
                     bg_pass.set_scissor_rect(sx, sy, sw, sh);
 
                     let start = batch.index_range.start;
@@ -2835,7 +2936,14 @@ impl WgpuRenderer {
             }
 
             // Render path draws for this target
-            bg_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
+            // INV-SCISSOR-001: Final defensive clamp before wgpu call
+            let (px, py, pw, ph) = Self::clamp_scissor_to_target(
+                physical_size,
+                (0, 0, physical_size.0, physical_size.1),
+                "bg-path-pass",
+                surface_id,
+            );
+            bg_pass.set_scissor_rect(px, py, pw, ph);
             for (idx, path) in frame_batches.paths.iter().enumerate() {
                 if path.scene_key.get() != target_scene_key {
                     continue;
@@ -2920,6 +3028,13 @@ impl WgpuRenderer {
                         physical_size.0,
                         physical_size.1,
                         scale_factor,
+                    );
+                    // INV-SCISSOR-001: Final defensive clamp before wgpu call
+                    let (sx, sy, sw, sh) = Self::clamp_scissor_to_target(
+                        physical_size,
+                        (sx, sy, sw, sh),
+                        "main-rect-pass",
+                        surface_id,
                     );
                     main_pass.set_scissor_rect(sx, sy, sw, sh);
 
