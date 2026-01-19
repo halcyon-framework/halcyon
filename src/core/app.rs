@@ -38,6 +38,16 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 // ============================================================================
+// HAL Debug Logging Helper
+// ============================================================================
+
+/// Check if a HAL debug environment variable is set.
+#[inline]
+fn hal_dbg_enabled(var: &str) -> bool {
+    std::env::var_os(var).is_some()
+}
+
+// ============================================================================
 // RFC-HAL-131A Stage 16: Anchor Resolution Phase Tracking
 // ============================================================================
 //
@@ -1588,7 +1598,7 @@ pub fn run_single_frame(
             // Platform-layer submission (INV-RG-013) for each target
             for output in outputs {
                 // HAL_DEBUG_FRAME_SIZES: Log present/submit (Probe E)
-                if std::env::var_os("HAL_DEBUG_FRAME_SIZES").is_some() {
+                if hal_dbg_enabled("HAL_DEBUG_FRAME_SIZES") {
                     let tex = &output.surface_output.texture;
                     eprintln!(
                         "[HAL_FRAME] E. present: surface={:?} texture=({}, {})",
@@ -1934,15 +1944,6 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     let dirty_flags = node.dirty_flags;
     let this_dirty = dirty_flags != WidgetDirty::Unchanged;
     let subtree_dirty = ancestor_dirty || this_dirty;
-
-    // HAL_DEBUG_PAINT: Trace paint traversal
-    if std::env::var_os("HAL_DEBUG_PAINT").is_some() {
-        let type_name = node.widget.debug_type_name();
-        eprintln!(
-            "[HAL_DEBUG_PAINT] node={:?} type={} dirty={:?} this_dirty={} ancestor_dirty={} subtree_dirty={}",
-            node_id, type_name, dirty_flags, this_dirty, ancestor_dirty, subtree_dirty
-        );
-    }
 
     // RFC-HAL-035: If neither this node nor any ancestor is dirty, skip entirely
     // This is a conservative check - we only skip when we're certain nothing changed
@@ -4425,7 +4426,7 @@ impl App {
                                 // This reduces 100-200+ resize events/second to 1 per frame
                                 if let Some(size) = pending_resize.take() {
                                     // HAL_DEBUG_RESIZE: Log resize ingress (Probe A)
-                                    if std::env::var_os("HAL_DEBUG_RESIZE").is_some() {
+                                    if hal_dbg_enabled("HAL_DEBUG_RESIZE") {
                                         eprintln!(
                                             "[HAL_RESIZE] A. ingress: surface={:?} physical=({}, {})",
                                             base_surface_id.raw(),
@@ -4449,7 +4450,7 @@ impl App {
                                     compositor.set_surface_bounds(base_surface_id, new_bounds);
 
                                     // HAL_DEBUG_RESIZE_LAYOUT: Log resize event
-                                    if std::env::var_os("HAL_DEBUG_RESIZE_LAYOUT").is_some() {
+                                    if hal_dbg_enabled("HAL_DEBUG_RESIZE_LAYOUT") {
                                         eprintln!(
                                             "[HAL_DEBUG_RESIZE_LAYOUT] Resized: logical=({:.1},{:.1})",
                                             logical_w, logical_h
@@ -4688,7 +4689,7 @@ impl App {
                                 );
 
                                 // HAL_DEBUG_RESIZE_LAYOUT: Log frame stats after build_scene
-                                if std::env::var_os("HAL_DEBUG_RESIZE_LAYOUT").is_some() {
+                                if hal_dbg_enabled("HAL_DEBUG_RESIZE_LAYOUT") {
                                     let layout_passes = debug_reset_layout_pass_count();
                                     let frame_num = debug_increment_frame();
                                     if layout_passes > 0 {
@@ -4758,7 +4759,7 @@ impl App {
                                         // Platform-layer submission (INV-RG-013) for each target
                                         for output in outputs {
                                             // HAL_DEBUG_FRAME_SIZES: Log present/submit (Probe E)
-                                            if std::env::var_os("HAL_DEBUG_FRAME_SIZES").is_some() {
+                                            if hal_dbg_enabled("HAL_DEBUG_FRAME_SIZES") {
                                                 let tex = &output.surface_output.texture;
                                                 eprintln!(
                                                     "[HAL_FRAME] E. present: surface={:?} texture=({}, {})",

@@ -2549,10 +2549,6 @@ impl WgpuRenderer {
     ) -> Vec<TextQuad> {
         let mut text_quads = Vec::new();
 
-        // HAL_DEBUG_TEXT: Count text primitives
-        let debug_text = hal_dbg_enabled("HAL_DEBUG_TEXT");
-        let mut text_prim_count = 0;
-
         for prim in draw_plan.primitives.iter() {
             if let PrimitiveData::Text {
                 position,
@@ -2562,19 +2558,6 @@ impl WgpuRenderer {
                 backgrounds,
             } = &prim.data
             {
-                text_prim_count += 1;
-                let quads_before = text_quads.len();
-                if debug_text {
-                    eprintln!(
-                        "[HAL_DEBUG_TEXT] prim #{}: pos=({:.1}, {:.1}) text='{}' font_size={:.1} clip={:?}",
-                        text_prim_count,
-                        position.x,
-                        position.y,
-                        &text[..text.len().min(30)],
-                        font_size,
-                        prim.clip_state.is_none()
-                    );
-                }
                 // Get effective clip rect from primitive's clip state
                 let current_clip = if prim.clip_state.is_none() {
                     None
@@ -2685,25 +2668,7 @@ impl WgpuRenderer {
                         });
                     }
                 }
-
-                // HAL_DEBUG_TEXT: Log quads generated for this primitive
-                if debug_text {
-                    let quads_generated = text_quads.len() - quads_before;
-                    eprintln!(
-                        "[HAL_DEBUG_TEXT]   -> generated {} quads (total now: {})",
-                        quads_generated,
-                        text_quads.len()
-                    );
-                }
             }
-        }
-
-        if debug_text {
-            eprintln!(
-                "[HAL_DEBUG_TEXT] SUMMARY: {} text primitives -> {} total quads",
-                text_prim_count,
-                text_quads.len()
-            );
         }
 
         text_quads
