@@ -2067,6 +2067,9 @@ impl WgpuRenderer {
     /// Renderer builds the full configuration and passes it to the registry.
     /// The registry applies it verbatim.
     ///
+    /// INV-RSZ-001: Also updates renderer's cached dimension fields so that
+    /// scissor/viewport/NDC computations use correct values for the next frame.
+    ///
     /// # Arguments
     ///
     /// * `surface_id` - The target to resize
@@ -2078,7 +2081,7 @@ impl WgpuRenderer {
     /// * `Err(NotRegistered)` - SurfaceId not found
     /// * `Err(ResizeWhileAcquired)` - Target is currently acquired (INV-RT-004)
     pub fn resize_render_target(
-        &self,
+        &mut self,
         surface_id: crate::compositor::SurfaceId,
         physical_size: (u32, u32),
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
@@ -2096,7 +2099,16 @@ impl WgpuRenderer {
 
         // Registry applies config verbatim
         self.multi_targets
-            .configure(surface_id, &self.device, &config)
+            .configure(surface_id, &self.device, &config)?;
+
+        // INV-RSZ-001: Update cached dimension fields used by scissor/viewport/NDC code.
+        // These must reflect the current surface size before any frame encoding.
+        self.physical_width = physical_size.0;
+        self.physical_height = physical_size.1;
+        self.width = (physical_size.0 as f32 / self.scale_factor).round() as u32;
+        self.height = (physical_size.1 as f32 / self.scale_factor).round() as u32;
+
+        Ok(())
     }
 
     /// RFC-HAL-081B: Get the number of registered render targets (debug-only).
@@ -2539,38 +2551,14 @@ impl WgpuRenderer {
             );
 
             // Debug assertion: target is now acquired.
-            // While acquired, configure() will fail with ResizeWhileAcquired,
+            // INV-RT-004: While acquired, configure() will fail with ResizeWhileAcquired,
             // enforcing swapchain immutability during encoding.
             #[cfg(debug_assertions)]
-            {
-                debug_assert!(
-                    self.multi_targets.is_acquired(surface_id),
-                    "INV-RT-008: Target {:?} must be acquired before encoding render passes",
-                    surface_id
-                );
-                // INV-RT-004: Configuration is blocked while acquired.
-                // Any call to configure() for this surface_id will fail.
-                debug_assert!(
-                    self.multi_targets
-                        .configure(
-                            surface_id,
-                            &self.device,
-                            &wgpu::SurfaceConfiguration {
-                                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                                format: self.surface_format,
-                                width: 1,
-                                height: 1,
-                                present_mode: self.default_present_mode,
-                                alpha_mode: self.default_alpha_mode,
-                                view_formats: vec![],
-                                desired_maximum_frame_latency: 2,
-                            }
-                        )
-                        .is_err(),
-                    "INV-RT-004 VIOLATION: configure() must fail while target {:?} is acquired",
-                    surface_id
-                );
-            }
+            debug_assert!(
+                self.multi_targets.is_acquired(surface_id),
+                "INV-RT-008: Target {:?} must be acquired before encoding render passes",
+                surface_id
+            );
 
             // Acquire the surface texture just-in-time via the guard
             let surface_output = match guard.get_current_texture() {

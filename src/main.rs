@@ -166,15 +166,19 @@ fn main() {
                             }
 
                             // RFC-HAL-044: Send resize to UI thread for constraint update
-                            let logical_w = size.width as f32 / scale_factor;
-                            let logical_h = size.height as f32 / scale_factor;
+                            // INV-RSZ-002: Use renderer.scale_factor() for consistency
+                            let sf = renderer.scale_factor();
+                            let logical_w = size.width as f32 / sf;
+                            let logical_h = size.height as f32 / sf;
                             let _ = input_tx.send(RawInputEvent::Resize {
                                 window_id: WindowId::PRIMARY,
                                 width: logical_w,
                                 height: logical_h,
                             });
 
-                            window.request_redraw();
+                            // INV-RSZ-002: Do NOT request_redraw() here. The UI thread must
+                            // process the resize event and update compositor bounds before
+                            // rendering. AboutToWait will trigger the next frame.
                         }
                         WinitWindowEvent::ScaleFactorChanged {
                             scale_factor: new_scale_factor,

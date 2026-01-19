@@ -149,13 +149,17 @@ fn main() {
                 WinitEvent::WindowEvent { window_id, event } => {
                     match event {
                         WinitWindowEvent::CloseRequested => {
+                            // INV-RSZ-003: Destroy compositor surface BEFORE unregistering
+                            // render target, so snapshot doesn't include closed surfaces.
                             if window_id == winit_id1 {
                                 println!("Window 1 close requested");
                                 window1_open = false;
+                                compositor.destroy_surface(surface_id1);
                                 let _ = renderer.unregister_render_target(surface_id1);
                             } else if window_id == winit_id2 {
                                 println!("Window 2 close requested");
                                 window2_open = false;
+                                compositor.destroy_surface(surface_id2);
                                 let _ = renderer.unregister_render_target(surface_id2);
                             }
 
@@ -169,6 +173,8 @@ fn main() {
                         WinitWindowEvent::Resized(size) => {
                             if size.width > 0 && size.height > 0 {
                                 sizes.insert(window_id, (size.width, size.height));
+                                // INV-RSZ-002: Use renderer.scale_factor() for consistency with compile_multi
+                                let sf = renderer.scale_factor();
 
                                 if window_id == winit_id1 && window1_open {
                                     println!("Window 1 resized to {}x{}", size.width, size.height);
@@ -178,8 +184,8 @@ fn main() {
                                     );
 
                                     // Update compositor viewport for surface 1
-                                    let logical_w = size.width as f32 / scale_factor1;
-                                    let logical_h = size.height as f32 / scale_factor1;
+                                    let logical_w = size.width as f32 / sf;
+                                    let logical_h = size.height as f32 / sf;
                                     compositor.set_surface_bounds(
                                         surface_id1,
                                         RectF::new(0.0, 0.0, logical_w, logical_h),
@@ -192,8 +198,8 @@ fn main() {
                                     );
 
                                     // Update compositor viewport for surface 2
-                                    let logical_w = size.width as f32 / scale_factor2;
-                                    let logical_h = size.height as f32 / scale_factor2;
+                                    let logical_w = size.width as f32 / sf;
+                                    let logical_h = size.height as f32 / sf;
                                     compositor.set_surface_bounds(
                                         surface_id2,
                                         RectF::new(0.0, 0.0, logical_w, logical_h),

@@ -2257,10 +2257,12 @@ pub fn run_ui_loop<F>(
                     // RFC-HAL-044: Handle resize events to update constraints
                     if let RawInputEvent::Resize { width, height, .. } = &raw_event {
                         constraints = Constraints::loose(Size::new(*width, *height));
-                        // RFC-HAL-081A: Update compositor viewport and base surface
+                        // RFC-HAL-081A: Update compositor viewport only.
+                        // INV-RSZ-002: Do NOT call set_surface_bounds here - the render thread
+                        // path handles it atomically with resize_render_target to prevent race
+                        // conditions where an older resize event overwrites correct bounds.
                         let new_viewport = RectF::new(0.0, 0.0, *width, *height);
                         compositor.set_viewport(new_viewport);
-                        compositor.set_surface_bounds(base_surface, new_viewport);
                     }
                     input_fusion.process_raw(raw_event, &mut fused_events);
                 }
@@ -4406,10 +4408,16 @@ impl App {
                                     // RFC-HAL-081B: Resize via render target registry
                                     let _ = renderer
                                         .resize_render_target(base_surface_id, (size.width, size.height));
-                                    // RFC-HAL-081B: Update compositor viewport on resize
-                                    let logical_w = size.width as f32 / scale_factor;
-                                    let logical_h = size.height as f32 / scale_factor;
-                                    compositor.set_viewport(RectF::new(0.0, 0.0, logical_w, logical_h));
+                                    // INV-RSZ-002: Use renderer.scale_factor() to ensure same scale
+                                    // factor is used for compositor bounds as compile_multi uses.
+                                    let sf = renderer.scale_factor();
+                                    let logical_w = size.width as f32 / sf;
+                                    let logical_h = size.height as f32 / sf;
+                                    let new_bounds = RectF::new(0.0, 0.0, logical_w, logical_h);
+                                    compositor.set_viewport(new_bounds);
+                                    // INV-RSZ-002: Update compositor surface bounds so compile_multi()
+                                    // derives correct per-target dimensions from snapshot.
+                                    compositor.set_surface_bounds(base_surface_id, new_bounds);
 
                                     // HAL_DEBUG_RESIZE_LAYOUT: Log resize event
                                     if std::env::var_os("HAL_DEBUG_RESIZE_LAYOUT").is_some() {
