@@ -1587,6 +1587,16 @@ pub fn run_single_frame(
             let outputs = renderer.render_multi(compiled);
             // Platform-layer submission (INV-RG-013) for each target
             for output in outputs {
+                // HAL_DEBUG_FRAME_SIZES: Log present/submit (Probe E)
+                if std::env::var_os("HAL_DEBUG_FRAME_SIZES").is_some() {
+                    let tex = &output.surface_output.texture;
+                    eprintln!(
+                        "[HAL_FRAME] E. present: surface={:?} texture=({}, {})",
+                        output.surface_id.raw(),
+                        tex.width(),
+                        tex.height(),
+                    );
+                }
                 renderer
                     .queue()
                     .submit(std::iter::once(output.command_buffer));
@@ -1924,6 +1934,15 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     let dirty_flags = node.dirty_flags;
     let this_dirty = dirty_flags != WidgetDirty::Unchanged;
     let subtree_dirty = ancestor_dirty || this_dirty;
+
+    // HAL_DEBUG_PAINT: Trace paint traversal
+    if std::env::var_os("HAL_DEBUG_PAINT").is_some() {
+        let type_name = node.widget.debug_type_name();
+        eprintln!(
+            "[HAL_DEBUG_PAINT] node={:?} type={} dirty={:?} this_dirty={} ancestor_dirty={} subtree_dirty={}",
+            node_id, type_name, dirty_flags, this_dirty, ancestor_dirty, subtree_dirty
+        );
+    }
 
     // RFC-HAL-035: If neither this node nor any ancestor is dirty, skip entirely
     // This is a conservative check - we only skip when we're certain nothing changed
@@ -4405,6 +4424,16 @@ impl App {
                                 // Process coalesced resize events (once per frame)
                                 // This reduces 100-200+ resize events/second to 1 per frame
                                 if let Some(size) = pending_resize.take() {
+                                    // HAL_DEBUG_RESIZE: Log resize ingress (Probe A)
+                                    if std::env::var_os("HAL_DEBUG_RESIZE").is_some() {
+                                        eprintln!(
+                                            "[HAL_RESIZE] A. ingress: surface={:?} physical=({}, {})",
+                                            base_surface_id.raw(),
+                                            size.width,
+                                            size.height
+                                        );
+                                    }
+
                                     // RFC-HAL-081B: Resize via render target registry
                                     let _ = renderer
                                         .resize_render_target(base_surface_id, (size.width, size.height));
@@ -4728,6 +4757,16 @@ impl App {
                                         let outputs = renderer.render_multi(compiled);
                                         // Platform-layer submission (INV-RG-013) for each target
                                         for output in outputs {
+                                            // HAL_DEBUG_FRAME_SIZES: Log present/submit (Probe E)
+                                            if std::env::var_os("HAL_DEBUG_FRAME_SIZES").is_some() {
+                                                let tex = &output.surface_output.texture;
+                                                eprintln!(
+                                                    "[HAL_FRAME] E. present: surface={:?} texture=({}, {})",
+                                                    output.surface_id.raw(),
+                                                    tex.width(),
+                                                    tex.height(),
+                                                );
+                                            }
                                             renderer.queue().submit(std::iter::once(output.command_buffer));
                                             output.surface_output.present();
                                         }

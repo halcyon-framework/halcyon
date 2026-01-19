@@ -49,6 +49,16 @@ const ROUNDED_CLIP_UNIFORM_ALIGNMENT: u64 = 256;
 /// Globals is 80 bytes, so each slot is padded to 256 bytes.
 const GLOBALS_UNIFORM_ALIGNMENT: u64 = 256;
 
+// ============================================================================
+// HAL Debug Logging Helpers
+// ============================================================================
+
+/// Check if a HAL debug environment variable is set.
+#[inline]
+fn hal_dbg_enabled(var: &str) -> bool {
+    std::env::var_os(var).is_some()
+}
+
 // RectVertex moved to crate::renderer::draw_plan (RFC-HAL-084)
 
 // ============================================================================
@@ -2142,6 +2152,19 @@ impl WgpuRenderer {
         self.multi_targets
             .configure(surface_id, &self.device, &config)?;
 
+        // HAL_DEBUG_RESIZE: Log configure completion (Probe B)
+        if hal_dbg_enabled("HAL_DEBUG_RESIZE") {
+            let stored = self.multi_targets.configured_size_px(surface_id);
+            eprintln!(
+                "[HAL_RESIZE] B. configure: surface={:?} requested=({}, {}) registry=({}, {})",
+                surface_id.raw(),
+                physical_size.0,
+                physical_size.1,
+                stored.map_or(0, |s| s.0),
+                stored.map_or(0, |s| s.1),
+            );
+        }
+
         // INV-RSZ-001: Update cached dimension fields used by scissor/viewport/NDC code.
         // These must reflect the current surface size before any frame encoding.
         self.physical_width = physical_size.0;
@@ -2272,6 +2295,60 @@ impl WgpuRenderer {
                     );
                     (0, 0)
                 });
+
+            // HAL_DEBUG_FRAME_SIZES: Log compile_multi iteration (Probe C)
+            if hal_dbg_enabled("HAL_DEBUG_FRAME_SIZES") {
+                eprintln!(
+                    "[HAL_FRAME] C. compile_multi: surface={:?} physical=({}, {}) logical=({}, {}) bounds=({:.1}, {:.1})",
+                    surface_id.raw(),
+                    physical_size.0,
+                    physical_size.1,
+                    logical_w,
+                    logical_h,
+                    surface_desc.bounds.width,
+                    surface_desc.bounds.height,
+                );
+            }
+
+            // Debug-only invariants for compile_multi (INV-CM-001 through INV-CM-004)
+            #[cfg(debug_assertions)]
+            {
+                // INV-CM-001: physical_size must be non-zero
+                debug_assert!(
+                    physical_size.0 > 0 && physical_size.1 > 0,
+                    "INV-CM-001: physical_size must be non-zero for surface {:?}, got ({}, {})",
+                    surface_id,
+                    physical_size.0,
+                    physical_size.1
+                );
+
+                // INV-CM-002: logical_size must be non-zero
+                debug_assert!(
+                    logical_w > 0 && logical_h > 0,
+                    "INV-CM-002: logical_size must be non-zero for surface {:?}, got ({}, {})",
+                    surface_id,
+                    logical_w,
+                    logical_h
+                );
+
+                // INV-CM-003: physical_size must match registry (already guaranteed by configured_size_px)
+                // This is a sanity check that the value we got is the same if re-fetched
+                let re_fetched = self.multi_targets.configured_size_px(surface_id);
+                debug_assert!(
+                    re_fetched == Some(physical_size),
+                    "INV-CM-003: physical_size mismatch for surface {:?}: stored={:?} vs fetched={:?}",
+                    surface_id,
+                    physical_size,
+                    re_fetched
+                );
+
+                // INV-CM-004: scale_factor must be positive
+                debug_assert!(
+                    self.scale_factor > 0.0,
+                    "INV-CM-004: scale_factor must be positive, got {}",
+                    self.scale_factor
+                );
+            }
 
             let scale_factor = self.scale_factor;
 
@@ -2472,6 +2549,10 @@ impl WgpuRenderer {
     ) -> Vec<TextQuad> {
         let mut text_quads = Vec::new();
 
+        // HAL_DEBUG_TEXT: Count text primitives
+        let debug_text = hal_dbg_enabled("HAL_DEBUG_TEXT");
+        let mut text_prim_count = 0;
+
         for prim in draw_plan.primitives.iter() {
             if let PrimitiveData::Text {
                 position,
@@ -2481,6 +2562,19 @@ impl WgpuRenderer {
                 backgrounds,
             } = &prim.data
             {
+                text_prim_count += 1;
+                let quads_before = text_quads.len();
+                if debug_text {
+                    eprintln!(
+                        "[HAL_DEBUG_TEXT] prim #{}: pos=({:.1}, {:.1}) text='{}' font_size={:.1} clip={:?}",
+                        text_prim_count,
+                        position.x,
+                        position.y,
+                        &text[..text.len().min(30)],
+                        font_size,
+                        prim.clip_state.is_none()
+                    );
+                }
                 // Get effective clip rect from primitive's clip state
                 let current_clip = if prim.clip_state.is_none() {
                     None
@@ -2591,7 +2685,25 @@ impl WgpuRenderer {
                         });
                     }
                 }
+
+                // HAL_DEBUG_TEXT: Log quads generated for this primitive
+                if debug_text {
+                    let quads_generated = text_quads.len() - quads_before;
+                    eprintln!(
+                        "[HAL_DEBUG_TEXT]   -> generated {} quads (total now: {})",
+                        quads_generated,
+                        text_quads.len()
+                    );
+                }
             }
+        }
+
+        if debug_text {
+            eprintln!(
+                "[HAL_DEBUG_TEXT] SUMMARY: {} text primitives -> {} total quads",
+                text_prim_count,
+                text_quads.len()
+            );
         }
 
         text_quads
@@ -2769,6 +2881,19 @@ impl WgpuRenderer {
         physical_size: (u32, u32),
         scale_factor: f32,
     ) {
+        // HAL_DEBUG_FRAME_SIZES: Log encode start (Probe D)
+        if hal_dbg_enabled("HAL_DEBUG_FRAME_SIZES") {
+            eprintln!(
+                "[HAL_FRAME] D. encode: scene_key={} physical=({}, {}) logical=({}, {}) scale={}",
+                target_scene_key,
+                physical_size.0,
+                physical_size.1,
+                logical_size.0,
+                logical_size.1,
+                scale_factor,
+            );
+        }
+
         // INV-SCISSOR-001: Verify per-target dimensions are valid before encoding.
         // All scissor rects will be clamped to physical_size. If physical_size is
         // wrong (doesn't match configured surface), wgpu will panic on set_scissor_rect.
@@ -2979,7 +3104,10 @@ impl WgpuRenderer {
                 }
             }
 
-            // Render text
+            // Render text with per-clip-region batching
+            // Text quads are grouped by clip_rect to ensure proper scissoring.
+            // Quads with clip_rect=None use fullscreen scissor.
+            // Quads with clip_rect=Some(rect) use that rect as scissor.
             if !text_quads.is_empty() {
                 if let (Some(tvb), Some(tib)) = (&self.text_vertex_buffer, &self.text_index_buffer)
                 {
@@ -2989,9 +3117,48 @@ impl WgpuRenderer {
                     main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
                     main_pass.set_bind_group(1, &self.text_bind_group, &[]);
 
-                    // TODO: Filter text quads by scene_key when text batching supports it
-                    let text_index_count = (text_quads.len() * 6) as u32;
-                    main_pass.draw_indexed(0..text_index_count, 0, 0..1);
+                    // Batch text quads by clip_rect for proper scissoring
+                    // Track current clip to minimize scissor changes
+                    let mut current_clip: Option<Option<RectF>> = None;
+                    let mut batch_start: u32 = 0;
+
+                    for (i, quad) in text_quads.iter().enumerate() {
+                        let quad_clip = quad.clip_rect;
+
+                        // Check if clip changed
+                        if current_clip.is_none() || current_clip != Some(quad_clip) {
+                            // Flush previous batch if any
+                            if let Some(_) = current_clip {
+                                let batch_end = (i * 6) as u32;
+                                if batch_end > batch_start {
+                                    main_pass.draw_indexed(batch_start..batch_end, 0, 0..1);
+                                }
+                            }
+
+                            // Set new scissor
+                            let (sx, sy, sw, sh) = match quad_clip {
+                                None => (0, 0, physical_size.0, physical_size.1),
+                                Some(clip) => Self::clip_rect_to_scissor_for_target(
+                                    Some(&clip),
+                                    logical_size.0,
+                                    logical_size.1,
+                                    physical_size.0,
+                                    physical_size.1,
+                                    scale_factor,
+                                ),
+                            };
+                            main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                            current_clip = Some(quad_clip);
+                            batch_start = (i * 6) as u32;
+                        }
+                    }
+
+                    // Flush final batch
+                    let final_end = (text_quads.len() * 6) as u32;
+                    if final_end > batch_start {
+                        main_pass.draw_indexed(batch_start..final_end, 0, 0..1);
+                    }
                 }
             }
         }

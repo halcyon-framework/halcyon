@@ -103,6 +103,64 @@ This invariant does not govern path pipeline AA behavior.
 
 ---
 
+## **INV-RENDER-SCISSOR-OWNERSHIP: Scissor State Non-Persistence**
+
+**Statement:**
+GPU scissor state is NOT persistent authority across render phases. Every render phase that issues draw calls MUST explicitly set scissor state before drawing. No phase may rely on scissor state set by a previous phase.
+
+**Scope:**
+This invariant governs the relationship between render phases within a single frame:
+* Geometry batch phase (rect/path primitives with per-batch clip)
+* Text rendering phase (text quads with per-primitive clip)
+* Any future render phases added to the pipeline
+
+**Requirements:**
+
+1. **Explicit scissor before draw**
+   - Each render phase MUST set scissor rect before issuing draw calls
+   - No assumption that "scissor was reset" by previous code
+   - No assumption that "last scissor is still valid"
+
+2. **Per-primitive clip authority**
+   - Primitives carry their own clip_rect (Some(RectF) or None)
+   - None = fullscreen scissor (no clipping)
+   - Some(rect) = scissor to that rect
+   - Renderer batches by clip_rect to minimize state changes
+
+3. **Forbidden patterns:**
+   ```rust
+   // FORBIDDEN: Relying on scissor from geometry phase during text phase
+   // geometry_pass sets scissor to scroll_area clip
+   // text_pass draws without setting scissor
+   // Result: text outside scroll_area is clipped incorrectly
+   ```
+
+4. **Required pattern:**
+   ```rust
+   // REQUIRED: Each phase manages its own scissor
+   for batch in primitives_by_clip {
+       let scissor = match batch.clip_rect {
+           None => fullscreen_scissor,
+           Some(rect) => rect_to_scissor(rect),
+       };
+       render_pass.set_scissor_rect(scissor);
+       render_pass.draw_indexed(batch.range);
+   }
+   ```
+
+**Rationale:**
+
+* **Prevents authority leak** — Scissor state from one phase leaking into another causes incorrect clipping. The text rendering bug (labels clipped by scroll area scissor) was caused by this leak.
+* **Enables mixed-clip rendering** — Text primitives can have different clip authorities (some clipped to scroll area, some fullscreen) within the same frame.
+* **Explicit over implicit** — No hidden state assumptions between render phases.
+
+**Cross-References:**
+* RFC-HAL-020 — No hidden global state principle
+* RFC-HAL-150 — Render authority boundaries
+* INV-SCISSOR-001 — text_bg_texture must match physical dimensions (wgpu_renderer.rs)
+
+---
+
 **Implements:**
 A high-performance, **stencil-free**, **depth-free**, **GPU scissor stack** for rectangular clips and layered cutouts.
 The goal is:
