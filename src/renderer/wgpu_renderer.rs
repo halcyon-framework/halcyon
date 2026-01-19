@@ -1748,7 +1748,18 @@ impl WgpuRenderer {
     ///
     /// Returns a HashMap mapping clip_hash to the byte offset in the buffer.
     /// This offset is used with `set_bind_group(..., &[offset])` for dynamic binding.
-    fn prepare_rounded_clips(&self, frame: &FrameBatches) -> std::collections::HashMap<u64, u32> {
+    ///
+    /// # Arguments
+    ///
+    /// * `frame` - Frame batches containing clips
+    /// * `logical_width` - Target logical width for fullscreen/no-clip rects
+    /// * `logical_height` - Target logical height for fullscreen/no-clip rects
+    fn prepare_rounded_clips(
+        &self,
+        frame: &FrameBatches,
+        logical_width: u32,
+        logical_height: u32,
+    ) -> std::collections::HashMap<u64, u32> {
         use std::collections::HashMap;
 
         let mut clip_offsets: HashMap<u64, u32> = HashMap::new();
@@ -1756,8 +1767,9 @@ impl WgpuRenderer {
         let mut current_index: usize = 0;
 
         // Always include a "no clip" entry at index 0 for batches without clips
+        // INV-SCISSOR-001: Use per-target dimensions, not renderer globals
         let no_clip_uniform = RoundedClipUniform::new(
-            [0.0, 0.0, self.width as f32, self.height as f32],
+            [0.0, 0.0, logical_width as f32, logical_height as f32],
             [0.0, 0.0, 0.0, 0.0],
             self.rounded_clip_aa_radius,
         );
@@ -1785,9 +1797,10 @@ impl WgpuRenderer {
                 continue;
             }
 
+            // INV-SCISSOR-001: Use per-target dimensions, not renderer globals
             let (rect_logical, radii_logical) = if batch.clip_state.is_none() {
                 (
-                    [0.0, 0.0, self.width as f32, self.height as f32],
+                    [0.0, 0.0, logical_width as f32, logical_height as f32],
                     [0.0, 0.0, 0.0, 0.0],
                 )
             } else if let Some(rounded) = &batch.clip_state.rounded {
@@ -1842,14 +1855,27 @@ impl WgpuRenderer {
 
     /// RFC-HAL-085: Upload shared Globals to path globals buffer.
     /// Uses same Globals struct as rect pipeline for consistency.
-    fn upload_path_globals(&self) {
-        let logical_width = self.physical_width as f32 / self.scale_factor;
-        let logical_height = self.physical_height as f32 / self.scale_factor;
+    ///
+    /// # Arguments
+    ///
+    /// * `logical_width` - Target logical width
+    /// * `logical_height` - Target logical height
+    /// * `physical_width` - Target physical width
+    /// * `physical_height` - Target physical height
+    ///
+    /// INV-SCISSOR-001: Takes per-target dimensions for multi-surface support.
+    fn upload_path_globals(
+        &self,
+        logical_width: f32,
+        logical_height: f32,
+        physical_width: f32,
+        physical_height: f32,
+    ) {
         let globals = Globals::new(
             logical_width,
             logical_height,
-            self.physical_width as f32,
-            self.physical_height as f32,
+            physical_width,
+            physical_height,
             self.gpu_rounded_clips_enabled,
         );
         self.queue
@@ -1861,7 +1887,22 @@ impl WgpuRenderer {
     /// - Index 0 is always the fullscreen clip (for paths with clip_id=0, i.e., no clipping).
     /// - Indices 1..N correspond to frame.path_clips[0..N-1].
     /// - Resizes the buffer and recreates bind group if capacity is insufficient.
-    fn upload_path_clips(&mut self, frame: &FrameBatches) {
+    ///
+    /// # Arguments
+    ///
+    /// * `frame` - Frame batches containing path clips
+    /// * `physical_width` - Target physical width for fullscreen clip
+    /// * `physical_height` - Target physical height for fullscreen clip
+    /// * `scale_factor` - Scale factor for logical→physical conversion
+    ///
+    /// INV-SCISSOR-001: Takes per-target dimensions for multi-surface support.
+    fn upload_path_clips(
+        &mut self,
+        frame: &FrameBatches,
+        physical_width: f32,
+        physical_height: f32,
+        scale_factor: f32,
+    ) {
         // Total clips = 1 (fullscreen) + frame.path_clips.len()
         let total_clips = 1 + frame.path_clips.len() as u32;
 
@@ -1895,22 +1936,21 @@ impl WgpuRenderer {
         let mut clip_data: Vec<ClipRectUniform> = Vec::with_capacity(total_clips as usize);
 
         // Index 0: Fullscreen clip (no clipping)
+        // INV-SCISSOR-001: Use per-target dimensions, not renderer globals
         clip_data.push(ClipRectUniform {
             min: [0.0, 0.0],
-            max: [self.physical_width as f32, self.physical_height as f32],
+            max: [physical_width, physical_height],
         });
 
         // Indices 1..N: Actual clip rects from frame
         // Convert from logical coordinates to physical coordinates
+        // INV-SCISSOR-001: Use per-target scale_factor
         for clip_rect in &frame.path_clips {
             clip_data.push(ClipRectUniform {
-                min: [
-                    clip_rect.x * self.scale_factor,
-                    clip_rect.y * self.scale_factor,
-                ],
+                min: [clip_rect.x * scale_factor, clip_rect.y * scale_factor],
                 max: [
-                    (clip_rect.x + clip_rect.width) * self.scale_factor,
-                    (clip_rect.y + clip_rect.height) * self.scale_factor,
+                    (clip_rect.x + clip_rect.width) * scale_factor,
+                    (clip_rect.y + clip_rect.height) * scale_factor,
                 ],
             });
         }
@@ -2284,13 +2324,47 @@ impl WgpuRenderer {
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
         // RFC-R-004: Upload path uniforms and prepare path batch
-        self.upload_path_globals();
-        self.upload_path_clips(&frame_batches);
+        // INV-SCISSOR-001: Use per-target dimensions from first target descriptor.
+        // For single-surface rendering this is the only target. For true multi-surface,
+        // path rendering would need per-target path buffers (future work).
+        let (path_logical_w, path_logical_h, path_physical_w, path_physical_h, path_sf) =
+            if let Some(first) = target_descriptors.first() {
+                (
+                    first.logical_size.0 as f32,
+                    first.logical_size.1 as f32,
+                    first.physical_size.0 as f32,
+                    first.physical_size.1 as f32,
+                    first.scale_factor,
+                )
+            } else {
+                // No targets - use renderer defaults (shouldn't happen in normal flow)
+                (
+                    self.width as f32,
+                    self.height as f32,
+                    self.physical_width as f32,
+                    self.physical_height as f32,
+                    self.scale_factor,
+                )
+            };
+        self.upload_path_globals(
+            path_logical_w,
+            path_logical_h,
+            path_physical_w,
+            path_physical_h,
+        );
+        self.upload_path_clips(&frame_batches, path_physical_w, path_physical_h, path_sf);
         self.build_path_batch_from_frame(&frame_batches);
         self.path_renderer.prepare_frame(&self.device, &self.queue);
 
         // RFC-R-020 Stage 14: Prepare rounded clips
-        let rounded_clip_offsets = self.prepare_rounded_clips(&frame_batches);
+        // INV-SCISSOR-001: Use per-target dimensions for fullscreen/no-clip rects
+        let (clip_logical_w, clip_logical_h) = if let Some(first) = target_descriptors.first() {
+            (first.logical_size.0, first.logical_size.1)
+        } else {
+            (self.width, self.height)
+        };
+        let rounded_clip_offsets =
+            self.prepare_rounded_clips(&frame_batches, clip_logical_w, clip_logical_h);
 
         // Convert clear color
         let clear_color = wgpu::Color {
@@ -2674,6 +2748,28 @@ impl WgpuRenderer {
         physical_size: (u32, u32),
         scale_factor: f32,
     ) {
+        // INV-SCISSOR-001: Verify per-target dimensions are valid before encoding.
+        // All scissor rects will be clamped to physical_size. If physical_size is
+        // wrong (doesn't match configured surface), wgpu will panic on set_scissor_rect.
+        #[cfg(debug_assertions)]
+        {
+            debug_assert!(
+                physical_size.0 > 0 && physical_size.1 > 0,
+                "INV-SCISSOR-001: physical_size must be non-zero, got {:?}",
+                physical_size
+            );
+            debug_assert!(
+                logical_size.0 > 0 && logical_size.1 > 0,
+                "INV-SCISSOR-001: logical_size must be non-zero, got {:?}",
+                logical_size
+            );
+            debug_assert!(
+                scale_factor > 0.0 && scale_factor.is_finite(),
+                "INV-SCISSOR-001: scale_factor must be positive and finite, got {}",
+                scale_factor
+            );
+        }
+
         // ====================================================================
         // Background Prepass (non-text batches for LCD-AA)
         // ====================================================================
