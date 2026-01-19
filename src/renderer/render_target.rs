@@ -340,6 +340,23 @@ impl RenderTargetRegistry {
         self.targets.get(&id).map(|e| e.configured_size_px.get())
     }
 
+    /// Get the maximum configured size across all registered surfaces.
+    ///
+    /// RFC-HAL-081B: Used to size shared resources (e.g., text_bg_texture)
+    /// that must accommodate any registered surface.
+    ///
+    /// # Returns
+    ///
+    /// * `(max_width, max_height)` - Maximum dimensions, or (1, 1) if no surfaces
+    pub fn max_configured_size_px(&self) -> (u32, u32) {
+        self.targets
+            .values()
+            .map(|e| e.configured_size_px.get())
+            .fold((1, 1), |(max_w, max_h), (w, h)| {
+                (max_w.max(w), max_h.max(h))
+            })
+    }
+
     /// Check if a target is currently acquired (debug-only).
     ///
     /// This is a diagnostic helper for debug assertions only.

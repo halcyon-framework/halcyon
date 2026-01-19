@@ -1018,12 +1018,10 @@ impl WgpuRenderer {
 
         // RFC-HAL-064 Phase 5: Recreate BG texture if surface format changed
         // Background texture must match swapchain format for correct sampling
-        let (new_bg_tex, new_bg_view) = Self::create_bg_texture(
-            &self.device,
-            self.physical_width,
-            self.physical_height,
-            self.surface_format,
-        );
+        // RFC-HAL-081B: Size to max of all surfaces to support multi-window rendering
+        let (max_w, max_h) = self.multi_targets.max_configured_size_px();
+        let (new_bg_tex, new_bg_view) =
+            Self::create_bg_texture(&self.device, max_w, max_h, self.surface_format);
         self.text_bg_texture = new_bg_tex;
         self.text_bg_view = new_bg_view;
 
@@ -2900,6 +2898,9 @@ impl WgpuRenderer {
                 occlusion_query_set: None,
             });
 
+            // INV-RENDER-SURFACE-STATE-RESET: Establish per-surface scissor baseline.
+            bg_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
+
             // Render rect batches for this target
             if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
                 bg_pass.set_pipeline(&self.rect_pipeline);
@@ -2994,6 +2995,11 @@ impl WgpuRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+
+            // INV-RENDER-SURFACE-STATE-RESET: Establish per-surface scissor baseline.
+            // Each surface must initialize scissor state before any draw.
+            // This prevents scissor leaking across surfaces in multi-window scenarios.
+            main_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
 
             // Render rect batches
             if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
