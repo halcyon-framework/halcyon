@@ -1,5 +1,6 @@
 // RFC-HAL-081A: Renderer (frozen contract).
 
+use crate::compositor::SurfaceId;
 use crate::core::glyph_quad::{GlyphToQuadParams, build_quad_from_glyph};
 use crate::core::scene::{Color, TextQuad};
 use crate::platform::backend_text_engine::BackendTextEngine;
@@ -2802,6 +2803,7 @@ impl WgpuRenderer {
             self.encode_render_passes_for_target(
                 &mut encoder,
                 &view,
+                surface_id,
                 target_scene_key,
                 &compiled.frame_batches,
                 &compiled.text_quads,
@@ -2854,6 +2856,7 @@ impl WgpuRenderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
+        surface_id: SurfaceId,
         target_scene_key: u64,
         frame_batches: &FrameBatches,
         text_quads: &[crate::core::scene::TextQuad],
@@ -2925,7 +2928,8 @@ impl WgpuRenderer {
             #[cfg(debug_assertions)]
             debug_assert!(
                 physical_size.0 <= bg_attach_w && physical_size.1 <= bg_attach_h,
-                "INV-SCISSOR-ATTACHMENT (bg baseline): scissor ({}, {}) > attachment ({}, {})",
+                "INV-SCISSOR-ATTACHMENT (bg baseline): surface {} scissor ({}, {}) > attachment ({}, {})",
+                surface_id.raw(),
                 physical_size.0,
                 physical_size.1,
                 bg_attach_w,
@@ -2971,16 +2975,22 @@ impl WgpuRenderer {
                         scale_factor,
                     );
                     #[cfg(debug_assertions)]
-                    debug_assert!(
-                        sx + sw <= bg_attach_w && sy + sh <= bg_attach_h,
-                        "INV-SCISSOR-ATTACHMENT (bg rect): scissor ({},{},{},{}) > attachment ({}, {})",
-                        sx,
-                        sy,
-                        sw,
-                        sh,
-                        bg_attach_w,
-                        bg_attach_h
-                    );
+                    {
+                        let end_x = sx as u64 + sw as u64;
+                        let end_y = sy as u64 + sh as u64;
+                        debug_assert!(
+                            end_x <= bg_attach_w as u64 && end_y <= bg_attach_h as u64,
+                            "INV-SCISSOR-ATTACHMENT (bg rect): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
+                            sx,
+                            sy,
+                            sw,
+                            sh,
+                            end_x,
+                            end_y,
+                            bg_attach_w,
+                            bg_attach_h
+                        );
+                    }
                     bg_pass.set_scissor_rect(sx, sy, sw, sh);
 
                     let start = batch.index_range.start;
@@ -2993,7 +3003,8 @@ impl WgpuRenderer {
             #[cfg(debug_assertions)]
             debug_assert!(
                 physical_size.0 <= bg_attach_w && physical_size.1 <= bg_attach_h,
-                "INV-SCISSOR-ATTACHMENT (bg path): scissor ({}, {}) > attachment ({}, {})",
+                "INV-SCISSOR-ATTACHMENT (bg path): surface {} scissor ({}, {}) > attachment ({}, {})",
+                surface_id.raw(),
                 physical_size.0,
                 physical_size.1,
                 bg_attach_w,
@@ -3092,16 +3103,22 @@ impl WgpuRenderer {
                         scale_factor,
                     );
                     #[cfg(debug_assertions)]
-                    debug_assert!(
-                        sx + sw <= physical_size.0 && sy + sh <= physical_size.1,
-                        "INV-SCISSOR-ATTACHMENT (main rect): scissor ({},{},{},{}) > attachment ({}, {})",
-                        sx,
-                        sy,
-                        sw,
-                        sh,
-                        physical_size.0,
-                        physical_size.1
-                    );
+                    {
+                        let end_x = sx as u64 + sw as u64;
+                        let end_y = sy as u64 + sh as u64;
+                        debug_assert!(
+                            end_x <= physical_size.0 as u64 && end_y <= physical_size.1 as u64,
+                            "INV-SCISSOR-ATTACHMENT (main rect): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
+                            sx,
+                            sy,
+                            sw,
+                            sh,
+                            end_x,
+                            end_y,
+                            physical_size.0,
+                            physical_size.1
+                        );
+                    }
                     main_pass.set_scissor_rect(sx, sy, sw, sh);
 
                     let start = batch.index_range.start;
@@ -3183,16 +3200,23 @@ impl WgpuRenderer {
                                 ),
                             };
                             #[cfg(debug_assertions)]
-                            debug_assert!(
-                                sx + sw <= physical_size.0 && sy + sh <= physical_size.1,
-                                "INV-SCISSOR-ATTACHMENT (main text): scissor ({},{},{},{}) > attachment ({}, {})",
-                                sx,
-                                sy,
-                                sw,
-                                sh,
-                                physical_size.0,
-                                physical_size.1
-                            );
+                            {
+                                let end_x = sx as u64 + sw as u64;
+                                let end_y = sy as u64 + sh as u64;
+                                debug_assert!(
+                                    end_x <= physical_size.0 as u64
+                                        && end_y <= physical_size.1 as u64,
+                                    "INV-SCISSOR-ATTACHMENT (main text): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
+                                    sx,
+                                    sy,
+                                    sw,
+                                    sh,
+                                    end_x,
+                                    end_y,
+                                    physical_size.0,
+                                    physical_size.1
+                                );
+                            }
                             main_pass.set_scissor_rect(sx, sy, sw, sh);
 
                             current_clip = Some(quad_clip);
