@@ -149,14 +149,12 @@ impl PassExecutor for BackgroundPrepassExecutor {
             }
 
             // Render path draws to background texture
-            // INV-SCISSOR-001: Clamp scissor to physical bounds
-            let (sx, sy, sw, sh) = ctx.constants.clamp_scissor(
+            bg_pass.set_scissor_rect(
                 0,
                 0,
                 ctx.constants.physical_width,
                 ctx.constants.physical_height,
             );
-            bg_pass.set_scissor_rect(sx, sy, sw, sh);
             ctx.render_resources.path_renderer.encode_draws(
                 &mut bg_pass,
                 ctx.render_resources.path_globals_bind_group,

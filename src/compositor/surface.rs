@@ -168,12 +168,6 @@ impl<R: SurfaceRole> SurfaceDescriptor<R> {
 /// Overlay-ness is structurally inferred: `parent_surface.is_some()` = overlay.
 /// No runtime role enum - role is determined by construction path.
 ///
-/// # INV-SCISSOR-001 Extension
-///
-/// Added `physical_size_px` field for authoritative per-surface physical size.
-/// This is the exact size passed to `wgpu::Surface::configure()` and MUST NOT
-/// be derived from logical bounds × scale factor (float drift causes scissor panics).
-///
 /// ABI FREEZE (RFC-HAL-081A)
 /// Any structural change requires a new RFC and a new module.
 /// Note: SurfaceState is compositor-internal, not part of frozen SurfaceDescriptor ABI.
@@ -189,12 +183,6 @@ pub(super) struct SurfaceState {
     /// RFC-HAL-081C: Parent surface for overlays. None for base surfaces.
     /// Overlay-ness is structurally inferred: Some(_) = overlay, None = base.
     pub parent_surface: Option<SurfaceId>,
-    /// INV-SCISSOR-001: Authoritative physical size in pixels.
-    /// This is the exact size used for `Surface::configure()`. It MUST be set
-    /// via `set_physical_size_px()` whenever the surface is resized, using the
-    /// same (u32, u32) values passed to the renderer's resize function.
-    /// Default (0, 0) indicates size not yet set.
-    pub physical_size_px: (u32, u32),
 }
 
 impl SurfaceState {
@@ -217,7 +205,6 @@ impl SurfaceState {
             opacity: 1.0,
             scene_key,
             parent_surface: None,
-            physical_size_px: (0, 0), // INV-SCISSOR-001: Must be set via set_physical_size_px()
         }
     }
 
@@ -253,7 +240,6 @@ impl SurfaceState {
             opacity: 1.0,
             scene_key,
             parent_surface: Some(parent_surface),
-            physical_size_px: (0, 0), // INV-SCISSOR-001: Must be set via set_physical_size_px()
         }
     }
 
