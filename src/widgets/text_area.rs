@@ -1476,20 +1476,18 @@ impl Widget for TextArea {
             content_height.clamp(min_h, max_h)
         };
 
-        // Stabilize: cache the computed policy height on first bounded pass
-        // This prevents Flex second pass from triggering re-computation with INFINITY
-        if self.bounded_height.get().is_none() {
-            // First layout: use policy height, and cache if we have bounded max_height OR fixed_height
-            if self.config.fixed_height.is_some()
-                || self.config.max_height.is_some()
-                || constraints.max_height.is_finite()
-            {
-                self.bounded_height.set(Some(policy_height));
-            }
-        }
-
-        // Use cached height if available, otherwise policy height
-        let height = self.bounded_height.get().unwrap_or(policy_height);
+        // FLEX-PASS-IMMUNITY: Cache bounded height to survive Flex second pass with INFINITY.
+        // BUG FIX: Previous code only set bounded_height on first layout (when None), causing
+        // widget height to be frozen during resize. Now we update cache whenever constraints
+        // are bounded, and only use cache when constraints are infinite (Flex second pass).
+        let height = if constraints.max_height.is_infinite() {
+            // Flex second pass: use cached height to avoid using INFINITY
+            self.bounded_height.get().unwrap_or(policy_height)
+        } else {
+            // Bounded constraints (real resize or first pass): use fresh policy_height
+            self.bounded_height.set(Some(policy_height));
+            policy_height
+        };
 
         // Update scroll container sizes
         // S1.INV5: Use actual content width for horizontal scroll support
@@ -1544,6 +1542,60 @@ impl Widget for TextArea {
 
         // Clamp scroll target after ensure_focus_visible has had a chance to adjust it
         self.state.scroll.borrow_mut().clamp_target();
+
+        // INV-SCROLL-CONTENT-COHERENCE: Debug invariant (gated, OFF by default).
+        // Validates that scroll metrics are coherent with content metrics.
+        // Enable via HAL_DEBUG_SCROLL_INVARIANT=1 to diagnose resize issues.
+        {
+            static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *ENABLED.get_or_init(|| std::env::var_os("HAL_DEBUG_SCROLL_INVARIANT").is_some()) {
+                let scroll = self.state.scroll.borrow();
+                let (_scroll_x, scroll_y) = scroll.target_offset();
+                let (_max_scroll_x, max_scroll_y) = scroll.max_scroll();
+                let _content_h = scroll.content_size.height;
+                let viewport_h = scroll.viewport_size.height;
+                drop(scroll);
+
+                let caret_y = self.focus_target_content_y();
+                let caret_h = self.caret_height();
+                let caret_max_y = caret_y + caret_h;
+
+                // Invariant 1: caret_max_y <= content_height
+                // The caret should never be positioned beyond the content
+                if caret_max_y > cache_content_height + 0.1 {
+                    eprintln!(
+                        "[SCROLL_INVARIANT] VIOLATION: caret_max_y ({:.1}) > content_height ({:.1})",
+                        caret_max_y, cache_content_height
+                    );
+                }
+
+                // Invariant 2: At max scroll, last content should be visible
+                // If scroll_y == max_scroll_y, then the bottom of content should be at bottom of viewport
+                if (scroll_y - max_scroll_y).abs() < 0.1 && max_scroll_y > 0.0 {
+                    let visible_bottom = scroll_y + viewport_h;
+                    if visible_bottom < cache_content_height - 0.1 {
+                        eprintln!(
+                            "[SCROLL_INVARIANT] VIOLATION: At max_scroll but content extends below! \
+                             scroll_y={:.1} viewport_h={:.1} visible_bottom={:.1} content_h={:.1}",
+                            scroll_y, viewport_h, visible_bottom, cache_content_height
+                        );
+                    }
+                }
+
+                // Debug output for resize investigation
+                eprintln!(
+                    "[SCROLL_INVARIANT] content_h={:.1} viewport_h={:.1} max_scroll_y={:.1} \
+                     scroll_y={:.1} caret_y={:.1} caret_max_y={:.1} widget_h={:.1}",
+                    cache_content_height,
+                    viewport_h,
+                    max_scroll_y,
+                    scroll_y,
+                    caret_y,
+                    caret_max_y,
+                    height
+                );
+            }
+        }
 
         // RFC-HAL-141: Store layout rect for event handling and text_viewport().
         // This replaces the previous paint-phase widget_rect.set() call.

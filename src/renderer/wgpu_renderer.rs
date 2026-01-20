@@ -981,8 +981,47 @@ impl WgpuRenderer {
     ///
     /// Called once per frame at the start of compile_multi(), before encoding passes.
     fn validate_pipelines(&mut self) {
+        // INV-RESIZE-BG-FIRST: ALWAYS ensure BG attachments are sized correctly.
+        // This runs every frame but is cheap (just size comparison) when no resize occurred.
+        // BG attachments are size-dependent; pipelines are format-dependent.
+        // Decoupling these prevents expensive pipeline rebuilds on every resize.
+        let surface_ids: Vec<_> = self.multi_targets.surface_ids().collect();
+        for surface_id in surface_ids {
+            let size_px = self
+                .multi_targets
+                .configured_size_px(surface_id)
+                .unwrap_or((1, 1));
+
+            let recreated = self
+                .multi_targets
+                .ensure_bg_attachment(surface_id, &self.device, self.surface_format, size_px)
+                .unwrap_or(false);
+
+            // Create text bind group if BG was (re)created OR bind group is missing
+            let needs_bind_group =
+                recreated || self.multi_targets.get_text_bind_group(surface_id).is_none();
+
+            if needs_bind_group {
+                if let Some(bg_view) = self.multi_targets.get_bg_view(surface_id) {
+                    let bind_group = Self::create_text_bind_group(
+                        &self.device,
+                        &self.text_pipeline.resources_bind_group_layout,
+                        &self.glyph_atlas,
+                        bg_view,
+                        &self.text_bg_sampler,
+                        &self.text_globals_buffer,
+                    );
+                    let _ = self
+                        .multi_targets
+                        .set_text_bind_group(surface_id, bind_group);
+                }
+            }
+        }
+
+        // Pipeline/bind group recreation is format-dependent, not size-dependent.
+        // Only rebuild when format actually changes.
         if self.last_validated_pipeline_generation == self.pipeline_generation {
-            return; // Everything up to date
+            return; // Pipelines up to date
         }
 
         // Rebuild rect pipeline with current surface format
@@ -2291,10 +2330,10 @@ impl WgpuRenderer {
         self.width = (physical_size.0 as f32 / self.scale_factor).round() as u32;
         self.height = (physical_size.1 as f32 / self.scale_factor).round() as u32;
 
-        // INV-SCISSOR-001: Force pipeline validation to recreate text_bg_texture.
-        // The text_bg_texture must match the new physical dimensions, otherwise
-        // scissor rects clamped to the new size will exceed the old texture bounds.
-        self.pipeline_generation += 1;
+        // INV-RESIZE-EFFICIENT: Do NOT increment pipeline_generation on resize.
+        // BG attachment resizing is handled by validate_pipelines() via ensure_bg_attachment(),
+        // which is efficient (only recreates when size actually changes).
+        // Pipeline recreation is format-dependent, not size-dependent.
 
         Ok(())
     }
