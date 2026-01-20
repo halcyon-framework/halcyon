@@ -642,6 +642,9 @@ pub struct TargetDescriptor {
     /// Offset into globals buffer for this target (bytes).
     /// Used for dynamic uniform binding during render.
     pub globals_offset: u32,
+    /// Offset into path clips buffer for this target (bytes).
+    /// RFC-HAL-081B: Per-target path clips for multi-surface rendering.
+    pub path_clips_offset: u32,
 }
 
 #[cfg(test)]

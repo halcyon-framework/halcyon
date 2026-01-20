@@ -290,6 +290,7 @@ impl PathPipeline {
         surface_format: wgpu::TextureFormat,
     ) -> Self {
         // Create bind group layout for globals (viewport uniforms)
+        // RFC-HAL-081B: Enable dynamic offset for per-target globals binding
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Path Pipeline Globals Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -297,7 +298,7 @@ impl PathPipeline {
                 visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
+                    has_dynamic_offset: true,
                     min_binding_size: None,
                 },
                 count: None,
@@ -305,6 +306,7 @@ impl PathPipeline {
         });
 
         // Create bind group layout for clips (clip rectangles buffer)
+        // RFC-HAL-081B: has_dynamic_offset=true for per-target clip slabs
         let clips_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Path Pipeline Clips Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -312,7 +314,7 @@ impl PathPipeline {
                 visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
+                    has_dynamic_offset: true,
                     min_binding_size: None,
                 },
                 count: None,

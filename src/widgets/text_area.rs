@@ -1523,6 +1523,11 @@ impl Widget for TextArea {
         // The paint `rect` parameter is the canonical rect for this paint call.
         // Blink state is now updated in update() via dt-based timing, not here.
 
+        // HAL_TEXTAREA_PAINT_DIAG: Diagnostic counters for primitive emission
+        let diag_enabled = std::env::var("HAL_TEXTAREA_PAINT_DIAG").is_ok();
+        let mut emit_rect_count: u32 = 0;
+        let mut emit_text_count: u32 = 0;
+
         let t = cx.theme;
         let geom = t.geometry.text_field; // Reuse text_field geometry for now
 
@@ -1539,6 +1544,7 @@ impl Widget for TextArea {
             0,
             None,
         );
+        emit_rect_count += 1; // Border
 
         // Background (inset by border width to avoid overlap)
         let bg_color = t.colors.surfaces.content;
@@ -1556,6 +1562,7 @@ impl Widget for TextArea {
             1,
             cx.scene_key,
         );
+        emit_rect_count += 1; // Background
 
         let font_size = t.typography.font_size;
         // RFC-HAL-141 FIX: Compute text viewport from paint rect (absolute coords),
@@ -1658,6 +1665,7 @@ impl Widget for TextArea {
                             backgrounds,
                             cx.scene,
                         );
+                        emit_text_count += 1;
                     }
                     run_x += run.width;
                 }
@@ -1677,12 +1685,14 @@ impl Widget for TextArea {
                     color,
                     cx.scene,
                 );
+                emit_text_count += 1;
             }
         }
 
         // RFC-EXIT-A1: Caret as text-native vertical bar
         // Rendered after all text nodes so it appears above glyphs
-        if self.focused && self.blink_caret_visible.get() {
+        let caret_emitted = self.focused && self.blink_caret_visible.get();
+        if caret_emitted {
             let (_, caret_x) = self.caret_position(self.state.cursor.pos);
             let caret_y = self.caret_content_y();
             let caret_top = caret_y - scroll_y;
@@ -1702,10 +1712,43 @@ impl Widget for TextArea {
                 crate::core::paint::LAYER_CONTENT,
                 cx.scene_key,
             );
+            emit_rect_count += 1; // Caret
         }
 
         // End clip
         cx.scene.end_clip();
+
+        // Count scrollbar rects that will be emitted by paint_scrollbars
+        // (They emit rounded rects for visible thumbs)
+        let scroll = self.state.scroll.borrow();
+        let content_w = scroll.content_size.width;
+        let content_h = scroll.content_size.height;
+        let viewport_w = scroll.viewport_size.width;
+        let viewport_h = scroll.viewport_size.height;
+        drop(scroll);
+        let scrollbar_v_visible = self.scrollbar_v.is_visible(content_h, viewport_h);
+        let scrollbar_h_visible = self.scrollbar_h.is_visible(content_w, viewport_w);
+        let emit_scrollbar_rect_count =
+            (if scrollbar_v_visible { 1 } else { 0 }) + (if scrollbar_h_visible { 1 } else { 0 });
+
+        // HAL_TEXTAREA_PAINT_DIAG: Log primitive emission counts
+        if diag_enabled {
+            let scroll = self.state.scroll.borrow();
+            let (scroll_x_val, scroll_y_val) = scroll.visual_offset();
+            drop(scroll);
+            eprintln!(
+                "[TEXTAREA_PAINT] focused={} blink_visible={} has_sel={} scroll=({:.1},{:.1}) rect={} text={} scrollbar_rect={} caret_emitted={}",
+                self.focused,
+                self.blink_caret_visible.get(),
+                has_selection,
+                scroll_x_val,
+                scroll_y_val,
+                emit_rect_count,
+                emit_text_count,
+                emit_scrollbar_rect_count,
+                caret_emitted,
+            );
+        }
 
         // RFC-HAL-XXX: Paint scrollbars AFTER text clip ends
         // Scrollbars are overlays - they must NOT be clipped by text_viewport.

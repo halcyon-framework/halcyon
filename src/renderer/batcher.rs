@@ -76,6 +76,10 @@ use std::hash::{Hash, Hasher};
 pub struct PathSortKey {
     /// Z-index: primary draw order
     pub z_index: u32,
+    /// INV-PATH-ORDER-STABILITY: Sort bias for stable ordering independent of presence.
+    /// This comes before clip_id to ensure primitive type ordering is preserved
+    /// even when optional primitives (caret) are absent.
+    pub sort_bias: u32,
     /// Clip buffer index: secondary grouping
     pub clip_id: u32,
     /// Stroke flag: 0 = fill, 1 = stroke
@@ -91,6 +95,7 @@ impl PathSortKey {
     pub fn from_path_draw(path: &PathDraw) -> Self {
         Self {
             z_index: path.z_index,
+            sort_bias: path.sort_bias,
             clip_id: path.clip_id,
             stroke_flag: path.stroke_flag,
             debug_mode: Self::debug_mode_ordinal(path.debug),
@@ -109,6 +114,22 @@ impl PathSortKey {
         }
     }
 }
+
+// ============================================================================
+// INV-PATH-ORDER-STABILITY: Sort Bias Constants
+// ============================================================================
+// These constants define stable ordering slots for PATH primitives.
+// Presence/absence of optional primitives (caret, selection) must not
+// change the relative order of other primitives within the same z_index.
+
+/// Sort bias for background fills (solid color backgrounds).
+pub const PATH_SORT_BIAS_BACKGROUND: u32 = 0;
+/// Sort bias for border primitives (ring shapes).
+pub const PATH_SORT_BIAS_BORDER: u32 = 100;
+/// Sort bias for scrollbar primitives.
+pub const PATH_SORT_BIAS_SCROLLBAR: u32 = 200;
+/// Sort bias for caret and selection primitives.
+pub const PATH_SORT_BIAS_CARET: u32 = 300;
 
 // ============================================================================
 // RFC-R-001: Clip State (Stage 1 - CPU Clip Stack Formalization)
@@ -913,7 +934,9 @@ impl Batcher {
             );
             let mesh = path.to_mesh();
             let color_arr = [color.r, color.g, color.b, color.a];
-            let path_draw = PathDraw::fill(mesh, color_arr, self.current_scene_key);
+            // INV-PATH-ORDER-STABILITY: Use background bias for generic rounded rects
+            let path_draw = PathDraw::fill(mesh, color_arr, self.current_scene_key)
+                .with_sort_bias(PATH_SORT_BIAS_BACKGROUND);
             self.add_path(path_draw, z_index);
         } else {
             // No radius or transparent - use rect pipeline
@@ -945,6 +968,7 @@ impl Batcher {
         );
 
         // Draw fill if not transparent
+        // INV-PATH-ORDER-STABILITY: Background fill uses PATH_SORT_BIAS_BACKGROUND
         if fill_color.a > 0.001 {
             let path = Path::rounded_rect(
                 scrolled_rect.x,
@@ -955,12 +979,14 @@ impl Batcher {
             );
             let mesh = path.to_mesh();
             let color_arr = [fill_color.r, fill_color.g, fill_color.b, fill_color.a];
-            let path_draw = PathDraw::fill(mesh, color_arr, self.current_scene_key);
+            let path_draw = PathDraw::fill(mesh, color_arr, self.current_scene_key)
+                .with_sort_bias(PATH_SORT_BIAS_BACKGROUND);
             self.add_path(path_draw, z_index);
         }
 
         // Draw border as ring (outer - inner rounded rect) if visible
         // This renders the border as a single filled shape, avoiding seams from stroke approach
+        // INV-PATH-ORDER-STABILITY: Border ring uses PATH_SORT_BIAS_BORDER
         if border_color.a > 0.001 && border_width > 0.0 {
             if let Some(ring_mesh) = Path::build_ring_mesh(scrolled_rect, radius, border_width) {
                 let color_arr = [
@@ -969,7 +995,8 @@ impl Batcher {
                     border_color.b,
                     border_color.a,
                 ];
-                let path_draw = PathDraw::fill(ring_mesh, color_arr, self.current_scene_key);
+                let path_draw = PathDraw::fill(ring_mesh, color_arr, self.current_scene_key)
+                    .with_sort_bias(PATH_SORT_BIAS_BORDER);
                 self.add_path(path_draw, z_index);
             }
         }
@@ -1559,10 +1586,38 @@ impl Batcher {
         frame.total_indices = index_offset;
 
         // RFC-R-004 Stage 18: Sort path draws by canonical sort key for deterministic ordering
-        // Sort key: (z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
+        // Sort key: (z_index ASC, sort_bias ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
         // This ensures identical output regardless of scene graph traversal or hash-map iteration order.
+        //
+        // INV-PATH-ORDER-STABILITY: sort_bias ensures presence/absence of optional primitives
+        // (caret, selection) does not change relative draw order of other PATH primitives
+        // within the same scene_key and z_index. Typical bias values:
+        // - background = 0, border = 100, scrollbar = 200, caret = 300
         self.path_draws
             .sort_by(|a, b| PathSortKey::from_path_draw(a).cmp(&PathSortKey::from_path_draw(b)));
+
+        // INV-PATH-ORDER-STABILITY: Debug assertion to verify sort_bias ordering is respected.
+        // Within the same z_index, paths should be ordered by sort_bias, ensuring stable
+        // relative ordering regardless of which optional primitives are present.
+        #[cfg(debug_assertions)]
+        {
+            for window in self.path_draws.windows(2) {
+                let a = &window[0];
+                let b = &window[1];
+                // If same z_index, sort_bias must be <= (non-decreasing)
+                if a.z_index == b.z_index {
+                    debug_assert!(
+                        a.sort_bias <= b.sort_bias
+                            || (a.sort_bias == b.sort_bias && a.clip_id <= b.clip_id),
+                        "INV-PATH-ORDER-STABILITY: paths with same z_index must be sorted by sort_bias. \
+                         z={} but sort_bias {} > {}",
+                        a.z_index,
+                        a.sort_bias,
+                        b.sort_bias
+                    );
+                }
+            }
+        }
 
         // RFC-R-004 Stage 12: Transfer sorted path draws to frame
         frame.paths = std::mem::take(&mut self.path_draws);

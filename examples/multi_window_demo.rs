@@ -151,12 +151,13 @@ fn main() {
                         WinitWindowEvent::CloseRequested => {
                             // INV-RSZ-003: Destroy compositor surface BEFORE unregistering
                             // render target, so snapshot doesn't include closed surfaces.
-                            if window_id == winit_id1 {
+                            // Guard by *_open flag to handle CloseRequested exactly once per window.
+                            if window_id == winit_id1 && window1_open {
                                 println!("Window 1 close requested");
                                 window1_open = false;
                                 compositor.destroy_surface(surface_id1);
                                 let _ = renderer.unregister_render_target(surface_id1);
-                            } else if window_id == winit_id2 {
+                            } else if window_id == winit_id2 && window2_open {
                                 println!("Window 2 close requested");
                                 window2_open = false;
                                 compositor.destroy_surface(surface_id2);

@@ -486,6 +486,11 @@ pub struct PathDraw {
     pub debug: Option<PathDebugMode>,
     /// RFC-R-004 Stage 18: Z-index for deterministic ordering.
     pub z_index: u32,
+    /// INV-PATH-ORDER-STABILITY: Sort bias for stable ordering independent of presence.
+    /// Used as secondary sort key after z_index but before other fields.
+    /// Typical values: background=0, border=100, scrollbar=200, caret=300.
+    /// This ensures caret presence/absence doesn't reorder other primitives.
+    pub sort_bias: u32,
     /// RFC-R-004 Stage 18: Insertion order for stable sort tiebreaker.
     /// Assigned by the batcher at add_path() time.
     pub insertion_order: u32,
@@ -521,6 +526,7 @@ impl PathDraw {
             stroke_flag,
             debug: None,
             z_index: 0,
+            sort_bias: 0,
             insertion_order: 0,
             bounds,
             scene_key,
@@ -558,6 +564,13 @@ impl PathDraw {
     /// RFC-R-004 Stage 18: Set the z-index for deterministic ordering.
     pub fn with_z_index(mut self, z_index: u32) -> Self {
         self.z_index = z_index;
+        self
+    }
+
+    /// INV-PATH-ORDER-STABILITY: Set the sort bias for stable ordering.
+    /// Typical values: background=0, border=100, scrollbar=200, caret=300.
+    pub fn with_sort_bias(mut self, sort_bias: u32) -> Self {
+        self.sort_bias = sort_bias;
         self
     }
 

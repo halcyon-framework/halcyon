@@ -50,6 +50,19 @@ const ROUNDED_CLIP_UNIFORM_ALIGNMENT: u64 = 256;
 /// Globals is 80 bytes, so each slot is padded to 256 bytes.
 const GLOBALS_UNIFORM_ALIGNMENT: u64 = 256;
 
+/// RFC-HAL-081B: Alignment for path clips storage buffer dynamic offsets.
+/// WGPU's default `min_storage_buffer_offset_alignment` is 256 bytes.
+/// Each target's clips are padded to this alignment for dynamic offset binding.
+const PATH_CLIPS_SLAB_ALIGNMENT: u64 = 256;
+
+/// RFC-HAL-081B: Per-target slot size for path clips slab buffer.
+/// 1024 bytes = 64 ClipRectUniforms (63 actual clips + 1 fullscreen).
+/// Must be a multiple of PATH_CLIPS_SLAB_ALIGNMENT.
+const PATH_CLIPS_SLOT_SIZE: u64 = 1024;
+
+/// RFC-HAL-081B: Initial number of per-target slots in path clips slab.
+const INITIAL_PATH_CLIPS_SLAB_CAPACITY: u32 = 4;
+
 // ============================================================================
 // HAL Debug Logging Helpers
 // ============================================================================
@@ -343,6 +356,9 @@ pub struct WgpuRenderer {
     path_clips_bind_group: wgpu::BindGroup,
     /// RFC-R-004 Stage 13: Current capacity of path clips buffer (in ClipRectUniform count)
     path_clips_capacity: u32,
+    /// RFC-HAL-081B: Number of per-target clip slots in the slab buffer.
+    /// Each slot is PATH_CLIPS_SLAB_ALIGNMENT bytes and contains one target's clips.
+    path_clips_slab_capacity: u32,
 
     // RFC-HAL-029: Rasterization counter for debugging
     #[cfg(debug_assertions)]
@@ -633,32 +649,40 @@ impl WgpuRenderer {
 
         // Create globals buffer for path rendering
         // RFC-HAL-085: Path pipeline uses same Globals struct as rect pipeline
+        // RFC-HAL-081B: Multi-target slab buffer (same as rect globals)
         let path_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Path Globals Buffer"),
-            size: std::mem::size_of::<Globals>() as u64,
+            label: Some("Path Globals Buffer (Multi-Target Slab)"),
+            size: INITIAL_GLOBALS_SLAB_CAPACITY as u64 * GLOBALS_UNIFORM_ALIGNMENT,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
+        // RFC-HAL-081B: Bind only one uniform-sized window for dynamic offset
         let path_globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Path Globals Bind Group"),
             layout: &path_renderer.pipeline().bind_group_layouts().globals,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: path_globals_buffer.as_entire_binding(),
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &path_globals_buffer,
+                    offset: 0,
+                    size: Some(
+                        std::num::NonZeroU64::new(std::mem::size_of::<Globals>() as u64).unwrap(),
+                    ),
+                }),
             }],
         });
 
         // RFC-R-004 Stage 13: Create clips buffer for path rendering with initial capacity
-        const INITIAL_PATH_CLIPS_CAPACITY: u32 = 16;
+        // RFC-HAL-081B: Use slab-style buffer for per-target clips with dynamic offsets
         let path_clips_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Path Clips Buffer"),
-            size: (INITIAL_PATH_CLIPS_CAPACITY as usize * std::mem::size_of::<ClipRectUniform>())
-                as u64,
+            label: Some("Path Clips Buffer (Multi-Target Slab)"),
+            size: INITIAL_PATH_CLIPS_SLAB_CAPACITY as u64 * PATH_CLIPS_SLOT_SIZE,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
+        // RFC-HAL-081B: Bind entire buffer for dynamic offset binding
         let path_clips_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Path Clips Bind Group"),
             layout: &path_renderer.pipeline().bind_group_layouts().clips,
@@ -712,7 +736,10 @@ impl WgpuRenderer {
             path_globals_bind_group,
             path_clips_buffer,
             path_clips_bind_group,
-            path_clips_capacity: INITIAL_PATH_CLIPS_CAPACITY,
+            path_clips_capacity: (PATH_CLIPS_SLOT_SIZE
+                / std::mem::size_of::<ClipRectUniform>() as u64)
+                as u32,
+            path_clips_slab_capacity: INITIAL_PATH_CLIPS_SLAB_CAPACITY,
             #[cfg(debug_assertions)]
             rasterization_count: std::cell::Cell::new(0),
             #[cfg(debug_assertions)]
@@ -1075,15 +1102,17 @@ impl WgpuRenderer {
             new_capacity
         );
 
-        // Reallocate buffer
+        let new_size = new_capacity as u64 * GLOBALS_UNIFORM_ALIGNMENT;
+
+        // Reallocate rect globals buffer
         self.rect_globals_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Globals Buffer (Multi-Target Slab)"),
-            size: new_capacity as u64 * GLOBALS_UNIFORM_ALIGNMENT,
+            size: new_size,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
-        // Recreate bind group to reference new buffer
+        // Recreate rect globals bind group to reference new buffer
         self.rect_globals_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rect Globals Bind Group"),
             layout: &self.rect_globals_layout,
@@ -1099,7 +1128,69 @@ impl WgpuRenderer {
             }],
         });
 
+        // RFC-HAL-081B: Also grow path globals buffer (same multi-target slab)
+        self.path_globals_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Path Globals Buffer (Multi-Target Slab)"),
+            size: new_size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // Recreate path globals bind group to reference new buffer
+        self.path_globals_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Path Globals Bind Group"),
+            layout: &self.path_renderer.pipeline().bind_group_layouts().globals,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &self.path_globals_buffer,
+                    offset: 0,
+                    size: Some(
+                        std::num::NonZeroU64::new(std::mem::size_of::<Globals>() as u64).unwrap(),
+                    ),
+                }),
+            }],
+        });
+
         self.globals_slab_capacity = new_capacity;
+    }
+
+    /// RFC-HAL-081B: Ensure path clips slab buffer has capacity for the given number of targets.
+    fn ensure_path_clips_slab_capacity(&mut self, required_slots: usize) {
+        if required_slots <= self.path_clips_slab_capacity as usize {
+            return;
+        }
+
+        // Grow to next power of 2 (minimum 1)
+        let new_capacity = required_slots.max(1).next_power_of_two() as u32;
+
+        tracing::debug!(
+            "RFC-HAL-081B: Growing path clips slab {} -> {} slots",
+            self.path_clips_slab_capacity,
+            new_capacity
+        );
+
+        let new_size = new_capacity as u64 * PATH_CLIPS_SLOT_SIZE;
+
+        // Reallocate path clips buffer
+        self.path_clips_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Path Clips Buffer (Multi-Target Slab)"),
+            size: new_size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // Recreate path clips bind group to reference new buffer
+        self.path_clips_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Path Clips Bind Group"),
+            layout: &self.path_renderer.pipeline().bind_group_layouts().clips,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.path_clips_buffer.as_entire_binding(),
+            }],
+        });
+
+        self.path_clips_slab_capacity = new_capacity;
     }
 
     /// RFC-HAL-084: Advance frame epoch after successful GPU submission.
@@ -1852,14 +1943,16 @@ impl WgpuRenderer {
     ///
     /// # Arguments
     ///
+    /// * `globals_offset` - Byte offset into path globals buffer (for dynamic binding)
     /// * `logical_width` - Target logical width
     /// * `logical_height` - Target logical height
     /// * `physical_width` - Target physical width
     /// * `physical_height` - Target physical height
     ///
-    /// INV-SCISSOR-001: Takes per-target dimensions for multi-surface support.
+    /// RFC-HAL-081B: Takes per-target offset and dimensions for multi-surface support.
     fn upload_path_globals(
         &self,
+        globals_offset: u32,
         logical_width: f32,
         logical_height: f32,
         physical_width: f32,
@@ -1872,65 +1965,60 @@ impl WgpuRenderer {
             physical_height,
             self.gpu_rounded_clips_enabled,
         );
-        self.queue
-            .write_buffer(&self.path_globals_buffer, 0, bytemuck::bytes_of(&globals));
+        // Pad to GLOBALS_UNIFORM_ALIGNMENT bytes (same as rect globals)
+        let mut globals_data = [0u8; GLOBALS_UNIFORM_ALIGNMENT as usize];
+        globals_data[..std::mem::size_of::<Globals>()]
+            .copy_from_slice(bytemuck::bytes_of(&globals));
+        self.queue.write_buffer(
+            &self.path_globals_buffer,
+            globals_offset as u64,
+            &globals_data,
+        );
     }
 
-    /// RFC-R-004 Stage 13: Upload path clip rects from frame to GPU.
+    /// RFC-HAL-081B: Upload path clip rects for a specific target to GPU slab buffer.
     ///
     /// - Index 0 is always the fullscreen clip (for paths with clip_id=0, i.e., no clipping).
-    /// - Indices 1..N correspond to frame.path_clips[0..N-1].
-    /// - Resizes the buffer and recreates bind group if capacity is insufficient.
+    /// - Indices 1..N correspond to path_clips[0..N-1].
+    /// - Writes to the specified offset in the slab buffer.
     ///
     /// # Arguments
     ///
-    /// * `frame` - Frame batches containing path clips
+    /// * `slot_offset` - Byte offset into the slab buffer for this target
+    /// * `path_clips` - Clip rects from the draw plan
     /// * `physical_width` - Target physical width for fullscreen clip
     /// * `physical_height` - Target physical height for fullscreen clip
     /// * `scale_factor` - Scale factor for logical→physical conversion
     ///
-    /// INV-SCISSOR-001: Takes per-target dimensions for multi-surface support.
-    fn upload_path_clips(
-        &mut self,
-        frame: &FrameBatches,
+    /// # Panics
+    ///
+    /// Debug assertion if total clips exceed PATH_CLIPS_SLOT_SIZE capacity.
+    fn upload_path_clips_at_offset(
+        &self,
+        slot_offset: u64,
+        path_clips: &[crate::core::math::RectF],
         physical_width: f32,
         physical_height: f32,
         scale_factor: f32,
     ) {
-        // Total clips = 1 (fullscreen) + frame.path_clips.len()
-        let total_clips = 1 + frame.path_clips.len() as u32;
+        // Total clips = 1 (fullscreen) + path_clips.len()
+        let total_clips = 1 + path_clips.len();
+        let total_bytes = total_clips * std::mem::size_of::<ClipRectUniform>();
 
-        // Ensure capacity, grow buffer if needed
-        if total_clips > self.path_clips_capacity {
-            let new_capacity = total_clips.max(self.path_clips_capacity * 2).max(16);
-            let new_size = (new_capacity as usize) * std::mem::size_of::<ClipRectUniform>();
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            total_bytes as u64 <= PATH_CLIPS_SLOT_SIZE,
+            "INV-PATH-CLIPS: {} clips ({} bytes) exceeds slot size {} bytes",
+            total_clips,
+            total_bytes,
+            PATH_CLIPS_SLOT_SIZE
+        );
 
-            self.path_clips_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Path Clips Buffer"),
-                size: new_size as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-
-            // Recreate bind group with new buffer
-            self.path_clips_bind_group =
-                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("Path Clips Bind Group"),
-                    layout: &self.path_renderer.pipeline().bind_group_layouts().clips,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.path_clips_buffer.as_entire_binding(),
-                    }],
-                });
-
-            self.path_clips_capacity = new_capacity;
-        }
-
-        // Build clip data: index 0 = fullscreen, then frame.path_clips
-        let mut clip_data: Vec<ClipRectUniform> = Vec::with_capacity(total_clips as usize);
+        // Build clip data: index 0 = fullscreen, then path_clips
+        let mut clip_data: Vec<ClipRectUniform> = Vec::with_capacity(total_clips);
 
         // Index 0: Fullscreen clip (no clipping)
-        // INV-SCISSOR-001: Use per-target dimensions, not renderer globals
+        // INV-SCISSOR-001: Use per-target dimensions
         clip_data.push(ClipRectUniform {
             min: [0.0, 0.0],
             max: [physical_width, physical_height],
@@ -1938,8 +2026,7 @@ impl WgpuRenderer {
 
         // Indices 1..N: Actual clip rects from frame
         // Convert from logical coordinates to physical coordinates
-        // INV-SCISSOR-001: Use per-target scale_factor
-        for clip_rect in &frame.path_clips {
+        for clip_rect in path_clips {
             clip_data.push(ClipRectUniform {
                 min: [clip_rect.x * scale_factor, clip_rect.y * scale_factor],
                 max: [
@@ -1949,9 +2036,12 @@ impl WgpuRenderer {
             });
         }
 
-        // Upload to GPU
-        self.queue
-            .write_buffer(&self.path_clips_buffer, 0, bytemuck::cast_slice(&clip_data));
+        // Upload to GPU at the specified offset
+        self.queue.write_buffer(
+            &self.path_clips_buffer,
+            slot_offset,
+            bytemuck::cast_slice(&clip_data),
+        );
     }
 
     /// RFC-R-004 Stage 12: Build path batch from frame's path draws.
@@ -1972,6 +2062,25 @@ impl WgpuRenderer {
 
         if frame.paths.is_empty() {
             return;
+        }
+
+        // HAL_DEBUG_PATH_ORDER: Dump path ordering to prove stability/instability
+        if hal_dbg_enabled("HAL_DEBUG_PATH_ORDER") {
+            eprintln!("[PATH_ORDER] frame paths={}:", frame.paths.len());
+            for (i, path_draw) in frame.paths.iter().enumerate() {
+                eprintln!(
+                    "  {}: scene_key={} z={} bias={} ins_order={} bounds=({:.0},{:.0},{:.0},{:.0})",
+                    i,
+                    path_draw.scene_key.get(),
+                    path_draw.z_index,
+                    path_draw.sort_bias,
+                    path_draw.insertion_order,
+                    path_draw.bounds.x,
+                    path_draw.bounds.y,
+                    path_draw.bounds.width,
+                    path_draw.bounds.height,
+                );
+            }
         }
 
         let mut vertex_offset: u32 = 0;
@@ -2217,6 +2326,7 @@ impl WgpuRenderer {
         // No fixed upper bound - grows dynamically to any size until alloc fails.
         let required_slots = draw_plan.surface_stack.len();
         self.ensure_globals_slab_capacity(required_slots);
+        self.ensure_path_clips_slab_capacity(required_slots);
 
         // RFC-HAL-084: Track compile_multi() invocation for phase ordering enforcement
         #[cfg(debug_assertions)]
@@ -2341,6 +2451,27 @@ impl WgpuRenderer {
             let target_index = target_descriptors.len();
             let globals_offset = (target_index as u64 * GLOBALS_UNIFORM_ALIGNMENT) as u32;
 
+            // INV-GLOBALS-OFFSET: Dynamic offset must be aligned and within buffer bounds
+            #[cfg(debug_assertions)]
+            {
+                debug_assert!(
+                    globals_offset as u64 % GLOBALS_UNIFORM_ALIGNMENT == 0,
+                    "INV-GLOBALS-OFFSET: globals_offset {} not aligned to {}",
+                    globals_offset,
+                    GLOBALS_UNIFORM_ALIGNMENT
+                );
+                let globals_end = globals_offset as u64 + std::mem::size_of::<Globals>() as u64;
+                let buffer_size = self.globals_slab_capacity as u64 * GLOBALS_UNIFORM_ALIGNMENT;
+                debug_assert!(
+                    globals_end <= buffer_size,
+                    "INV-GLOBALS-OFFSET: globals_offset {} + sizeof(Globals) {} = {} exceeds buffer size {}",
+                    globals_offset,
+                    std::mem::size_of::<Globals>(),
+                    globals_end,
+                    buffer_size
+                );
+            }
+
             // RFC-HAL-081B: Upload this target's globals to its distinct offset
             // This must happen during compile, not render, because all command buffers
             // will be submitted together and must reference different buffer regions.
@@ -2361,12 +2492,32 @@ impl WgpuRenderer {
                 &globals_data,
             );
 
+            // RFC-HAL-081B: Upload path globals at same offset (both use Globals struct)
+            self.upload_path_globals(
+                globals_offset,
+                logical_size.0 as f32,
+                logical_size.1 as f32,
+                physical_size.0 as f32,
+                physical_size.1 as f32,
+            );
+
+            // RFC-HAL-081B: Upload path clips for this target at its slot offset
+            let path_clips_offset = (target_index as u64 * PATH_CLIPS_SLOT_SIZE) as u32;
+            self.upload_path_clips_at_offset(
+                path_clips_offset as u64,
+                &draw_plan.path_clips,
+                physical_size.0 as f32,
+                physical_size.1 as f32,
+                scale_factor,
+            );
+
             target_descriptors.push(TargetDescriptor {
                 surface_id,
                 physical_size,
                 logical_size,
                 scale_factor,
                 globals_offset,
+                path_clips_offset,
             });
         }
 
@@ -2405,36 +2556,7 @@ impl WgpuRenderer {
         let (text_vertices, text_indices) = self.build_text_buffers(&text_quads);
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
-        // RFC-R-004: Upload path uniforms and prepare path batch
-        // INV-SCISSOR-001: Use per-target dimensions from first target descriptor.
-        // For single-surface rendering this is the only target. For true multi-surface,
-        // path rendering would need per-target path buffers (future work).
-        let (path_logical_w, path_logical_h, path_physical_w, path_physical_h, path_sf) =
-            if let Some(first) = target_descriptors.first() {
-                (
-                    first.logical_size.0 as f32,
-                    first.logical_size.1 as f32,
-                    first.physical_size.0 as f32,
-                    first.physical_size.1 as f32,
-                    first.scale_factor,
-                )
-            } else {
-                // No targets - use renderer defaults (shouldn't happen in normal flow)
-                (
-                    self.width as f32,
-                    self.height as f32,
-                    self.physical_width as f32,
-                    self.physical_height as f32,
-                    self.scale_factor,
-                )
-            };
-        self.upload_path_globals(
-            path_logical_w,
-            path_logical_h,
-            path_physical_w,
-            path_physical_h,
-        );
-        self.upload_path_clips(&frame_batches, path_physical_w, path_physical_h, path_sf);
+        // RFC-R-004: Prepare path batch (clips already uploaded per-target above)
         self.build_path_batch_from_frame(&frame_batches);
         self.path_renderer.prepare_frame(&self.device, &self.queue);
 
@@ -2742,6 +2864,7 @@ impl WgpuRenderer {
             let physical_size = descriptor.physical_size;
             let target_scale_factor = descriptor.scale_factor;
             let globals_offset = descriptor.globals_offset;
+            let path_clips_offset = descriptor.path_clips_offset;
 
             let view = surface_output
                 .texture
@@ -2775,6 +2898,7 @@ impl WgpuRenderer {
                 &compiled.rounded_clip_offsets,
                 compiled.clear_color,
                 globals_offset,
+                path_clips_offset,
                 logical_size,
                 physical_size,
                 target_scale_factor,
@@ -2828,6 +2952,7 @@ impl WgpuRenderer {
         rounded_clip_offsets: &std::collections::HashMap<u64, u32>,
         clear_color: wgpu::Color,
         globals_offset: u32,
+        path_clips_offset: u32,
         logical_size: (u32, u32),
         physical_size: (u32, u32),
         scale_factor: f32,
@@ -2864,6 +2989,17 @@ impl WgpuRenderer {
                 scale_factor > 0.0 && scale_factor.is_finite(),
                 "INV-SCISSOR-001: scale_factor must be positive and finite, got {}",
                 scale_factor
+            );
+
+            // INV-PATH-SCISSOR: Verify path clips offset is properly aligned.
+            // The fullscreen scissor (clip index 0) at this offset should equal
+            // (0, 0, physical_size.width, physical_size.height) which was uploaded
+            // during compile_multi() using this target's dimensions.
+            debug_assert!(
+                path_clips_offset as u64 % PATH_CLIPS_SLAB_ALIGNMENT == 0,
+                "INV-PATH-SCISSOR: path_clips_offset {} not aligned to {}",
+                path_clips_offset,
+                PATH_CLIPS_SLAB_ALIGNMENT
             );
         }
 
@@ -3071,8 +3207,13 @@ impl WgpuRenderer {
                         self.path_renderer.pipeline().instance_buffer(),
                     ) {
                         bg_pass.set_pipeline(self.path_renderer.pipeline().render_pipeline());
-                        bg_pass.set_bind_group(0, &self.path_globals_bind_group, &[]);
-                        bg_pass.set_bind_group(1, &self.path_clips_bind_group, &[]);
+                        // RFC-HAL-081B: Use per-target offset for path globals and clips
+                        bg_pass.set_bind_group(0, &self.path_globals_bind_group, &[globals_offset]);
+                        bg_pass.set_bind_group(
+                            1,
+                            &self.path_clips_bind_group,
+                            &[path_clips_offset],
+                        );
                         bg_pass.set_vertex_buffer(0, vb.slice(..));
                         bg_pass.set_vertex_buffer(1, inst.slice(..));
                         bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -3096,6 +3237,42 @@ impl WgpuRenderer {
                     bg_paths_skipped_key,
                     bg_paths_skipped_idx,
                     bg_paths_skipped_buf
+                );
+            }
+
+            // HAL_DEBUG_PATH_VIS: Per-target PATH visibility sanity check
+            if hal_dbg_enabled("HAL_DEBUG_PATH_VIS") {
+                let paths_expected = frame_batches
+                    .paths
+                    .iter()
+                    .filter(|p| p.scene_key.get() == target_scene_key)
+                    .count();
+                let vb_state = if self.path_renderer.pipeline().vertex_buffer().is_some() {
+                    "Some"
+                } else {
+                    "None"
+                };
+                let ib_state = if self.path_renderer.pipeline().index_buffer().is_some() {
+                    "Some"
+                } else {
+                    "None"
+                };
+                let inst_state = if self.path_renderer.pipeline().instance_buffer().is_some() {
+                    "Some"
+                } else {
+                    "None"
+                };
+                eprintln!(
+                    "[PATH_VIS] surface={} pass=bg expected={} issued={} vb={} ib={} inst={} globals_off={} scissor=(0,0,{},{})",
+                    surface_id.raw(),
+                    paths_expected,
+                    bg_paths_drawn,
+                    vb_state,
+                    ib_state,
+                    inst_state,
+                    globals_offset,
+                    physical_size.0,
+                    physical_size.1,
                 );
             }
         }
@@ -3188,6 +3365,10 @@ impl WgpuRenderer {
             }
 
             // Render path draws
+            // DIAG-SCISSOR-RESET: Force full-surface scissor before PATH to prevent
+            // scissor leakage from previous rect batches (which set per-clip scissors).
+            main_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
+
             let mut main_paths_drawn = 0u32;
             let mut main_paths_skipped_key = 0u32;
             let mut main_paths_skipped_idx = 0u32;
@@ -3207,8 +3388,17 @@ impl WgpuRenderer {
                         self.path_renderer.pipeline().instance_buffer(),
                     ) {
                         main_pass.set_pipeline(self.path_renderer.pipeline().render_pipeline());
-                        main_pass.set_bind_group(0, &self.path_globals_bind_group, &[]);
-                        main_pass.set_bind_group(1, &self.path_clips_bind_group, &[]);
+                        // RFC-HAL-081B: Use per-target offset for path globals and clips
+                        main_pass.set_bind_group(
+                            0,
+                            &self.path_globals_bind_group,
+                            &[globals_offset],
+                        );
+                        main_pass.set_bind_group(
+                            1,
+                            &self.path_clips_bind_group,
+                            &[path_clips_offset],
+                        );
                         main_pass.set_vertex_buffer(0, vb.slice(..));
                         main_pass.set_vertex_buffer(1, inst.slice(..));
                         main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -3235,10 +3425,50 @@ impl WgpuRenderer {
                 );
             }
 
+            // HAL_DEBUG_PATH_VIS: Per-target PATH visibility sanity check (main pass)
+            if hal_dbg_enabled("HAL_DEBUG_PATH_VIS") {
+                let paths_expected = frame_batches
+                    .paths
+                    .iter()
+                    .filter(|p| p.scene_key.get() == target_scene_key)
+                    .count();
+                let vb_state = if self.path_renderer.pipeline().vertex_buffer().is_some() {
+                    "Some"
+                } else {
+                    "None"
+                };
+                let ib_state = if self.path_renderer.pipeline().index_buffer().is_some() {
+                    "Some"
+                } else {
+                    "None"
+                };
+                let inst_state = if self.path_renderer.pipeline().instance_buffer().is_some() {
+                    "Some"
+                } else {
+                    "None"
+                };
+                eprintln!(
+                    "[PATH_VIS] surface={} pass=main expected={} issued={} vb={} ib={} inst={} globals_off={} scissor=(0,0,{},{})",
+                    surface_id.raw(),
+                    paths_expected,
+                    main_paths_drawn,
+                    vb_state,
+                    ib_state,
+                    inst_state,
+                    globals_offset,
+                    physical_size.0,
+                    physical_size.1,
+                );
+            }
+
             // Render text with per-clip-region batching
             // Text quads are grouped by clip_rect to ensure proper scissoring.
             // Quads with clip_rect=None use fullscreen scissor.
             // Quads with clip_rect=Some(rect) use that rect as scissor.
+            // DIAG-SCISSOR-RESET: Force full-surface scissor before TEXT to prevent
+            // scissor leakage from PATH draws (which don't set their own scissor).
+            main_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
+
             if !text_quads.is_empty() {
                 // RFC-HAL-081B: Get per-surface text bind group (includes per-surface bg_view)
                 let text_bind_group = self
