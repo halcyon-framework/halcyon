@@ -1712,8 +1712,9 @@ impl WidgetTree {
             return None;
         }
 
-        // HAL_DEBUG_HIT: Log nodes that pass containment check
-        if std::env::var_os("HAL_DEBUG_HIT").is_some() {
+        // HAL_DEBUG_HIT: Log nodes that pass containment check (cached env var check)
+        static DEBUG_HIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *DEBUG_HIT.get_or_init(|| std::env::var_os("HAL_DEBUG_HIT").is_some()) {
             let widget_type = node.widget.debug_type_name();
             let viewport = node.viewport;
             eprintln!(
@@ -1782,8 +1783,8 @@ impl WidgetTree {
         let local_x = content_x - abs_rect.x;
         let local_y = content_y - abs_rect.y;
 
-        // HAL_DEBUG_HIT: Log the winning hit node
-        if std::env::var_os("HAL_DEBUG_HIT").is_some() {
+        // HAL_DEBUG_HIT: Log the winning hit node (reuses DEBUG_HIT from above)
+        if *DEBUG_HIT.get_or_init(|| std::env::var_os("HAL_DEBUG_HIT").is_some()) {
             let widget_type = node.widget.debug_type_name();
             eprintln!(
                 "[HAL_DEBUG_HIT] *** WINNER *** node={:?} type={} abs_rect=({:.1},{:.1},{:.1},{:.1}) local=({:.1},{:.1})",
@@ -1808,15 +1809,18 @@ impl WidgetTree {
             }
         }
 
-        // HAL_DEBUG_HIT_TRACE_NODE: Detailed trace for specific node
-        if let Ok(trace_id) = std::env::var("HAL_DEBUG_HIT_TRACE_NODE") {
-            if let Ok(id) = trace_id.parse::<usize>() {
-                if node_id.0 == id {
-                    eprintln!(
-                        "[HAL_DEBUG_HIT_TRACE_NODE] Target node {:?} is the WINNER",
-                        node_id
-                    );
-                }
+        // HAL_DEBUG_HIT_TRACE_NODE: Detailed trace for specific node (cached env var check)
+        static DEBUG_HIT_TRACE: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+        if let Some(trace_id) = *DEBUG_HIT_TRACE.get_or_init(|| {
+            std::env::var("HAL_DEBUG_HIT_TRACE_NODE")
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+        }) {
+            if node_id.0 == trace_id {
+                eprintln!(
+                    "[HAL_DEBUG_HIT_TRACE_NODE] Target node {:?} is the WINNER",
+                    node_id
+                );
             }
         }
 

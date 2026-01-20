@@ -205,17 +205,22 @@ impl TextLayoutCache {
         // Compute total height
         self.content_height = self.lines.iter().map(|l| l.height).sum();
 
-        // DEBUG: Trace line layout
-        eprintln!(
-            "[LAYOUT_CACHE] layout_width={:.1}, lines={}, content_height={:.1}, max_line_width={:.1}",
-            layout_width,
-            self.lines.len(),
-            self.content_height,
-            self.lines
-                .iter()
-                .map(|l| l.width)
-                .fold(0.0_f32, |a, b| a.max(b))
-        );
+        // DEBUG: Trace line layout (gated via HAL_DEBUG_LAYOUT_CACHE)
+        {
+            static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *ENABLED.get_or_init(|| std::env::var_os("HAL_DEBUG_LAYOUT_CACHE").is_some()) {
+                eprintln!(
+                    "[LAYOUT_CACHE] layout_width={:.1}, lines={}, content_height={:.1}, max_line_width={:.1}",
+                    layout_width,
+                    self.lines.len(),
+                    self.content_height,
+                    self.lines
+                        .iter()
+                        .map(|l| l.width)
+                        .fold(0.0_f32, |a, b| a.max(b))
+                );
+            }
+        }
 
         // S1.INV5: Compute max line width for horizontal scroll
         // S1.INV6: Content width must include space for trailing caret

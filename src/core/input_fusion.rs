@@ -234,7 +234,7 @@ impl PointerFusionState {
 
         // PROOF LOG: Show state BEFORE check to diagnose multi-click failure
         let has_prior = state.last_click_time.is_some() && state.last_click_pos_raw.is_some();
-        tracing::info!(
+        tracing::debug!(
             "[FUSION] check_click: has_prior={} prev_count={}",
             has_prior,
             state.click_count
@@ -250,7 +250,7 @@ impl PointerFusionState {
                 time_diff <= DOUBLE_CLICK_THRESHOLD_MS && distance < CLICK_DISTANCE_THRESHOLD;
 
             // PROOF LOG: Show thresholds and result
-            tracing::info!(
+            tracing::debug!(
                 "[FUSION] multi-click: dt={}ms (max={}) dist={:.1}px (max={:.1}) → {}",
                 time_diff,
                 DOUBLE_CLICK_THRESHOLD_MS,
@@ -261,7 +261,7 @@ impl PointerFusionState {
 
             result
         } else {
-            tracing::info!("[FUSION] first click (no prior state)");
+            tracing::debug!("[FUSION] first click (no prior state)");
             false
         };
 
@@ -270,7 +270,7 @@ impl PointerFusionState {
         } else {
             // PROOF LOG: Document why click history is being reset
             if state.click_count > 0 {
-                tracing::info!(
+                tracing::debug!(
                     "[FUSION] click_count RESET: was {} → 1 (threshold exceeded or first click)",
                     state.click_count
                 );
@@ -282,7 +282,7 @@ impl PointerFusionState {
         state.last_click_pos_raw = Some(pos_raw);
 
         // PROOF LOG: Final result
-        tracing::info!(
+        tracing::debug!(
             "[FUSION] check_click result: click_count={} → {}",
             state.click_count,
             if state.click_count == 2 {
@@ -526,7 +526,7 @@ impl Default for InputFusion {
 impl InputFusion {
     pub fn new() -> Self {
         let fusion_id = NEXT_FUSION_ID.fetch_add(1, Ordering::Relaxed);
-        tracing::info!("[FUSION] created id={}", fusion_id);
+        tracing::debug!("[FUSION] created id={}", fusion_id);
 
         Self {
             fusion_id,
@@ -929,7 +929,7 @@ impl InputFusion {
         match state {
             ButtonState::Pressed => {
                 // Log fusion_id on EVERY PointerDown to prove persistence
-                tracing::info!(
+                tracing::debug!(
                     "[FUSION {}] PointerDown device={:?} button={:?}",
                     self.fusion_id,
                     device,

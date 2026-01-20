@@ -770,9 +770,38 @@ impl TextArea {
         // S2.FIX: Use jump_to_offset for immediate visual update during caret-follow.
         // This ensures visual_offset == target_offset immediately after typing,
         // preventing the caret from appearing outside the viewport for one frame.
-        if (final_scroll_x - scroll_x_before).abs() > 0.01
-            || (final_scroll_y - scroll_y_before).abs() > 0.01
+        let scroll_delta_y = final_scroll_y - scroll_y_before;
+        let scroll_changed =
+            (final_scroll_x - scroll_x_before).abs() > 0.01 || scroll_delta_y.abs() > 0.01;
+
+        // HAL_TEXTAREA_SCROLL_DIAG: Diagnostic for caret-follow scroll issues
         {
+            static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *ENABLED.get_or_init(|| std::env::var_os("HAL_TEXTAREA_SCROLL_DIAG").is_some()) {
+                // Compute last_line_bottom_y from layout cache
+                let cache = &self.state.layout_cache;
+                let last_line_bottom_y = cache.content_height();
+                let max_scroll_y = (content_height - viewport_height).max(0.0);
+                let target_y = self.focus_target_content_y();
+                let target_h = self.caret_height();
+                eprintln!(
+                    "[SCROLL_DIAG] viewport_y=[{:.1}, {:.1}] caret_y=[{:.1}, {:.1}] scroll_y={:.1} \
+                     content_height={:.1} max_scroll_y={:.1} last_line_bottom={:.1} delta_y={:.1} applied={}",
+                    scroll_y_before,
+                    scroll_y_before + viewport_height,
+                    target_y,
+                    target_y + target_h,
+                    scroll_y_before,
+                    content_height,
+                    max_scroll_y,
+                    last_line_bottom_y,
+                    scroll_delta_y,
+                    scroll_changed,
+                );
+            }
+        }
+
+        if scroll_changed {
             self.state
                 .scroll
                 .borrow_mut()
@@ -1469,27 +1498,33 @@ impl Widget for TextArea {
         let cache_content_height = cache.content_height();
         let _cache_doc_len = cache.cached_doc_len();
 
-        // S2.FIX: Use stable viewport dimensions from layout_rect (set at end of layout).
-        // The parent Flex positions us with bounded rects, but re-layouts with infinite constraints.
-        // Using the layout rect dimensions ensures viewport matches actual visible area.
-        // On first layout, layout_rect may be zero, so fall back to layout-computed values.
-        let text_vp = self.text_viewport();
-        let stable_vp_width = if text_vp.width > 0.0 {
-            text_vp.width
-        } else {
-            text_width
-        };
-        // FRAME-1-FIX: On first layout, layout_rect is zero.
-        // Using content-derived height makes viewport == content → no scroll.
-        // Instead, use constraints.max_height directly as the viewport bound.
-        let stable_vp_height = if text_vp.height > 0.0 {
-            text_vp.height
-        } else if constraints.max_height.is_finite() {
-            // Frame 1 with bounded constraint: use constraint as viewport
+        // INV-VIEWPORT-FRESH: Compute viewport using FRESH cache values for scrollbar visibility.
+        // BUG FIX: text_viewport() reads stale scroll.content_size from previous layout,
+        // causing incorrect viewport when content size changes (e.g., scrollbar visibility change).
+        // The fix: compute scrollbar visibility using FRESH cache_content_* values.
+
+        // Base viewport from current layout (widget minus padding)
+        let base_vp_width = text_width;
+        let base_vp_height = if constraints.max_height.is_finite() {
             (constraints.max_height - self.padding * 2.0).max(0.0)
         } else {
-            // Unbounded layout query: use computed height
             (height - self.padding * 2.0).max(0.0)
+        };
+
+        // Scrollbar visibility using FRESH cache values (not stale scroll.content_size)
+        let v_scrollbar_visible = cache_content_height > base_vp_height;
+        let h_scrollbar_visible = cache_content_width > base_vp_width;
+
+        let scrollbar_thickness = self.scrollbar_v.config.thickness;
+        let stable_vp_width = if v_scrollbar_visible {
+            (base_vp_width - scrollbar_thickness - self.gutter_gap).max(0.0)
+        } else {
+            base_vp_width
+        };
+        let stable_vp_height = if h_scrollbar_visible {
+            (base_vp_height - scrollbar_thickness - self.gutter_gap).max(0.0)
+        } else {
+            base_vp_height
         };
 
         {

@@ -541,8 +541,10 @@ impl Flex {
         let main_max_space = main_max(&content_constraints, self.axis);
         let cross_max_space = cross_max(&content_constraints, self.axis);
 
-        // HAL_DEBUG_FLEX_WRAP: Log wrap layout entry
-        let debug_flex_wrap = std::env::var_os("HAL_DEBUG_FLEX_WRAP").is_some();
+        // HAL_DEBUG_FLEX_WRAP: Log wrap layout entry (cached env var check)
+        static DEBUG_FLEX_WRAP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let debug_flex_wrap =
+            *DEBUG_FLEX_WRAP.get_or_init(|| std::env::var_os("HAL_DEBUG_FLEX_WRAP").is_some());
 
         if debug_flex_wrap {
             eprintln!(

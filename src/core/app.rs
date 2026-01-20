@@ -42,9 +42,47 @@ use std::time::{Duration, Instant};
 // ============================================================================
 
 /// Check if a HAL debug environment variable is set.
+/// Uses a static cache to avoid repeated env var lookups in hot paths.
 #[inline]
 fn hal_dbg_enabled(var: &str) -> bool {
-    std::env::var_os(var).is_some()
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    static CACHE: OnceLock<Mutex<HashMap<&'static str, bool>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+
+    // Fast path: check cache first
+    if let Ok(guard) = cache.lock() {
+        if let Some(&cached) = guard.get(var) {
+            return cached;
+        }
+    }
+
+    // Slow path: lookup and cache
+    let result = std::env::var_os(var).is_some();
+    if let Ok(mut guard) = cache.lock() {
+        // Intern the string for static lifetime (only for known debug vars)
+        let key: &'static str = match var {
+            "HAL_DEBUG_FRAME_SIZES" => "HAL_DEBUG_FRAME_SIZES",
+            "HAL_DEBUG_RESIZE_LAYOUT" => "HAL_DEBUG_RESIZE_LAYOUT",
+            "HAL_DEBUG_BG_PREPASS" => "HAL_DEBUG_BG_PREPASS",
+            "HAL_DEBUG_PATH_ORDER" => "HAL_DEBUG_PATH_ORDER",
+            "HAL_DEBUG_HIT" => "HAL_DEBUG_HIT",
+            "HAL_DEBUG_HIT_TRACE_NODE" => "HAL_DEBUG_HIT_TRACE_NODE",
+            "HAL_DEBUG_FLEX_WRAP" => "HAL_DEBUG_FLEX_WRAP",
+            "HAL_DEBUG_WRAP_TRANSITION" => "HAL_DEBUG_WRAP_TRANSITION",
+            "HAL_DEBUG_LAYOUT_CACHE" => "HAL_DEBUG_LAYOUT_CACHE",
+            "HAL_DEBUG_SCROLL" => "HAL_DEBUG_SCROLL",
+            "HAL_DEBUG_FLOWGRID" => "HAL_DEBUG_FLOWGRID",
+            "HAL_TEXTAREA_PAINT_DIAG" => "HAL_TEXTAREA_PAINT_DIAG",
+            "HAL_TEXTAREA_SCROLL_DIAG" => "HAL_TEXTAREA_SCROLL_DIAG",
+            "HAL_PROFILE_RESIZE" => "HAL_PROFILE_RESIZE",
+            "HAL_DEBUG_VP_ROOT" => "HAL_DEBUG_VP_ROOT",
+            _ => return result, // Unknown var, don't cache
+        };
+        guard.insert(key, result);
+    }
+    result
 }
 
 // ============================================================================
@@ -197,6 +235,16 @@ mod resize_profiler {
         pub invalidation_count: u32,
         /// HAL_AUDIT_INVALIDATION: count of invalidations while LayoutAuthorityGuard held
         pub invalidation_during_layout: u32,
+        /// Pipeline stage: build_scene (layout + paint)
+        pub build_scene_time_us: u64,
+        /// Pipeline stage: draw_plan_builder.build_multi
+        pub draw_plan_time_us: u64,
+        /// Pipeline stage: renderer.compile_multi (GPU buffer build)
+        pub compile_time_us: u64,
+        /// Pipeline stage: renderer.render_multi (command encoding)
+        pub render_time_us: u64,
+        /// Pipeline stage: queue.submit + present
+        pub submit_time_us: u64,
         last_report: Option<Instant>,
     }
 
@@ -213,22 +261,20 @@ mod resize_profiler {
             if let Some(last) = self.last_report {
                 if now.duration_since(last).as_secs_f32() >= 1.0 {
                     let fps = self.frames as f32;
+                    // Pipeline timing breakdown (per-second totals in ms)
                     eprintln!(
-                        "[HAL_PROFILE_RESIZE] fps={:.0} resize_ev={} mouse_ev={} layout_pass={} \
-                         wrap_calls={} child_calls={} relayout_calls={} text_calls={} \
-                         layout_ms={:.1} text_ms={:.1} inval={} inval_in_layout={}",
+                        "[HAL_PROFILE_RESIZE] fps={:.0} | build_scene={:.1}ms draw_plan={:.1}ms compile={:.1}ms render={:.1}ms submit={:.1}ms | \
+                         layout={:.1}ms text={:.1}ms | resize_ev={} layout_pass={}",
                         fps,
-                        self.resize_events,
-                        self.mouse_move_events,
-                        self.layout_passes,
-                        self.layout_wrap_calls,
-                        self.layout_child_calls,
-                        self.relayout_child_calls,
-                        self.text_measure_calls,
+                        self.build_scene_time_us as f32 / 1000.0,
+                        self.draw_plan_time_us as f32 / 1000.0,
+                        self.compile_time_us as f32 / 1000.0,
+                        self.render_time_us as f32 / 1000.0,
+                        self.submit_time_us as f32 / 1000.0,
                         self.layout_time_us as f32 / 1000.0,
                         self.text_time_us as f32 / 1000.0,
-                        self.invalidation_count,
-                        self.invalidation_during_layout,
+                        self.resize_events,
+                        self.layout_passes,
                     );
                     // Reset counters
                     self.resize_events = 0;
@@ -243,6 +289,11 @@ mod resize_profiler {
                     self.frames = 0;
                     self.invalidation_count = 0;
                     self.invalidation_during_layout = 0;
+                    self.build_scene_time_us = 0;
+                    self.draw_plan_time_us = 0;
+                    self.compile_time_us = 0;
+                    self.render_time_us = 0;
+                    self.submit_time_us = 0;
                     self.last_report = Some(now);
                     return true;
                 }
@@ -314,6 +365,36 @@ mod resize_profiler {
         }
     }
 
+    pub fn add_build_scene_time_us(us: u64) {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().build_scene_time_us += us);
+        }
+    }
+
+    pub fn add_draw_plan_time_us(us: u64) {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().draw_plan_time_us += us);
+        }
+    }
+
+    pub fn add_compile_time_us(us: u64) {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().compile_time_us += us);
+        }
+    }
+
+    pub fn add_render_time_us(us: u64) {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().render_time_us += us);
+        }
+    }
+
+    pub fn add_submit_time_us(us: u64) {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().submit_time_us += us);
+        }
+    }
+
     pub fn inc_frame() {
         if is_enabled() {
             COUNTERS.with(|c| {
@@ -339,7 +420,12 @@ mod resize_profiler {
 }
 
 pub use resize_profiler::{
+    add_build_scene_time_us as profiler_add_build_scene_time_us,
+    add_compile_time_us as profiler_add_compile_time_us,
+    add_draw_plan_time_us as profiler_add_draw_plan_time_us,
     add_layout_time_us as profiler_add_layout_time_us,
+    add_render_time_us as profiler_add_render_time_us,
+    add_submit_time_us as profiler_add_submit_time_us,
     add_text_time_us as profiler_add_text_time_us, inc_invalidation as profiler_inc_invalidation,
     inc_layout_child_call as profiler_inc_layout_child_call,
     inc_layout_pass as profiler_inc_layout_pass,
@@ -4472,7 +4558,8 @@ impl App {
                                     Constraints::loose(Size::new(logical_w, logical_h));
 
                                 // [VP ROOT] instrumentation: window inner size, scale, framebuffer, root constraints
-                                {
+                                // Gated behind HAL_DEBUG_VP_ROOT env var (off by default)
+                                if hal_dbg_enabled("HAL_DEBUG_VP_ROOT") {
                                     static VP_ROOT_LOGGED: std::sync::atomic::AtomicBool =
                                         std::sync::atomic::AtomicBool::new(false);
                                     if !VP_ROOT_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -4681,6 +4768,7 @@ impl App {
                                 let frame_dt = frame_time.dt.as_secs_f32();
                                 // Take pending focus reveal for post-layout scroll adjustment
                                 let pending_focus_reveal = event_router.take_pending_focus_reveal();
+                                let build_scene_start = Instant::now();
                                 let scene = build_scene(
                                     &mut widget_tree,
                                     active_root,
@@ -4693,6 +4781,7 @@ impl App {
                                     &mut active_layout_transitions,
                                     pending_focus_reveal,
                                 );
+                                resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
 
                                 // HAL_DEBUG_RESIZE_LAYOUT: Log frame stats after build_scene
                                 if hal_dbg_enabled("HAL_DEBUG_RESIZE_LAYOUT") {
@@ -4756,13 +4845,20 @@ impl App {
                                 // RFC-HAL-081B: Build phase — consume scene to produce DrawPlan
                                 // Multi-surface path via snapshot_multi() and build_multi()
                                 let surface_stack = compositor.snapshot_multi();
+                                let draw_plan_start = Instant::now();
                                 let draw_plan = draw_plan_builder.build_multi(&scene, surface_stack);
+                                resize_profiler::add_draw_plan_time_us(draw_plan_start.elapsed().as_micros() as u64);
                                 // RFC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
+                                let compile_start = Instant::now();
                                 match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {
+                                        resize_profiler::add_compile_time_us(compile_start.elapsed().as_micros() as u64);
                                         // RFC-HAL-081B: Execute phase — command encoding per target
+                                        let render_start = Instant::now();
                                         let outputs = renderer.render_multi(compiled);
+                                        resize_profiler::add_render_time_us(render_start.elapsed().as_micros() as u64);
                                         // Platform-layer submission (INV-RG-013) for each target
+                                        let submit_start = Instant::now();
                                         for output in outputs {
                                             // HAL_DEBUG_FRAME_SIZES: Log present/submit (Probe E)
                                             if hal_dbg_enabled("HAL_DEBUG_FRAME_SIZES") {
@@ -4777,6 +4873,7 @@ impl App {
                                             renderer.queue().submit(std::iter::once(output.command_buffer));
                                             output.surface_output.present();
                                         }
+                                        resize_profiler::add_submit_time_us(submit_start.elapsed().as_micros() as u64);
                                         renderer.advance_frame();
                                     }
                                     Ok(None) => {
