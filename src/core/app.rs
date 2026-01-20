@@ -4517,6 +4517,8 @@ impl App {
                                 // Process coalesced resize events (once per frame)
                                 // This reduces 100-200+ resize events/second to 1 per frame
                                 if let Some(size) = pending_resize.take() {
+                                    let resize_frame_start = Instant::now();
+
                                     // HAL_DEBUG_RESIZE: Log resize ingress (Probe A)
                                     if hal_dbg_enabled("HAL_DEBUG_RESIZE") {
                                         eprintln!(
@@ -4528,18 +4530,34 @@ impl App {
                                     }
 
                                     // RFC-HAL-081B: Resize via render target registry
+                                    let resize_target_start = Instant::now();
                                     let _ = renderer
                                         .resize_render_target(base_surface_id, (size.width, size.height));
+                                    let resize_target_us = resize_target_start.elapsed().as_micros();
+
                                     // INV-RSZ-002: Use renderer.scale_factor() to ensure same scale
                                     // factor is used for compositor bounds as compile_multi uses.
                                     let sf = renderer.scale_factor();
                                     let logical_w = size.width as f32 / sf;
                                     let logical_h = size.height as f32 / sf;
                                     let new_bounds = RectF::new(0.0, 0.0, logical_w, logical_h);
+
+                                    let compositor_start = Instant::now();
                                     compositor.set_viewport(new_bounds);
                                     // INV-RSZ-002: Update compositor surface bounds so compile_multi()
                                     // derives correct per-target dimensions from snapshot.
                                     compositor.set_surface_bounds(base_surface_id, new_bounds);
+                                    let compositor_us = compositor_start.elapsed().as_micros();
+
+                                    let resize_total_us = resize_frame_start.elapsed().as_micros();
+                                    tracing::debug!(
+                                        w = size.width,
+                                        h = size.height,
+                                        resize_target_us,
+                                        compositor_us,
+                                        resize_total_us,
+                                        "frame: resize applied"
+                                    );
 
                                     // HAL_DEBUG_RESIZE_LAYOUT: Log resize event
                                     if hal_dbg_enabled("HAL_DEBUG_RESIZE_LAYOUT") {
@@ -4847,16 +4865,22 @@ impl App {
                                 let surface_stack = compositor.snapshot_multi();
                                 let draw_plan_start = Instant::now();
                                 let draw_plan = draw_plan_builder.build_multi(&scene, surface_stack);
-                                resize_profiler::add_draw_plan_time_us(draw_plan_start.elapsed().as_micros() as u64);
+                                let draw_plan_us = draw_plan_start.elapsed().as_micros();
+                                resize_profiler::add_draw_plan_time_us(draw_plan_us as u64);
+
                                 // RFC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
                                 let compile_start = Instant::now();
                                 match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {
-                                        resize_profiler::add_compile_time_us(compile_start.elapsed().as_micros() as u64);
+                                        let compile_us = compile_start.elapsed().as_micros();
+                                        resize_profiler::add_compile_time_us(compile_us as u64);
+
                                         // RFC-HAL-081B: Execute phase — command encoding per target
                                         let render_start = Instant::now();
                                         let outputs = renderer.render_multi(compiled);
-                                        resize_profiler::add_render_time_us(render_start.elapsed().as_micros() as u64);
+                                        let render_us = render_start.elapsed().as_micros();
+                                        resize_profiler::add_render_time_us(render_us as u64);
+
                                         // Platform-layer submission (INV-RG-013) for each target
                                         let submit_start = Instant::now();
                                         for output in outputs {
@@ -4873,8 +4897,20 @@ impl App {
                                             renderer.queue().submit(std::iter::once(output.command_buffer));
                                             output.surface_output.present();
                                         }
-                                        resize_profiler::add_submit_time_us(submit_start.elapsed().as_micros() as u64);
+                                        let submit_us = submit_start.elapsed().as_micros();
+                                        resize_profiler::add_submit_time_us(submit_us as u64);
                                         renderer.advance_frame();
+
+                                        // Tracing for pipeline stages (debug level, silent unless RUST_LOG enables)
+                                        let build_scene_us = build_scene_start.elapsed().as_micros();
+                                        tracing::debug!(
+                                            build_scene_us,
+                                            draw_plan_us,
+                                            compile_us,
+                                            render_us,
+                                            submit_us,
+                                            "frame: pipeline stages"
+                                        );
                                     }
                                     Ok(None) => {
                                         // Frame skipped (no registered targets)

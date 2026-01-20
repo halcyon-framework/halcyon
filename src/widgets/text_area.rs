@@ -1412,8 +1412,32 @@ impl Widget for TextArea {
         cache.set_color(cx.theme.colors.typography.primary);
         cache.set_caret_thickness(cx.theme.typography.caret_thickness);
 
-        // Rebuild if layout_dirty OR cache needs rebuild
-        if self.layout_dirty.get() || cache.needs_rebuild(doc_version, layout_width) {
+        // =======================================================================
+        // INV-TEXTAREA-TIGHT-WIDTH: Only rebuild on tight-width layout passes.
+        // =======================================================================
+        // Flex performs multiple layout passes with different constraints:
+        // - First pass: loose constraints (min=0, max=available) for measurement
+        // - Second pass: tight constraints (min≈max) for final sizing
+        //
+        // Rebuilding on every pass causes O(n) text shaping to run 4x per frame
+        // during resize (2 Flex passes × 2 nested Flex levels). The fix:
+        // - Only rebuild when layout_dirty is set (document mutation), OR
+        // - Only rebuild on tight-width passes (final sizing) for width changes.
+        //
+        // Tight-width is detected by: min_width ≈ max_width (within epsilon).
+        // =======================================================================
+        let is_tight_width = constraints.min_width.is_finite()
+            && constraints.max_width.is_finite()
+            && (constraints.min_width - constraints.max_width).abs() <= 0.5;
+
+        // Determine if we need to rebuild
+        let needs_doc_rebuild =
+            self.layout_dirty.get() || cache.needs_rebuild(doc_version, cache.cached_width());
+        let needs_width_rebuild =
+            is_tight_width && (cache.cached_width() - layout_width).abs() > 0.1;
+        let cache_uninitialized = cache.lines().is_empty();
+
+        if needs_doc_rebuild || needs_width_rebuild || cache_uninitialized {
             cache.rebuild(doc.text(), doc_version, layout_width, cx.text_engine);
             self.layout_dirty.set(false);
 
@@ -1423,17 +1447,6 @@ impl Widget for TextArea {
                 let boundaries = cache.boundaries();
                 let cursor_pos = self.state.cursor.pos;
                 let cursor_valid = boundaries.iter().any(|b| b.byte_start == cursor_pos);
-
-                if !cursor_valid {
-                    eprintln!(
-                        "[TextArea Layout] ERROR: cursor.pos={} NOT in rebuilt boundaries! \
-                         doc_len={}, boundary_count={}, valid_positions={:?}",
-                        cursor_pos,
-                        doc.len(),
-                        boundaries.len(),
-                        boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
-                    );
-                }
 
                 debug_assert!(
                     cursor_valid,
@@ -1542,60 +1555,6 @@ impl Widget for TextArea {
 
         // Clamp scroll target after ensure_focus_visible has had a chance to adjust it
         self.state.scroll.borrow_mut().clamp_target();
-
-        // INV-SCROLL-CONTENT-COHERENCE: Debug invariant (gated, OFF by default).
-        // Validates that scroll metrics are coherent with content metrics.
-        // Enable via HAL_DEBUG_SCROLL_INVARIANT=1 to diagnose resize issues.
-        {
-            static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            if *ENABLED.get_or_init(|| std::env::var_os("HAL_DEBUG_SCROLL_INVARIANT").is_some()) {
-                let scroll = self.state.scroll.borrow();
-                let (_scroll_x, scroll_y) = scroll.target_offset();
-                let (_max_scroll_x, max_scroll_y) = scroll.max_scroll();
-                let _content_h = scroll.content_size.height;
-                let viewport_h = scroll.viewport_size.height;
-                drop(scroll);
-
-                let caret_y = self.focus_target_content_y();
-                let caret_h = self.caret_height();
-                let caret_max_y = caret_y + caret_h;
-
-                // Invariant 1: caret_max_y <= content_height
-                // The caret should never be positioned beyond the content
-                if caret_max_y > cache_content_height + 0.1 {
-                    eprintln!(
-                        "[SCROLL_INVARIANT] VIOLATION: caret_max_y ({:.1}) > content_height ({:.1})",
-                        caret_max_y, cache_content_height
-                    );
-                }
-
-                // Invariant 2: At max scroll, last content should be visible
-                // If scroll_y == max_scroll_y, then the bottom of content should be at bottom of viewport
-                if (scroll_y - max_scroll_y).abs() < 0.1 && max_scroll_y > 0.0 {
-                    let visible_bottom = scroll_y + viewport_h;
-                    if visible_bottom < cache_content_height - 0.1 {
-                        eprintln!(
-                            "[SCROLL_INVARIANT] VIOLATION: At max_scroll but content extends below! \
-                             scroll_y={:.1} viewport_h={:.1} visible_bottom={:.1} content_h={:.1}",
-                            scroll_y, viewport_h, visible_bottom, cache_content_height
-                        );
-                    }
-                }
-
-                // Debug output for resize investigation
-                eprintln!(
-                    "[SCROLL_INVARIANT] content_h={:.1} viewport_h={:.1} max_scroll_y={:.1} \
-                     scroll_y={:.1} caret_y={:.1} caret_max_y={:.1} widget_h={:.1}",
-                    cache_content_height,
-                    viewport_h,
-                    max_scroll_y,
-                    scroll_y,
-                    caret_y,
-                    caret_max_y,
-                    height
-                );
-            }
-        }
 
         // RFC-HAL-141: Store layout rect for event handling and text_viewport().
         // This replaces the previous paint-phase widget_rect.set() call.

@@ -108,6 +108,14 @@ impl TextLayoutCache {
         self.cached_version != document_version || (self.cached_width - layout_width).abs() > 0.1
     }
 
+    /// Get the cached layout width.
+    ///
+    /// Used by TextArea to check if width has changed for tight-width rebuild logic.
+    #[inline]
+    pub fn cached_width(&self) -> f32 {
+        self.cached_width
+    }
+
     /// K.INV1: Check if cache is fresh for given document state.
     /// Returns true if boundaries are valid for the given doc_len.
     /// MUST be called before any boundary lookup after mutation.

@@ -981,6 +981,8 @@ impl WgpuRenderer {
     ///
     /// Called once per frame at the start of compile_multi(), before encoding passes.
     fn validate_pipelines(&mut self) {
+        let validate_start = std::time::Instant::now();
+
         // INV-RESIZE-BG-FIRST: ALWAYS ensure BG attachments are sized correctly.
         // This runs every frame but is cheap (just size comparison) when no resize occurred.
         // BG attachments are size-dependent; pipelines are format-dependent.
@@ -992,16 +994,19 @@ impl WgpuRenderer {
                 .configured_size_px(surface_id)
                 .unwrap_or((1, 1));
 
+            let bg_start = std::time::Instant::now();
             let recreated = self
                 .multi_targets
                 .ensure_bg_attachment(surface_id, &self.device, self.surface_format, size_px)
                 .unwrap_or(false);
+            let bg_us = bg_start.elapsed().as_micros();
 
             // Create text bind group if BG was (re)created OR bind group is missing
             let needs_bind_group =
                 recreated || self.multi_targets.get_text_bind_group(surface_id).is_none();
 
             if needs_bind_group {
+                let bind_start = std::time::Instant::now();
                 if let Some(bg_view) = self.multi_targets.get_bg_view(surface_id) {
                     let bind_group = Self::create_text_bind_group(
                         &self.device,
@@ -1015,14 +1020,44 @@ impl WgpuRenderer {
                         .multi_targets
                         .set_text_bind_group(surface_id, bind_group);
                 }
+                let bind_us = bind_start.elapsed().as_micros();
+                tracing::debug!(
+                    surface = surface_id.raw(),
+                    recreated,
+                    bg_us,
+                    bind_us,
+                    size_w = size_px.0,
+                    size_h = size_px.1,
+                    "validate_pipelines: BG recreated + bind group"
+                );
+            } else if bg_us > 10 {
+                tracing::trace!(
+                    surface = surface_id.raw(),
+                    bg_us,
+                    "validate_pipelines: BG check (no recreate)"
+                );
             }
         }
 
         // Pipeline/bind group recreation is format-dependent, not size-dependent.
         // Only rebuild when format actually changes.
         if self.last_validated_pipeline_generation == self.pipeline_generation {
+            let total_us = validate_start.elapsed().as_micros();
+            if total_us > 50 {
+                tracing::debug!(
+                    total_us,
+                    gen = self.pipeline_generation,
+                    "validate_pipelines: early exit (no gen change)"
+                );
+            }
             return; // Pipelines up to date
         }
+
+        tracing::debug!(
+            old_gen = self.last_validated_pipeline_generation,
+            new_gen = self.pipeline_generation,
+            "validate_pipelines: PIPELINE REBUILD triggered"
+        );
 
         // Rebuild rect pipeline with current surface format
         let (rect_pipeline, rect_globals_layout, rect_rounded_clip_layout) =
@@ -1123,6 +1158,13 @@ impl WgpuRenderer {
         // Update tracking
         self.last_surface_format = self.surface_format;
         self.last_validated_pipeline_generation = self.pipeline_generation;
+
+        let total_us = validate_start.elapsed().as_micros();
+        tracing::debug!(
+            total_us,
+            gen = self.pipeline_generation,
+            "validate_pipelines: FULL REBUILD complete"
+        );
     }
 
     /// Set window focus state.
@@ -2294,6 +2336,8 @@ impl WgpuRenderer {
         surface_id: crate::compositor::SurfaceId,
         physical_size: (u32, u32),
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
+        let resize_start = std::time::Instant::now();
+
         // Build configuration (renderer is the single authority)
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -2307,8 +2351,10 @@ impl WgpuRenderer {
         };
 
         // Registry applies config verbatim
+        let configure_start = std::time::Instant::now();
         self.multi_targets
             .configure(surface_id, &self.device, &config)?;
+        let configure_us = configure_start.elapsed().as_micros();
 
         // HAL_DEBUG_RESIZE: Log configure completion (Probe B)
         if hal_dbg_enabled("HAL_DEBUG_RESIZE") {
@@ -2334,6 +2380,16 @@ impl WgpuRenderer {
         // BG attachment resizing is handled by validate_pipelines() via ensure_bg_attachment(),
         // which is efficient (only recreates when size actually changes).
         // Pipeline recreation is format-dependent, not size-dependent.
+
+        let total_us = resize_start.elapsed().as_micros();
+        tracing::debug!(
+            surface = surface_id.raw(),
+            w = physical_size.0,
+            h = physical_size.1,
+            configure_us,
+            total_us,
+            "resize_render_target"
+        );
 
         Ok(())
     }
