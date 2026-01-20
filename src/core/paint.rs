@@ -240,8 +240,9 @@ pub const LAYER_FOCUS: ZIndex = 5;
 /// Layer for scrollbars (above focus rings).
 pub const LAYER_SCROLLBAR: ZIndex = 7;
 
-/// Layer for overlays (tooltips, modals, dropdowns).
-pub const LAYER_OVERLAY: ZIndex = 10;
+/// Layer for overlays rendered AFTER text (caret, tooltips, modals, dropdowns).
+/// Value 1000 ensures overlay rects are drawn after all other content including text.
+pub const LAYER_OVERLAY: ZIndex = 1000;
 
 // ============================================================================
 // PAINT SINK TRAIT

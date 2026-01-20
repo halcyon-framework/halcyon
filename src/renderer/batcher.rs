@@ -510,6 +510,10 @@ pub struct FrameBatches {
     /// Index 0 is always the fullscreen clip (no clipping).
     /// PathDraw.clip_id indexes into this array.
     pub path_clips: Vec<RectF>,
+    /// Index of first batch with z_layer >= LAYER_OVERLAY (1000).
+    /// Batches [0..overlay_start_batch_idx) are underlay (drawn before text).
+    /// Batches [overlay_start_batch_idx..] are overlay (drawn after text).
+    pub overlay_start_batch_idx: usize,
 }
 
 impl FrameBatches {
@@ -520,6 +524,7 @@ impl FrameBatches {
             total_indices: 0,
             paths: Vec::new(),
             path_clips: Vec::new(),
+            overlay_start_batch_idx: 0,
         }
     }
 
@@ -1618,6 +1623,14 @@ impl Batcher {
                 }
             }
         }
+
+        // Compute overlay_start_batch_idx: first batch with z_layer >= LAYER_OVERLAY (1000).
+        // Batches are already sorted by z_layer, so we can use binary search or linear scan.
+        frame.overlay_start_batch_idx = frame
+            .batches
+            .iter()
+            .position(|b| b.key.z_layer >= crate::core::paint::LAYER_OVERLAY)
+            .unwrap_or(frame.batches.len());
 
         // RFC-R-004 Stage 12: Transfer sorted path draws to frame
         frame.paths = std::mem::take(&mut self.path_draws);

@@ -2532,12 +2532,19 @@ impl WgpuRenderer {
         let (vertices, indices) = self.build_buffers_from_primitives_generic(draw_plan);
 
         // Create FrameBatches for compatibility with existing update logic
+        // Compute overlay_start_batch_idx: first batch with z_layer >= LAYER_OVERLAY
+        let overlay_start_batch_idx = draw_plan
+            .batches
+            .iter()
+            .position(|b| b.key.z_layer >= crate::core::paint::LAYER_OVERLAY)
+            .unwrap_or(draw_plan.batches.len());
         let frame_batches = FrameBatches {
             batches: draw_plan.batches.clone(),
             total_vertices: draw_plan.total_vertices,
             total_indices: draw_plan.total_indices,
             paths: draw_plan.path_draws.clone(),
             path_clips: draw_plan.path_clips.clone(),
+            overlay_start_batch_idx,
         };
 
         // RFC-HAL-039: Update GPU buffers
@@ -3302,14 +3309,16 @@ impl WgpuRenderer {
             // Attachment is surface view; scissor = attachment size (trivially valid).
             main_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
 
-            // Render rect batches
+            // Render underlay rect batches (z_layer < LAYER_OVERLAY)
+            // Overlay rect batches (z_layer >= LAYER_OVERLAY) are drawn after text.
+            let overlay_start = frame_batches.overlay_start_batch_idx;
             if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
                 main_pass.set_pipeline(&self.rect_pipeline);
                 main_pass.set_vertex_buffer(0, vb.slice(..));
                 main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
                 main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
 
-                for batch in frame_batches.batches.iter() {
+                for batch in frame_batches.batches[..overlay_start].iter() {
                     if batch.scene_key.get() != target_scene_key {
                         continue;
                     }
@@ -3345,7 +3354,7 @@ impl WgpuRenderer {
                         let end_y = sy as u64 + sh as u64;
                         debug_assert!(
                             end_x <= physical_size.0 as u64 && end_y <= physical_size.1 as u64,
-                            "INV-SCISSOR-ATTACHMENT (main rect): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
+                            "INV-SCISSOR-ATTACHMENT (main rect underlay): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
                             sx,
                             sy,
                             sw,
@@ -3543,6 +3552,72 @@ impl WgpuRenderer {
                     if final_end > batch_start {
                         main_pass.draw_indexed(batch_start..final_end, 0, 0..1);
                     }
+                }
+            }
+
+            // Render overlay rect batches (z_layer >= LAYER_OVERLAY) AFTER text
+            // This ensures carets and other overlays appear above glyphs.
+            // Reset scissor to prevent leakage from text section.
+            main_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
+
+            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
+                main_pass.set_pipeline(&self.rect_pipeline);
+                main_pass.set_vertex_buffer(0, vb.slice(..));
+                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches[overlay_start..].iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline == crate::renderer::batcher::PipelineId::Text {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Rect {
+                        continue;
+                    }
+
+                    let clip_offset = rounded_clip_offsets
+                        .get(&batch.clip_state.hash)
+                        .copied()
+                        .unwrap_or(0);
+                    main_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[clip_offset]);
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    #[cfg(debug_assertions)]
+                    {
+                        let end_x = sx as u64 + sw as u64;
+                        let end_y = sy as u64 + sh as u64;
+                        debug_assert!(
+                            end_x <= physical_size.0 as u64 && end_y <= physical_size.1 as u64,
+                            "INV-SCISSOR-ATTACHMENT (main rect overlay): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
+                            sx,
+                            sy,
+                            sw,
+                            sh,
+                            end_x,
+                            end_y,
+                            physical_size.0,
+                            physical_size.1
+                        );
+                    }
+                    main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    main_pass.draw_indexed(start..end, 0, 0..1);
                 }
             }
         }

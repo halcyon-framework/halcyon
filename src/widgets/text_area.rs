@@ -1705,11 +1705,11 @@ impl Widget for TextArea {
                 t.typography.caret_thickness,
                 caret_h,
             );
-            // Caret must be above background (z=1), use LAYER_CONTENT for proper visibility
+            // Caret must be above glyphs - use LAYER_OVERLAY to render after text
             cx.scene.push_rect(
                 caret_rect,
                 t.colors.accents.primary,
-                crate::core::paint::LAYER_CONTENT,
+                crate::core::paint::LAYER_OVERLAY,
                 cx.scene_key,
             );
             emit_rect_count += 1; // Caret

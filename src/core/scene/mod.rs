@@ -436,8 +436,9 @@ pub const LAYER_FOCUS: ZIndex = 5;
 /// INV-PAINT-LAYERS-FOCUS: Above focus indicators
 pub const LAYER_SCROLLBAR: ZIndex = 7;
 
-/// Layer for system overlays (tooltips, popups, dialogs)
-pub const LAYER_OVERLAY: ZIndex = 10;
+/// Layer for system overlays rendered AFTER text (caret, tooltips, popups, dialogs).
+/// Value 1000 ensures overlay rects are drawn after all other content including text.
+pub const LAYER_OVERLAY: ZIndex = 1000;
 
 /// Scene node ID for scene graph
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
