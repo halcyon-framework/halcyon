@@ -374,10 +374,12 @@ impl EventRouter {
                         }
                     }
 
+                    // Deprecated method: pass None for text_engine_ptr
                     self.route_to_widget(
                         tree,
                         captured_id,
                         &Event::Pointer(local_event),
+                        None,
                         domain_state,
                     );
                 } else {
@@ -417,7 +419,14 @@ impl EventRouter {
                             );
                         }
 
-                        self.dispatch_pointer_event(tree, &event_path, event.clone(), domain_state);
+                        // Deprecated method: pass None for text_engine_ptr
+                        self.dispatch_pointer_event(
+                            tree,
+                            &event_path,
+                            event.clone(),
+                            None,
+                            domain_state,
+                        );
                     }
                 }
             }
@@ -475,10 +484,12 @@ impl EventRouter {
                         // Dispatch to captured widget
                         // INV-PC6: Guaranteed delivery to captured widget (even outside window)
                         // INV-PC-UP: PointerUp delivered here, BEFORE teardown at end of function
+                        // Deprecated method: pass None for text_engine_ptr
                         self.route_to_widget(
                             tree,
                             captured_id,
                             &Event::Pointer(local_event),
+                            None,
                             domain_state,
                         );
                     }
@@ -497,10 +508,12 @@ impl EventRouter {
 
                             // Dispatch hover event
                             let event_path = self.build_event_path(tree, target_id);
+                            // Deprecated method: pass None for text_engine_ptr
                             self.dispatch_pointer_event(
                                 tree,
                                 &event_path,
                                 event.clone(),
+                                None,
                                 domain_state,
                             );
                         } else {
@@ -563,7 +576,8 @@ impl EventRouter {
             );
 
             let event_path = self.build_event_path(tree, target_id);
-            self.dispatch_pointer_event(tree, &event_path, event, domain_state);
+            // Deprecated method: pass None for text_engine_ptr
+            self.dispatch_pointer_event(tree, &event_path, event, None, domain_state);
         }
     }
 
@@ -580,7 +594,8 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
     ) {
         if let Some(focused_id) = domain_state.focus_manager.focused() {
-            self.route_to_widget(tree, focused_id, &Event::Key(event), domain_state);
+            // Deprecated method: pass None for text_engine_ptr
+            self.route_to_widget(tree, focused_id, &Event::Key(event), None, domain_state);
         }
         // If no widget is focused, key events are dropped
         // TODO: Could add global key handler here
@@ -616,11 +631,12 @@ impl EventRouter {
     /// INV-INPUT-PROJ-1: Input projection uses the same scroll offset as paint.
     /// INV-INPUT-PROJ-2: Widgets inside scroll containers receive correct local coords.
     /// INV-INPUT-PROJ-3: No double-application - scroll offset applied exactly once per widget.
-    fn dispatch_pointer_event(
+    fn dispatch_pointer_event<'te>(
         &mut self,
         tree: &mut WidgetTree,
         event_path: &[TreeWidgetId],
         event: PointerEvent,
+        text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
     ) {
         if event_path.is_empty() {
@@ -656,6 +672,7 @@ impl EventRouter {
                             widget_id,
                             &Event::Pointer(local_event),
                             EventPhase::Target,
+                            text_engine_ptr,
                             domain_state,
                         );
                         return;
@@ -699,6 +716,7 @@ impl EventRouter {
                 widget_id,
                 &Event::Pointer(local_event),
                 EventPhase::Capture,
+                text_engine_ptr,
                 domain_state,
             ) {
                 return; // Event consumed
@@ -725,6 +743,7 @@ impl EventRouter {
             target_id,
             &Event::Pointer(local_event),
             EventPhase::Target,
+            text_engine_ptr,
             domain_state,
         ) {
             return; // Event consumed
@@ -753,6 +772,7 @@ impl EventRouter {
                     widget_id,
                     &Event::Pointer(local_event),
                     EventPhase::Bubble,
+                    text_engine_ptr,
                     domain_state,
                 ) {
                     return; // Event consumed
@@ -779,11 +799,12 @@ impl EventRouter {
     ///
     /// RFC-HAL-157: Called BEFORE projected routing so that ancestors can
     /// claim interaction authority before virtualized item routing occurs.
-    fn dispatch_capture_phase_only(
+    fn dispatch_capture_phase_only<'te>(
         &mut self,
         tree: &mut WidgetTree,
         event_path: &[TreeWidgetId],
         event: PointerEvent,
+        text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
     ) -> bool {
         if event_path.is_empty() {
@@ -812,6 +833,7 @@ impl EventRouter {
                 widget_id,
                 &Event::Pointer(local_event),
                 EventPhase::Capture,
+                text_engine_ptr,
                 domain_state,
             ) {
                 return true; // Event consumed
@@ -826,11 +848,12 @@ impl EventRouter {
     ///
     /// RFC-HAL-157 (INV-157-3): Called AFTER projected routing when capture
     /// did not consume. Capture phase already ran before projected routing.
-    fn dispatch_target_and_bubble(
+    fn dispatch_target_and_bubble<'te>(
         &mut self,
         tree: &mut WidgetTree,
         event_path: &[TreeWidgetId],
         event: PointerEvent,
+        text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
     ) {
         if event_path.is_empty() {
@@ -863,6 +886,7 @@ impl EventRouter {
                             widget_id,
                             &Event::Pointer(local_event),
                             EventPhase::Target,
+                            text_engine_ptr,
                             domain_state,
                         );
                         return;
@@ -892,6 +916,7 @@ impl EventRouter {
             target_id,
             &Event::Pointer(local_event),
             EventPhase::Target,
+            text_engine_ptr,
             domain_state,
         ) {
             return;
@@ -917,6 +942,7 @@ impl EventRouter {
                     widget_id,
                     &Event::Pointer(local_event),
                     EventPhase::Bubble,
+                    text_engine_ptr,
                     domain_state,
                 ) {
                     return;
@@ -929,12 +955,13 @@ impl EventRouter {
     /// Returns true if event was handled (stops propagation)
     ///
     /// INV-079-NO-DISPATCH-OUTSIDE-ROUTING: Widget dispatch forbidden outside Routing phase.
-    fn dispatch_to_widget(
+    fn dispatch_to_widget<'te>(
         &mut self,
         tree: &mut WidgetTree,
         widget_id: TreeWidgetId,
         event: &Event,
         phase: EventPhase,
+        text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
     ) -> bool {
         use crate::core::widget::EventContext;
@@ -978,6 +1005,10 @@ impl EventRouter {
                     tree_ptr,
                     self.frame_time_ms,
                     clipboard_ptr,
+                    // INV-TEXT-GEOM-PHASE: Convert raw pointer to borrowed reference for EventContext.
+                    // SAFETY: text_engine_ptr is valid for the duration of route_input_event,
+                    // and EventContext does not outlive this scope.
+                    text_engine_ptr.map(|p| unsafe { &mut *p }),
                     None, // RFC-HAL-021 Stage 2.5: Animation capability optional
                     has_capture,
                 );
@@ -1060,14 +1091,22 @@ impl EventRouter {
     }
 
     /// Route event directly to a specific widget (for captured pointer or focused keys)
-    fn route_to_widget(
+    fn route_to_widget<'te>(
         &mut self,
         tree: &mut WidgetTree,
         widget_id: TreeWidgetId,
         event: &Event,
+        text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
     ) {
-        self.dispatch_to_widget(tree, widget_id, event, EventPhase::Target, domain_state);
+        self.dispatch_to_widget(
+            tree,
+            widget_id,
+            event,
+            EventPhase::Target,
+            text_engine_ptr,
+            domain_state,
+        );
     }
 
     /// RFC-HAL-128 Stage 3 Fix: Resolve all pending gesture commit requests for a pointer.
@@ -1211,6 +1250,7 @@ impl EventRouter {
                                 tree_ptr,
                                 self.frame_time_ms,
                                 clipboard_ptr,
+                                None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                                 None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
                                 false, // Capture not relevant for lifecycle callbacks
                             );
@@ -1232,6 +1272,7 @@ impl EventRouter {
                             tree_ptr,
                             self.frame_time_ms,
                             clipboard_ptr,
+                            None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                             None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture commit
                             false, // Capture not relevant for lifecycle callbacks
                         );
@@ -1358,7 +1399,8 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None,  // RFC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
+                        None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
+                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
                         false, // Capture not relevant for lifecycle callbacks
                     );
                     node.widget.on_gesture_cancel(&mut cx, *kind);
@@ -1659,7 +1701,8 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None,  // RFC-HAL-021 Stage 2.5: Animation optional
+                        None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
+                        None, // RFC-HAL-021 Stage 2.5: Animation optional
                         false, // Capture not relevant for projected actions
                     );
 
@@ -1703,6 +1746,7 @@ impl EventRouter {
                     tree_ptr,
                     self.frame_time_ms,
                     clipboard_ptr,
+                    None,  // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                     None,  // RFC-HAL-021 Stage 2.5: Animation optional
                     false, // Capture not relevant for projected actions
                 );
@@ -1809,7 +1853,8 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None,  // RFC-HAL-021 Stage 2.5: Animation not needed for blur
+                        None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
+                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for blur
                         false, // Capture not relevant for lifecycle callbacks
                     );
                     node.widget.on_blur(&mut cx);
@@ -1830,7 +1875,8 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None,  // RFC-HAL-021 Stage 2.5: Animation not needed for focus
+                        None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
+                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for focus
                         false, // Capture not relevant for lifecycle callbacks
                     );
                     node.widget.on_focus(&mut cx);
@@ -1893,7 +1939,8 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None,  // RFC-HAL-021 Stage 2.5: Animation not needed for blur
+                        None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
+                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for blur
                         false, // Capture not relevant for lifecycle callbacks
                     );
                     node.widget.on_blur(&mut cx);
@@ -2463,6 +2510,7 @@ impl EventRouter {
                 tree_ptr,
                 self.frame_time_ms,
                 clipboard_ptr,
+                None,  // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                 None,  // RFC-HAL-021 Stage 2.5: Animation optional
                 false, // Capture not relevant for lifecycle callbacks
             );
@@ -2547,6 +2595,7 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
+                        None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                         anim_for_leave,
                         false, // Capture not relevant for lifecycle callbacks
                     );
@@ -2571,8 +2620,9 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
+                        None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                         animation, // Remaining animation (or None if consumed by on_hover_leave)
-                        false,     // Capture not relevant for lifecycle callbacks
+                        false, // Capture not relevant for lifecycle callbacks
                     );
                     node.widget.on_hover_enter(&mut cx);
                     tracing::debug!(
@@ -2625,6 +2675,7 @@ impl EventRouter {
     /// * `tree` - The widget tree to route through
     /// * `event` - The fused input event to route
     /// * `root` - Optional root node for focus scope (Tab navigation)
+    /// * `text_engine` - Text engine for synchronous layout cache rebuild (INV-TEXT-GEOM-PHASE)
     /// * `animation` - Optional animation capability from TransitionLayer
     /// * `domain_state` - Interaction domain state (RFC-HAL-151)
     ///
@@ -2636,9 +2687,17 @@ impl EventRouter {
         tree: &mut WidgetTree,
         event: FusedInputEvent,
         root: Option<crate::core::widget_tree::NodeId>,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
         animation: Option<crate::core::animation::AnimationContext<'_>>,
         domain_state: &mut InteractionDomainState,
     ) {
+        // INV-TEXT-GEOM-PHASE: Store raw pointer for threading through dispatch calls.
+        // We use a raw pointer here because Rust's borrow checker cannot track that we only
+        // use one mutable borrow at a time across the various match arms and sequential calls.
+        // The pointer is valid for the entire duration of this function.
+        let text_engine_ptr: Option<*mut dyn crate::core::text_engine::TextEngine> =
+            Some(text_engine as *mut dyn crate::core::text_engine::TextEngine);
+
         match event {
             // RFC-HAL-021 Stage 4: PointerMove with animation injection for hover
             // RFC-HAL-079 Phase-2: Full pipeline enforcement
@@ -2712,6 +2771,7 @@ impl EventRouter {
                             tree,
                             captured_id,
                             &Event::Pointer(pointer_event),
+                            text_engine_ptr,
                             domain_state,
                         );
                     }
@@ -2734,7 +2794,13 @@ impl EventRouter {
                         pointer_type: PointerType::Mouse,
                     };
                     let event_path = self.build_event_path(tree, target_id);
-                    self.dispatch_pointer_event(tree, &event_path, pointer_event, domain_state);
+                    self.dispatch_pointer_event(
+                        tree,
+                        &event_path,
+                        pointer_event,
+                        text_engine_ptr,
+                        domain_state,
+                    );
                 } else {
                     // Pointer moved outside all widgets, clear hover
                     // RFC-HAL-021 Stage 4: Inject animation for hover leave
@@ -2844,7 +2910,13 @@ impl EventRouter {
                     };
 
                     // RFC-HAL-157 (INV-157-1): Run capture phase first
-                    self.dispatch_capture_phase_only(tree, &event_path, capture_event, domain_state)
+                    self.dispatch_capture_phase_only(
+                        tree,
+                        &event_path,
+                        capture_event,
+                        text_engine_ptr,
+                        domain_state,
+                    )
                 } else {
                     false
                 };
@@ -2941,6 +3013,7 @@ impl EventRouter {
                         tree,
                         captured_id,
                         &Event::Pointer(local_event),
+                        text_engine_ptr,
                         domain_state,
                     );
                 } else if let Some(ref hr) = hit_result {
@@ -2967,6 +3040,7 @@ impl EventRouter {
                         tree,
                         &event_path,
                         pointer_event.clone(),
+                        text_engine_ptr,
                         domain_state,
                     );
                 }
@@ -3035,12 +3109,19 @@ impl EventRouter {
                         tree,
                         captured_id,
                         &Event::Pointer(local_event),
+                        text_engine_ptr,
                         domain_state,
                     );
                 } else if let Some(hit_result) = hit_result {
                     // No capture: route through event path
                     let event_path = self.build_event_path(tree, hit_result.widget_id);
-                    self.dispatch_pointer_event(tree, &event_path, pointer_event, domain_state);
+                    self.dispatch_pointer_event(
+                        tree,
+                        &event_path,
+                        pointer_event,
+                        text_engine_ptr,
+                        domain_state,
+                    );
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -3127,6 +3208,7 @@ impl EventRouter {
                         tree,
                         captured_id,
                         &Event::Pointer(local_event),
+                        text_engine_ptr,
                         domain_state,
                     );
                 }
@@ -3184,6 +3266,7 @@ impl EventRouter {
                         tree,
                         captured_id,
                         &Event::Pointer(local_event),
+                        text_engine_ptr,
                         domain_state,
                     );
                 }
@@ -3247,6 +3330,7 @@ impl EventRouter {
                             tree,
                             captured_id,
                             &Event::Pointer(local_event),
+                            text_engine_ptr,
                             domain_state,
                         );
                     }
@@ -3324,7 +3408,13 @@ impl EventRouter {
                             pointer_type: PointerType::Mouse,
                         };
                         let event_path = self.build_event_path(tree, owner_id);
-                        self.dispatch_pointer_event(tree, &event_path, pointer_event, domain_state);
+                        self.dispatch_pointer_event(
+                            tree,
+                            &event_path,
+                            pointer_event,
+                            text_engine_ptr,
+                            domain_state,
+                        );
                     }
                 } else if let Some(hit_result) = hit_result {
                     // Phase 1: Establish scroll_capture_owner
@@ -3406,6 +3496,7 @@ impl EventRouter {
                         focused_id,
                         &Event::Key(key_event.clone()),
                         EventPhase::Target,
+                        text_engine_ptr,
                         domain_state,
                     );
                     if handled {
@@ -3719,7 +3810,13 @@ impl EventRouter {
                 // RFC-HAL-033 Phase 2: Route text input directly without synthetic KeyEvent
                 if let Some(focused_id) = domain_state.focus_manager.focused() {
                     let text_event = crate::core::event::TextInputEvent { text, modifiers };
-                    self.route_to_widget(tree, focused_id, &Event::Text(text_event), domain_state);
+                    self.route_to_widget(
+                        tree,
+                        focused_id,
+                        &Event::Text(text_event),
+                        text_engine_ptr,
+                        domain_state,
+                    );
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);

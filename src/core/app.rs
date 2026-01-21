@@ -2530,6 +2530,7 @@ pub fn run_ui_loop<F>(
                 &mut widget_tree,
                 event,
                 Some(active_root),
+                text_engine.as_mut(),
                 animation,
                 domain_state,
             );
@@ -4706,6 +4707,7 @@ impl App {
                                         &mut widget_tree,
                                         event,
                                         Some(active_root),
+                                        renderer.text_engine_mut(),
                                         animation,
                                         domain_state,
                                     );

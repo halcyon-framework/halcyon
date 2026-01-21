@@ -116,6 +116,7 @@ fn main() {
                                         &mut widget_tree,
                                         fused,
                                         Some(root),
+                                        renderer.text_engine_mut(),
                                         None,
                                         &mut domain_state,
                                     );
@@ -150,6 +151,7 @@ fn main() {
                                         &mut widget_tree,
                                         fused,
                                         Some(root),
+                                        renderer.text_engine_mut(),
                                         None,
                                         &mut domain_state,
                                     );
@@ -190,6 +192,7 @@ fn main() {
                                     &mut widget_tree,
                                     fused,
                                     Some(root),
+                                    renderer.text_engine_mut(),
                                     None,
                                     &mut domain_state,
                                 );

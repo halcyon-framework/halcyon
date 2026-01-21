@@ -234,6 +234,7 @@ fn test_button_state_machine() {
         std::ptr::null_mut(),
         0,
         std::ptr::null_mut(),
+        None,  // INV-TEXT-GEOM-PHASE: No text engine in test
         None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
         false, // has_pointer_capture
     );
@@ -256,6 +257,7 @@ fn test_button_state_machine() {
         std::ptr::null_mut(),
         0,
         std::ptr::null_mut(),
+        None,  // INV-TEXT-GEOM-PHASE: No text engine in test
         None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
         false, // has_pointer_capture
     );

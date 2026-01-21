@@ -3276,6 +3276,7 @@ impl TextArea {
             std::ptr::null_mut(),
             0,
             std::ptr::null_mut(),
+            None,  // INV-TEXT-GEOM-PHASE: No text engine in test helper
             None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
             false, // has_pointer_capture
         );
@@ -3298,6 +3299,7 @@ impl TextArea {
             std::ptr::null_mut(),
             0,
             std::ptr::null_mut(),
+            None,  // INV-TEXT-GEOM-PHASE: No text engine in test helper
             None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
             false, // has_pointer_capture
         );

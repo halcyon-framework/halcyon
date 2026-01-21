@@ -884,10 +884,9 @@ impl Widget for TextField {
                         // Request pointer capture for drag
                         cx.capture_pointer(PointerButton::Primary);
 
-                        // INV-TEXT-GEOM-PHASE: Skip hit-test if cache stale (cross-event)
+                        // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                         if self.layout_dirty.get() {
-                            self.reset_caret_blink(cx);
-                            return true;
+                            self.rebuild_layout_cache_now(cx.text_engine());
                         }
 
                         // Immediate caret placement via hit-test
@@ -919,9 +918,9 @@ impl Widget for TextField {
                     PointerEventKind::Move => {
                         // Drag selection while button is held
                         if let TextFieldDragMode::Character { anchor } = self.state.drag_mode {
-                            // INV-TEXT-GEOM-PHASE: Skip if cache stale (cross-event)
+                            // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                             if self.layout_dirty.get() {
-                                return true;
+                                self.rebuild_layout_cache_now(cx.text_engine());
                             }
                             let boundaries = self.state.layout_cache.boundaries();
                             let scroll_x = self.state.scroll_x;
@@ -952,9 +951,9 @@ impl Widget for TextField {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
-                        // INV-TEXT-GEOM-PHASE: Skip if cache stale (cross-event)
+                        // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                         if self.layout_dirty.get() {
-                            return true;
+                            self.rebuild_layout_cache_now(cx.text_engine());
                         }
                         // Double-click: select word at click position
                         let boundaries = self.state.layout_cache.boundaries();
@@ -998,9 +997,9 @@ impl Widget for TextField {
                 is_down: true,
                 ..
             }) if self.focused => {
-                // INV-TEXT-GEOM-PHASE: Skip key handling if cache stale (cross-event)
+                // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                 if self.layout_dirty.get() {
-                    return false;
+                    self.rebuild_layout_cache_now(cx.text_engine());
                 }
                 let boundaries = self.state.layout_cache.boundaries();
                 let mut cursor_moved = false;
@@ -1186,13 +1185,11 @@ impl Widget for TextField {
 
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
-                        // INV-TEXT-GEOM-PHASE: boundaries unused for cut (selection deletion)
-                        let boundaries: &[crate::core::editing::ClusterBoundary] =
-                            if self.layout_dirty.get() {
-                                &[]
-                            } else {
-                                self.state.layout_cache.boundaries()
-                            };
+                        // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                        if self.layout_dirty.get() {
+                            self.rebuild_layout_cache_now(cx.text_engine());
+                        }
+                        let boundaries = self.state.layout_cache.boundaries();
                         delegate::perform_cut(
                             self.state.document.content_mut(),
                             &mut self.state.selection,
@@ -1222,13 +1219,11 @@ impl Widget for TextField {
                         if !paste_text.is_empty() {
                             let before = self.capture_snapshot();
                             let timestamp = cx.frame_time_ms();
-                            // INV-TEXT-GEOM-PHASE: boundaries unused for paste (insert op)
-                            let boundaries: &[crate::core::editing::ClusterBoundary] =
-                                if self.layout_dirty.get() {
-                                    &[]
-                                } else {
-                                    self.state.layout_cache.boundaries()
-                                };
+                            // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                            if self.layout_dirty.get() {
+                                self.rebuild_layout_cache_now(cx.text_engine());
+                            }
+                            let boundaries = self.state.layout_cache.boundaries();
                             delegate::perform_paste(
                                 self.state.document.content_mut(),
                                 &mut self.state.selection,
@@ -1255,14 +1250,11 @@ impl Widget for TextField {
                 let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
                 let before = self.capture_snapshot();
                 let timestamp = cx.frame_time_ms();
-                // INV-TEXT-GEOM-PHASE: boundaries is unused by apply_insert_op, so we can
-                // safely pass empty slice if cache is stale (cross-event staleness).
-                let boundaries: &[crate::core::editing::ClusterBoundary] =
-                    if self.layout_dirty.get() {
-                        &[]
-                    } else {
-                        self.state.layout_cache.boundaries()
-                    };
+                // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                if self.layout_dirty.get() {
+                    self.rebuild_layout_cache_now(cx.text_engine());
+                }
+                let boundaries = self.state.layout_cache.boundaries();
                 delegate::perform_text_insert(
                     self.state.document.content_mut(),
                     &mut self.state.selection,
@@ -1306,13 +1298,11 @@ impl Widget for TextField {
                                     &self.state.selection,
                                 )
                             });
-                        // INV-TEXT-GEOM-PHASE: boundaries unused for IME commit (insert op)
-                        let boundaries: &[crate::core::editing::ClusterBoundary] =
-                            if self.layout_dirty.get() {
-                                &[]
-                            } else {
-                                self.state.layout_cache.boundaries()
-                            };
+                        // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                        if self.layout_dirty.get() {
+                            self.rebuild_layout_cache_now(cx.text_engine());
+                        }
+                        let boundaries = self.state.layout_cache.boundaries();
                         delegate::perform_ime_commit_insert(
                             self.state.document.content_mut(),
                             &mut self.state.selection,

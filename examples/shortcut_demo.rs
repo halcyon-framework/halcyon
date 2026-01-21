@@ -160,7 +160,7 @@ fn main() {
                             input_fusion.process_raw(raw, &mut fused_events);
                             for fused in fused_events.drain(..) {
                                 // RFC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
-                                event_router.route_input_event(&mut widget_tree, fused, Some(root), None, &mut domain_state);
+                                event_router.route_input_event(&mut widget_tree, fused, Some(root), renderer.text_engine_mut(), None, &mut domain_state);
                             }
                         }
                         last_cursor_pos = new_pos;
@@ -196,7 +196,7 @@ fn main() {
                                     }
 
                                     // RFC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
-                                    event_router.route_input_event(&mut widget_tree, fused, Some(root), None, &mut domain_state);
+                                    event_router.route_input_event(&mut widget_tree, fused, Some(root), renderer.text_engine_mut(), None, &mut domain_state);
                                 }
                                 window.request_redraw();
                             }
@@ -231,7 +231,7 @@ fn main() {
                             input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
                             for fused in fused_events.drain(..) {
                                 // RFC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
-                                event_router.route_input_event(&mut widget_tree, fused, Some(root), None, &mut domain_state);
+                                event_router.route_input_event(&mut widget_tree, fused, Some(root), renderer.text_engine_mut(), None, &mut domain_state);
                             }
 
                             // RFC-HAL-043 Phase 4: Skip render when throttled (idle + interval not met)

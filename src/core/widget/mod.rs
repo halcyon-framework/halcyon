@@ -541,6 +541,12 @@ pub struct EventContext<'a> {
     /// RFC-HAL-056: Clipboard access for copy/paste
     clipboard: *mut crate::platform::clipboard::Clipboard,
 
+    /// INV-TEXT-GEOM-PHASE: Text engine for synchronous layout cache rebuild.
+    /// Enables widgets to rebuild text layout during event handling when
+    /// cross-event staleness would otherwise cause geometry read panics.
+    /// None for events not routed through route_input_event (focus/blur callbacks).
+    text_engine: Option<&'a mut dyn TextEngine>,
+
     // RFC-HAL-033 Phase 2: Fused event fields (internal, not exposed to widgets yet)
     /// Global cursor/pointer position
     fused_global_pos: Option<crate::core::math::Point>,
@@ -584,6 +590,7 @@ impl<'a> EventContext<'a> {
         tree: *mut WidgetTree,
         frame_time_ms: u64,
         clipboard: *mut crate::platform::clipboard::Clipboard,
+        text_engine: Option<&'a mut dyn TextEngine>,
         animation: Option<crate::core::animation::AnimationContext<'a>>,
         has_pointer_capture: bool,
     ) -> Self {
@@ -597,6 +604,7 @@ impl<'a> EventContext<'a> {
             _phantom: std::marker::PhantomData,
             frame_time_ms,
             clipboard,
+            text_engine,
             // RFC-HAL-033 Phase 2: Initialize fused fields
             fused_global_pos: None,
             fused_local_pos: None,
@@ -622,6 +630,7 @@ impl<'a> EventContext<'a> {
         tree: *mut WidgetTree,
         frame_time_ms: u64,
         clipboard: *mut crate::platform::clipboard::Clipboard,
+        text_engine: Option<&'a mut dyn TextEngine>,
         animation: Option<crate::core::animation::AnimationContext<'a>>,
         has_pointer_capture: bool,
         global_pos: Option<crate::core::math::Point>,
@@ -641,6 +650,7 @@ impl<'a> EventContext<'a> {
             _phantom: std::marker::PhantomData,
             frame_time_ms,
             clipboard,
+            text_engine,
             fused_global_pos: global_pos,
             fused_local_pos: local_pos,
             fused_delta: delta,
@@ -756,6 +766,27 @@ impl<'a> EventContext<'a> {
     /// Used for caret blinking and other time-based widget state.
     pub fn frame_time_ms(&self) -> u64 {
         self.frame_time_ms
+    }
+
+    /// INV-TEXT-GEOM-PHASE: Get mutable text engine for synchronous layout cache rebuild.
+    ///
+    /// Widgets that manage text layout (TextField, TextArea) can use this to rebuild
+    /// their layout cache during event handling when cross-event staleness would
+    /// otherwise cause geometry read panics.
+    ///
+    /// # Panics
+    /// Panics if called from an event handler that doesn't have text_engine available
+    /// (e.g., on_focus/on_blur callbacks). This is intentional - text widgets should
+    /// only need layout rebuild during input events routed through route_input_event.
+    ///
+    /// # Panics
+    /// Panics if called from an event not routed through route_input_event
+    /// (e.g., lifecycle callbacks like on_focus/on_blur).
+    pub fn text_engine(&mut self) -> &mut dyn TextEngine {
+        self.text_engine.as_deref_mut().expect(
+            "INV-TEXT-GEOM-PHASE: text_engine not available. \
+             This event was not routed through route_input_event.",
+        )
     }
 
     /// RFC-HAL-021 Stage 2.5: Start an animation on the timeline.
