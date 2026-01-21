@@ -5,6 +5,31 @@
 
 ---
 
+## CLOSURE DECLARATION
+
+**STATUS: PROCEDURALLY CLOSED**
+
+The Multi-Window Architecture (MWA) layer is hereby declared closed.
+
+This closure covers:
+- Compositor module (`src/compositor/`)
+- Multi-Surface contract types
+- Overlay surface API
+- Interaction domain isolation at window boundaries
+- Window transport abstraction (`src/platform/window.rs`)
+
+**Future changes to MWA require explicit RFC amendment.**
+
+Any feature request touching this layer must demonstrate that:
+1. Existing invariants are not violated
+2. Authority boundaries are preserved
+3. An RFC amendment has been approved
+
+This is a procedural closure, not a feature freeze — the architecture is complete
+for its stated scope. Deferred items (see § 5) are explicitly out of scope.
+
+---
+
 ## 1. Effective Invariant List
 
 ### 1.1 Constitution Invariants (RFC-HAL-002)
@@ -200,19 +225,26 @@ To render actual UI:
 - [x] INV-OVL-001 through INV-OVL-005
 - [x] INV-151-DOMAIN-ISOLATION
 
-### Deferred (Per RFC-HAL-082A Explicit Non-Goals)
+### Explicitly Out of Scope (SEALED — Per RFC-HAL-082A Non-Goals)
 
-- [ ] Multi-monitor placement policy
-- [ ] Window persistence and restore
-- [ ] Window type taxonomy (tool, dialog, inspector)
-- [ ] Cross-window drag-and-drop
-- [ ] Per-window independent widget trees
+The following are **not deferred** — they are **explicitly forbidden** without RFC amendment:
+
+| ID | Feature | Status |
+|----|---------|--------|
+| SEALED-MWA-001 | Multi-monitor placement policy | **FORBIDDEN** |
+| SEALED-MWA-002 | Window persistence and restore | **FORBIDDEN** |
+| SEALED-MWA-003 | Window type taxonomy (tool, dialog, inspector) | **FORBIDDEN** |
+| SEALED-MWA-004 | Cross-window drag-and-drop | **FORBIDDEN** |
+| SEALED-MWA-005 | Per-window independent widget trees | **FORBIDDEN** |
+
+These items are documented in `src/compositor/mod.rs` with enforcement comments.
+Attempting to implement them violates the MWA closure.
 
 ---
 
 ## 6. Summary
 
-**MWA Status: COMPLIANT**
+**MWA Status: COMPLIANT AND CLOSED**
 
 The codebase correctly implements the binding RFCs (081A, 081B, 081C, 082A, 002). The original RFC-HAL-082 intent (multi-window support) is preserved while its structural/ownership semantics are correctly overridden by RFC-HAL-082A.
 
@@ -221,5 +253,21 @@ Key findings:
 2. **Black chrome is expected** - demo has no UI content, just infrastructure test
 3. **Window is transport-only** - correctly has no semantic authority
 4. **Compositor is surface-authority only** - correctly has no input/focus/layout authority
+
+---
+
+## 7. Closure Enforcement
+
+The following code locations enforce the MWA closure:
+
+| Location | Enforcement |
+|----------|-------------|
+| `src/compositor/mod.rs` (module doc) | MWA closure declaration |
+| `src/compositor/mod.rs` (_authority_firewall) | RFC-082A override note |
+| `src/compositor/mod.rs` (SEALED-MWA-* comments) | Deferred item sealing |
+| `src/platform/window.rs` (Window doc) | Transport-only guardrails |
+| `examples/multi_window_demo.rs` | Black chrome explanation |
+
+**A future ListView or widget feature cannot justify touching MWA code without violating an explicit rule.**
 
 **End of Audit Report**

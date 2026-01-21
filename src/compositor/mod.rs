@@ -2,6 +2,17 @@
 //!
 //! This module implements the compositor subsystem with two contract modes:
 //!
+//! # MWA Closure Declaration
+//!
+//! **STATUS: CLOSED** (as of 2026-01-21)
+//!
+//! The Multi-Window Architecture (MWA) layer is procedurally closed.
+//! This includes: Compositor, Multi-Surface, Overlay, and Interaction Domain isolation.
+//!
+//! **Any modification to this module requires explicit RFC amendment.**
+//!
+//! See `docs/MWA-AUDIT-REPORT.md` for the binding audit and invariant list.
+//!
 //! # Contract Selection
 //!
 //! - **BaseContract (RFC-HAL-081A)**: Single base surface only. Use `snapshot()`.
@@ -354,6 +365,13 @@ impl Compositor {
 ///
 /// The compositor module has NO imports from these modules.
 /// Any future import would be a STOP-08 violation.
+///
+/// # RFC-HAL-082A Override (Binding)
+///
+/// RFC-HAL-082 described per-window compositors, renderers, widget trees.
+/// RFC-HAL-082A **overrides** this: windows are transport-only, non-authoritative.
+/// The compositor is surface-scoped, not window-scoped. This is intentional.
+/// Do NOT add window-ownership semantics to the compositor.
 #[doc(hidden)]
 mod _authority_firewall {
     // This module exists solely to document the authority boundary.
@@ -363,6 +381,41 @@ mod _authority_firewall {
     // RFC-HAL-081A first. Imports from widget/event_router/layout/style
     // are FORBIDDEN and require RFC amendment.
 }
+
+// ============================================================================
+// MWA Deferred Items — Explicitly Sealed (RFC-HAL-082A Non-Goals)
+// ============================================================================
+//
+// The following features are EXPLICITLY OUT OF SCOPE for the MWA layer.
+// They are not "left for later" — they are forbidden without RFC amendment.
+//
+// SEALED-MWA-001: Multi-monitor placement policy
+//   - NO monitor enumeration in compositor
+//   - NO placement hints or preferred-monitor fields
+//   - Placement is OS-level only (transport)
+//
+// SEALED-MWA-002: Window persistence and restore
+//   - NO serialization of window state in compositor
+//   - NO save/restore lifecycle hooks
+//   - Persistence is application-level if needed
+//
+// SEALED-MWA-003: Window type taxonomy (tool, dialog, inspector)
+//   - NO WindowType enum in compositor
+//   - NO semantic window classification
+//   - OS window hints are transport-level only
+//
+// SEALED-MWA-004: Cross-window drag-and-drop
+//   - NO drag context migration in compositor
+//   - NO cross-surface pointer handoff semantics
+//   - Drag is interaction-domain scoped (RFC-HAL-151)
+//
+// SEALED-MWA-005: Per-window independent widget trees
+//   - NO WidgetTree ownership in compositor or window
+//   - Current: single shared tree, multiple surfaces
+//   - Per-window trees require explicit RFC
+//
+// Any attempt to implement these features in the compositor module
+// violates the MWA closure and requires RFC amendment.
 
 #[cfg(test)]
 mod tests {

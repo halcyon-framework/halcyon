@@ -10,7 +10,27 @@ use winit::event_loop::{ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
 use winit::window::Window as WinitWindow;
 
-/// Application window
+/// Application window — OS transport binding only.
+///
+/// # MWA Authority Boundary (RFC-HAL-082A, BINDING)
+///
+/// This struct is **transport-only**. It provides:
+/// - OS window handle (winit_window)
+/// - Scale factor for coordinate conversion
+/// - Cursor position tracking for event conversion
+///
+/// This struct **MUST NOT** own, control, or reference:
+/// - Compositor (INV-MW-006)
+/// - Renderer (INV-MW-006)
+/// - WidgetTree (INV-MW-006)
+/// - Layout roots (INV-MW-006)
+/// - Focus or capture state (INV-MW-006)
+/// - EventRouter (INV-MW-006)
+///
+/// Any field added here that grants semantic authority violates RFC-HAL-082A
+/// and the MWA closure. Such changes require explicit RFC amendment.
+///
+/// See `docs/MWA-AUDIT-REPORT.md` for the binding audit.
 pub struct Window {
     pub winit_window: WinitWindow,
     pub scale_factor: f32,

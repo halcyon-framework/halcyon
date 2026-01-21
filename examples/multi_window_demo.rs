@@ -230,6 +230,11 @@ fn main() {
 
                             // Use MultiSurfaceContract snapshot for multi-window
                             let snapshot = compositor.snapshot_multi();
+
+                            // INTENTIONAL: Empty scene with default clear_color (BLACK).
+                            // This demo tests multi-surface infrastructure only, not UI rendering.
+                            // Black windows are EXPECTED — see docs/MWA-AUDIT-REPORT.md § 4.
+                            // To render UI: create WidgetTree + run_single_frame() per window.
                             let scene = halcyon::core::scene::SceneGraph::new();
                             let draw_plan = draw_plan_builder.build_multi(&scene, snapshot);
 
