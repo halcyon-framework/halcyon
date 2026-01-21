@@ -174,8 +174,6 @@ fn main() {
                         WinitWindowEvent::Resized(size) => {
                             if size.width > 0 && size.height > 0 {
                                 sizes.insert(window_id, (size.width, size.height));
-                                // INV-RSZ-002: Use renderer.scale_factor() for consistency with compile_multi
-                                let sf = renderer.scale_factor();
 
                                 if window_id == winit_id1 && window1_open {
                                     println!("Window 1 resized to {}x{}", size.width, size.height);
@@ -183,6 +181,8 @@ fn main() {
                                         surface_id1,
                                         (size.width, size.height),
                                     );
+                                    // INV-SCALE-001: Per-target scale factor from registry
+                                    let sf = renderer.scale_factor(surface_id1);
 
                                     // Update compositor viewport for surface 1
                                     let logical_w = size.width as f32 / sf;
@@ -197,6 +197,8 @@ fn main() {
                                         surface_id2,
                                         (size.width, size.height),
                                     );
+                                    // INV-SCALE-001: Per-target scale factor from registry
+                                    let sf = renderer.scale_factor(surface_id2);
 
                                     // Update compositor viewport for surface 2
                                     let logical_w = size.width as f32 / sf;

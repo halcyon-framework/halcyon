@@ -145,11 +145,8 @@ fn main() {
                         WinitWindowEvent::Resized(size) => {
                             // Resize render target if registered
                             if let Some(id) = base_surface_id {
-                                let _ = renderer.resize_render_target(
-                                    id,
-                                    (size.width, size.height),
-                                    scale_factor,
-                                );
+                                let _ =
+                                    renderer.resize_render_target(id, (size.width, size.height));
                             }
 
                             let logical_w = size.width as f32 / scale_factor;
@@ -165,7 +162,10 @@ fn main() {
                             scale_factor: new_scale_factor,
                             ..
                         } => {
-                            renderer.set_scale_factor(new_scale_factor);
+                            // INV-SCALE-001: Update per-target scale factor
+                            if let Some(id) = base_surface_id {
+                                renderer.set_scale_factor(id, new_scale_factor);
+                            }
                             scale_factor = new_scale_factor as f32;
 
                             let physical_size = window.inner_size();

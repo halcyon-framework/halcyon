@@ -209,7 +209,6 @@ fn main() {
                             let _ = renderer.resize_render_target(
                                 base_surface_id,
                                 (size.width, size.height),
-                                scale_factor,
                             );
                             // Update compositor viewport
                             let logical_w = size.width as f32 / scale_factor;

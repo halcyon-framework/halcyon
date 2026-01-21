@@ -160,11 +160,8 @@ fn main() {
                             elwt.exit();
                         }
                         WinitWindowEvent::Resized(size) => {
-                            let _ = renderer.resize_render_target(
-                                base_surface_id,
-                                (size.width, size.height),
-                                scale_factor,
-                            );
+                            let _ = renderer
+                                .resize_render_target(base_surface_id, (size.width, size.height));
                             // Update compositor viewport
                             let logical_w = size.width as f32 / scale_factor;
                             let logical_h = size.height as f32 / scale_factor;
