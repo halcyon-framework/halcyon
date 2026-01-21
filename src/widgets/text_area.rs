@@ -491,6 +491,12 @@ impl TextArea {
         &mut self,
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
     ) {
+        // INV-TEXT-GEOM-PHASE: Geometry may not be queried before first layout.
+        // If this fires, something is reading geometry before layout() ever ran.
+        debug_assert!(
+            self.last_layout_width.is_finite(),
+            "rebuild_layout_cache_now called before first layout (last_layout_width not set)"
+        );
         let doc = &self.state.document;
         let doc_version = doc.version();
         let cache = &mut self.state.layout_cache;
@@ -1473,7 +1479,10 @@ impl Widget for TextArea {
             self.layout_dirty.get() || cache.needs_rebuild(doc_version, cache.cached_width());
         let needs_width_rebuild =
             is_tight_width && (cache.cached_width() - layout_width).abs() > 0.1;
-        let cache_uninitialized = cache.lines().is_empty();
+        // INV-TEXT-GEOM-PHASE: Only check lines() if we don't already know we need rebuild.
+        // Calling lines() on a stale cache (after mark_stale) triggers the assertion.
+        let cache_uninitialized =
+            !needs_doc_rebuild && !needs_width_rebuild && cache.lines().is_empty();
 
         if needs_doc_rebuild || needs_width_rebuild || cache_uninitialized {
             cache.rebuild(doc.text(), doc_version, layout_width, cx.text_engine);
