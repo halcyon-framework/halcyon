@@ -172,6 +172,8 @@ pub struct TextField {
     descent: f32,
     // Cached geometry from theme (synced in layout for event handler use)
     padding_x: f32,
+    // INV-TEXT-GEOM-PHASE: Last layout width for synchronous rebuild
+    last_layout_width: f32,
 }
 
 impl TextField {
@@ -189,6 +191,7 @@ impl TextField {
             ascent: 0.0,
             descent: 0.0,
             padding_x: 6.0, // Default Regular density padding_x, synced from theme in layout()
+            last_layout_width: Self::SINGLE_LINE_LAYOUT_WIDTH, // INV-TEXT-GEOM-PHASE
         }
     }
 
@@ -311,6 +314,8 @@ impl TextField {
         );
         if performed {
             self.state.document.mark_modified();
+            // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
+            self.state.layout_cache.mark_stale();
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
         }
@@ -332,6 +337,8 @@ impl TextField {
         );
         if performed {
             self.state.document.mark_modified();
+            // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
+            self.state.layout_cache.mark_stale();
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
         }
@@ -524,6 +531,31 @@ impl TextField {
         )
     }
 
+    // =========================================================================
+    // INV-TEXT-GEOM-PHASE: Synchronous Cache Rebuild
+    // =========================================================================
+
+    /// Synchronously rebuild layout cache.
+    ///
+    /// INV-TEXT-GEOM-PHASE: Use this when geometry must be read after mutation
+    /// in the same handler. Requires text_engine access.
+    ///
+    /// Pattern:
+    /// 1. Perform mutation
+    /// 2. mark_stale()
+    /// 3. rebuild_layout_cache_now()
+    /// 4. Read geometry
+    fn rebuild_layout_cache_now(
+        &mut self,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) {
+        let doc = &self.state.document;
+        let doc_version = doc.version();
+        let cache = &mut self.state.layout_cache;
+        cache.rebuild(doc.text(), doc_version, self.last_layout_width, text_engine);
+        self.layout_dirty.set(false);
+    }
+
     #[cfg(debug_assertions)]
     fn debug_log_boundaries(&self, context: &str) {
         use std::env;
@@ -597,6 +629,9 @@ impl Widget for TextField {
 
         // RFC-HAL-109 Stage F: Get layout width from policy
         let layout_width = self.layout_width_for_policy(text_width);
+
+        // INV-TEXT-GEOM-PHASE: Track layout width for synchronous rebuild
+        self.last_layout_width = layout_width;
 
         // Configure cache
         let cache = &mut self.state.layout_cache;
