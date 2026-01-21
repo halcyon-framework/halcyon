@@ -1708,6 +1708,72 @@ pub fn run_single_frame(
     }
 }
 
+// ============================================================================
+// RFC-HAL-161: Signal Delivery Phase
+// ============================================================================
+
+/// RFC-HAL-161: Deliver pending cross-window signals.
+///
+/// # Phase Placement (BINDING)
+///
+/// This function MUST be called in the **Signal Delivery Phase**:
+/// - AFTER: `input_fusion.process_frame()` + `event_router.route_input_event()` loop
+/// - BEFORE: `run_single_frame()` (layout + scene + paint)
+///
+/// # Invariants Enforced
+///
+/// - INV-XWIN-003: Phase-correct delivery (only in this phase)
+/// - INV-XWIN-004: No re-entrancy (bus.drain_pending() asserts this)
+/// - INV-XWIN-005: Deterministic FIFO ordering
+///
+/// # Example Wiring (in RedrawRequested handler)
+///
+/// ```ignore
+/// // 1. Frame timing
+/// let frame_time = ticker.begin_frame();
+///
+/// // 2. Input processing
+/// input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
+/// for fused in fused_events.drain(..) {
+///     event_router.route_input_event(...);
+/// }
+///
+/// // 3. Signal Delivery Phase (RFC-HAL-161)
+/// deliver_signals(&mut signal_bus, |envelope| {
+///     // Handle signal - may enqueue deferred mutations
+///     // MUST NOT call routing/layout/scene/paint
+/// });
+///
+/// // 4. Layout + Paint + Render
+/// run_single_frame(...);
+/// ```
+///
+/// # Handler Contract
+///
+/// The handler closure MUST NOT:
+/// - Call `event_router.route_input_event()` (INV-XWIN-004)
+/// - Call `layout_tree()` or `run_single_frame()` (INV-XWIN-004)
+/// - Build scene graphs (INV-XWIN-004)
+/// - Invoke compositor operations (INV-XWIN-004)
+///
+/// The handler MAY:
+/// - Update application state
+/// - Enqueue deferred mutations
+/// - Send response signals via `signal_bus.enqueue()`
+pub fn deliver_signals<F>(signal_bus: &mut crate::core::signal_bus::SignalBus, mut handler: F)
+where
+    F: FnMut(crate::core::signal_bus::SignalEnvelope),
+{
+    // INV-XWIN-003: Phase correctness is caller's responsibility.
+    // INV-XWIN-004: drain_pending() asserts no re-entrancy in debug builds.
+    let signals = signal_bus.drain_pending();
+
+    // INV-XWIN-005: Deliver in FIFO order (Vec maintains enqueue order).
+    for envelope in signals {
+        handler(envelope);
+    }
+}
+
 /// Perform layout on the entire widget tree
 /// RFC-HAL-024: Layout computes ONLY relative coordinates
 /// RFC-HAL-024 Stage 2: Also computes absolute_xy for each node after layout

@@ -1,10 +1,14 @@
 # RFC-HAL-161 — Cross-Window Communication and Signals
 
-**Status:** Draft  
-**Layer:** Core / Engine Substrate  
-**Scope:** Engine-internal cross-window and cross-domain signaling  
-**Depends on:** RFC-HAL-002, RFC-HAL-082A, RFC-HAL-150, RFC-HAL-151, RFC-HAL-152  
+**Status:** Binding
+**Layer:** Core / Engine Substrate
+**Scope:** Engine-internal cross-window and cross-domain signaling
+**Depends on:** RFC-HAL-002, RFC-HAL-082A, RFC-HAL-150, RFC-HAL-151, RFC-HAL-152
 **Conflicts with:** Any semantic WindowManager, cross-window input routing, compositor authority
+
+**Implementation:** `src/core/signal_bus.rs`
+**Wiring:** `src/core/app.rs::deliver_signals()`
+**Window Hook:** `src/platform/window.rs::Window::with_endpoint()`
 
 ---
 
@@ -163,13 +167,46 @@ Forbidden:
 * Enqueueing is allowed from any engine-safe context.
 * No synchronous delivery is permitted.
 
-### 6.2 Delivery Phase
+### 6.2 Delivery Phase (BINDING)
 
 Signals are delivered **only** during a designated engine step:
 
 > **Signal Delivery Phase**
 > Runs after input routing and before frame finalization.
 > Never during layout, scene build, or paint.
+
+**Exact Wiring Point (Binding):**
+
+```
+Location: RedrawRequested handler (application event loop)
+After:    input_fusion.process_frame() + event_router.route_input_event() loop
+Before:   run_single_frame() (layout + scene + paint)
+
+Code:     src/core/app.rs::deliver_signals(&mut signal_bus, handler)
+```
+
+**Example Wiring:**
+
+```rust
+// In RedrawRequested handler:
+
+// 1. Frame timing
+let frame_time = ticker.begin_frame();
+
+// 2. Input processing
+input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
+for fused in fused_events.drain(..) {
+    event_router.route_input_event(...);
+}
+
+// 3. Signal Delivery Phase (RFC-HAL-161)
+deliver_signals(&mut signal_bus, |envelope| {
+    // Handle signal here
+});
+
+// 4. Layout + Paint + Render
+run_single_frame(...);
+```
 
 Delivery may only:
 
@@ -274,11 +311,49 @@ These do not block initial implementation.
 
 ---
 
-## 13. Summary
+---
+
+## 13. Implementation (Binding)
+
+### 13.1 Core Types
+
+| Type | Location | Description |
+|------|----------|-------------|
+| `SignalBus` | `src/core/signal_bus.rs` | System-scoped message queue |
+| `SignalEnvelope` | `src/core/signal_bus.rs` | Source + target + kind + payload |
+| `SignalSource` | `src/core/signal_bus.rs` | Window / Domain / System |
+| `SignalTarget` | `src/core/signal_bus.rs` | Window / Domain / Broadcast |
+| `SignalPayload` | `src/core/signal_bus.rs` | Typed, closed enum |
+| `SignalEndpoint` | `src/core/signal_bus.rs` | Pure data handle for addressing |
+
+### 13.2 Wiring
+
+| Function | Location | Description |
+|----------|----------|-------------|
+| `deliver_signals()` | `src/core/app.rs` | Phase-correct delivery helper |
+| `Window::with_endpoint()` | `src/platform/window.rs` | Window spawn with endpoint hook |
+
+### 13.3 Invariant Enforcement Tests
+
+| Invariant | Test | Location |
+|-----------|------|----------|
+| INV-XWIN-001 | `inv_xwin_001_authority_no_os_handles` | `src/core/signal_bus.rs` |
+| INV-XWIN-002 | `inv_xwin_002_addressing_isolation` | `src/core/signal_bus.rs` |
+| INV-XWIN-003 | `inv_xwin_003_phase_correctness_structure` | `src/core/signal_bus.rs` |
+| INV-XWIN-004 | `inv_xwin_004_reentrancy_guard` | `src/core/signal_bus.rs` |
+| INV-XWIN-005 | `inv_xwin_005_deterministic_ordering` | `src/core/signal_bus.rs` |
+| INV-XWIN-005 | `inv_xwin_005_determinism_repeatable` | `src/core/signal_bus.rs` |
+| INV-XWIN-006 | `inv_xwin_006_isolation_compatibility` | `src/core/signal_bus.rs` |
+| INV-XWIN-007 | `inv_xwin_007_typed_payload` | `src/core/signal_bus.rs` |
+| INV-XWIN-008 | `inv_xwin_008_bounded_backpressure` | `src/core/signal_bus.rs` |
+
+---
+
+## 14. Summary
 
 RFC-HAL-161 introduces a **minimal, sovereign, deterministic, and safe** cross-window signaling substrate.
 
 It adds **communication without authority**, **coordination without coupling**, and **flexibility without policy**,
-preserving Halcyon’s core sovereignty guarantees.
+preserving Halcyon's core sovereignty guarantees.
 
 No UI behavior is implied. No architectural shortcuts are taken.

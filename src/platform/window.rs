@@ -3,6 +3,7 @@ use crate::core::event::{
     RawInputEvent, WheelDelta, WindowEvent, WindowId,
 };
 use crate::core::math::Point;
+use crate::core::signal_bus::SignalEndpoint;
 use crate::utils::coords::physical_xy_to_logical_point;
 use std::time::Instant;
 use winit::event::{ElementState, MouseButton, WindowEvent as WinitWindowEvent};
@@ -18,6 +19,7 @@ use winit::window::Window as WinitWindow;
 /// - OS window handle (winit_window)
 /// - Scale factor for coordinate conversion
 /// - Cursor position tracking for event conversion
+/// - Optional signal endpoint for cross-window communication (RFC-HAL-161)
 ///
 /// This struct **MUST NOT** own, control, or reference:
 /// - Compositor (INV-MW-006)
@@ -30,15 +32,43 @@ use winit::window::Window as WinitWindow;
 /// Any field added here that grants semantic authority violates RFC-HAL-082A
 /// and the MWA closure. Such changes require explicit RFC amendment.
 ///
+/// # RFC-HAL-161: SignalEndpoint
+///
+/// The `signal_endpoint` field is a **pure data handle** for addressing.
+/// It does NOT grant authority (INV-XWIN-001). It is used only for:
+/// - Identifying this window as a signal target
+/// - Private channel subscription at window creation
+///
 /// See `docs/MWA-AUDIT-REPORT.md` for the binding audit.
 pub struct Window {
     pub winit_window: WinitWindow,
     pub scale_factor: f32,
     last_cursor_pos: (f32, f32),
+    /// RFC-HAL-161: Optional signal endpoint for cross-window communication.
+    /// Pure data handle; does NOT grant authority (INV-XWIN-001).
+    signal_endpoint: Option<SignalEndpoint>,
 }
 
 impl Window {
+    /// Create a new window without a signal endpoint.
     pub fn new(event_loop: &EventLoop<()>, title: &str, width: u32, height: u32) -> Self {
+        Self::with_endpoint(event_loop, title, width, height, None)
+    }
+
+    /// RFC-HAL-161: Create a new window with an optional signal endpoint.
+    ///
+    /// # Arguments
+    ///
+    /// * `endpoint` - Optional signal endpoint for cross-window communication.
+    ///   If provided, this window can receive signals addressed to this endpoint.
+    ///   The endpoint is a pure data handle (INV-XWIN-001: no authority).
+    pub fn with_endpoint(
+        event_loop: &EventLoop<()>,
+        title: &str,
+        width: u32,
+        height: u32,
+        endpoint: Option<SignalEndpoint>,
+    ) -> Self {
         let window_attributes = WinitWindow::default_attributes()
             .with_title(title)
             .with_inner_size(winit::dpi::LogicalSize::new(width, height));
@@ -51,7 +81,13 @@ impl Window {
             winit_window,
             scale_factor,
             last_cursor_pos: (0.0, 0.0),
+            signal_endpoint: endpoint,
         }
+    }
+
+    /// RFC-HAL-161: Get this window's signal endpoint, if any.
+    pub fn signal_endpoint(&self) -> Option<SignalEndpoint> {
+        self.signal_endpoint
     }
 
     pub fn request_redraw(&self) {

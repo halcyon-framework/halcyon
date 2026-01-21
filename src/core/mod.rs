@@ -26,6 +26,7 @@ pub mod scheduler;
 pub mod scroll_container;
 pub mod scroll_link;
 pub mod scroll_state;
+pub mod signal_bus;
 pub mod style;
 pub mod text_edit_delegate;
 pub mod text_edit_policy;
