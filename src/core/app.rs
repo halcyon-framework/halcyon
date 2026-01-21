@@ -4537,7 +4537,8 @@ impl App {
 
                                     // INV-RSZ-002: Use renderer.scale_factor() to ensure same scale
                                     // factor is used for compositor bounds as compile_multi uses.
-                                    let sf = renderer.scale_factor();
+                                    // INV-SCALE-001: Per-target scale factor from registry.
+                                    let sf = renderer.scale_factor(base_surface_id);
                                     let logical_w = size.width as f32 / sf;
                                     let logical_h = size.height as f32 / sf;
                                     let new_bounds = RectF::new(0.0, 0.0, logical_w, logical_h);
@@ -4569,7 +4570,8 @@ impl App {
                                 }
 
                                 let physical_size = window.inner_size();
-                                let scale = renderer.scale_factor();
+                                // INV-SCALE-001: Per-target scale factor from registry.
+                                let scale = renderer.scale_factor(base_surface_id);
                                 let logical_w = physical_size.width as f32 / scale;
                                 let logical_h = physical_size.height as f32 / scale;
                                 let constraints =

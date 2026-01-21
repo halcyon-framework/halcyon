@@ -160,6 +160,10 @@ pub(crate) struct RenderTargetEntry {
     /// This is the exact (width, height) last passed to Surface::configure().
     /// Updated ONLY in configure(). Uses Cell for interior mutability.
     pub(crate) configured_size_px: Cell<(u32, u32)>,
+    /// INV-SCALE-001: Per-target scale factor (DPI scaling).
+    /// Each target can have a different scale factor (multi-DPI monitors).
+    /// Uses Cell for interior mutability.
+    scale_factor: Cell<f32>,
 
     // ========================================================================
     // Per-surface BG attachment for LCD-AA text compositing (RFC-HAL-081B)
@@ -180,11 +184,12 @@ pub(crate) struct RenderTargetEntry {
 }
 
 impl RenderTargetEntry {
-    fn new(bundle: SurfaceBundle, initial_size: (u32, u32)) -> Self {
+    fn new(bundle: SurfaceBundle, initial_size: (u32, u32), scale_factor: f32) -> Self {
         Self {
             bundle,
             acquired: Cell::new(false),
             configured_size_px: Cell::new(initial_size),
+            scale_factor: Cell::new(scale_factor),
             bg_texture: None,
             bg_view: None,
             bg_format: None,
@@ -230,6 +235,7 @@ impl RenderTargetRegistry {
     /// * `id` - The compositor SurfaceId for this target
     /// * `bundle` - The GPU surface bundle
     /// * `configured_size` - Initial physical size (width, height) from Surface::configure()
+    /// * `scale_factor` - INV-SCALE-001: Per-target scale factor (DPI scaling)
     ///
     /// # Returns
     ///
@@ -240,12 +246,15 @@ impl RenderTargetRegistry {
         id: SurfaceId,
         bundle: SurfaceBundle,
         configured_size: (u32, u32),
+        scale_factor: f32,
     ) -> Result<(), RenderTargetError> {
         if self.targets.contains_key(&id) {
             return Err(RenderTargetError::DuplicateRegistration { surface_id: id });
         }
-        self.targets
-            .insert(id, RenderTargetEntry::new(bundle, configured_size));
+        self.targets.insert(
+            id,
+            RenderTargetEntry::new(bundle, configured_size, scale_factor),
+        );
         Ok(())
     }
 
@@ -361,6 +370,38 @@ impl RenderTargetRegistry {
     /// * `None` - Surface not registered
     pub fn configured_size_px(&self, id: SurfaceId) -> Option<(u32, u32)> {
         self.targets.get(&id).map(|e| e.configured_size_px.get())
+    }
+
+    /// INV-SCALE-001: Get the per-target scale factor for a surface.
+    ///
+    /// # Returns
+    ///
+    /// * `Some(scale_factor)` - The per-target scale factor
+    /// * `None` - Surface not registered
+    pub fn scale_factor(&self, id: SurfaceId) -> Option<f32> {
+        self.targets.get(&id).map(|e| e.scale_factor.get())
+    }
+
+    /// INV-SCALE-001: Set the per-target scale factor for a surface.
+    ///
+    /// # Returns
+    ///
+    /// * `Ok(())` - Scale factor updated successfully
+    /// * `Err(NotRegistered)` - SurfaceId not found
+    /// * `Err(ResizeWhileAcquired)` - Target is currently acquired (INV-RT-004)
+    pub fn set_scale_factor(&self, id: SurfaceId, scale: f32) -> Result<(), RenderTargetError> {
+        let entry = self
+            .targets
+            .get(&id)
+            .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
+
+        // INV-RT-004: Check if acquired (same guard as resize)
+        if entry.acquired.get() {
+            return Err(RenderTargetError::ResizeWhileAcquired { surface_id: id });
+        }
+
+        entry.scale_factor.set(scale);
+        Ok(())
     }
 
     // NOTE: max_configured_size_px and iter_configured_sizes removed.

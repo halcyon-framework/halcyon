@@ -328,11 +328,6 @@ pub struct WgpuRenderer {
     text_engine: BackendTextEngine<FreeTypeBackend>,
     #[cfg(target_arch = "wasm32")]
     text_engine: BackendTextEngine<GlyphonBackend>,
-    width: u32,
-    height: u32,
-    physical_width: u32,
-    physical_height: u32,
-    scale_factor: f32,
 
     // RFC-HAL-039: Persistent batched geometry buffers (rect pipeline)
     vertex_buffer: Option<wgpu::Buffer>,
@@ -518,11 +513,6 @@ impl WgpuRenderer {
 
         let device = Arc::new(device);
         let queue = Arc::new(queue);
-
-        // RFC-HAL-024: width/height are PHYSICAL pixels from OS
-        // Derive logical size for NDC conversion
-        let logical_width = (physical_width as f32 / scale_factor).round() as u32;
-        let logical_height = (physical_height as f32 / scale_factor).round() as u32;
 
         // RFC-HAL-081B: Query surface capabilities for format selection.
         // The temporary surface is used only for adapter/format discovery.
@@ -733,11 +723,6 @@ impl WgpuRenderer {
             rounded_clip_buffer,
             rounded_clip_bind_group,
             text_engine,
-            width: logical_width,
-            height: logical_height,
-            physical_width,
-            physical_height,
-            scale_factor,
             vertex_buffer: None,
             index_buffer: None,
             vertex_capacity: 0,
@@ -1330,103 +1315,6 @@ impl WgpuRenderer {
         &self.queue
     }
 
-    /// RFC-R-001 Stage 3: Canonical scissor conversion helper.
-    ///
-    /// This is the **only** function that converts clip rects to GPU scissor values.
-    /// All scissor state in the renderer must flow through this function.
-    ///
-    /// ## Behavior
-    ///
-    /// - `None` → full viewport scissor `(0, 0, physical_width, physical_height)`
-    /// - `Some(rect)` → logical rect clamped to viewport, converted to physical pixels
-    ///
-    /// ## Clamping Rules
-    ///
-    /// - Negative x/y clamped to 0
-    /// - Zero/negative width/height clamped to 0 (minimum 1 for GPU)
-    /// - Values exceeding viewport clamped to viewport bounds
-    ///
-    /// ## Debug Assertions
-    ///
-    /// - Input rect must have finite values (no NaN/inf)
-    /// - Output scissor must be within physical viewport bounds
-    fn clip_rect_to_scissor(&self, clip: Option<&RectF>) -> (u32, u32, u32, u32) {
-        match clip {
-            Some(rect) => {
-                // RFC-R-001 Stage 3: Debug - input must be finite
-                #[cfg(debug_assertions)]
-                {
-                    debug_assert!(
-                        rect.x.is_finite() && rect.y.is_finite(),
-                        "RFC-R-001: scissor input position must be finite, got ({}, {})",
-                        rect.x,
-                        rect.y
-                    );
-                    debug_assert!(
-                        rect.width.is_finite() && rect.height.is_finite(),
-                        "RFC-R-001: scissor input size must be finite, got ({}, {})",
-                        rect.width,
-                        rect.height
-                    );
-                }
-
-                // Clamp in logical space first
-                let logical_x = rect.x.max(0.0);
-                let logical_y = rect.y.max(0.0);
-                let max_logical_w = (self.width as f32 - logical_x).max(0.0);
-                let max_logical_h = (self.height as f32 - logical_y).max(0.0);
-                let logical_w = rect.width.max(0.0).min(max_logical_w);
-                let logical_h = rect.height.max(0.0).min(max_logical_h);
-
-                // Convert to physical pixels for GPU
-                let sx = (logical_x * self.scale_factor).round().max(0.0) as u32;
-                let sy = (logical_y * self.scale_factor).round().max(0.0) as u32;
-                let sw = (logical_w * self.scale_factor).round().max(1.0) as u32;
-                let sh = (logical_h * self.scale_factor).round().max(1.0) as u32;
-
-                // ================================================================
-                // CRITICAL: Final GPU scissor bounds enforcement.
-                //
-                // wgpu REQUIRES scissor rect to be FULLY CONTAINED in render target.
-                // It does NOT clamp - it ERRORS. This is a hard GPU validation rule.
-                //
-                // Post-42F Invariant: Clip Rect Validity
-                // Any scissor rect passed to the GPU MUST satisfy:
-                //   x + w <= render_target_width
-                //   y + h <= render_target_height
-                // ================================================================
-
-                // Clamp position to valid range (leave room for at least 1px size)
-                let sx = sx.min(self.physical_width.saturating_sub(1));
-                let sy = sy.min(self.physical_height.saturating_sub(1));
-
-                // Clamp size to fit within render target from the clamped position
-                let max_sw = self.physical_width.saturating_sub(sx);
-                let max_sh = self.physical_height.saturating_sub(sy);
-                let sw = sw.min(max_sw).max(1);
-                let sh = sh.min(max_sh).max(1);
-
-                // Debug assertion: verify we did the math right
-                #[cfg(debug_assertions)]
-                {
-                    debug_assert!(
-                        sx + sw <= self.physical_width && sy + sh <= self.physical_height,
-                        "RFC-R-001: scissor rect ({}, {}, {}, {}) exceeds physical bounds ({}, {})",
-                        sx,
-                        sy,
-                        sw,
-                        sh,
-                        self.physical_width,
-                        self.physical_height
-                    );
-                }
-
-                (sx, sy, sw, sh)
-            }
-            None => (0, 0, self.physical_width, self.physical_height),
-        }
-    }
-
     /// RFC-HAL-081B: Clip rect to scissor with explicit target dimensions.
     ///
     /// Same logic as clip_rect_to_scissor but takes dimensions as parameters
@@ -1649,17 +1537,28 @@ impl WgpuRenderer {
 
     /// RFC-HAL-029: Build text vertex and index buffers from text quads.
     /// RFC-HAL-064 Phase 5: Now computes screen_uv on CPU for pixel-perfect background sampling.
-    fn build_text_buffers(&self, text_quads: &[TextQuad]) -> (Vec<TextVertex>, Vec<u16>) {
+    /// INV-SIZE-001: Takes explicit parameters for per-target rendering.
+    fn build_text_buffers(
+        text_quads: &[TextQuad],
+        scale_factor: f32,
+        physical_width: u32,
+        physical_height: u32,
+    ) -> (Vec<TextVertex>, Vec<u16>) {
         let mut vertices = Vec::with_capacity(text_quads.len() * 4);
         let mut indices = Vec::with_capacity(text_quads.len() * 6);
 
-        let phys_w = self.physical_width as f32;
-        let phys_h = self.physical_height as f32;
+        let phys_w = physical_width as f32;
+        let phys_h = physical_height as f32;
 
         for quad in text_quads {
-            // Use text_quad_to_ndc for pixel-perfect text rendering
+            // Use text_quad_to_ndc_for_target for pixel-perfect text rendering
             // This converts using physical dimensions to avoid rounding errors
-            let (x0, y0, x1, y1) = self.text_quad_to_ndc(&quad.pos);
+            let (x0, y0, x1, y1) = Self::text_quad_to_ndc_for_target(
+                &quad.pos,
+                scale_factor,
+                physical_width,
+                physical_height,
+            );
             let base = vertices.len() as u16;
             let color_array = [quad.color.r, quad.color.g, quad.color.b, quad.color.a];
 
@@ -1671,10 +1570,10 @@ impl WgpuRenderer {
 
             // RFC-HAL-064 Phase 5: Compute screen_uv on CPU for pixel-perfect background sampling
             // Convert quad position to physical pixels, then normalize to [0,1]
-            let px_x = quad.pos.x * self.scale_factor;
-            let px_y = quad.pos.y * self.scale_factor;
-            let px_w = quad.pos.width * self.scale_factor;
-            let px_h = quad.pos.height * self.scale_factor;
+            let px_x = quad.pos.x * scale_factor;
+            let px_y = quad.pos.y * scale_factor;
+            let px_w = quad.pos.width * scale_factor;
+            let px_h = quad.pos.height * scale_factor;
 
             let su0 = px_x / phys_w;
             let sv0 = px_y / phys_h;
@@ -1807,7 +1706,9 @@ impl WgpuRenderer {
     ///
     /// For text rendering, we need pixel-perfect alignment between atlas bitmaps
     /// and screen pixels. Using physical coordinates directly avoids rounding
-    /// errors introduced by the logical→physical→logical conversion in self.width/height.
+    /// errors introduced by logical→physical→logical conversion.
+    ///
+    /// INV-SIZE-001: Takes explicit parameters for per-target rendering.
     ///
     /// The input rect from GlyphQuad has:
     /// - Positions in logical pixels (already scaled back from physical)
@@ -1815,19 +1716,24 @@ impl WgpuRenderer {
     ///
     /// We convert everything to physical pixels and then to NDC using
     /// physical_width/height to ensure exact pixel mapping.
-    fn text_quad_to_ndc(&self, rect: &RectF) -> (f32, f32, f32, f32) {
+    fn text_quad_to_ndc_for_target(
+        rect: &RectF,
+        scale_factor: f32,
+        physical_width: u32,
+        physical_height: u32,
+    ) -> (f32, f32, f32, f32) {
         // Convert logical coordinates to physical pixels
         // Position: logical → physical
-        let px_x = rect.x * self.scale_factor;
-        let px_y = rect.y * self.scale_factor;
+        let px_x = rect.x * scale_factor;
+        let px_y = rect.y * scale_factor;
         // Dimensions: logical → physical (restores raw bitmap pixel size)
-        let px_w = rect.width * self.scale_factor;
-        let px_h = rect.height * self.scale_factor;
+        let px_w = rect.width * scale_factor;
+        let px_h = rect.height * scale_factor;
 
         // Convert physical pixels to NDC using physical viewport
         // This avoids rounding errors from logical dimension computation
-        let phys_w = self.physical_width as f32;
-        let phys_h = self.physical_height as f32;
+        let phys_w = physical_width as f32;
+        let phys_h = physical_height as f32;
 
         let x0 = (px_x / phys_w) * 2.0 - 1.0;
         let y0 = 1.0 - (px_y / phys_h) * 2.0;
@@ -1857,8 +1763,11 @@ impl WgpuRenderer {
         &mut self.text_engine
     }
 
-    pub fn scale_factor(&self) -> f32 {
-        self.scale_factor
+    /// INV-SCALE-001: Get the scale factor for a specific surface.
+    ///
+    /// Returns the per-target scale factor, or 1.0 if the surface is not registered.
+    pub fn scale_factor(&self, surface_id: crate::compositor::SurfaceId) -> f32 {
+        self.multi_targets.scale_factor(surface_id).unwrap_or(1.0)
     }
 
     /// RFC-HAL-040 Stage 1: Get the current frame epoch.
@@ -1903,19 +1812,45 @@ impl WgpuRenderer {
         &mut self.staging_pool
     }
 
-    /// Update the scale factor (DPI scaling).
+    /// Update the scale factor (DPI scaling) for a specific surface.
     ///
+    /// INV-SCALE-001: Scale factor is per-target, not renderer-global.
     /// Called when the window moves between displays with different scale factors.
     /// Invalidates the glyph atlas since all glyphs are rasterized at a specific scale.
-    pub fn set_scale_factor(&mut self, scale_factor: f64) {
+    ///
+    /// # Arguments
+    ///
+    /// * `surface_id` - The surface to update
+    /// * `scale_factor` - New scale factor (f64 from winit, converted to f32)
+    pub fn set_scale_factor(
+        &mut self,
+        surface_id: crate::compositor::SurfaceId,
+        scale_factor: f64,
+    ) {
         let sf = scale_factor as f32;
-        if (self.scale_factor - sf).abs() < f32::EPSILON {
+
+        // Get current scale factor for this surface to check if it changed
+        let current_sf = self.multi_targets.scale_factor(surface_id).unwrap_or(1.0);
+        if (current_sf - sf).abs() < f32::EPSILON {
             return;
         }
 
-        tracing::info!("Scale factor changed: {} -> {}", self.scale_factor, sf);
+        tracing::info!(
+            "Scale factor changed for surface {:?}: {} -> {}",
+            surface_id.raw(),
+            current_sf,
+            sf
+        );
 
-        self.scale_factor = sf;
+        // INV-SCALE-001: Update per-target scale factor in registry
+        if let Err(e) = self.multi_targets.set_scale_factor(surface_id, sf) {
+            tracing::warn!(
+                "Failed to set scale factor for surface {:?}: {}",
+                surface_id.raw(),
+                e
+            );
+            return;
+        }
 
         // Invalidate glyph atlas - all glyphs are scale-dependent
         self.glyph_atlas.clear(&self.queue);
@@ -1926,10 +1861,6 @@ impl WgpuRenderer {
 
         // Update text engine scale (clears its internal shape cache)
         self.text_engine.set_scale(sf);
-
-        // Update logical dimensions based on current physical size
-        self.width = (self.physical_width as f32 / sf).round() as u32;
-        self.height = (self.physical_height as f32 / sf).round() as u32;
     }
 
     // ========================================================================
@@ -2293,10 +2224,10 @@ impl WgpuRenderer {
         // Configure surface before registration
         surface.configure(&self.device, &config);
 
-        // Register bundle with the configured size (INV-SCISSOR-001)
+        // Register bundle with the configured size (INV-SCISSOR-001) and scale factor (INV-SCALE-001)
         let bundle = crate::renderer::render_target::SurfaceBundle::new(surface);
         self.multi_targets
-            .register(surface_id, bundle, physical_size)
+            .register(surface_id, bundle, physical_size, scale_factor)
     }
 
     /// RFC-HAL-081B: Unregister a render target.
@@ -2368,13 +2299,6 @@ impl WgpuRenderer {
                 stored.map_or(0, |s| s.1),
             );
         }
-
-        // INV-RSZ-001: Update cached dimension fields used by scissor/viewport/NDC code.
-        // These must reflect the current surface size before any frame encoding.
-        self.physical_width = physical_size.0;
-        self.physical_height = physical_size.1;
-        self.width = (physical_size.0 as f32 / self.scale_factor).round() as u32;
-        self.height = (physical_size.1 as f32 / self.scale_factor).round() as u32;
 
         // INV-RESIZE-EFFICIENT: Do NOT increment pipeline_generation on resize.
         // BG attachment resizing is handled by validate_pipelines() via ensure_bg_attachment(),
@@ -2558,14 +2482,17 @@ impl WgpuRenderer {
                 );
 
                 // INV-CM-004: scale_factor must be positive
+                let sf = self.multi_targets.scale_factor(surface_id).unwrap_or(1.0);
                 debug_assert!(
-                    self.scale_factor > 0.0,
-                    "INV-CM-004: scale_factor must be positive, got {}",
-                    self.scale_factor
+                    sf > 0.0,
+                    "INV-CM-004: scale_factor must be positive for surface {:?}, got {}",
+                    surface_id,
+                    sf
                 );
             }
 
-            let scale_factor = self.scale_factor;
+            // INV-SCALE-001: Use per-target scale factor from registry
+            let scale_factor = self.multi_targets.scale_factor(surface_id).unwrap_or(1.0);
 
             // RFC-HAL-081B: Compute offset for this target's globals in the slab buffer
             // Capacity was ensured above via ensure_globals_slab_capacity()
@@ -2677,11 +2604,30 @@ impl WgpuRenderer {
         );
         self.apply_gpu_update(update);
 
+        // INV-SIZE-001: Use first target's dimensions for text rendering
+        let (text_scale_factor, text_physical_w, text_physical_h) =
+            if let Some(first) = target_descriptors.first() {
+                (
+                    first.scale_factor,
+                    first.physical_size.0,
+                    first.physical_size.1,
+                )
+            } else {
+                // No targets - use sensible defaults (nothing to render anyway)
+                (1.0, 1, 1)
+            };
+
         // RFC-HAL-084: Build text quads from primitives
-        let text_quads = self.build_text_quads_from_primitives_generic(draw_plan);
+        let text_quads =
+            self.build_text_quads_from_primitives_generic(draw_plan, text_scale_factor);
 
         // Build and upload text vertex/index buffers
-        let (text_vertices, text_indices) = self.build_text_buffers(&text_quads);
+        let (text_vertices, text_indices) = Self::build_text_buffers(
+            &text_quads,
+            text_scale_factor,
+            text_physical_w,
+            text_physical_h,
+        );
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
         // RFC-R-004: Prepare path batch (clips already uploaded per-target above)
@@ -2690,10 +2636,12 @@ impl WgpuRenderer {
 
         // RFC-R-020 Stage 14: Prepare rounded clips
         // INV-SCISSOR-001: Use per-target dimensions for fullscreen/no-clip rects
+        // INV-SIZE-001: No global width/height - use per-target values from TargetDescriptor
         let (clip_logical_w, clip_logical_h) = if let Some(first) = target_descriptors.first() {
             (first.logical_size.0, first.logical_size.1)
         } else {
-            (self.width, self.height)
+            // No targets - use (0, 0) as safe fallback (nothing to render anyway)
+            (0, 0)
         };
         let rounded_clip_offsets =
             self.prepare_rounded_clips(&frame_batches, clip_logical_w, clip_logical_h);
@@ -2777,9 +2725,11 @@ impl WgpuRenderer {
     /// RFC-HAL-081B: Generic text quad building for multi-surface DrawPlan.
     ///
     /// Same logic as build_text_quads_from_primitives, but generic over contract.
+    /// INV-SIZE-001: Takes scale_factor parameter for per-target rendering.
     fn build_text_quads_from_primitives_generic<P: crate::compositor::Contract>(
         &mut self,
         draw_plan: &crate::renderer::draw_plan::DrawPlan<P>,
+        scale_factor: f32,
     ) -> Vec<TextQuad> {
         let mut text_quads = Vec::new();
 
@@ -2824,18 +2774,18 @@ impl WgpuRenderer {
                 let metrics = self
                     .text_engine
                     .backend_mut()
-                    .font_metrics(*font_size, self.scale_factor);
+                    .font_metrics(*font_size, scale_factor);
 
                 // RFC-066 Fix: single-snap model - snap origin ONCE here
-                let origin_phys_x = (position.x * self.scale_factor).floor();
-                let origin_phys_y = (position.y * self.scale_factor).floor();
+                let origin_phys_x = (position.x * scale_factor).floor();
+                let origin_phys_y = (position.y * scale_factor).floor();
 
                 // RFC-HAL-066: Build quad params once per text primitive
                 let quad_params = GlyphToQuadParams {
                     origin_phys_x,
                     origin_phys_y,
                     metrics,
-                    scale_factor: self.scale_factor,
+                    scale_factor,
                     color: *color,
                 };
 
@@ -2848,7 +2798,7 @@ impl WgpuRenderer {
                         if let Some(bitmap) = self
                             .text_engine
                             .backend_mut()
-                            .rasterize_glyph(key, self.scale_factor)
+                            .rasterize_glyph(key, scale_factor)
                         {
                             #[cfg(debug_assertions)]
                             {

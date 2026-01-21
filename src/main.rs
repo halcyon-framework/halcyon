@@ -166,8 +166,12 @@ fn main() {
                             }
 
                             // RFC-HAL-044: Send resize to UI thread for constraint update
-                            // INV-RSZ-002: Use renderer.scale_factor() for consistency
-                            let sf = renderer.scale_factor();
+                            // INV-SCALE-001: Use per-target scale_factor from registry
+                            let sf = if let Some(id) = base_surface_id {
+                                renderer.scale_factor(id)
+                            } else {
+                                scale_factor
+                            };
                             let logical_w = size.width as f32 / sf;
                             let logical_h = size.height as f32 / sf;
                             let _ = input_tx.send(RawInputEvent::Resize {
@@ -184,8 +188,10 @@ fn main() {
                             scale_factor: new_scale_factor,
                             ..
                         } => {
-                            // Update renderer scale factor (clears glyph atlas)
-                            renderer.set_scale_factor(new_scale_factor);
+                            // INV-SCALE-001: Update per-target scale factor (clears glyph atlas)
+                            if let Some(id) = base_surface_id {
+                                renderer.set_scale_factor(id, new_scale_factor);
+                            }
 
                             // Update local scale factor for coordinate conversion
                             scale_factor = new_scale_factor as f32;
