@@ -251,6 +251,8 @@ pub struct TextArea {
     // Last frame's dt for anticipating scroll delta in selection hit-test
     // Stored in update(), used in PointerMove to eliminate selection-scroll phase skew
     last_frame_dt: Cell<f32>,
+    // INV-TEXT-GEOM-PHASE: Last layout width for synchronous rebuild
+    last_layout_width: f32,
 }
 
 impl TextArea {
@@ -308,6 +310,8 @@ impl TextArea {
             auto_scroll_velocity_x: Cell::new(0.0),
             // Default dt estimate (~60fps) until first frame
             last_frame_dt: Cell::new(1.0 / 60.0),
+            // INV-TEXT-GEOM-PHASE: Default to infinite width until first layout
+            last_layout_width: f32::INFINITY,
         }
     }
 
@@ -440,6 +444,9 @@ impl TextArea {
         );
         if performed {
             self.state.document.mark_modified();
+            // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
+            self.layout_dirty.set(true);
+            self.state.layout_cache.mark_stale();
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
         }
@@ -457,10 +464,38 @@ impl TextArea {
         );
         if performed {
             self.state.document.mark_modified();
+            // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
+            self.layout_dirty.set(true);
+            self.state.layout_cache.mark_stale();
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
         }
         performed
+    }
+
+    // =========================================================================
+    // INV-TEXT-GEOM-PHASE: Synchronous Cache Rebuild
+    // =========================================================================
+
+    /// Synchronously rebuild layout cache.
+    ///
+    /// INV-TEXT-GEOM-PHASE: Use this when geometry must be read after mutation
+    /// in the same handler. Requires text_engine access.
+    ///
+    /// Pattern:
+    /// 1. Perform mutation
+    /// 2. mark_stale()
+    /// 3. rebuild_layout_cache_now()
+    /// 4. Read geometry
+    fn rebuild_layout_cache_now(
+        &mut self,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) {
+        let doc = &self.state.document;
+        let doc_version = doc.version();
+        let cache = &mut self.state.layout_cache;
+        cache.rebuild(doc.text(), doc_version, self.last_layout_width, text_engine);
+        self.layout_dirty.set(false);
     }
 
     /// Get text viewport rect from widget rect (includes padding, excludes scrollbar gutters)
@@ -1405,6 +1440,9 @@ impl Widget for TextArea {
 
         // RFC-HAL-109 Stage F: Get layout width from policy
         let layout_width = self.layout_width_for_policy(text_width);
+
+        // INV-TEXT-GEOM-PHASE: Track layout width for synchronous rebuild
+        self.last_layout_width = layout_width;
 
         // Configure cache
         let cache = &mut self.state.layout_cache;

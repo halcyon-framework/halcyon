@@ -315,6 +315,7 @@ impl TextField {
         if performed {
             self.state.document.mark_modified();
             // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
+            self.layout_dirty.set(true);
             self.state.layout_cache.mark_stale();
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
@@ -338,6 +339,7 @@ impl TextField {
         if performed {
             self.state.document.mark_modified();
             // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
+            self.layout_dirty.set(true);
             self.state.layout_cache.mark_stale();
             cx.invalidate_layout();
             self.reset_caret_blink(cx);

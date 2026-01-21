@@ -3,7 +3,9 @@
 
 use halcyon::compositor::{Compositor, SceneKey};
 use halcyon::core::app::{EngineTicker, FrameReason, run_single_frame};
-use halcyon::core::event::{FusedInputEvent, KeyCode, Modifiers, ShortcutScope};
+use halcyon::core::event::{
+    FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, ShortcutScope, WindowId,
+};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::input_fusion::{InputFusion, KeyChord};
 use halcyon::core::math::RectF;
@@ -65,6 +67,7 @@ fn main() {
     let mut fused_events = Vec::new();
     let mut last_cursor_pos = (0.0, 0.0);
     let mut current_modifiers = Modifiers::default();
+    let mut domain_state = InteractionDomainState::new();
 
     // Register shortcuts
     let ctrl_s_id = input_fusion.register_shortcut(
@@ -152,17 +155,17 @@ fn main() {
                             position.y as f32 / scale_factor,
                         );
                         if let Some(HalcyonEvent::RawInput(raw)) =
-                            convert_window_event(&win_event, scale_factor, last_cursor_pos, current_modifiers)
+                            convert_window_event(&win_event, WindowId::PRIMARY, scale_factor, last_cursor_pos, current_modifiers)
                         {
                             input_fusion.process_raw(raw, &mut fused_events);
                             for fused in fused_events.drain(..) {
                                 // RFC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
-                                event_router.route_input_event(&mut widget_tree, fused, Some(root), None);
+                                event_router.route_input_event(&mut widget_tree, fused, Some(root), None, &mut domain_state);
                             }
                         }
                         last_cursor_pos = new_pos;
                     } else if let Some(halcyon_event) =
-                        convert_window_event(&win_event, scale_factor, last_cursor_pos, current_modifiers)
+                        convert_window_event(&win_event, WindowId::PRIMARY, scale_factor, last_cursor_pos, current_modifiers)
                     {
                         match halcyon_event {
                             HalcyonEvent::RawInput(raw) => {
@@ -193,7 +196,7 @@ fn main() {
                                     }
 
                                     // RFC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
-                                    event_router.route_input_event(&mut widget_tree, fused, Some(root), None);
+                                    event_router.route_input_event(&mut widget_tree, fused, Some(root), None, &mut domain_state);
                                 }
                                 window.request_redraw();
                             }
@@ -228,7 +231,7 @@ fn main() {
                             input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
                             for fused in fused_events.drain(..) {
                                 // RFC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
-                                event_router.route_input_event(&mut widget_tree, fused, Some(root), None);
+                                event_router.route_input_event(&mut widget_tree, fused, Some(root), None, &mut domain_state);
                             }
 
                             // RFC-HAL-043 Phase 4: Skip render when throttled (idle + interval not met)

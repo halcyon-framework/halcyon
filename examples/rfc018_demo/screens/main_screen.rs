@@ -78,18 +78,14 @@ impl Screen for MainScreen {
         let help_id = cx.tree.add_child(root_id, help_label, None, 3);
 
         // Position widgets
-        if let Some(root_node) = cx.tree.node_mut(root_id) {
-            root_node.rect = RectF::new(100.0, 100.0, 800.0, 400.0);
-        }
-        if let Some(node) = cx.tree.node_mut(subtitle_id) {
-            node.rect = RectF::new(0.0, 50.0, 800.0, 30.0);
-        }
-        if let Some(node) = cx.tree.node_mut(info_id) {
-            node.rect = RectF::new(0.0, 90.0, 800.0, 20.0);
-        }
-        if let Some(node) = cx.tree.node_mut(help_id) {
-            node.rect = RectF::new(0.0, 120.0, 800.0, 20.0);
-        }
+        cx.tree
+            .set_rect(root_id, RectF::new(100.0, 100.0, 800.0, 400.0));
+        cx.tree
+            .set_rect(subtitle_id, RectF::new(0.0, 50.0, 800.0, 30.0));
+        cx.tree
+            .set_rect(info_id, RectF::new(0.0, 90.0, 800.0, 20.0));
+        cx.tree
+            .set_rect(help_id, RectF::new(0.0, 120.0, 800.0, 20.0));
 
         &mut self.placeholder
     }

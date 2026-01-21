@@ -3,7 +3,7 @@
 
 use halcyon::compositor::{Compositor, SceneKey};
 use halcyon::core::app::{EngineTicker, FrameReason, run_single_frame};
-use halcyon::core::event::{FusedInputEvent, Modifiers};
+use halcyon::core::event::{FusedInputEvent, InteractionDomainState, Modifiers, WindowId};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::input_fusion::InputFusion;
 use halcyon::core::math::RectF;
@@ -66,6 +66,7 @@ fn main() {
     let mut fused_events = Vec::new();
     let mut last_cursor_pos = (0.0, 0.0);
     let mut current_modifiers = Modifiers::default();
+    let mut domain_state = InteractionDomainState::new();
 
     println!("=== Input Fusion Debug ===");
     println!("Move mouse, click, scroll, and press keys to see fused events");
@@ -101,6 +102,7 @@ fn main() {
                         );
                         if let Some(halcyon_event) = convert_window_event(
                             &win_event,
+                            WindowId::PRIMARY,
                             scale_factor,
                             last_cursor_pos,
                             current_modifiers,
@@ -115,6 +117,7 @@ fn main() {
                                         fused,
                                         Some(root),
                                         None,
+                                        &mut domain_state,
                                     );
                                 }
                                 window.request_redraw();
@@ -123,6 +126,7 @@ fn main() {
                         last_cursor_pos = new_pos;
                     } else if let Some(halcyon_event) = convert_window_event(
                         &win_event,
+                        WindowId::PRIMARY,
                         scale_factor,
                         last_cursor_pos,
                         current_modifiers,
@@ -147,6 +151,7 @@ fn main() {
                                         fused,
                                         Some(root),
                                         None,
+                                        &mut domain_state,
                                     );
                                 }
                                 window.request_redraw();
@@ -186,6 +191,7 @@ fn main() {
                                     fused,
                                     Some(root),
                                     None,
+                                    &mut domain_state,
                                 );
                             }
 

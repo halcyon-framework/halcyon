@@ -10,7 +10,7 @@
 mod screens;
 
 use halcyon::core::app::{UiThreadConfig, spawn_ui_thread};
-use halcyon::core::event::Modifiers;
+use halcyon::core::event::{Modifiers, WindowId};
 use halcyon::core::scene::SceneSwapchain;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::platform::window::{HalcyonEvent, convert_modifiers, convert_window_event};
@@ -117,6 +117,7 @@ fn main() {
 
                         if let Some(halcyon_event) = convert_window_event(
                             &win_event,
+                            WindowId::PRIMARY,
                             scale_factor,
                             last_cursor_pos,
                             current_modifiers,
@@ -129,6 +130,7 @@ fn main() {
                         last_cursor_pos = new_pos;
                     } else if let Some(halcyon_event) = convert_window_event(
                         &win_event,
+                        WindowId::PRIMARY,
                         scale_factor,
                         last_cursor_pos,
                         current_modifiers,
@@ -152,6 +154,7 @@ fn main() {
                             let logical_w = size.width as f32 / scale_factor;
                             let logical_h = size.height as f32 / scale_factor;
                             let _ = input_tx.send(RawInputEvent::Resize {
+                                window_id: WindowId::PRIMARY,
                                 width: logical_w,
                                 height: logical_h,
                             });
@@ -173,6 +176,7 @@ fn main() {
                             let logical_h = physical_size.height as f32 / scale_factor;
 
                             let _ = input_tx.send(RawInputEvent::Resize {
+                                window_id: WindowId::PRIMARY,
                                 width: logical_w,
                                 height: logical_h,
                             });
