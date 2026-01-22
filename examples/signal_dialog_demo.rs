@@ -1,14 +1,26 @@
-//! RFC-HAL-161 First Consumer: Modal-ish CRUD Dialog
+//! RFC-HAL-161 Signal Semantics Demo
 //!
-//! This is a **sacrificial test** proving cross-window signaling works in practice.
+//! This demo exercises **real cross-window signal semantics**, not just multi-window rendering.
 //!
-//! # What This Validates
+//! # Signal Semantics Demonstrated
 //!
-//! - RFC-161 addressing works (window-to-window signals)
-//! - Request/response pattern works (DialogConfirm/DialogCancel)
-//! - Window lifecycle + signals compose correctly
-//! - Phase placement is correct (no re-entrancy)
-//! - No hidden WindowManager pressure appears
+//! 1. **Explicit window-to-window addressing**
+//!    - Child window addresses parent via `WindowId`, not implicit "current" or "parent" pointer
+//!    - Source/target printed on every delivery to prove addressing works
+//!
+//! 2. **Cancel vs Confirm state divergence**
+//!    - DialogConfirm: mutates application state (record.name updated)
+//!    - DialogCancel: preserves application state (record.name unchanged)
+//!    - Console shows "STATE MUTATION" vs "STATE PRESERVED"
+//!
+//! 3. **Typed payload routing**
+//!    - `SignalPayload::DialogConfirm { value }` → update handler
+//!    - `SignalPayload::DialogCancel` → preserve handler
+//!    - Distinct code paths, not string matching
+//!
+//! 4. **Phase-correct delivery**
+//!    - `deliver_signals()` called AFTER input, BEFORE layout/paint
+//!    - No re-entrancy into compositor/renderer from signal handler
 //!
 //! # Architecture Compliance
 //!
@@ -343,51 +355,45 @@ fn main() {
                             // BEFORE: layout + paint
                             // ============================================================
                             halcyon::core::app::deliver_signals(&mut signal_bus, |envelope| {
+                                // RFC-HAL-161: Explicit addressing visible in output
+                                println!();
+                                println!("╔════════════════════════════════════════════════════╗");
+                                println!("║  RFC-HAL-161 SIGNAL DELIVERY                       ║");
+                                println!("╠════════════════════════════════════════════════════╣");
+                                println!("║  Source: {:?}", envelope.source);
+                                println!("║  Target: {:?}", envelope.target);
+                                println!("║  Kind:   {:?}", envelope.kind);
+                                println!("╠════════════════════════════════════════════════════╣");
+
                                 match &envelope.payload {
                                     SignalPayload::DialogConfirm { value } => {
+                                        println!("║  Payload: DialogConfirm");
                                         if let Some(new_name) = value {
-                                            println!();
-                                            println!(
-                                                "╔════════════════════════════════════════════╗"
-                                            );
-                                            println!(
-                                                "║  SIGNAL DELIVERY PHASE (RFC-HAL-161)       ║"
-                                            );
-                                            println!(
-                                                "╠════════════════════════════════════════════╣"
-                                            );
-                                            println!(
-                                                "║  Received: DialogConfirm                   ║"
-                                            );
                                             println!("║  Value: '{}'", new_name);
+                                            let old_name = record.name.clone();
                                             record.name = new_name.clone();
-                                            println!("║  Record updated to: '{}'", record.name);
-                                            println!(
-                                                "╚════════════════════════════════════════════╝"
-                                            );
+                                            println!("╠════════════════════════════════════════════════════╣");
+                                            println!("║  STATE MUTATION: '{}' → '{}'", old_name, record.name);
                                             // Close dialog after confirm
                                             child_state = None;
-                                            println!();
-                                            println!("[State] Record: '{}'", record.name);
-                                            println!("[Ready] Press SPACE to open dialog again...");
                                         }
                                     }
                                     SignalPayload::DialogCancel => {
-                                        println!();
-                                        println!("╔════════════════════════════════════════════╗");
-                                        println!("║  SIGNAL DELIVERY PHASE (RFC-HAL-161)       ║");
-                                        println!("╠════════════════════════════════════════════╣");
-                                        println!("║  Received: DialogCancel                    ║");
-                                        println!("║  Record unchanged: '{}'", record.name);
-                                        println!("╚════════════════════════════════════════════╝");
+                                        println!("║  Payload: DialogCancel");
+                                        println!("╠════════════════════════════════════════════════════╣");
+                                        println!("║  STATE PRESERVED: '{}'", record.name);
                                         // Close dialog after cancel
                                         child_state = None;
-                                        println!();
-                                        println!("[State] Record: '{}'", record.name);
-                                        println!("[Ready] Press SPACE to open dialog again...");
                                     }
-                                    _ => {}
+                                    other => {
+                                        println!("║  Payload: {:?} (unhandled)", other);
+                                    }
                                 }
+
+                                println!("╚════════════════════════════════════════════════════╝");
+                                println!();
+                                println!("[State] Record: '{}'", record.name);
+                                println!("[Ready] Press SPACE to open dialog again...");
                             });
 
                             // ============================================================
