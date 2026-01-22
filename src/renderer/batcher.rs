@@ -629,6 +629,25 @@ impl Batcher {
     /// without providing a valid SceneKey from the compositor snapshot.
     /// This makes "unset scene key" unrepresentable at the type level.
     ///
+    /// # RFC-HAL-163: Surface Isolation Guarantee
+    ///
+    /// This method performs a **total reset** of all batcher state. This is critical
+    /// for RFC-HAL-163 surface-scoped scene partitioning: when processing multiple
+    /// surfaces, `DrawPlanBuilder` calls `begin_frame()` once per surface. The total
+    /// reset ensures **zero cross-surface state leakage**.
+    ///
+    /// **Invariant (INV-BATCHER-RESET):** After `begin_frame()` returns, all mutable
+    /// state is equivalent to a freshly constructed `Batcher`. Specifically:
+    /// - `primitives` is empty
+    /// - `clip_stack` is empty, `current_clip_state` is `ClipState::none()`
+    /// - `scroll_offset_stack` is empty, `current_scroll_offset` is `(0.0, 0.0)`
+    /// - `next_batch_id`, `next_order_key`, `next_path_order` are all `0`
+    /// - `path_draws`, `path_clip_registry`, `path_clip_rects` are all empty
+    ///
+    /// **WARNING:** Adding new fields to `Batcher` requires updating this method
+    /// to reset them. Failure to do so violates INV-BATCHER-RESET and will cause
+    /// cross-surface contamination.
+    ///
     /// # RFC-HAL-081A Visibility
     ///
     /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
@@ -649,6 +668,32 @@ impl Batcher {
         self.path_clip_rects.clear();
         // RFC-HAL-081A: Scene key is mandatory - set from compositor snapshot
         self.current_scene_key = scene_key;
+
+        // RFC-HAL-163: Debug assertion guarding INV-BATCHER-RESET
+        debug_assert!(
+            self.primitives.is_empty(),
+            "INV-BATCHER-RESET violated: primitives not cleared"
+        );
+        debug_assert!(
+            self.clip_stack.is_empty(),
+            "INV-BATCHER-RESET violated: clip_stack not cleared"
+        );
+        debug_assert!(
+            self.scroll_offset_stack.is_empty(),
+            "INV-BATCHER-RESET violated: scroll_offset_stack not cleared"
+        );
+        debug_assert!(
+            self.path_draws.is_empty(),
+            "INV-BATCHER-RESET violated: path_draws not cleared"
+        );
+        debug_assert!(
+            self.path_clip_registry.is_empty(),
+            "INV-BATCHER-RESET violated: path_clip_registry not cleared"
+        );
+        debug_assert!(
+            self.path_clip_rects.is_empty(),
+            "INV-BATCHER-RESET violated: path_clip_rects not cleared"
+        );
     }
 
     /// RFC-HAL-081A: Get the current compositor surface scene_key.

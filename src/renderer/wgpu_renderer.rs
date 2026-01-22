@@ -2681,8 +2681,27 @@ impl WgpuRenderer {
         // RFC-HAL-040 Stage 7: Validate pipelines before buffer operations
         self.validate_pipelines();
 
-        // RFC-HAL-163: Build combined FrameBatches for GPU buffer update
-        // (The renderer uses shared GPU buffers, but per-surface FrameBatches for rendering)
+        // ========================================================================
+        // RFC-HAL-163: TRANSITIONAL COMPATIBILITY LAYER
+        // ========================================================================
+        //
+        // This combined FrameBatches exists ONLY to feed the legacy GPU buffer
+        // update path (`build_gpu_update` / `apply_gpu_update`), which expects
+        // a single FrameBatches for the entire frame.
+        //
+        // **This is explicitly transitional.**
+        //
+        // Semantic limitations of combined batches:
+        // - `overlay_start_batch_idx = 0` is NOT meaningful globally; overlay
+        //   ordering is per-surface, computed in SurfaceCompiledData.
+        // - Batch ordering across surfaces is now implicit (HashMap iteration
+        //   order). Per-surface ordering is preserved within each surface.
+        // - Path clip indices are surface-local; combined clips may have
+        //   duplicates across surfaces.
+        //
+        // Future: GPU buffer management should be refactored to be per-surface
+        // or explicitly multi-surface aware. This combined path is a bridge.
+        // ========================================================================
         let mut combined_batches = Vec::new();
         let mut combined_paths = Vec::new();
         let mut combined_path_clips = Vec::new();
@@ -2697,7 +2716,9 @@ impl WgpuRenderer {
             total_indices: global_index_offset,
             paths: combined_paths,
             path_clips: combined_path_clips,
-            overlay_start_batch_idx: 0, // Not used for combined
+            // TRANSITIONAL: Not meaningful for combined batches; per-surface
+            // overlay ordering is in SurfaceCompiledData.frame_batches
+            overlay_start_batch_idx: 0,
         };
 
         // RFC-HAL-039: Update GPU buffers with combined data
@@ -2722,7 +2743,9 @@ impl WgpuRenderer {
                 (1.0, 1, 1)
             };
 
-        // RFC-HAL-163: Build combined text quads for GPU buffer upload
+        // RFC-HAL-163: TRANSITIONAL - Build combined text quads for GPU buffer upload
+        // Same rationale as combined FrameBatches above - legacy text buffer path
+        // expects a single Vec<TextQuad> for the entire frame.
         let mut combined_text_quads = Vec::new();
         for surface_compiled in surface_data.values() {
             combined_text_quads.extend(surface_compiled.text_quads.clone());

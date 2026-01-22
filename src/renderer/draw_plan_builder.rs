@@ -103,6 +103,17 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
             // INV-SCENE-005: Empty surfaces are valid
             let scene = surface_scenes.get(&surface_id);
 
+            // RFC-HAL-163: Debug validation for missing surface scenes
+            // A visible surface with no scene entry is legal (INV-SCENE-005) but suspicious.
+            // This helps catch bugs where scene setup is incomplete.
+            #[cfg(debug_assertions)]
+            if scene.is_none() {
+                tracing::debug!(
+                    surface_id = ?surface_id.raw(),
+                    "RFC-HAL-163: Visible surface has no scene entry (INV-SCENE-005 allows this, but may indicate incomplete setup)"
+                );
+            }
+
             if let Some(scene) = scene {
                 // Process this surface's scene
                 self.batcher.begin_frame(scene_key);

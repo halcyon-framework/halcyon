@@ -933,7 +933,7 @@ pub struct PathNode {
 }
 
 /// Scene graph - tree of drawable primitives
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SceneGraph {
     pub root: Vec<SceneNode>,
     /// Background clear color for the frame (set from theme.colors.surfaces.base0)
