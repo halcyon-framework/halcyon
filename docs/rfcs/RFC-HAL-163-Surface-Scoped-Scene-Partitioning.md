@@ -1,0 +1,186 @@
+# RFC-HAL-163: Surface-Scoped Scene Partitioning (FOUNDATION)
+
+**Status:** Draft
+**Layer:** Rendering / Scene Architecture
+**Scope:** Scene construction, background prepass, multi-surface rendering
+**Depends on:**
+
+* RFC-HAL-084 (RenderGraph v2)
+* RFC-HAL-150 (Compositor Authority)
+* RFC-HAL-161 (Cross-Window Signals)
+* RFC-HAL-162 (Lifecycle & Teardown)
+
+---
+
+## 1. Problem Statement
+
+Halcyon currently constructs **a single global `SceneGraph` per frame** and distributes it across multiple rendering
+surfaces.
+
+This model breaks down immediately when multiple windows are present:
+
+* Text rendering requires a **background prepass** for LCD-AA.
+* Background nodes are currently global.
+* When text exists but no background nodes are present for a surface, rendering panics (`INV-BG-TEXT-COHERENCE`).
+* Attempting per-window widgets causes multiple layout invocations, violating `SINGLE-LAYOUT-PER-FRAME`.
+
+As a result:
+
+* Multi-window demos are forced into scene-only hacks.
+* Per-window UI is architecturally impossible.
+* Rendering invariants are violated by design, not by bugs.
+
+This RFC introduces **surface-scoped scene partitioning** as a foundation to resolve these issues without weakening
+existing invariants.
+
+---
+
+## 2. Core Principle
+
+> **A rendering surface owns its scene.**
+
+There is no such thing as a “global scene” at render time.
+
+---
+
+## 3. Definitions
+
+* **Surface**: A compositor-managed render target identified by `SurfaceId`.
+* **SceneGraph**: A renderable graph containing background, path, image, and text primitives.
+* **Surface Scene**: A `SceneGraph` that is exclusively rendered into a single `SurfaceId`.
+
+---
+
+## 4. Design Overview
+
+### 4.1 Scene Ownership
+
+* Each `SurfaceId` has **exactly one** `SceneGraph` per frame.
+* SceneGraphs **must not** be shared across surfaces.
+* Empty scenes are valid.
+
+```
+Frame
+ ├─ Layout (global, once)
+ ├─ Scene Extraction
+ │    ├─ Surface A → SceneGraph A
+ │    ├─ Surface B → SceneGraph B
+ │    └─ Surface C → SceneGraph C
+ └─ Render (per surface)
+```
+
+---
+
+### 4.2 Layout Relationship
+
+* Layout remains **global and singular**.
+* Scene extraction happens **after layout**, using layout results.
+* This RFC **does not** introduce per-surface layout passes.
+
+**Invariant preserved:**
+`SINGLE-LAYOUT-PER-FRAME`
+
+---
+
+### 4.3 Background Prepass Isolation
+
+* Background prepass is executed **per surface**.
+* Text primitives in a surface **must** have background-affecting nodes in the same surface.
+* Cross-surface background dependency is illegal.
+
+If violated:
+
+* Debug: panic
+* Release: skip surface render (implementation-defined, but explicit)
+
+---
+
+## 5. Renderer Contract Changes
+
+### 5.1 Old Model (Illegal Going Forward)
+
+```
+build_multi(scene: &SceneGraph, snapshot: Snapshot)
+```
+
+### 5.2 New Model (Required)
+
+```
+build_multi(
+    surface_scenes: &HashMap<SurfaceId, SceneGraph>,
+    snapshot: Snapshot
+)
+```
+
+Renderer guarantees:
+
+* Each surface is rendered using **only its own scene**.
+* No merging, no fallback, no implicit inheritance.
+
+---
+
+## 6. Failure Rules (Binding)
+
+* Text without background nodes **within the same surface** → invariant violation.
+* Rendering a surface with another surface’s nodes → invariant violation.
+* Falling back to a global scene → forbidden.
+* Creating background nodes for a surface implicitly → forbidden.
+
+---
+
+## 7. Required Invariants
+
+| ID            | Invariant                                      |
+|---------------|------------------------------------------------|
+| INV-SCENE-001 | SceneGraphs are surface-scoped                 |
+| INV-SCENE-002 | No cross-surface background or text dependency |
+| INV-SCENE-003 | Layout executes once per frame                 |
+| INV-SCENE-004 | Renderer never sees a mixed scene              |
+| INV-SCENE-005 | Empty surface scenes are valid                 |
+
+---
+
+## 8. Explicit Non-Goals
+
+This RFC does **not** define:
+
+* Widget APIs
+* Per-surface layout
+* UI components
+* Input routing
+* Focus handling
+* Performance optimizations
+* Demo behavior
+
+Those are downstream consumers of this foundation.
+
+---
+
+## 9. Migration Notes
+
+* Existing demos using scene-only rendering remain valid.
+* Widget-based multi-window demos are **blocked until this RFC is implemented**.
+* Any workaround that reintroduces a global scene is forbidden.
+
+---
+
+## 10. Acceptance Criteria
+
+This RFC is considered implementable when:
+
+* Surface-scoped scenes are explicitly represented in code.
+* Renderer interfaces enforce per-surface isolation.
+* Background prepass correctness is mechanically enforceable.
+
+No implementation is required as part of this RFC.
+
+---
+
+## 11. Status
+
+**Draft**
+
+This RFC establishes a non-negotiable foundation.
+All future multi-window UI work depends on it.
+
+**End of RFC-HAL-163**
