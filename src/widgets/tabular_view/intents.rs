@@ -298,39 +298,3 @@ impl From<FocusIntent> for TabularIntent {
         TabularIntent::Focus(intent)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_sort_direction_toggle() {
-        assert_eq!(SortDirection::Ascending.toggle(), SortDirection::Descending);
-        assert_eq!(SortDirection::Descending.toggle(), SortDirection::Ascending);
-    }
-
-    #[test]
-    fn test_intent_column_id_extraction() {
-        let col_id = ColumnId::new();
-        let row_id = RowId::new();
-
-        let resize = ResizeIntent::Begin {
-            column_id: col_id,
-            initial_width: 100.0,
-        };
-        assert_eq!(resize.column_id(), col_id);
-
-        let sort = SortIntent::RequestSort {
-            column_id: col_id,
-            direction: Some(SortDirection::Ascending),
-        };
-        assert_eq!(sort.column_id(), col_id);
-
-        let edit = EditIntent::RequestBeginEdit {
-            row_id,
-            column_id: col_id,
-        };
-        assert_eq!(edit.column_id(), col_id);
-        assert_eq!(edit.row_id(), row_id);
-    }
-}

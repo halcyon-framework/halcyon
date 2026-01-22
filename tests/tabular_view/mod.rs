@@ -1,0 +1,17 @@
+// =============================================================================
+// TabularView Integration Tests
+// =============================================================================
+//
+// All TabularView tests are integration tests exercising only public APIs.
+// No internal state, guards, or private fields are accessed.
+// =============================================================================
+
+mod body_virtualization;
+mod column_model;
+mod geometry_resolution;
+mod guards;
+mod header_projection;
+mod intents;
+mod row_identity_stability;
+mod sort_virtualization;
+mod sort_wiring;

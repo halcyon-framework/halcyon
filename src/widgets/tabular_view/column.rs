@@ -238,39 +238,3 @@ impl Default for ColumnModel {
         Self::new()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_column_id_uniqueness() {
-        let id1 = ColumnId::new();
-        let id2 = ColumnId::new();
-        assert_ne!(id1, id2);
-    }
-
-    #[test]
-    fn test_column_model_versioning() {
-        let mut model = ColumnModel::new();
-        assert_eq!(model.version(), 0);
-
-        model.push(Column::new(100.0));
-        assert_eq!(model.version(), 1);
-
-        let id = model.columns()[0].id;
-        model.set_visible(id, false);
-        assert_eq!(model.version(), 2);
-    }
-
-    #[test]
-    fn test_visible_columns() {
-        let mut model = ColumnModel::new();
-        model.push(Column::new(100.0).with_visible(true));
-        model.push(Column::new(100.0).with_visible(false));
-        model.push(Column::new(100.0).with_visible(true));
-
-        let visible: Vec<_> = model.visible_columns().collect();
-        assert_eq!(visible.len(), 2);
-    }
-}
