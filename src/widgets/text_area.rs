@@ -1937,6 +1937,11 @@ impl Widget for TextArea {
                         self.focused = true;
                         cx.capture_pointer(PointerButton::Primary);
 
+                        // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                        if self.layout_dirty.get() {
+                            self.rebuild_layout_cache_now(cx.text_engine());
+                        }
+
                         // Hit test with proper multi-line support
                         let boundaries = self.state.layout_cache.boundaries();
                         let lines = self.state.layout_cache.lines();
@@ -2053,6 +2058,11 @@ impl Widget for TextArea {
                             let effective_scroll_y = scroll_y + pending_scroll_delta_y;
                             let effective_scroll_x = scroll_x + pending_scroll_delta_x;
 
+                            // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                            if self.layout_dirty.get() {
+                                self.rebuild_layout_cache_now(cx.text_engine());
+                            }
+
                             let boundaries = self.state.layout_cache.boundaries();
                             let lines = self.state.layout_cache.lines();
                             let x_logical = pe.local_pos.0 - padding + effective_scroll_x;
@@ -2087,6 +2097,10 @@ impl Widget for TextArea {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+                        // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                        if self.layout_dirty.get() {
+                            self.rebuild_layout_cache_now(cx.text_engine());
+                        }
                         let boundaries = self.state.layout_cache.boundaries();
                         let lines = self.state.layout_cache.lines();
                         let text = self.state.document.text();
@@ -2106,6 +2120,10 @@ impl Widget for TextArea {
                     PointerEventKind::TripleClick => {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
+                        }
+                        // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                        if self.layout_dirty.get() {
+                            self.rebuild_layout_cache_now(cx.text_engine());
                         }
                         // Triple-click: select entire line
                         let boundaries = self.state.layout_cache.boundaries();
@@ -2179,6 +2197,10 @@ impl Widget for TextArea {
                 modifiers,
                 ..
             }) if self.focused => {
+                // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                if self.layout_dirty.get() {
+                    self.rebuild_layout_cache_now(cx.text_engine());
+                }
                 let boundaries = self.state.layout_cache.boundaries();
 
                 // DEBUG: Epoch validation - assert boundaries are fresh
@@ -2561,6 +2583,10 @@ impl Widget for TextArea {
 
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
+                        // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                        if self.layout_dirty.get() {
+                            self.rebuild_layout_cache_now(cx.text_engine());
+                        }
                         let boundaries = self.state.layout_cache.boundaries();
                         delegate::perform_cut(
                             self.state.document.content_mut(),
@@ -2592,6 +2618,10 @@ impl Widget for TextArea {
                         if !paste_text.is_empty() {
                             let before = self.capture_snapshot();
                             let timestamp = cx.frame_time_ms();
+                            // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                            if self.layout_dirty.get() {
+                                self.rebuild_layout_cache_now(cx.text_engine());
+                            }
                             let boundaries = self.state.layout_cache.boundaries();
                             delegate::perform_paste(
                                 self.state.document.content_mut(),
@@ -2622,6 +2652,10 @@ impl Widget for TextArea {
                 let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
                 let before = self.capture_snapshot();
                 let timestamp = cx.frame_time_ms();
+                // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                if self.layout_dirty.get() {
+                    self.rebuild_layout_cache_now(cx.text_engine());
+                }
                 let boundaries = self.state.layout_cache.boundaries();
                 delegate::perform_text_insert(
                     self.state.document.content_mut(),
@@ -2666,6 +2700,10 @@ impl Widget for TextArea {
                                 &self.state.selection,
                             )
                         });
+                    // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                    if self.layout_dirty.get() {
+                        self.rebuild_layout_cache_now(cx.text_engine());
+                    }
                     let boundaries = self.state.layout_cache.boundaries();
                     delegate::perform_ime_commit_insert(
                         self.state.document.content_mut(),
