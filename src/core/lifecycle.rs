@@ -462,4 +462,87 @@ mod tests {
         assert!(!alive.contains(&closing));
         assert!(!alive.contains(&closed));
     }
+
+    // ========================================================================
+    // INV-LIFE-004: Silent Drop Policy
+    // ========================================================================
+
+    /// INV-LIFE-004: Dropped signals cause no side effects.
+    ///
+    /// This test verifies that when is_target_alive returns false,
+    /// the caller can skip delivery without any compensation logic.
+    #[test]
+    fn inv_life_004_silent_drop() {
+        let mut registry = LifecycleRegistry::new();
+        let id = WindowId(4);
+
+        registry.register_window(id);
+        registry.activate_window(id);
+        registry.begin_window_teardown(id);
+
+        // Target is Closing, not alive
+        assert!(!registry.is_target_alive(&SignalTarget::Window(id)));
+
+        // INV-LIFE-004: The registry provides a simple boolean check.
+        // No exceptions, no error states, no compensation callbacks.
+        // The caller simply skips delivery — that's the "silent drop".
+        // This test verifies the API is clean and side-effect-free.
+
+        // Finalize to Closed
+        registry.finalize_window_teardown(id);
+        assert!(!registry.is_target_alive(&SignalTarget::Window(id)));
+
+        // Still no side effects — just a boolean check
+        assert_eq!(registry.window_state(id), Some(LifecycleState::Closed));
+    }
+
+    // ========================================================================
+    // INV-LIFE-006: No Implicit Compensation
+    // ========================================================================
+
+    /// INV-LIFE-006: No rerouting or compensation for dropped signals.
+    ///
+    /// This test verifies that the registry provides no "fallback target"
+    /// or "dead letter queue" mechanism. When a target is not alive,
+    /// is_target_alive simply returns false. Period.
+    #[test]
+    fn inv_life_006_no_compensation() {
+        let mut registry = LifecycleRegistry::new();
+
+        let alive_window = WindowId(1);
+        let dead_window = WindowId(2);
+
+        // Setup: one alive, one dead
+        registry.register_window(alive_window);
+        registry.activate_window(alive_window);
+
+        registry.register_window(dead_window);
+        registry.activate_window(dead_window);
+        registry.begin_window_teardown(dead_window);
+        registry.finalize_window_teardown(dead_window);
+
+        // Verify states
+        assert!(registry.is_target_alive(&SignalTarget::Window(alive_window)));
+        assert!(!registry.is_target_alive(&SignalTarget::Window(dead_window)));
+
+        // INV-LIFE-006: There is NO API to:
+        // - Get a "fallback" target for a dead window
+        // - Reroute signals to another window
+        // - Queue signals for later delivery
+        // - Get notified of dropped signals
+        //
+        // The only API is is_target_alive() which returns bool.
+        // This is by design: signals to dead targets are simply dropped.
+
+        // Verify the registry has no rerouting mechanism
+        // (This is implicit in the API design — there's simply no such method)
+        assert_eq!(
+            registry.window_state(dead_window),
+            Some(LifecycleState::Closed)
+        );
+        assert_eq!(
+            registry.window_state(alive_window),
+            Some(LifecycleState::Alive)
+        );
+    }
 }

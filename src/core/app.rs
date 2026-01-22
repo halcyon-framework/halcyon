@@ -1755,11 +1755,13 @@ pub fn run_single_frame(
 // ============================================================================
 
 /// RFC-HAL-161: Deliver pending cross-window signals.
+/// RFC-HAL-162: Validates target lifecycle before delivery.
 ///
 /// # Phase Placement (BINDING)
 ///
 /// This function MUST be called in the **Signal Delivery Phase**:
 /// - AFTER: `input_fusion.process_frame()` + `event_router.route_input_event()` loop
+/// - AFTER: teardown phase (RFC-HAL-162)
 /// - BEFORE: `run_single_frame()` (layout + scene + paint)
 ///
 /// # Invariants Enforced
@@ -1767,6 +1769,9 @@ pub fn run_single_frame(
 /// - INV-XWIN-003: Phase-correct delivery (only in this phase)
 /// - INV-XWIN-004: No re-entrancy (bus.drain_pending() asserts this)
 /// - INV-XWIN-005: Deterministic FIFO ordering
+/// - INV-LIFE-002: No post-mortem delivery (target must be Alive)
+/// - INV-LIFE-003: Validity checked at delivery time
+/// - INV-LIFE-004: Dropped signals cause no side effects
 ///
 /// # Example Wiring (in RedrawRequested handler)
 ///
@@ -1780,13 +1785,16 @@ pub fn run_single_frame(
 ///     event_router.route_input_event(...);
 /// }
 ///
-/// // 3. Signal Delivery Phase (RFC-HAL-161)
-/// deliver_signals(&mut signal_bus, |envelope| {
+/// // 3. Teardown phase (RFC-HAL-162)
+/// // lifecycle.process_pending_teardowns();
+///
+/// // 4. Signal Delivery Phase (RFC-HAL-161 + RFC-HAL-162)
+/// deliver_signals(&mut signal_bus, &lifecycle, |envelope| {
 ///     // Handle signal - may enqueue deferred mutations
 ///     // MUST NOT call routing/layout/scene/paint
 /// });
 ///
-/// // 4. Layout + Paint + Render
+/// // 5. Layout + Paint + Render
 /// run_single_frame(...);
 /// ```
 ///
@@ -1802,8 +1810,11 @@ pub fn run_single_frame(
 /// - Update application state
 /// - Enqueue deferred mutations
 /// - Send response signals via `signal_bus.enqueue()`
-pub fn deliver_signals<F>(signal_bus: &mut crate::core::signal_bus::SignalBus, mut handler: F)
-where
+pub fn deliver_signals<F>(
+    signal_bus: &mut crate::core::signal_bus::SignalBus,
+    lifecycle: &crate::core::lifecycle::LifecycleRegistry,
+    mut handler: F,
+) where
     F: FnMut(crate::core::signal_bus::SignalEnvelope),
 {
     // INV-XWIN-003: Phase correctness — must not be in layout/scene/paint.
@@ -1817,7 +1828,20 @@ where
     let signals = signal_bus.drain_pending();
 
     // INV-XWIN-005: Deliver in FIFO order (Vec maintains enqueue order).
+    // INV-LIFE-002/003: Validate target at delivery time, drop if not alive.
     for envelope in signals {
+        // INV-LIFE-003: Check validity at delivery time, not enqueue time.
+        if !lifecycle.is_target_alive(&envelope.target) {
+            // INV-LIFE-002: No post-mortem delivery.
+            // INV-LIFE-004: Silent drop in release, log in debug.
+            #[cfg(debug_assertions)]
+            tracing::debug!(
+                "RFC-HAL-162: Signal dropped — target {:?} not alive (source: {:?})",
+                envelope.target,
+                envelope.source
+            );
+            continue;
+        }
         handler(envelope);
     }
 }

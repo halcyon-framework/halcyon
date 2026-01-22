@@ -3874,6 +3874,7 @@ mod tests {
         // Test that PathSortKey provides correct ordering
         let key1 = PathSortKey {
             z_index: 0,
+            sort_bias: 0,
             clip_id: 0,
             stroke_flag: 0,
             debug_mode: 0,
@@ -3881,6 +3882,7 @@ mod tests {
         };
         let key2 = PathSortKey {
             z_index: 1,
+            sort_bias: 0,
             clip_id: 0,
             stroke_flag: 0,
             debug_mode: 0,
@@ -3888,6 +3890,7 @@ mod tests {
         };
         let key3 = PathSortKey {
             z_index: 0,
+            sort_bias: 0,
             clip_id: 1,
             stroke_flag: 0,
             debug_mode: 0,
@@ -3895,6 +3898,7 @@ mod tests {
         };
         let key4 = PathSortKey {
             z_index: 0,
+            sort_bias: 0,
             clip_id: 0,
             stroke_flag: 1,
             debug_mode: 0,

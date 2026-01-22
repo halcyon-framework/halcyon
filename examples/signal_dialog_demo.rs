@@ -53,6 +53,7 @@
 
 use halcyon::compositor::{Compositor, MultiSurfaceContract, SceneKey};
 use halcyon::core::event::WindowId;
+use halcyon::core::lifecycle::LifecycleRegistry;
 use halcyon::core::math::RectF;
 use halcyon::core::resize_settling::ResizeSettlingManager;
 use halcyon::core::scene::SceneGraph;
@@ -111,6 +112,9 @@ fn main() {
     // RFC-HAL-161: Create signal bus for cross-window communication
     let mut signal_bus = SignalBus::new();
 
+    // RFC-HAL-162: Create lifecycle registry for target validation
+    let mut lifecycle = LifecycleRegistry::new();
+
     // Create event loop
     let event_loop = EventLoop::new().unwrap();
 
@@ -122,6 +126,10 @@ fn main() {
     let scale_factor_parent = parent_window.scale_factor() as f32;
     let physical_size_parent = parent_window.inner_size();
 
+    // RFC-HAL-162: Register and activate parent window
+    lifecycle.register_window(parent_window_id);
+    lifecycle.activate_window(parent_window_id);
+
     // Create child window upfront (winit API limitation)
     let child_window_obj = Window::new(&event_loop, "Edit Dialog - RFC-HAL-161", 350, 150);
     let child_window = Arc::new(child_window_obj.winit_window);
@@ -129,6 +137,10 @@ fn main() {
     let child_window_id = WindowId(1);
     let scale_factor_child = child_window.scale_factor() as f32;
     let physical_size_child = child_window.inner_size();
+
+    // RFC-HAL-162: Register and activate child window
+    lifecycle.register_window(child_window_id);
+    lifecycle.activate_window(child_window_id);
 
     // Create renderer
     let mut renderer = pollster::block_on(WgpuRenderer::new(
@@ -364,11 +376,11 @@ fn main() {
 
                         WinitWindowEvent::RedrawRequested => {
                             // ============================================================
-                            // RFC-HAL-161: SIGNAL DELIVERY PHASE
-                            // AFTER: input processing
+                            // RFC-HAL-161/162: SIGNAL DELIVERY PHASE
+                            // AFTER: input processing + teardown phase
                             // BEFORE: layout + paint
                             // ============================================================
-                            halcyon::core::app::deliver_signals(&mut signal_bus, |envelope| {
+                            halcyon::core::app::deliver_signals(&mut signal_bus, &lifecycle, |envelope| {
                                 // RFC-HAL-161: Explicit addressing visible in output
                                 println!();
                                 println!("╔════════════════════════════════════════════════════╗");

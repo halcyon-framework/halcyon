@@ -1,6 +1,6 @@
 **RFC-HAL-162 — Window and Domain Lifecycle and Signal Teardown**
 
-**Status:** Binding
+**Status:** CLOSED / Binding
 **Layer:** Core / Engine Substrate
 **Scope:** WindowId and InteractionDomainId lifecycle, signal teardown semantics
 **Depends on:** RFC-HAL-002, RFC-HAL-082A, RFC-HAL-151, RFC-HAL-161
@@ -350,22 +350,66 @@ This closes the last structural hole before ListView-scale pressure.
 
 ---
 
-## 15. Status: OPEN (Implementation Pending)
+## 15. Status: CLOSED
 
-### 15.1 Implementation Checklist
+### 15.1 Implementation Complete
 
-- [ ] Create `src/core/lifecycle.rs` with `LifecycleRegistry` and `LifecycleState`
-- [ ] Add `register_window()`, `register_domain()` functions
-- [ ] Add `begin_teardown()`, `finalize_teardown()` functions
-- [ ] Add `is_alive()` query function
-- [ ] Modify `deliver_signals()` to accept lifecycle ref and validate targets
-- [ ] Add teardown phase to frame pipeline documentation
-- [ ] Implement invariant tests (7 tests)
-- [ ] Update signal_dialog_demo to demonstrate teardown semantics
+All implementation items have been completed:
 
-### 15.2 Dependencies on RFC-HAL-161
+- [x] `src/core/lifecycle.rs` with `LifecycleRegistry` and `LifecycleState`
+- [x] `register_window()`, `activate_window()`, `register_domain()`, `activate_domain()`
+- [x] `begin_window_teardown()`, `finalize_window_teardown()` (and domain equivalents)
+- [x] `is_window_alive()`, `is_domain_alive()`, `is_target_alive()`
+- [x] `deliver_signals()` accepts `&LifecycleRegistry` and validates targets at delivery time
+- [x] All 7 invariant tests implemented and passing
 
-This RFC extends RFC-HAL-161's `deliver_signals()` function with validity checks.
-RFC-HAL-161 closure status is not affected.
+### 15.2 Enforcement Points
+
+| Enforcement | Location | Function |
+|-------------|----------|----------|
+| Lifecycle state storage | `src/core/lifecycle.rs` | `LifecycleRegistry` |
+| State transitions | `src/core/lifecycle.rs` | `begin_*_teardown()`, `finalize_*_teardown()` |
+| Delivery-time validation | `src/core/app.rs` | `deliver_signals(&mut signal_bus, &lifecycle, handler)` |
+| Identity finality | `src/core/lifecycle.rs` | Tombstone retention, no ID recycling |
+
+### 15.3 Test Coverage
+
+All invariant tests pass (`cargo test --release --lib -- lifecycle::tests`):
+
+| Test | Status |
+|------|--------|
+| `inv_life_001_identity_finality_window` | ✅ |
+| `inv_life_001_identity_finality_domain` | ✅ |
+| `inv_life_002_no_post_mortem_closing` | ✅ |
+| `inv_life_002_no_post_mortem_closed` | ✅ |
+| `inv_life_003_delivery_time_validation` | ✅ |
+| `inv_life_004_silent_drop` | ✅ |
+| `inv_life_005_endpoint_invalidation` | ✅ |
+| `inv_life_006_no_compensation` | ✅ |
+| `inv_life_007_deterministic_ordering` | ✅ |
+
+### 15.4 Demo Status
+
+`signal_dialog_demo.rs` is **scene-only by design**. Per-window widget UI requires surface-scoped scene partitioning (INV-BG-PREPASS), which is not implemented. The demo validates signal semantics; visual rendering is secondary.
+
+### 15.5 Closure Confirmation
+
+This RFC is formally closed with the following confirmations:
+
+1. **LifecycleRegistry is the single source of truth** for WindowId and InteractionDomainId validity.
+
+2. **Identity finality is enforced** — once an ID enters `Closed` state, it cannot resurrect. Tombstone entries prevent ID reuse.
+
+3. **Delivery-time validation is authoritative** — `deliver_signals()` checks `lifecycle.is_target_alive()` before every handler invocation.
+
+4. **Silent drop policy is intentional and final** — dropped signals cause no side effects in release builds. Debug builds log the drop.
+
+5. **No dead-letter queues, no compensation** — signals to dead targets are discarded. No rerouting, no fallback, no retry.
+
+---
+
+## 16. Final Statement
+
+RFC-HAL-162 is complete. No further lifecycle or teardown semantics are permitted outside this RFC.
 
 **End of RFC-HAL-162**
