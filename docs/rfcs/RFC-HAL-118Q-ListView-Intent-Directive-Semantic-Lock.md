@@ -1,7 +1,11 @@
 # RFC-HAL-118Q — ListView Intent / Directive Semantic Lock
 
-**Status:** Binding — Implemented (ListView v1)
+**Status:** Deprecated
 **Series:** RFC-HAL-118* (ListView)
+
+> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
+> A new RFC series with a correct root abstraction is required.
 **Stage:** 11
 **Applies to:** ListView column interaction pipeline
 **Introduces new behavior:** No

@@ -1,7 +1,11 @@
 # RFC-HAL-118K: ListView Column Pinning Preparation
 
-**Status:** Binding — Preparation Only (ListView v1)
+**Status:** Deprecated
 **Scope:** ListView only
+
+> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
+> A new RFC series with a correct root abstraction is required.
 
 ---
 

@@ -1,7 +1,11 @@
 # RFC-HAL-118L: ListView Column Hit-Zone Contract
 
-**Status:** Implemented — Complete (ListView v1)
+**Status:** Deprecated
 **Layer:** ListView / Header Interaction Geometry
+
+> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
+> A new RFC series with a correct root abstraction is required.
 
 ---
 

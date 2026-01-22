@@ -1,0 +1,165 @@
+# RFC-HAL-171: TabularView — Sort and Header Affordances
+
+**Status:** Draft  
+**Layer:** Interaction Affordance / Intent Emission (Non-Mutating)  
+**Audience:** Engine, Interaction, State  
+**Depends on:**  
+RFC-HAL-009, RFC-HAL-037, RFC-HAL-079, RFC-HAL-140, RFC-HAL-144, RFC-HAL-158  
+**Parent:** RFC-HAL-164  
+**Consumes:** RFC-HAL-165, RFC-HAL-166
+
+---
+
+## 1. Purpose
+
+This RFC defines **sorting affordances exposed through the Header Domain** and the **intent-only contract** for
+requesting sort changes.
+
+It exists to prevent:
+
+- headers mutating data
+- geometry-driven sorting
+- implicit sort state
+- coupling sort logic to layout or rendering
+
+Sorting is a **semantic request**, not a UI action.
+
+---
+
+## 2. Affordance Definition
+
+A **Sort Affordance** is a header-local interaction that emits a sort intent for a specific column.
+
+Affordances may include:
+
+- click / tap
+- keyboard activation
+- context menu action
+
+Affordances are optional per column.
+
+---
+
+## 3. Sort Targeting
+
+**INVARIANT-1:**  
+Every sort intent must reference exactly one `column_id`.
+
+Derived or inferred targets are forbidden.
+
+**INVARIANT-2:**  
+Hidden columns must not emit sort intents.
+
+---
+
+## 4. Sort Intent Model
+
+Sort is expressed via **intent directives** only:
+
+- `RequestSort(column_id, direction | toggle)`
+- `RequestClearSort(column_id)` (optional)
+
+No mutation occurs in the Header Domain.
+
+Upstream resolution decides:
+
+- final direction
+- multi-column behavior
+- data reordering
+- persistence
+
+---
+
+## 5. Interaction Routing
+
+Sort affordances are handled exclusively in the Header Domain.
+
+**INVARIANT-3:**  
+Body interactions must not emit sort intents.
+
+**INVARIANT-4:**  
+Sort intents must not be emitted during resize capture.
+
+---
+
+## 6. Visual State Projection
+
+Visual indicators (icons, arrows, emphasis) are projections of **external sort state**.
+
+Allowed:
+
+- asc/desc indicators
+- priority badges
+- inactive hints
+
+Forbidden:
+
+- storing sort state in header widgets
+- computing sort order locally
+- animating layout based on sort state
+
+---
+
+## 7. Keyboard and Accessibility
+
+Header sort affordances must be addressable via:
+
+- focus navigation
+- activation commands
+
+Accessibility roles are projected; no semantic authority is owned here.
+
+---
+
+## 8. Multi-Sort Awareness
+
+The Header Domain may display multi-sort state but must not manage it.
+
+**INVARIANT-5:**  
+Multi-sort resolution is upstream-only.
+
+Header code must remain stateless regarding ordering rules.
+
+---
+
+## 9. Forbidden Behaviors
+
+Explicitly illegal:
+
+- sorting data inside header handlers
+- reordering rows in response to clicks
+- binding sort direction to geometry
+- emitting sort intents from body cells
+- implicit default sorting
+
+---
+
+## 10. Scope Boundaries
+
+This RFC does **not** define:
+
+- data model
+- persistence
+- multi-column priority rules
+- server-side sorting
+- animations
+
+Those are layered elsewhere.
+
+---
+
+## 11. Relationship to Deprecated RFCs
+
+This RFC replaces sort-affordance intent from:
+
+- RFC-HAL-118H
+
+No behavior is inherited.
+
+---
+
+## 12. Next RFC
+
+RFC-HAL-172 will define:
+
+**Tree Projection over TabularView**

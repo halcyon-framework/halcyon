@@ -2,8 +2,12 @@
 
 **Columnar Views, Headers & Resize Contract**
 
-**Status:** Design — Approved
+**Status:** Deprecated
 **Scope:** Column layout, header interaction, and column resizing
+
+> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
+> A new RFC series with a correct root abstraction is required.
 **Applies to:** ColumnHeader, ColumnView, TableHeader
 **Non-Goals:** Tree semantics (RFC-116), selection logic (RFC-114), virtualization (RFC-118), sorting UI, styling
 

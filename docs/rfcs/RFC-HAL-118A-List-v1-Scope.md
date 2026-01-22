@@ -1,7 +1,11 @@
 # RFC-HAL-118A: List v1 Scope and Non-Goals
 
-**Status:** Binding — Implemented (ListView v1)
+**Status:** Deprecated
 **Layer:** Widget contract (List)
+
+> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
+> A new RFC series with a correct root abstraction is required.
 **Depends on:** RFC-HAL-118, RFC-HAL-114, RFC-HAL-131A/B/C
 **Affects:** `src/widgets/list.rs`, `src/widgets/list_item.rs`
 **Audience:** Engine, Widget, and Demo authors

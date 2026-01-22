@@ -1,7 +1,11 @@
 # RFC-HAL-118H: ListView Sort Affordance Contract
 
-**Status:** Partially Implemented (ListView v1)
+**Status:** Deprecated
 **Layer:** Interaction Affordance / UI Signaling
+
+> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
+> A new RFC series with a correct root abstraction is required.
 
 ---
 

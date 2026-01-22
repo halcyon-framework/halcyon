@@ -2,8 +2,12 @@
 
 **Virtualized ListView & TreeView Contract**
 
-**Status:** Implemented — Complete (ListView v1)
+**Status:** Deprecated
 **Scope:** Virtualization architecture for large item collections
+
+> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
+> A new RFC series with a correct root abstraction is required.
 **Applies to:** VirtualizedListView, VirtualizedTreeView, VirtualizedTable
 **Non-Goals:** Selection semantics (RFC-114), tree interaction (RFC-116), column headers (RFC-117), styling
 

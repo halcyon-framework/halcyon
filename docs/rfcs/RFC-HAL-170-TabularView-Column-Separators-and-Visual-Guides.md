@@ -1,0 +1,161 @@
+# RFC-HAL-170: TabularView — Column Separators and Visual Guides
+
+**Status:** Draft  
+**Layer:** Structural Visualization (Non-Authoritative)  
+**Audience:** Engine, Rendering, Interaction  
+**Depends on:**  
+RFC-HAL-024, RFC-HAL-141, RFC-HAL-142, RFC-HAL-158  
+**Parent:** RFC-HAL-164  
+**Consumes:** RFC-HAL-165, RFC-HAL-166, RFC-HAL-168, RFC-HAL-169
+
+---
+
+## 1. Purpose
+
+This RFC defines **column separators and visual guides** for TabularView.
+
+It exists to ensure separators are:
+
+- visually consistent
+- geometrically derived
+- non-authoritative
+- incapable of mutating layout or state
+
+Separators are **guides**, not structure.
+
+---
+
+## 2. Separator Definition
+
+A **Column Separator** is a visual guide rendered at the boundary between two adjacent visible columns.
+
+Separators:
+
+- have no identity
+- have no state
+- do not participate in layout
+- do not own hit-testing authority
+
+They are derived strictly from resolved column geometry.
+
+---
+
+## 3. Geometry Derivation
+
+Separator position is derived as:
+
+```
+
+separator_x = column.x_offset + column.width
+
+```
+
+**INVARIANT-1:**  
+Separator geometry must be derived from the Column Geometry Table only.
+
+**INVARIANT-2:**  
+Separators must not compute or adjust column offsets or widths.
+
+---
+
+## 4. Rendering Rules
+
+Separators are rendered as part of the TabularView visual pass.
+
+Allowed:
+
+- lines
+- dashed guides
+- hover highlights
+- active resize indicators
+
+Forbidden:
+
+- geometry mutation
+- layout invalidation
+- state storage
+
+---
+
+## 5. Interaction Relationship
+
+Separators may be visually associated with resize hit-zones but must not own them.
+
+**INVARIANT-3:**  
+Hit-testing for resize initiation belongs to the Header Domain, not to separators.
+
+Separators may visually respond to hover state emitted by interaction code.
+
+---
+
+## 6. Visibility and Styling
+
+Separator visibility may depend on:
+
+- column visibility
+- density mode
+- theme rules
+
+Styling is:
+
+- purely visual
+- frame-local
+- non-persistent
+
+---
+
+## 7. Scroll and Transform Behavior
+
+Separators must respect horizontal scroll transforms.
+
+**INVARIANT-4:**  
+Scroll offset applies uniformly to:
+
+- columns
+- header cells
+- separators
+
+No compensating transforms are permitted.
+
+---
+
+## 8. Forbidden Behaviors
+
+Explicitly illegal:
+
+- storing separator geometry
+- snapping resize deltas to separator visuals
+- using separators as interaction sources
+- conditional separator layout per row
+- separator-driven column logic
+
+---
+
+## 9. Scope Boundaries
+
+This RFC does **not** define:
+
+- resize hit-zone geometry
+- snapping rules
+- column pinning visuals
+- footer separators
+
+Those are layered later.
+
+---
+
+## 10. Relationship to Deprecated RFCs
+
+This RFC replaces visual separator intent from:
+
+- RFC-HAL-118J
+
+No semantics are inherited.
+
+---
+
+## 11. Next RFC
+
+RFC-HAL-171 will define:
+
+**Sort and Header Affordances**

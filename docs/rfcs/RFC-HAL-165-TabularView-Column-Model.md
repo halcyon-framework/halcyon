@@ -1,0 +1,180 @@
+# RFC-HAL-165: TabularView — Column Model and Geometry Resolution
+
+**Status:** Draft  
+**Layer:** Structural Geometry / Layout Authority  
+**Audience:** Engine, Layout, Virtualization, Widget Authors  
+**Depends on:**  
+RFC-HAL-008, RFC-HAL-024, RFC-HAL-141, RFC-HAL-145, RFC-HAL-146, RFC-HAL-158  
+**Parent:** RFC-HAL-164
+
+---
+
+## 1. Purpose
+
+This RFC defines the **Column Model** for TabularView and establishes the **single authoritative mechanism** for column
+geometry resolution.
+
+It exists to permanently prevent the previous failure mode where:
+
+* columns were implicit
+* widths were inferred downstream
+* headers and rows disagreed on geometry
+* resize logic leaked across layers
+
+---
+
+## 2. Column Model Definition
+
+A **Column** is a first-class structural unit with immutable identity.
+
+Each column has:
+
+* `column_id` (stable, opaque)
+* `min_width`
+* `max_width`
+* `preferred_width`
+* `flex` (optional)
+* `visibility` (boolean)
+
+Columns are **ordered** and **contiguous**.
+
+No column may exist without being registered in the Column Model.
+
+---
+
+## 3. Column Model Ownership
+
+**INVARIANT-1:**  
+The Column Model is **owned exclusively by TabularView**.
+
+**INVARIANT-2:**  
+Projections may observe column state but must not mutate it.
+
+**INVARIANT-3:**  
+No other widget may create, destroy, or reorder columns.
+
+Violations are fatal.
+
+---
+
+## 4. Geometry Resolution Phase
+
+Column geometry is resolved during the **layout phase**, before any projection runs.
+
+Resolution inputs:
+
+* available horizontal extent
+* column constraints
+* visibility mask
+
+Resolution outputs (per column):
+
+* `x_offset`
+* `resolved_width`
+
+These outputs are **frame-local**, immutable, and versioned.
+
+---
+
+## 5. Single-Layout-Per-Frame Enforcement
+
+**INVARIANT-4:**  
+Column geometry is resolved **at most once per frame**.
+
+**INVARIANT-5:**  
+Any attempt to read column geometry before resolution is illegal.
+
+**INVARIANT-6:**  
+Any attempt to re-resolve geometry after resolution is illegal.
+
+This is enforced by layout authority wiring.
+
+---
+
+## 6. Flex Resolution Rules
+
+If flex columns exist:
+
+1. Fixed-width columns are resolved first.
+2. Remaining space is distributed by flex weights.
+3. Min/max constraints are enforced strictly.
+4. Overflow is clipped, not redistributed.
+
+No projection may override these rules.
+
+---
+
+## 7. Visibility Semantics
+
+Invisible columns:
+
+* participate in model ordering
+* do not consume width
+* do not generate geometry
+* preserve identity
+
+Visibility toggling is a **structural mutation** and triggers layout invalidation.
+
+---
+
+## 8. Column Identity Guarantees
+
+**INVARIANT-7:**  
+Column identity is stable across frames, scrolling, and virtualization.
+
+This enables:
+
+* header ↔ cell alignment
+* state externalization
+* persistent user customization
+
+Identity stability is mandatory even when columns are hidden.
+
+---
+
+## 9. Forbidden Behaviors
+
+Explicitly illegal:
+
+* computing column widths in Header or Row code
+* deriving geometry from text measurement in projections
+* resizing columns during paint or input dispatch
+* per-row column adjustments
+* treating columns as decoration
+
+Any of the above is grounds for rejection.
+
+---
+
+## 10. Scope Boundaries
+
+This RFC does **not** define:
+
+* resize interaction
+* sorting
+* pinning
+* scrolling
+* tree indentation
+
+Those are layered later and must consume this model unchanged.
+
+---
+
+## 11. Relationship to Deprecated RFCs
+
+This RFC replaces all geometry-related intent from:
+
+* RFC-HAL-117
+* RFC-HAL-118B–118P
+
+No logic or assumptions are inherited.
+
+---
+
+## 12. Next RFC
+
+RFC-HAL-166 will define:
+
+**Header / Body / Footer Domains and Their Wiring**
+
+No interaction semantics yet.
