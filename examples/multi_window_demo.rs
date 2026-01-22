@@ -10,6 +10,7 @@
 //! 3. register_render_target() works (surface registration)
 //! 4. Both windows render via compile_multi()/render_multi()
 //! 5. Resize/close isolation works
+//! 6. Resize settling coalesces burst events (ResizeSettlingManager)
 //!
 //! # MultiSurfaceContract Usage
 //!
@@ -31,6 +32,7 @@
 
 use halcyon::compositor::{Compositor, MultiSurfaceContract, SceneKey};
 use halcyon::core::math::RectF;
+use halcyon::core::resize_settling::ResizeSettlingManager;
 use halcyon::platform::window::Window;
 use halcyon::renderer::DrawPlanBuilder;
 use halcyon::renderer::wgpu_renderer::WgpuRenderer;
@@ -52,6 +54,7 @@ fn main() {
     println!("  - Both render simultaneously (same clear color for now)");
     println!("  - Resizing one window does NOT affect the other");
     println!("  - Closing one window does NOT crash the other");
+    println!("  - Resize events are coalesced (ResizeSettlingManager)");
     println!();
     println!("Press Escape or close both windows to exit.");
     println!("================================================");
@@ -126,14 +129,20 @@ fn main() {
         )
         .expect("RFC-HAL-081B: Failed to register surface 2");
 
+    // Resize settling manager — coalesces resize events per surface
+    let mut resize_manager = ResizeSettlingManager::new();
+    resize_manager.register(surface_id1, (physical_size1.width, physical_size1.height));
+    resize_manager.register(surface_id2, (physical_size2.width, physical_size2.height));
+
+    // Map winit window ID to surface ID for resize routing
+    let mut winit_to_surface: HashMap<WinitWindowId, halcyon::compositor::SurfaceId> =
+        HashMap::new();
+    winit_to_surface.insert(winit_id1, surface_id1);
+    winit_to_surface.insert(winit_id2, surface_id2);
+
     // Track which windows are still open
     let mut window1_open = true;
     let mut window2_open = true;
-
-    // Track physical sizes for resize handling
-    let mut sizes: HashMap<WinitWindowId, (u32, u32)> = HashMap::new();
-    sizes.insert(winit_id1, (physical_size1.width, physical_size1.height));
-    sizes.insert(winit_id2, (physical_size2.width, physical_size2.height));
 
     // DrawPlanBuilder for multi-surface scene construction
     let mut draw_plan_builder: DrawPlanBuilder<MultiSurfaceContract> = DrawPlanBuilder::new();
@@ -155,11 +164,13 @@ fn main() {
                             if window_id == winit_id1 && window1_open {
                                 println!("Window 1 close requested");
                                 window1_open = false;
+                                resize_manager.unregister(surface_id1);
                                 compositor.destroy_surface(surface_id1);
                                 let _ = renderer.unregister_render_target(surface_id1);
                             } else if window_id == winit_id2 && window2_open {
                                 println!("Window 2 close requested");
                                 window2_open = false;
+                                resize_manager.unregister(surface_id2);
                                 compositor.destroy_surface(surface_id2);
                                 let _ = renderer.unregister_render_target(surface_id2);
                             }
@@ -173,40 +184,21 @@ fn main() {
 
                         WinitWindowEvent::Resized(size) => {
                             if size.width > 0 && size.height > 0 {
-                                sizes.insert(window_id, (size.width, size.height));
+                                // Route resize to appropriate surface via resize settling manager
+                                if let Some(&surface_id) = winit_to_surface.get(&window_id) {
+                                    let immediate = resize_manager
+                                        .record_pending(surface_id, (size.width, size.height));
 
-                                if window_id == winit_id1 && window1_open {
-                                    println!("Window 1 resized to {}x{}", size.width, size.height);
-                                    let _ = renderer.resize_render_target(
-                                        surface_id1,
-                                        (size.width, size.height),
-                                    );
-                                    // INV-SCALE-001: Per-target scale factor from registry
-                                    let sf = renderer.scale_factor(surface_id1);
-
-                                    // Update compositor viewport for surface 1
-                                    let logical_w = size.width as f32 / sf;
-                                    let logical_h = size.height as f32 / sf;
-                                    compositor.set_surface_bounds(
-                                        surface_id1,
-                                        RectF::new(0.0, 0.0, logical_w, logical_h),
-                                    );
-                                } else if window_id == winit_id2 && window2_open {
-                                    println!("Window 2 resized to {}x{}", size.width, size.height);
-                                    let _ = renderer.resize_render_target(
-                                        surface_id2,
-                                        (size.width, size.height),
-                                    );
-                                    // INV-SCALE-001: Per-target scale factor from registry
-                                    let sf = renderer.scale_factor(surface_id2);
-
-                                    // Update compositor viewport for surface 2
-                                    let logical_w = size.width as f32 / sf;
-                                    let logical_h = size.height as f32 / sf;
-                                    compositor.set_surface_bounds(
-                                        surface_id2,
-                                        RectF::new(0.0, 0.0, logical_w, logical_h),
-                                    );
+                                    // If threshold exceeded, apply immediately
+                                    if immediate {
+                                        apply_resize(
+                                            surface_id,
+                                            (size.width, size.height),
+                                            &mut renderer,
+                                            &mut compositor,
+                                            &mut resize_manager,
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -272,6 +264,17 @@ fn main() {
                 }
 
                 WinitEvent::AboutToWait => {
+                    // Apply any pending resizes (settling point)
+                    for (surface_id, size) in resize_manager.drain_pending() {
+                        apply_resize(
+                            surface_id,
+                            size,
+                            &mut renderer,
+                            &mut compositor,
+                            &mut resize_manager,
+                        );
+                    }
+
                     // Request continuous redraws
                     if window1_open {
                         window1.request_redraw();
@@ -285,4 +288,20 @@ fn main() {
             }
         })
         .unwrap();
+}
+
+/// Apply a resize to renderer and compositor.
+fn apply_resize(
+    surface_id: halcyon::compositor::SurfaceId,
+    size: (u32, u32),
+    renderer: &mut WgpuRenderer,
+    compositor: &mut Compositor,
+    resize_manager: &mut ResizeSettlingManager,
+) {
+    let _ = renderer.resize_render_target(surface_id, size);
+    let sf = renderer.scale_factor(surface_id);
+    let logical_w = size.0 as f32 / sf;
+    let logical_h = size.1 as f32 / sf;
+    compositor.set_surface_bounds(surface_id, RectF::new(0.0, 0.0, logical_w, logical_h));
+    resize_manager.mark_applied(surface_id);
 }

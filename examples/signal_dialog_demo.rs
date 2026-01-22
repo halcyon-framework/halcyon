@@ -29,6 +29,7 @@
 use halcyon::compositor::{Compositor, MultiSurfaceContract, SceneKey};
 use halcyon::core::event::WindowId;
 use halcyon::core::math::RectF;
+use halcyon::core::resize_settling::ResizeSettlingManager;
 use halcyon::core::scene::{Color, SceneGraph};
 use halcyon::core::signal_bus::{SignalBus, SignalEnvelope, SignalKind, SignalPayload};
 use halcyon::platform::window::Window;
@@ -152,16 +153,22 @@ fn main() {
     // Dialog state - child window always exists but is only "logically open" when this is Some
     let mut child_state: Option<ChildWindowState> = None;
 
-    // Track sizes
-    let mut sizes: HashMap<WinitWindowId, (u32, u32)> = HashMap::new();
-    sizes.insert(
-        parent_winit_id,
+    // Resize settling manager — coalesces resize events per surface
+    let mut resize_manager = ResizeSettlingManager::new();
+    resize_manager.register(
+        parent_surface_id,
         (physical_size_parent.width, physical_size_parent.height),
     );
-    sizes.insert(
-        child_winit_id,
+    resize_manager.register(
+        child_surface_id,
         (physical_size_child.width, physical_size_child.height),
     );
+
+    // Map winit window ID to surface ID for resize routing
+    let mut winit_to_surface: HashMap<WinitWindowId, halcyon::compositor::SurfaceId> =
+        HashMap::new();
+    winit_to_surface.insert(parent_winit_id, parent_surface_id);
+    winit_to_surface.insert(child_winit_id, child_surface_id);
 
     // DrawPlanBuilder
     let mut draw_plan_builder: DrawPlanBuilder<MultiSurfaceContract> = DrawPlanBuilder::new();
@@ -198,37 +205,21 @@ fn main() {
 
                         WinitWindowEvent::Resized(size) => {
                             if size.width > 0 && size.height > 0 {
-                                sizes.insert(window_id, (size.width, size.height));
-                                if is_parent {
-                                    let _ = renderer.resize_render_target(
-                                        parent_surface_id,
-                                        (size.width, size.height),
-                                    );
-                                    let sf = renderer.scale_factor(parent_surface_id);
-                                    compositor.set_surface_bounds(
-                                        parent_surface_id,
-                                        RectF::new(
-                                            0.0,
-                                            0.0,
-                                            size.width as f32 / sf,
-                                            size.height as f32 / sf,
-                                        ),
-                                    );
-                                } else if is_child {
-                                    let _ = renderer.resize_render_target(
-                                        child_surface_id,
-                                        (size.width, size.height),
-                                    );
-                                    let sf = renderer.scale_factor(child_surface_id);
-                                    compositor.set_surface_bounds(
-                                        child_surface_id,
-                                        RectF::new(
-                                            0.0,
-                                            0.0,
-                                            size.width as f32 / sf,
-                                            size.height as f32 / sf,
-                                        ),
-                                    );
+                                // Route resize to appropriate surface via resize settling manager
+                                if let Some(&surface_id) = winit_to_surface.get(&window_id) {
+                                    let immediate = resize_manager
+                                        .record_pending(surface_id, (size.width, size.height));
+
+                                    // If threshold exceeded, apply immediately
+                                    if immediate {
+                                        apply_resize(
+                                            surface_id,
+                                            (size.width, size.height),
+                                            &mut renderer,
+                                            &mut compositor,
+                                            &mut resize_manager,
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -435,6 +426,17 @@ fn main() {
                 }
 
                 WinitEvent::AboutToWait => {
+                    // Apply any pending resizes (settling point)
+                    for (surface_id, size) in resize_manager.drain_pending() {
+                        apply_resize(
+                            surface_id,
+                            size,
+                            &mut renderer,
+                            &mut compositor,
+                            &mut resize_manager,
+                        );
+                    }
+
                     parent_window.request_redraw();
                     child_window.request_redraw();
                 }
@@ -443,4 +445,20 @@ fn main() {
             }
         })
         .unwrap();
+}
+
+/// Apply a resize to renderer and compositor.
+fn apply_resize(
+    surface_id: halcyon::compositor::SurfaceId,
+    size: (u32, u32),
+    renderer: &mut WgpuRenderer,
+    compositor: &mut Compositor,
+    resize_manager: &mut ResizeSettlingManager,
+) {
+    let _ = renderer.resize_render_target(surface_id, size);
+    let sf = renderer.scale_factor(surface_id);
+    let logical_w = size.0 as f32 / sf;
+    let logical_h = size.1 as f32 / sf;
+    compositor.set_surface_bounds(surface_id, RectF::new(0.0, 0.0, logical_w, logical_h));
+    resize_manager.mark_applied(surface_id);
 }
