@@ -152,6 +152,42 @@ thread_local! {
     static CURRENT_FRAME_NUMBER: Cell<u64> = const { Cell::new(0) };
 }
 
+// ============================================================================
+// RFC-HAL-161: SIGNAL DELIVERY PHASE GUARD
+// ============================================================================
+//
+// INV-XWIN-003: Signal delivery must not occur during layout/scene/paint.
+// This thread-local tracks whether we're in a "frame critical section" where
+// signal delivery is forbidden.
+//
+// Set to true at start of layout_tree(), cleared at end of run_single_frame().
+// deliver_signals() asserts this is false in debug builds.
+
+thread_local! {
+    /// True when inside layout/scene/paint (signal delivery forbidden)
+    static IN_FRAME_CRITICAL_SECTION: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Enter the frame critical section (layout/scene/paint).
+/// Signal delivery is forbidden while this is active.
+#[inline]
+fn frame_critical_section_enter() {
+    IN_FRAME_CRITICAL_SECTION.with(|c| c.set(true));
+}
+
+/// Exit the frame critical section.
+#[inline]
+fn frame_critical_section_exit() {
+    IN_FRAME_CRITICAL_SECTION.with(|c| c.set(false));
+}
+
+/// Check if we're currently in a frame critical section.
+/// Used by deliver_signals() to enforce INV-XWIN-003.
+#[inline]
+pub fn in_frame_critical_section() -> bool {
+    IN_FRAME_CRITICAL_SECTION.with(|c| c.get())
+}
+
 /// Called at start of each frame to reset layout_tree call counter
 fn frame_begin_layout_tracking() {
     LAYOUT_TREE_CALLS_THIS_FRAME.with(|c| c.set(0));
@@ -1647,6 +1683,9 @@ pub fn run_single_frame(
     draw_plan_builder: &mut crate::renderer::DrawPlanBuilder,
     compositor: &crate::compositor::Compositor,
 ) {
+    // RFC-HAL-161: Enter frame critical section (signal delivery forbidden)
+    frame_critical_section_enter();
+
     // Build scene (layout + paint)
     // Note: frame_time_ms = 0 since this is a single-frame render without ticker
     // RFC-HAL-021 Stage 3: Empty TransitionLayer for single-frame render (no animations)
@@ -1706,6 +1745,9 @@ pub fn run_single_frame(
             tracing::error!("Multi-surface compile error: {:?}", e);
         }
     }
+
+    // RFC-HAL-161: Exit frame critical section
+    frame_critical_section_exit();
 }
 
 // ============================================================================
@@ -1764,7 +1806,13 @@ pub fn deliver_signals<F>(signal_bus: &mut crate::core::signal_bus::SignalBus, m
 where
     F: FnMut(crate::core::signal_bus::SignalEnvelope),
 {
-    // INV-XWIN-003: Phase correctness is caller's responsibility.
+    // INV-XWIN-003: Phase correctness — must not be in layout/scene/paint.
+    debug_assert!(
+        !in_frame_critical_section(),
+        "INV-XWIN-003 VIOLATION: deliver_signals() called during layout/scene/paint. \
+         Signal delivery must occur BEFORE run_single_frame()."
+    );
+
     // INV-XWIN-004: drain_pending() asserts no re-entrancy in debug builds.
     let signals = signal_bus.drain_pending();
 

@@ -718,4 +718,162 @@ mod tests {
 
         // No OS types (RawWindowHandle, HWND, etc.) appear in the signal API
     }
+
+    // ========================================================================
+    // RFC-HAL-161: Cross-Window Signal Flow Regression Test
+    // ========================================================================
+
+    /// RFC-HAL-161 REGRESSION: Headless cross-window signal flow.
+    ///
+    /// Validates the complete enqueue → deliver → state mutation cycle
+    /// without renderer, windows, or winit. This is CI-safe and deterministic.
+    ///
+    /// Scenario: Parent window opens dialog, dialog sends confirm with value,
+    /// parent receives and updates state.
+    #[test]
+    fn rfc_hal_161_cross_window_signal_flow() {
+        // Application state (simulates record being edited)
+        let mut record_name = "Initial".to_string();
+
+        // Window IDs (Halcyon-internal, not OS handles)
+        let parent_window = WindowId(0);
+        let dialog_window = WindowId(1);
+
+        // Create signal bus
+        let mut bus = SignalBus::new();
+
+        // Phase 1: Dialog enqueues DialogConfirm signal to parent
+        // (Simulates user pressing Save in dialog)
+        bus.enqueue(SignalEnvelope::window_to_window(
+            dialog_window,
+            parent_window,
+            SignalKind::Response,
+            SignalPayload::DialogConfirm {
+                value: Some("Updated Value".to_string()),
+            },
+        ));
+
+        assert_eq!(bus.pending_count(), 1, "Signal should be queued");
+
+        // Phase 2: Signal Delivery Phase (via deliver_signals)
+        // Note: Using drain_pending directly since deliver_signals requires
+        // the phase guard infrastructure from app.rs context.
+        let signals = bus.drain_pending();
+
+        // Phase 3: Handler processes signals and mutates state
+        for envelope in signals {
+            // Verify addressing
+            assert_eq!(envelope.source, SignalSource::Window(dialog_window));
+            assert_eq!(envelope.target, SignalTarget::Window(parent_window));
+            assert_eq!(envelope.kind, SignalKind::Response);
+
+            // Handle DialogConfirm — mutate application state
+            if let SignalPayload::DialogConfirm {
+                value: Some(new_name),
+            } = envelope.payload
+            {
+                record_name = new_name;
+            }
+        }
+
+        // Phase 4: Verify state mutation occurred
+        assert_eq!(
+            record_name, "Updated Value",
+            "Record should be updated by signal"
+        );
+        assert!(bus.is_empty(), "Bus should be empty after delivery");
+    }
+
+    /// RFC-HAL-161 REGRESSION: Bidirectional signal flow (request/response).
+    ///
+    /// Validates request → response pattern without visual infrastructure.
+    #[test]
+    fn rfc_hal_161_request_response_pattern() {
+        let window_a = WindowId(10);
+        let window_b = WindowId(20);
+
+        let mut bus = SignalBus::new();
+
+        // Window A sends request to Window B
+        bus.enqueue(SignalEnvelope::window_to_window(
+            window_a,
+            window_b,
+            SignalKind::Request,
+            SignalPayload::Custom {
+                id: 1,
+                data: b"get_status".to_vec(),
+            },
+        ));
+
+        // Drain and "process" request (Window B logic)
+        let requests = bus.drain_pending();
+        assert_eq!(requests.len(), 1);
+
+        for req in requests {
+            // Window B receives request, sends response
+            if let SignalPayload::Custom { id: 1, .. } = req.payload {
+                bus.enqueue(SignalEnvelope::window_to_window(
+                    window_b,
+                    window_a,
+                    SignalKind::Response,
+                    SignalPayload::Custom {
+                        id: 1,
+                        data: b"status_ok".to_vec(),
+                    },
+                ));
+            }
+        }
+
+        // Drain and "process" response (Window A logic)
+        let responses = bus.drain_pending();
+        assert_eq!(responses.len(), 1);
+
+        let resp = &responses[0];
+        assert_eq!(resp.source, SignalSource::Window(window_b));
+        assert_eq!(resp.target, SignalTarget::Window(window_a));
+        assert_eq!(resp.kind, SignalKind::Response);
+
+        if let SignalPayload::Custom { id, data } = &resp.payload {
+            assert_eq!(*id, 1);
+            assert_eq!(data, b"status_ok");
+        } else {
+            panic!("Expected Custom payload");
+        }
+    }
+
+    /// RFC-HAL-161 REGRESSION: DialogCancel signal flow.
+    ///
+    /// Validates cancel path preserves original state.
+    #[test]
+    fn rfc_hal_161_dialog_cancel_preserves_state() {
+        let mut record_name = "Original".to_string();
+        let parent = WindowId(0);
+        let dialog = WindowId(1);
+
+        let mut bus = SignalBus::new();
+
+        // Dialog sends cancel
+        bus.enqueue(SignalEnvelope::window_to_window(
+            dialog,
+            parent,
+            SignalKind::Response,
+            SignalPayload::DialogCancel,
+        ));
+
+        // Deliver
+        for envelope in bus.drain_pending() {
+            match envelope.payload {
+                SignalPayload::DialogConfirm { value: Some(v) } => {
+                    record_name = v;
+                }
+                SignalPayload::DialogCancel => {
+                    // Cancel: do not modify state
+                }
+                _ => {}
+            }
+        }
+
+        // State unchanged
+        assert_eq!(record_name, "Original", "Cancel should not modify state");
+    }
 }

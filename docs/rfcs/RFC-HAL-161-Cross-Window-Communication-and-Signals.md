@@ -331,7 +331,15 @@ These do not block initial implementation.
 | Function | Location | Description |
 |----------|----------|-------------|
 | `deliver_signals()` | `src/core/app.rs` | Phase-correct delivery helper |
+| `in_frame_critical_section()` | `src/core/app.rs` | Phase guard: true during layout/scene/paint |
+| `frame_critical_section_enter()` | `src/core/app.rs` | Enter forbidden zone (called by run_single_frame) |
+| `frame_critical_section_exit()` | `src/core/app.rs` | Exit forbidden zone (called by run_single_frame) |
 | `Window::with_endpoint()` | `src/platform/window.rs` | Window spawn with endpoint hook |
+
+**Phase Enforcement (INV-XWIN-003):**
+
+`deliver_signals()` asserts in debug builds that `in_frame_critical_section() == false`.
+`run_single_frame()` sets the critical section flag, making signal delivery during layout/scene/paint a fatal assertion failure.
 
 ### 13.3 Invariant Enforcement Tests
 
@@ -346,6 +354,16 @@ These do not block initial implementation.
 | INV-XWIN-006 | `inv_xwin_006_isolation_compatibility` | `src/core/signal_bus.rs` |
 | INV-XWIN-007 | `inv_xwin_007_typed_payload` | `src/core/signal_bus.rs` |
 | INV-XWIN-008 | `inv_xwin_008_bounded_backpressure` | `src/core/signal_bus.rs` |
+
+### 13.4 Cross-Window Flow Regression Tests (Headless, CI-Safe)
+
+| Test | Description | Location |
+|------|-------------|----------|
+| `rfc_hal_161_cross_window_signal_flow` | Dialog confirm → state mutation | `src/core/signal_bus.rs` |
+| `rfc_hal_161_request_response_pattern` | Bidirectional request/response | `src/core/signal_bus.rs` |
+| `rfc_hal_161_dialog_cancel_preserves_state` | Cancel preserves original state | `src/core/signal_bus.rs` |
+
+These tests exercise the complete enqueue → deliver → state mutation cycle without renderer, windows, or winit.
 
 ---
 
