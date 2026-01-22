@@ -158,6 +158,22 @@ impl ResizeSettlingManager {
         self.surfaces.values().any(|s| s.in_progress())
     }
 
+    /// Check if a specific surface has resize in progress.
+    pub fn in_progress(&self, surface_id: SurfaceId) -> bool {
+        self.surfaces
+            .get(&surface_id)
+            .map_or(false, |s| s.in_progress())
+    }
+
+    /// Get all surfaces currently in resize-active state.
+    pub fn surfaces_in_progress(&self) -> Vec<SurfaceId> {
+        self.surfaces
+            .iter()
+            .filter(|(_, state)| state.in_progress())
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     /// Get all surfaces that need resize applied.
     pub fn surfaces_needing_apply(&self) -> Vec<SurfaceId> {
         self.surfaces

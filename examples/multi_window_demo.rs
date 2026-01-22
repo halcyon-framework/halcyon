@@ -250,12 +250,22 @@ fn main() {
                                 }
                             }
 
-                            // Request redraw for both windows
-                            if window1_open {
-                                window1.request_redraw();
-                            }
-                            if window2_open {
-                                window2.request_redraw();
+                            // Redraw suppression policy: during active resize, only
+                            // the resizing surface redraws. Others freeze until settled.
+                            if resize_manager.any_in_progress() {
+                                if window1_open && resize_manager.in_progress(surface_id1) {
+                                    window1.request_redraw();
+                                }
+                                if window2_open && resize_manager.in_progress(surface_id2) {
+                                    window2.request_redraw();
+                                }
+                            } else {
+                                if window1_open {
+                                    window1.request_redraw();
+                                }
+                                if window2_open {
+                                    window2.request_redraw();
+                                }
                             }
                         }
 
@@ -275,12 +285,23 @@ fn main() {
                         );
                     }
 
-                    // Request continuous redraws
-                    if window1_open {
-                        window1.request_redraw();
-                    }
-                    if window2_open {
-                        window2.request_redraw();
+                    // Redraw suppression policy: during active resize, only
+                    // the resizing surface redraws. Others freeze until settled.
+                    if resize_manager.any_in_progress() {
+                        if window1_open && resize_manager.in_progress(surface_id1) {
+                            window1.request_redraw();
+                        }
+                        if window2_open && resize_manager.in_progress(surface_id2) {
+                            window2.request_redraw();
+                        }
+                    } else {
+                        // No resize active — all windows redraw normally
+                        if window1_open {
+                            window1.request_redraw();
+                        }
+                        if window2_open {
+                            window2.request_redraw();
+                        }
                     }
                 }
 

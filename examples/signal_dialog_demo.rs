@@ -417,8 +417,19 @@ fn main() {
                                 Err(e) => eprintln!("Render error: {:?}", e),
                             }
 
-                            parent_window.request_redraw();
-                            child_window.request_redraw();
+                            // Redraw suppression policy: during active resize, only
+                            // the resizing surface redraws. Others freeze until settled.
+                            if resize_manager.any_in_progress() {
+                                if resize_manager.in_progress(parent_surface_id) {
+                                    parent_window.request_redraw();
+                                }
+                                if resize_manager.in_progress(child_surface_id) {
+                                    child_window.request_redraw();
+                                }
+                            } else {
+                                parent_window.request_redraw();
+                                child_window.request_redraw();
+                            }
                         }
 
                         _ => {}
@@ -437,8 +448,20 @@ fn main() {
                         );
                     }
 
-                    parent_window.request_redraw();
-                    child_window.request_redraw();
+                    // Redraw suppression policy: during active resize, only
+                    // the resizing surface redraws. Others freeze until settled.
+                    if resize_manager.any_in_progress() {
+                        if resize_manager.in_progress(parent_surface_id) {
+                            parent_window.request_redraw();
+                        }
+                        if resize_manager.in_progress(child_surface_id) {
+                            child_window.request_redraw();
+                        }
+                    } else {
+                        // No resize active — all windows redraw normally
+                        parent_window.request_redraw();
+                        child_window.request_redraw();
+                    }
                 }
 
                 _ => {}
