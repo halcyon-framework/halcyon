@@ -375,3 +375,76 @@ It adds **communication without authority**, **coordination without coupling**, 
 preserving Halcyon's core sovereignty guarantees.
 
 No UI behavior is implied. No architectural shortcuts are taken.
+
+---
+
+## 15. Explicit Non-Goals / Out of Scope
+
+The following are **explicitly NOT part of RFC-HAL-161**:
+
+- **Window lifecycle teardown** — What happens to pending signals when a window dies is NOT defined here.
+- **Signal endpoint invalidation** — How endpoints become invalid after window close is NOT defined here.
+- **Dead-letter handling** — Signals addressed to closed windows are NOT handled by this RFC.
+- **Graceful shutdown sequencing** — Order of operations during application exit is NOT defined here.
+
+These concerns are **deferred to RFC-HAL-162** (Window and Domain Lifecycle and Signal Teardown).
+
+RFC-HAL-161 defines signal **delivery semantics** only. Lifecycle and teardown are separate concerns.
+
+---
+
+## 16. Status: CLOSED / Binding
+
+**RFC-HAL-161 is formally CLOSED.**
+
+### 16.1 Enforced Invariants
+
+| Invariant | Description | Enforcement |
+|-----------|-------------|-------------|
+| INV-XWIN-001 | No OS authority via signals | Type design (WindowId not RawWindowHandle) |
+| INV-XWIN-002 | No implicit fan-out | Explicit SignalTarget enum |
+| INV-XWIN-003 | Phase-correct delivery | `in_frame_critical_section()` debug assert |
+| INV-XWIN-004 | No re-entrancy | `delivering` flag + debug assert |
+| INV-XWIN-005 | Deterministic FIFO ordering | VecDeque + drain order |
+| INV-XWIN-006 | Isolation compatibility | Payload enum excludes focus/capture types |
+| INV-XWIN-007 | Typed payload law | Closed SignalPayload enum |
+| INV-XWIN-008 | Bounded growth | Capacity + drop-oldest policy |
+
+### 16.2 Enforcement Locations
+
+| Mechanism | File | Function |
+|-----------|------|----------|
+| Phase guard flag | `src/core/app.rs` | `IN_FRAME_CRITICAL_SECTION` thread-local |
+| Phase guard enter | `src/core/app.rs` | `frame_critical_section_enter()` |
+| Phase guard exit | `src/core/app.rs` | `frame_critical_section_exit()` |
+| Phase guard query | `src/core/app.rs` | `in_frame_critical_section()` |
+| Phase assertion | `src/core/app.rs` | `deliver_signals()` line 1811 |
+| Re-entrancy guard | `src/core/signal_bus.rs` | `drain_pending()` line 274 |
+| Capacity enforcement | `src/core/signal_bus.rs` | `enqueue()` lines 246-255 |
+
+### 16.3 Test Coverage
+
+**Invariant Tests (9 tests):**
+- `inv_xwin_001_authority_no_os_handles`
+- `inv_xwin_002_addressing_isolation`
+- `inv_xwin_003_phase_correctness_structure`
+- `inv_xwin_004_reentrancy_guard`
+- `inv_xwin_005_deterministic_ordering`
+- `inv_xwin_005_determinism_repeatable`
+- `inv_xwin_006_isolation_compatibility`
+- `inv_xwin_007_typed_payload`
+- `inv_xwin_008_bounded_backpressure`
+
+**Regression Tests (3 tests, headless, CI-safe):**
+- `rfc_hal_161_cross_window_signal_flow`
+- `rfc_hal_161_request_response_pattern`
+- `rfc_hal_161_dialog_cancel_preserves_state`
+
+**Demo:**
+- `examples/signal_dialog_demo.rs` — exercises window-to-window signals with visible output
+
+### 16.4 Closure Statement
+
+All invariants are mechanically enforced. All enforcement locations are documented.
+Headless regression tests prove cross-window semantics without visual infrastructure.
+RFC-HAL-161 is **complete and closed**. Future work on lifecycle belongs to RFC-HAL-162.
