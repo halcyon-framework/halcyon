@@ -173,6 +173,11 @@ fn main() {
     // DrawPlanBuilder
     let mut draw_plan_builder: DrawPlanBuilder<MultiSurfaceContract> = DrawPlanBuilder::new();
 
+    // Resize redraw throttling: skip N-1 out of N redraw requests during resize
+    // to reduce redraw pressure. Simple modulo, no timers.
+    let mut resize_redraw_counter: u32 = 0;
+    const RESIZE_REDRAW_DIVISOR: u32 = 3; // redraw every 3rd frame during resize
+
     println!();
     println!("[Ready] Press SPACE in parent window to open dialog...");
 
@@ -417,16 +422,23 @@ fn main() {
                                 Err(e) => eprintln!("Render error: {:?}", e),
                             }
 
-                            // Redraw suppression policy: during active resize, only
-                            // the resizing surface redraws. Others freeze until settled.
+                            // Redraw policy during resize:
+                            // 1. Suppress non-resizing surfaces (they freeze)
+                            // 2. Throttle resizing surface (skip N-1 of N frames)
                             if resize_manager.any_in_progress() {
-                                if resize_manager.in_progress(parent_surface_id) {
-                                    parent_window.request_redraw();
-                                }
-                                if resize_manager.in_progress(child_surface_id) {
-                                    child_window.request_redraw();
+                                resize_redraw_counter = resize_redraw_counter.wrapping_add(1);
+                                let should_redraw =
+                                    resize_redraw_counter % RESIZE_REDRAW_DIVISOR == 0;
+                                if should_redraw {
+                                    if resize_manager.in_progress(parent_surface_id) {
+                                        parent_window.request_redraw();
+                                    }
+                                    if resize_manager.in_progress(child_surface_id) {
+                                        child_window.request_redraw();
+                                    }
                                 }
                             } else {
+                                resize_redraw_counter = 0;
                                 parent_window.request_redraw();
                                 child_window.request_redraw();
                             }
@@ -448,17 +460,23 @@ fn main() {
                         );
                     }
 
-                    // Redraw suppression policy: during active resize, only
-                    // the resizing surface redraws. Others freeze until settled.
+                    // Redraw policy during resize:
+                    // 1. Suppress non-resizing surfaces (they freeze)
+                    // 2. Throttle resizing surface (skip N-1 of N frames)
                     if resize_manager.any_in_progress() {
-                        if resize_manager.in_progress(parent_surface_id) {
-                            parent_window.request_redraw();
-                        }
-                        if resize_manager.in_progress(child_surface_id) {
-                            child_window.request_redraw();
+                        resize_redraw_counter = resize_redraw_counter.wrapping_add(1);
+                        let should_redraw = resize_redraw_counter % RESIZE_REDRAW_DIVISOR == 0;
+                        if should_redraw {
+                            if resize_manager.in_progress(parent_surface_id) {
+                                parent_window.request_redraw();
+                            }
+                            if resize_manager.in_progress(child_surface_id) {
+                                child_window.request_redraw();
+                            }
                         }
                     } else {
                         // No resize active — all windows redraw normally
+                        resize_redraw_counter = 0;
                         parent_window.request_redraw();
                         child_window.request_redraw();
                     }
