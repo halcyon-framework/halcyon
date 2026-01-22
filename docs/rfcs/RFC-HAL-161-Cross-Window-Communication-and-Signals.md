@@ -418,8 +418,8 @@ RFC-HAL-161 defines signal **delivery semantics** only. Lifecycle and teardown a
 | Phase guard enter | `src/core/app.rs` | `frame_critical_section_enter()` |
 | Phase guard exit | `src/core/app.rs` | `frame_critical_section_exit()` |
 | Phase guard query | `src/core/app.rs` | `in_frame_critical_section()` |
-| Phase assertion | `src/core/app.rs` | `deliver_signals()` line 1811 |
-| Re-entrancy guard | `src/core/signal_bus.rs` | `drain_pending()` line 274 |
+| Phase assertion | `src/core/app.rs` | `deliver_signals()` |
+| Re-entrancy guard | `src/core/signal_bus.rs` | `drain_pending()` |
 | Capacity enforcement | `src/core/signal_bus.rs` | `enqueue()` lines 246-255 |
 
 ### 16.3 Test Coverage

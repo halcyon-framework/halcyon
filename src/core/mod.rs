@@ -14,6 +14,7 @@ pub mod input_fusion;
 pub mod input_projection;
 pub mod layout;
 pub mod layout_transition;
+pub mod lifecycle;
 pub mod math;
 pub mod overlay_root;
 pub mod paint;

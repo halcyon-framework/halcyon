@@ -201,7 +201,142 @@ This RFC does NOT define:
 
 ---
 
-## 12. Summary
+## 12. Implementation (Binding)
+
+### 12.1 Lifecycle State Storage
+
+| Component | Storage | Description |
+|-----------|---------|-------------|
+| `LifecycleRegistry` | `src/core/lifecycle.rs` | Central registry for WindowId/DomainId state |
+| `LifecycleState` | `src/core/lifecycle.rs` | Enum: `Created`, `Alive`, `Closing`, `Closed` |
+
+The registry is owned by the engine core and is the **single source of truth** for identity validity.
+
+### 12.2 State Transitions
+
+| Transition | Trigger | Location |
+|------------|---------|----------|
+| Created → Alive | `register_window()` / `register_domain()` | `src/core/lifecycle.rs` |
+| Alive → Closing | `begin_teardown()` | `src/core/lifecycle.rs` |
+| Closing → Closed | `finalize_teardown()` | `src/core/lifecycle.rs` |
+
+**State machine is one-way.** No backward transitions permitted.
+
+### 12.3 Delivery-Time Validation (INV-LIFE-003)
+
+`deliver_signals()` checks target validity before invoking handler:
+
+```rust
+// Inside deliver_signals() loop:
+for envelope in signals {
+    if !lifecycle.is_alive(&envelope.target) {
+        // INV-LIFE-002: No post-mortem delivery
+        // INV-LIFE-004: Silent drop in release
+        #[cfg(debug_assertions)]
+        tracing::debug!("Signal dropped: target {:?} not alive", envelope.target);
+        continue;
+    }
+    handler(envelope);
+}
+```
+
+### 12.4 Identity Finality (INV-LIFE-001)
+
+Once `finalize_teardown()` is called:
+- The ID enters `Closed` state
+- The registry retains a "tombstone" entry (ID → Closed)
+- Any future validity check returns false
+- IDs are **never recycled** within a session
+
+### 12.5 Endpoint Invalidation (INV-LIFE-005)
+
+When a window/domain enters `Closing`:
+1. `begin_teardown()` marks state as `Closing`
+2. `SignalEndpoint::is_valid()` queries the registry
+3. Returns `false` for `Closing` or `Closed` states
+
+### 12.6 Frame Ordering (INV-LIFE-007)
+
+Teardown MUST occur in a specific phase:
+
+```
+Frame Pipeline:
+1. Input processing (input_fusion + event_router)
+2. Teardown phase ← NEW: process pending teardowns
+3. Signal delivery (deliver_signals)
+4. Layout + scene + paint (run_single_frame)
+```
+
+This ensures signals enqueued before teardown are dropped at delivery time (step 3),
+since teardown (step 2) runs first.
+
+**Wiring point:**
+
+```rust
+// In RedrawRequested handler:
+input_fusion.process_frame(...);
+for fused in fused_events.drain(..) { ... }
+
+// 2. Teardown phase (RFC-HAL-162)
+lifecycle.process_pending_teardowns();
+
+// 3. Signal delivery (RFC-HAL-161)
+deliver_signals(&mut signal_bus, &lifecycle, |envelope| { ... });
+
+// 4. Layout + Paint
+run_single_frame(...);
+```
+
+### 12.7 Edge Cases
+
+| Scenario | Behavior | Invariant |
+|----------|----------|-----------|
+| Signal enqueued, window closes before delivery | Signal dropped at delivery | INV-LIFE-002 |
+| Signal to window in `Closing` state | Dropped | INV-LIFE-002 |
+| Signal to `Closed` window | Dropped (debug: log) | INV-LIFE-002, INV-LIFE-004 |
+| Broadcast to mixed alive/closed targets | Alive receive, closed skip | INV-LIFE-006 |
+| Enqueue during teardown phase | Allowed, dropped at delivery | INV-LIFE-003 |
+
+### 12.8 Required Test Coverage
+
+| Invariant | Test | Description |
+|-----------|------|-------------|
+| INV-LIFE-001 | `inv_life_001_identity_finality` | Closed IDs never become valid |
+| INV-LIFE-002 | `inv_life_002_no_post_mortem_delivery` | Signals to Closing/Closed dropped |
+| INV-LIFE-003 | `inv_life_003_delivery_time_validation` | Validity checked at delivery |
+| INV-LIFE-004 | `inv_life_004_silent_drop` | No side effects on drop |
+| INV-LIFE-005 | `inv_life_005_endpoint_invalidation` | Endpoint invalid when owner Closing |
+| INV-LIFE-006 | `inv_life_006_no_compensation` | No rerouting on drop |
+| INV-LIFE-007 | `inv_life_007_deterministic_ordering` | Same order → same drops |
+
+---
+
+## 13. Implementation Questions (Resolved)
+
+### Q1: Where is lifecycle state stored?
+**A**: `LifecycleRegistry` in `src/core/lifecycle.rs` — single source of truth.
+
+### Q2: How do transitions happen?
+**A**: Explicit function calls: `register_*()`, `begin_teardown()`, `finalize_teardown()`.
+
+### Q3: How is validity checked at delivery?
+**A**: `deliver_signals()` calls `lifecycle.is_alive(&target)` before each handler invocation.
+
+### Q4: How is identity finality enforced?
+**A**: Tombstone entries remain in registry. IDs never recycled. `is_alive()` returns false for Closed.
+
+### Q5: How does endpoint invalidation work?
+**A**: `SignalEndpoint::is_valid()` delegates to `lifecycle.is_alive()`. Returns false for Closing/Closed.
+
+### Q6: Where does teardown fit in the frame?
+**A**: After input processing, before signal delivery. Ensures pending signals dropped at delivery.
+
+### Q7: What about signals in flight during close?
+**A**: Enqueue always succeeds (safe). Delivery-time validation drops them. No exceptions.
+
+---
+
+## 14. Summary
 
 RFC-HAL-162 seals lifecycle behavior for windows and interaction domains.
 
@@ -212,5 +347,25 @@ It guarantees:
 * No timing-dependent ambiguity
 
 This closes the last structural hole before ListView-scale pressure.
+
+---
+
+## 15. Status: OPEN (Implementation Pending)
+
+### 15.1 Implementation Checklist
+
+- [ ] Create `src/core/lifecycle.rs` with `LifecycleRegistry` and `LifecycleState`
+- [ ] Add `register_window()`, `register_domain()` functions
+- [ ] Add `begin_teardown()`, `finalize_teardown()` functions
+- [ ] Add `is_alive()` query function
+- [ ] Modify `deliver_signals()` to accept lifecycle ref and validate targets
+- [ ] Add teardown phase to frame pipeline documentation
+- [ ] Implement invariant tests (7 tests)
+- [ ] Update signal_dialog_demo to demonstrate teardown semantics
+
+### 15.2 Dependencies on RFC-HAL-161
+
+This RFC extends RFC-HAL-161's `deliver_signals()` function with validity checks.
+RFC-HAL-161 closure status is not affected.
 
 **End of RFC-HAL-162**

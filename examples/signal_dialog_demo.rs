@@ -22,6 +22,19 @@
 //!    - `deliver_signals()` called AFTER input, BEFORE layout/paint
 //!    - No re-entrancy into compositor/renderer from signal handler
 //!
+//! # UI Rendering Note
+//!
+//! This demo uses **scene-only rendering** (empty scene with clear_color) rather than
+//! widgets. Per-window widget UI requires surface-scoped scene partitioning, which is
+//! not yet implemented. The architectural boundary is:
+//!
+//! - Layout is engine-global (SINGLE-LAYOUT-PER-FRAME invariant)
+//! - Text requires background prepass (INV-BG-PREPASS)
+//! - Per-surface text requires per-surface background prepass
+//!
+//! Widget-based per-window UI is deferred to a future RFC. The signal semantics
+//! demonstrated here are fully functional regardless of rendering approach.
+//!
 //! # Architecture Compliance
 //!
 //! - ❌ No blocking
@@ -42,8 +55,9 @@ use halcyon::compositor::{Compositor, MultiSurfaceContract, SceneKey};
 use halcyon::core::event::WindowId;
 use halcyon::core::math::RectF;
 use halcyon::core::resize_settling::ResizeSettlingManager;
-use halcyon::core::scene::{Color, SceneGraph};
+use halcyon::core::scene::SceneGraph;
 use halcyon::core::signal_bus::{SignalBus, SignalEnvelope, SignalKind, SignalPayload};
+use halcyon::core::theme::Theme;
 use halcyon::platform::window::Window;
 use halcyon::renderer::DrawPlanBuilder;
 use halcyon::renderer::wgpu_renderer::WgpuRenderer;
@@ -72,11 +86,13 @@ fn main() {
     println!();
     println!("This demo validates cross-window signaling with a real dialog flow.");
     println!();
-    println!("Parent window (DARK BLUE):");
+    println!("Parent window:");
+    println!("  - Shows current record name");
     println!("  - Press SPACE to open Edit dialog");
     println!("  - Press ESCAPE to exit");
     println!();
-    println!("Child dialog (DARK GREEN when open, BLACK when closed):");
+    println!("Child dialog:");
+    println!("  - Shows edit buffer");
     println!("  - Type letters A-Z to append to edit buffer");
     println!("  - Press BACKSPACE to delete");
     println!("  - Press ENTER to Save (sends DialogConfirm)");
@@ -107,7 +123,7 @@ fn main() {
     let physical_size_parent = parent_window.inner_size();
 
     // Create child window upfront (winit API limitation)
-    let child_window_obj = Window::new(&event_loop, "Edit Dialog - RFC-HAL-161", 300, 100);
+    let child_window_obj = Window::new(&event_loop, "Edit Dialog - RFC-HAL-161", 350, 150);
     let child_window = Arc::new(child_window_obj.winit_window);
     let child_winit_id = child_window.id();
     let child_window_id = WindowId(1);
@@ -122,10 +138,10 @@ fn main() {
     ));
 
     // Create wgpu surfaces for both windows
-    let parent_surface = renderer.create_surface_for_window(parent_window.clone());
-    let child_surface = renderer.create_surface_for_window(child_window.clone());
+    let parent_wgpu_surface = renderer.create_surface_for_window(parent_window.clone());
+    let child_wgpu_surface = renderer.create_surface_for_window(child_window.clone());
 
-    // Create compositor
+    // Compositor with both surfaces
     let viewport_parent = RectF::new(
         0.0,
         0.0,
@@ -133,19 +149,8 @@ fn main() {
         physical_size_parent.height as f32 / scale_factor_parent,
     );
     let mut compositor = Compositor::new(viewport_parent);
-
-    // Register parent surface
     let parent_surface_id = compositor.create_surface(0, viewport_parent, SceneKey::new(1));
-    renderer
-        .register_render_target(
-            parent_surface_id,
-            parent_surface,
-            (physical_size_parent.width, physical_size_parent.height),
-            scale_factor_parent,
-        )
-        .expect("Failed to register parent surface");
 
-    // Register child surface
     let viewport_child = RectF::new(
         0.0,
         0.0,
@@ -153,10 +158,20 @@ fn main() {
         physical_size_child.height as f32 / scale_factor_child,
     );
     let child_surface_id = compositor.create_surface(1, viewport_child, SceneKey::new(2));
+
+    // Register render targets
+    renderer
+        .register_render_target(
+            parent_surface_id,
+            parent_wgpu_surface,
+            (physical_size_parent.width, physical_size_parent.height),
+            scale_factor_parent,
+        )
+        .expect("Failed to register parent surface");
     renderer
         .register_render_target(
             child_surface_id,
-            child_surface,
+            child_wgpu_surface,
             (physical_size_child.width, physical_size_child.height),
             scale_factor_child,
         )
@@ -182,8 +197,11 @@ fn main() {
     winit_to_surface.insert(parent_winit_id, parent_surface_id);
     winit_to_surface.insert(child_winit_id, child_surface_id);
 
-    // DrawPlanBuilder
+    // DrawPlanBuilder for multi-surface scene construction
     let mut draw_plan_builder: DrawPlanBuilder<MultiSurfaceContract> = DrawPlanBuilder::new();
+
+    // Theme for clear_color
+    let theme = Theme::dark();
 
     // Resize redraw throttling: skip N-1 out of N redraw requests during resize
     // to reduce redraw pressure. Simple modulo, no timers.
@@ -224,26 +242,27 @@ fn main() {
                             if size.width > 0 && size.height > 0 {
                                 // Route resize to appropriate surface via resize settling manager
                                 if let Some(&surface_id) = winit_to_surface.get(&window_id) {
-                                    let immediate = resize_manager
-                                        .record_pending(surface_id, (size.width, size.height));
+                                    let immediate =
+                                        resize_manager.record_pending(surface_id, (size.width, size.height));
 
                                     // If threshold exceeded, apply immediately
                                     if immediate {
-                                        apply_resize(
+                                        let sf = if is_parent { scale_factor_parent } else { scale_factor_child };
+                                        let logical_w = size.width as f32 / sf;
+                                        let logical_h = size.height as f32 / sf;
+
+                                        let _ = renderer.resize_render_target(surface_id, (size.width, size.height));
+                                        compositor.set_surface_bounds(
                                             surface_id,
-                                            (size.width, size.height),
-                                            &mut renderer,
-                                            &mut compositor,
-                                            &mut resize_manager,
+                                            RectF::new(0.0, 0.0, logical_w, logical_h),
                                         );
+                                        resize_manager.mark_applied(surface_id);
                                     }
                                 }
                             }
                         }
 
-                        WinitWindowEvent::KeyboardInput {
-                            event: key_event, ..
-                        } => {
+                        WinitWindowEvent::KeyboardInput { event: key_event, .. } => {
                             if key_event.state != ElementState::Pressed {
                                 return;
                             }
@@ -262,13 +281,8 @@ fn main() {
                                             edit_buffer: record.name.clone(),
                                             parent_window_id,
                                         });
-                                        println!(
-                                            "[Child] Dialog opened with buffer: '{}'",
-                                            record.name
-                                        );
-                                        println!(
-                                            "[Child] Type A-Z, BACKSPACE. ENTER=Save, ESC=Cancel"
-                                        );
+                                        println!("[Child] Dialog opened with buffer: '{}'", record.name);
+                                        println!("[Child] Type A-Z, BACKSPACE. ENTER=Save, ESC=Cancel");
                                     }
                                     _ => {}
                                 }
@@ -397,35 +411,36 @@ fn main() {
                             });
 
                             // ============================================================
-                            // RENDER PHASE
+                            // RENDER PHASE - Scene-only (no widgets)
+                            //
+                            // Per-window widget UI requires surface-scoped scene partitioning,
+                            // which is not implemented. This demo validates signal semantics;
+                            // visual rendering is secondary. Windows show theme background color.
                             // ============================================================
                             let snapshot = compositor.snapshot_multi();
 
-                            // Build scene with colored backgrounds
+                            // Create scene with theme background color
                             let mut scene = SceneGraph::new();
-                            // Parent: dark blue
-                            scene.clear_color = Color::from_srgb(0.1, 0.1, 0.25, 1.0);
-
-                            // Child gets green when dialog open, black when closed
-                            // (In this simplified demo, both windows use the same scene,
-                            // so the child window will show the parent's clear color.
-                            // A proper implementation would have per-window scenes.)
+                            scene.clear_color = theme.colors.surfaces.base0.into();
 
                             let draw_plan = draw_plan_builder.build_multi(&scene, snapshot);
 
+                            // Render via compile_multi/render_multi
                             match renderer.compile_multi(&draw_plan) {
                                 Ok(Some(compiled)) => {
                                     let outputs = renderer.render_multi(compiled);
                                     for output in outputs {
-                                        renderer
-                                            .queue()
-                                            .submit(std::iter::once(output.command_buffer));
+                                        renderer.queue().submit(std::iter::once(output.command_buffer));
                                         output.surface_output.present();
                                     }
                                     renderer.advance_frame();
                                 }
-                                Ok(None) => {}
-                                Err(e) => eprintln!("Render error: {:?}", e),
+                                Ok(None) => {
+                                    // No render needed
+                                }
+                                Err(e) => {
+                                    eprintln!("Multi-surface render error: {:?}", e);
+                                }
                             }
 
                             // Redraw policy during resize:
@@ -433,8 +448,7 @@ fn main() {
                             // 2. Throttle resizing surface (skip N-1 of N frames)
                             if resize_manager.any_in_progress() {
                                 resize_redraw_counter = resize_redraw_counter.wrapping_add(1);
-                                let should_redraw =
-                                    resize_redraw_counter % RESIZE_REDRAW_DIVISOR == 0;
+                                let should_redraw = resize_redraw_counter % RESIZE_REDRAW_DIVISOR == 0;
                                 if should_redraw {
                                     if resize_manager.in_progress(parent_surface_id) {
                                         parent_window.request_redraw();
@@ -457,13 +471,16 @@ fn main() {
                 WinitEvent::AboutToWait => {
                     // Apply any pending resizes (settling point)
                     for (surface_id, size) in resize_manager.drain_pending() {
-                        apply_resize(
-                            surface_id,
-                            size,
-                            &mut renderer,
-                            &mut compositor,
-                            &mut resize_manager,
-                        );
+                        let _ = renderer.resize_render_target(surface_id, size);
+                        let sf = if surface_id == parent_surface_id {
+                            scale_factor_parent
+                        } else {
+                            scale_factor_child
+                        };
+                        let logical_w = size.0 as f32 / sf;
+                        let logical_h = size.1 as f32 / sf;
+                        compositor.set_surface_bounds(surface_id, RectF::new(0.0, 0.0, logical_w, logical_h));
+                        resize_manager.mark_applied(surface_id);
                     }
 
                     // Redraw policy during resize:
@@ -492,20 +509,4 @@ fn main() {
             }
         })
         .unwrap();
-}
-
-/// Apply a resize to renderer and compositor.
-fn apply_resize(
-    surface_id: halcyon::compositor::SurfaceId,
-    size: (u32, u32),
-    renderer: &mut WgpuRenderer,
-    compositor: &mut Compositor,
-    resize_manager: &mut ResizeSettlingManager,
-) {
-    let _ = renderer.resize_render_target(surface_id, size);
-    let sf = renderer.scale_factor(surface_id);
-    let logical_w = size.0 as f32 / sf;
-    let logical_h = size.1 as f32 / sf;
-    compositor.set_surface_bounds(surface_id, RectF::new(0.0, 0.0, logical_w, logical_h));
-    resize_manager.mark_applied(surface_id);
 }
