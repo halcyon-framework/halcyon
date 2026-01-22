@@ -1,0 +1,446 @@
+//! RFC-HAL-161 First Consumer: Modal-ish CRUD Dialog
+//!
+//! This is a **sacrificial test** proving cross-window signaling works in practice.
+//!
+//! # What This Validates
+//!
+//! - RFC-161 addressing works (window-to-window signals)
+//! - Request/response pattern works (DialogConfirm/DialogCancel)
+//! - Window lifecycle + signals compose correctly
+//! - Phase placement is correct (no re-entrancy)
+//! - No hidden WindowManager pressure appears
+//!
+//! # Architecture Compliance
+//!
+//! - ❌ No blocking
+//! - ❌ No global modal state
+//! - ❌ No focus stealing
+//! - ❌ No cross-window input routing
+//! - ❌ No compositor calls from signal handler
+//! - ❌ No "parent pointer" stored in child
+//!
+//! All coordination goes through `SignalBus`.
+//!
+//! # Run with:
+//! ```
+//! cargo run --release --example signal_dialog_demo
+//! ```
+
+use halcyon::compositor::{Compositor, MultiSurfaceContract, SceneKey};
+use halcyon::core::event::WindowId;
+use halcyon::core::math::RectF;
+use halcyon::core::scene::{Color, SceneGraph};
+use halcyon::core::signal_bus::{SignalBus, SignalEnvelope, SignalKind, SignalPayload};
+use halcyon::platform::window::Window;
+use halcyon::renderer::DrawPlanBuilder;
+use halcyon::renderer::wgpu_renderer::WgpuRenderer;
+use std::collections::HashMap;
+use std::sync::Arc;
+use winit::event::{ElementState, Event as WinitEvent, WindowEvent as WinitWindowEvent};
+use winit::event_loop::{ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::WindowId as WinitWindowId;
+
+/// Application state — the record being edited
+struct Record {
+    name: String,
+}
+
+/// Child window state (when dialog is logically open)
+struct ChildWindowState {
+    /// Current text being edited
+    edit_buffer: String,
+    /// Parent's WindowId for sending signals
+    parent_window_id: WindowId,
+}
+
+fn main() {
+    println!("=== RFC-HAL-161: Signal Dialog Demo ===");
+    println!();
+    println!("This demo validates cross-window signaling with a real dialog flow.");
+    println!();
+    println!("Parent window (DARK BLUE):");
+    println!("  - Press SPACE to open Edit dialog");
+    println!("  - Press ESCAPE to exit");
+    println!();
+    println!("Child dialog (DARK GREEN when open, BLACK when closed):");
+    println!("  - Type letters A-Z to append to edit buffer");
+    println!("  - Press BACKSPACE to delete");
+    println!("  - Press ENTER to Save (sends DialogConfirm)");
+    println!("  - Press ESCAPE to Cancel (sends DialogCancel)");
+    println!();
+    println!("Watch the console for signal delivery messages.");
+    println!("=========================================");
+
+    // Application state
+    let mut record = Record {
+        name: "Initial Value".to_string(),
+    };
+    println!();
+    println!("[State] Record name: '{}'", record.name);
+
+    // RFC-HAL-161: Create signal bus for cross-window communication
+    let mut signal_bus = SignalBus::new();
+
+    // Create event loop
+    let event_loop = EventLoop::new().unwrap();
+
+    // Create parent window
+    let parent_window_obj = Window::new(&event_loop, "Parent Window - RFC-HAL-161", 400, 200);
+    let parent_window = Arc::new(parent_window_obj.winit_window);
+    let parent_winit_id = parent_window.id();
+    let parent_window_id = WindowId(0);
+    let scale_factor_parent = parent_window.scale_factor() as f32;
+    let physical_size_parent = parent_window.inner_size();
+
+    // Create child window upfront (winit API limitation)
+    let child_window_obj = Window::new(&event_loop, "Edit Dialog - RFC-HAL-161", 300, 100);
+    let child_window = Arc::new(child_window_obj.winit_window);
+    let child_winit_id = child_window.id();
+    let child_window_id = WindowId(1);
+    let scale_factor_child = child_window.scale_factor() as f32;
+    let physical_size_child = child_window.inner_size();
+
+    // Create renderer
+    let mut renderer = pollster::block_on(WgpuRenderer::new(
+        parent_window.clone(),
+        physical_size_parent.width,
+        physical_size_parent.height,
+    ));
+
+    // Create wgpu surfaces for both windows
+    let parent_surface = renderer.create_surface_for_window(parent_window.clone());
+    let child_surface = renderer.create_surface_for_window(child_window.clone());
+
+    // Create compositor
+    let viewport_parent = RectF::new(
+        0.0,
+        0.0,
+        physical_size_parent.width as f32 / scale_factor_parent,
+        physical_size_parent.height as f32 / scale_factor_parent,
+    );
+    let mut compositor = Compositor::new(viewport_parent);
+
+    // Register parent surface
+    let parent_surface_id = compositor.create_surface(0, viewport_parent, SceneKey::new(1));
+    renderer
+        .register_render_target(
+            parent_surface_id,
+            parent_surface,
+            (physical_size_parent.width, physical_size_parent.height),
+            scale_factor_parent,
+        )
+        .expect("Failed to register parent surface");
+
+    // Register child surface
+    let viewport_child = RectF::new(
+        0.0,
+        0.0,
+        physical_size_child.width as f32 / scale_factor_child,
+        physical_size_child.height as f32 / scale_factor_child,
+    );
+    let child_surface_id = compositor.create_surface(1, viewport_child, SceneKey::new(2));
+    renderer
+        .register_render_target(
+            child_surface_id,
+            child_surface,
+            (physical_size_child.width, physical_size_child.height),
+            scale_factor_child,
+        )
+        .expect("Failed to register child surface");
+
+    // Dialog state - child window always exists but is only "logically open" when this is Some
+    let mut child_state: Option<ChildWindowState> = None;
+
+    // Track sizes
+    let mut sizes: HashMap<WinitWindowId, (u32, u32)> = HashMap::new();
+    sizes.insert(
+        parent_winit_id,
+        (physical_size_parent.width, physical_size_parent.height),
+    );
+    sizes.insert(
+        child_winit_id,
+        (physical_size_child.width, physical_size_child.height),
+    );
+
+    // DrawPlanBuilder
+    let mut draw_plan_builder: DrawPlanBuilder<MultiSurfaceContract> = DrawPlanBuilder::new();
+
+    println!();
+    println!("[Ready] Press SPACE in parent window to open dialog...");
+
+    event_loop
+        .run(move |event, elwt| {
+            elwt.set_control_flow(ControlFlow::Poll);
+
+            match event {
+                WinitEvent::WindowEvent { window_id, event } => {
+                    let is_parent = window_id == parent_winit_id;
+                    let is_child = window_id == child_winit_id;
+
+                    match event {
+                        WinitWindowEvent::CloseRequested => {
+                            if is_parent {
+                                println!("[Exit] Parent window closed.");
+                                elwt.exit();
+                            } else if is_child && child_state.is_some() {
+                                // Child closed via chrome while dialog open → Cancel
+                                println!("[Child] Closed via chrome → sending DialogCancel");
+                                signal_bus.enqueue(SignalEnvelope::window_to_window(
+                                    child_window_id,
+                                    parent_window_id,
+                                    SignalKind::Response,
+                                    SignalPayload::DialogCancel,
+                                ));
+                                child_state = None;
+                            }
+                        }
+
+                        WinitWindowEvent::Resized(size) => {
+                            if size.width > 0 && size.height > 0 {
+                                sizes.insert(window_id, (size.width, size.height));
+                                if is_parent {
+                                    let _ = renderer.resize_render_target(
+                                        parent_surface_id,
+                                        (size.width, size.height),
+                                    );
+                                    let sf = renderer.scale_factor(parent_surface_id);
+                                    compositor.set_surface_bounds(
+                                        parent_surface_id,
+                                        RectF::new(
+                                            0.0,
+                                            0.0,
+                                            size.width as f32 / sf,
+                                            size.height as f32 / sf,
+                                        ),
+                                    );
+                                } else if is_child {
+                                    let _ = renderer.resize_render_target(
+                                        child_surface_id,
+                                        (size.width, size.height),
+                                    );
+                                    let sf = renderer.scale_factor(child_surface_id);
+                                    compositor.set_surface_bounds(
+                                        child_surface_id,
+                                        RectF::new(
+                                            0.0,
+                                            0.0,
+                                            size.width as f32 / sf,
+                                            size.height as f32 / sf,
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+
+                        WinitWindowEvent::KeyboardInput {
+                            event: key_event, ..
+                        } => {
+                            if key_event.state != ElementState::Pressed {
+                                return;
+                            }
+
+                            if is_parent {
+                                match key_event.physical_key {
+                                    PhysicalKey::Code(KeyCode::Escape) => {
+                                        println!("[Exit] Escape in parent.");
+                                        elwt.exit();
+                                    }
+                                    PhysicalKey::Code(KeyCode::Space) if child_state.is_none() => {
+                                        // Open dialog
+                                        println!();
+                                        println!("[Parent] Opening dialog...");
+                                        child_state = Some(ChildWindowState {
+                                            edit_buffer: record.name.clone(),
+                                            parent_window_id,
+                                        });
+                                        println!(
+                                            "[Child] Dialog opened with buffer: '{}'",
+                                            record.name
+                                        );
+                                        println!(
+                                            "[Child] Type A-Z, BACKSPACE. ENTER=Save, ESC=Cancel"
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                            } else if is_child {
+                                if let Some(ref mut state) = child_state {
+                                    match key_event.physical_key {
+                                        PhysicalKey::Code(KeyCode::Escape) => {
+                                            println!();
+                                            println!("[Child] Cancel → sending DialogCancel");
+                                            signal_bus.enqueue(SignalEnvelope::window_to_window(
+                                                child_window_id,
+                                                state.parent_window_id,
+                                                SignalKind::Response,
+                                                SignalPayload::DialogCancel,
+                                            ));
+                                        }
+                                        PhysicalKey::Code(KeyCode::Enter) => {
+                                            println!();
+                                            println!(
+                                                "[Child] Save → sending DialogConfirm with: '{}'",
+                                                state.edit_buffer
+                                            );
+                                            signal_bus.enqueue(SignalEnvelope::window_to_window(
+                                                child_window_id,
+                                                state.parent_window_id,
+                                                SignalKind::Response,
+                                                SignalPayload::DialogConfirm {
+                                                    value: Some(state.edit_buffer.clone()),
+                                                },
+                                            ));
+                                        }
+                                        PhysicalKey::Code(KeyCode::Backspace) => {
+                                            if !state.edit_buffer.is_empty() {
+                                                state.edit_buffer.pop();
+                                                println!("[Child] Buffer: '{}'", state.edit_buffer);
+                                            }
+                                        }
+                                        PhysicalKey::Code(code) => {
+                                            let c = match code {
+                                                KeyCode::KeyA => Some('a'),
+                                                KeyCode::KeyB => Some('b'),
+                                                KeyCode::KeyC => Some('c'),
+                                                KeyCode::KeyD => Some('d'),
+                                                KeyCode::KeyE => Some('e'),
+                                                KeyCode::KeyF => Some('f'),
+                                                KeyCode::KeyG => Some('g'),
+                                                KeyCode::KeyH => Some('h'),
+                                                KeyCode::KeyI => Some('i'),
+                                                KeyCode::KeyJ => Some('j'),
+                                                KeyCode::KeyK => Some('k'),
+                                                KeyCode::KeyL => Some('l'),
+                                                KeyCode::KeyM => Some('m'),
+                                                KeyCode::KeyN => Some('n'),
+                                                KeyCode::KeyO => Some('o'),
+                                                KeyCode::KeyP => Some('p'),
+                                                KeyCode::KeyQ => Some('q'),
+                                                KeyCode::KeyR => Some('r'),
+                                                KeyCode::KeyS => Some('s'),
+                                                KeyCode::KeyT => Some('t'),
+                                                KeyCode::KeyU => Some('u'),
+                                                KeyCode::KeyV => Some('v'),
+                                                KeyCode::KeyW => Some('w'),
+                                                KeyCode::KeyX => Some('x'),
+                                                KeyCode::KeyY => Some('y'),
+                                                KeyCode::KeyZ => Some('z'),
+                                                KeyCode::Space => Some(' '),
+                                                _ => None,
+                                            };
+                                            if let Some(ch) = c {
+                                                state.edit_buffer.push(ch);
+                                                println!("[Child] Buffer: '{}'", state.edit_buffer);
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
+
+                        WinitWindowEvent::RedrawRequested => {
+                            // ============================================================
+                            // RFC-HAL-161: SIGNAL DELIVERY PHASE
+                            // AFTER: input processing
+                            // BEFORE: layout + paint
+                            // ============================================================
+                            halcyon::core::app::deliver_signals(&mut signal_bus, |envelope| {
+                                match &envelope.payload {
+                                    SignalPayload::DialogConfirm { value } => {
+                                        if let Some(new_name) = value {
+                                            println!();
+                                            println!(
+                                                "╔════════════════════════════════════════════╗"
+                                            );
+                                            println!(
+                                                "║  SIGNAL DELIVERY PHASE (RFC-HAL-161)       ║"
+                                            );
+                                            println!(
+                                                "╠════════════════════════════════════════════╣"
+                                            );
+                                            println!(
+                                                "║  Received: DialogConfirm                   ║"
+                                            );
+                                            println!("║  Value: '{}'", new_name);
+                                            record.name = new_name.clone();
+                                            println!("║  Record updated to: '{}'", record.name);
+                                            println!(
+                                                "╚════════════════════════════════════════════╝"
+                                            );
+                                            // Close dialog after confirm
+                                            child_state = None;
+                                            println!();
+                                            println!("[State] Record: '{}'", record.name);
+                                            println!("[Ready] Press SPACE to open dialog again...");
+                                        }
+                                    }
+                                    SignalPayload::DialogCancel => {
+                                        println!();
+                                        println!("╔════════════════════════════════════════════╗");
+                                        println!("║  SIGNAL DELIVERY PHASE (RFC-HAL-161)       ║");
+                                        println!("╠════════════════════════════════════════════╣");
+                                        println!("║  Received: DialogCancel                    ║");
+                                        println!("║  Record unchanged: '{}'", record.name);
+                                        println!("╚════════════════════════════════════════════╝");
+                                        // Close dialog after cancel
+                                        child_state = None;
+                                        println!();
+                                        println!("[State] Record: '{}'", record.name);
+                                        println!("[Ready] Press SPACE to open dialog again...");
+                                    }
+                                    _ => {}
+                                }
+                            });
+
+                            // ============================================================
+                            // RENDER PHASE
+                            // ============================================================
+                            let snapshot = compositor.snapshot_multi();
+
+                            // Build scene with colored backgrounds
+                            let mut scene = SceneGraph::new();
+                            // Parent: dark blue
+                            scene.clear_color = Color::from_srgb(0.1, 0.1, 0.25, 1.0);
+
+                            // Child gets green when dialog open, black when closed
+                            // (In this simplified demo, both windows use the same scene,
+                            // so the child window will show the parent's clear color.
+                            // A proper implementation would have per-window scenes.)
+
+                            let draw_plan = draw_plan_builder.build_multi(&scene, snapshot);
+
+                            match renderer.compile_multi(&draw_plan) {
+                                Ok(Some(compiled)) => {
+                                    let outputs = renderer.render_multi(compiled);
+                                    for output in outputs {
+                                        renderer
+                                            .queue()
+                                            .submit(std::iter::once(output.command_buffer));
+                                        output.surface_output.present();
+                                    }
+                                    renderer.advance_frame();
+                                }
+                                Ok(None) => {}
+                                Err(e) => eprintln!("Render error: {:?}", e),
+                            }
+
+                            parent_window.request_redraw();
+                            child_window.request_redraw();
+                        }
+
+                        _ => {}
+                    }
+                }
+
+                WinitEvent::AboutToWait => {
+                    parent_window.request_redraw();
+                    child_window.request_redraw();
+                }
+
+                _ => {}
+            }
+        })
+        .unwrap();
+}
