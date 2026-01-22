@@ -2705,10 +2705,13 @@ impl WgpuRenderer {
         let mut combined_batches = Vec::new();
         let mut combined_paths = Vec::new();
         let mut combined_path_clips = Vec::new();
-        for surface_compiled in surface_data.values() {
-            combined_batches.extend(surface_compiled.frame_batches.batches.clone());
-            combined_paths.extend(surface_compiled.frame_batches.paths.clone());
-            combined_path_clips.extend(surface_compiled.frame_batches.path_clips.clone());
+        // RFC-HAL-163: Iterate in surface_stack order (deterministic) instead of HashMap::values()
+        for surface_desc in draw_plan.surface_stack.iter() {
+            if let Some(surface_compiled) = surface_data.get(&surface_desc.id) {
+                combined_batches.extend(surface_compiled.frame_batches.batches.clone());
+                combined_paths.extend(surface_compiled.frame_batches.paths.clone());
+                combined_path_clips.extend(surface_compiled.frame_batches.path_clips.clone());
+            }
         }
         let combined_frame_batches = FrameBatches {
             batches: combined_batches,
@@ -2746,9 +2749,12 @@ impl WgpuRenderer {
         // RFC-HAL-163: TRANSITIONAL - Build combined text quads for GPU buffer upload
         // Same rationale as combined FrameBatches above - legacy text buffer path
         // expects a single Vec<TextQuad> for the entire frame.
+        // Iterate in surface_stack order (deterministic) instead of HashMap::values()
         let mut combined_text_quads = Vec::new();
-        for surface_compiled in surface_data.values() {
-            combined_text_quads.extend(surface_compiled.text_quads.clone());
+        for surface_desc in draw_plan.surface_stack.iter() {
+            if let Some(surface_compiled) = surface_data.get(&surface_desc.id) {
+                combined_text_quads.extend(surface_compiled.text_quads.clone());
+            }
         }
 
         // Build and upload text vertex/index buffers
