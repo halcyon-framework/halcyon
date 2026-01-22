@@ -136,17 +136,40 @@ impl BodyDomain {
         &self.realized_cells
     }
 
-    /// Realize rows for the current viewport.
+    /// Realize rows for the current viewport (natural order).
     ///
     /// RFC-HAL-167 INVARIANT-4: This is the virtualization entry point.
     /// Only this method (called by the virtualization layer) decides
     /// which rows are realized.
     /// RFC-HAL-168: Uses GeometryView for epoch-safe access via ColumnSlot.
+    ///
+    /// Note: For sorted realization, use `realize_viewport_sorted` instead.
     pub fn realize_viewport(&mut self, geometry: GeometryView<'_>) {
+        // Natural order: 0..row_count
+        let natural_order: Vec<usize> = (0..self.row_model.len()).collect();
+        self.realize_viewport_sorted(geometry, &natural_order);
+    }
+
+    /// Realize rows for the current viewport with sorted order.
+    ///
+    /// RFC-HAL-171: Sorted realization uses the provided order while
+    /// preserving stable RowId identity.
+    ///
+    /// INVARIANT-SORT-4: RowId is derived from the row's stable position
+    /// in RowModel, not from its sorted position.
+    ///
+    /// # Arguments
+    /// * `geometry` - Epoch-safe geometry view
+    /// * `sorted_indices` - Row indices in realization order (sorted order)
+    pub fn realize_viewport_sorted(
+        &mut self,
+        geometry: GeometryView<'_>,
+        sorted_indices: &[usize],
+    ) {
         self.realized_rows.clear();
         self.realized_cells.clear();
 
-        if self.row_model.is_empty() || geometry.is_empty() {
+        if self.row_model.is_empty() || geometry.is_empty() || sorted_indices.is_empty() {
             return;
         }
 
@@ -157,20 +180,33 @@ impl BodyDomain {
         let viewport_top = self.scroll_y;
         let viewport_bottom = viewport_top + self.viewport.height;
 
-        // Find first visible row
-        let first_row = self.row_model.row_at_y(viewport_top).unwrap_or(0);
+        // For sorted order, we compute cumulative heights in sorted order
+        // to find the first visible row in the sorted sequence.
+        let mut cumulative_height = 0.0;
+        let mut first_visible_sorted_idx = 0;
 
-        // Realize rows until we exceed viewport
-        let mut y_offset = self.row_model.y_offset_at(first_row);
-        for row_index in first_row..self.row_model.len() {
+        for (sorted_idx, &row_index) in sorted_indices.iter().enumerate() {
+            let row_height = self.row_model.height_at(row_index);
+            if cumulative_height + row_height > viewport_top {
+                first_visible_sorted_idx = sorted_idx;
+                break;
+            }
+            cumulative_height += row_height;
+        }
+
+        // Realize rows starting from first visible in sorted order
+        let mut y_offset = cumulative_height;
+        for &row_index in sorted_indices.iter().skip(first_visible_sorted_idx) {
             if y_offset > viewport_bottom {
                 break;
             }
 
+            // INVARIANT-SORT-4: RowId comes from stable position in RowModel
             let row_id = self.row_model.get(row_index).unwrap();
             let row_height = self.row_model.height_at(row_index);
 
             // Add row projection
+            // Note: row_index is the STABLE index, y_offset is the SORTED position
             self.realized_rows
                 .push(RowProjection::new(row_id, row_index, y_offset, row_height));
 
@@ -190,6 +226,17 @@ impl BodyDomain {
 
             y_offset += row_height;
         }
+    }
+
+    /// Compute total content height for sorted order.
+    ///
+    /// For fixed-height rows this is the same as natural order.
+    /// For variable-height rows this sums heights in sorted order.
+    pub fn content_height_sorted(&self, sorted_indices: &[usize]) -> f32 {
+        sorted_indices
+            .iter()
+            .map(|&idx| self.row_model.height_at(idx))
+            .sum()
     }
 
     /// Check if a row is currently realized.
