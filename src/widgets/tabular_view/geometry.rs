@@ -8,6 +8,10 @@
 // INVARIANT-4: Horizontal geometry is resolved exactly once per layout pass.
 // INVARIANT-5: Any attempt to re-resolve geometry within the same frame is illegal.
 // INVARIANT-6: Any attempt to read geometry before resolution is illegal.
+// INVARIANT-7: Stale geometry reads are illegal.
+//              Geometry is versioned per-frame. Reading geometry from a previous
+//              frame epoch without re-resolution is a violation.
+//              In debug builds, this MUST panic.
 // =============================================================================
 
 use super::column::{ColumnId, ColumnModel};
@@ -22,6 +26,21 @@ pub struct ResolvedColumnGeometry {
     /// Horizontal offset from TabularView origin.
     pub x_offset: f32,
     /// Resolved width after constraint application.
+    pub width: f32,
+}
+
+/// Read-only column slot projection.
+///
+/// RFC-HAL-168: Decouples consumers (header, body, editors) from geometry internals.
+/// Header slots and body slots are identical today, but this abstraction allows
+/// future divergence for pinned columns, group headers, or tree indentation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColumnSlot {
+    /// Column identifier.
+    pub column_id: ColumnId,
+    /// Horizontal position.
+    pub x: f32,
+    /// Width.
     pub width: f32,
 }
 
@@ -101,6 +120,34 @@ impl ColumnGeometryTable {
     pub fn index_of(&self, id: ColumnId) -> Option<usize> {
         self.assert_resolved();
         self.entries.iter().position(|e| e.column_id == id)
+    }
+
+    /// Get header column slots.
+    ///
+    /// RFC-HAL-168: Decoupled projection for header domain.
+    /// Identical to body_slots() today; abstraction allows future divergence
+    /// for pinned columns or group headers.
+    pub fn header_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
+        self.assert_resolved();
+        self.entries.iter().map(|e| ColumnSlot {
+            column_id: e.column_id,
+            x: e.x_offset,
+            width: e.width,
+        })
+    }
+
+    /// Get body column slots.
+    ///
+    /// RFC-HAL-168: Decoupled projection for body domain.
+    /// Identical to header_slots() today; abstraction allows future divergence
+    /// for tree indentation or inline editors.
+    pub fn body_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
+        self.assert_resolved();
+        self.entries.iter().map(|e| ColumnSlot {
+            column_id: e.column_id,
+            x: e.x_offset,
+            width: e.width,
+        })
     }
 
     /// Get column count.
@@ -221,11 +268,135 @@ impl ColumnGeometryTable {
             );
         }
     }
+
+    /// Check if geometry is stale relative to a given frame epoch.
+    ///
+    /// RFC-HAL-168 INVARIANT-7: Stale geometry reads are illegal.
+    pub fn is_stale(&self, current_epoch: u64) -> bool {
+        self.frame_epoch != current_epoch
+    }
+
+    /// Assert that geometry is not stale.
+    ///
+    /// RFC-HAL-168 INVARIANT-7: In debug builds, stale reads MUST panic.
+    #[cfg(debug_assertions)]
+    pub fn assert_not_stale(&self, current_epoch: u64) {
+        if self.is_stale(current_epoch) {
+            panic!(
+                "\n\
+                ╔══════════════════════════════════════════════════════════════════════╗\n\
+                ║  RFC-HAL-168 INVARIANT-7 VIOLATION: Stale geometry read detected     ║\n\
+                ╠══════════════════════════════════════════════════════════════════════╣\n\
+                ║  Geometry from epoch {} was read during epoch {}.                    \n\
+                ║  Geometry is frame-local and must not be accessed across frames      ║\n\
+                ║  without re-resolution.                                              ║\n\
+                ╚══════════════════════════════════════════════════════════════════════╝",
+                self.frame_epoch, current_epoch
+            );
+        }
+    }
+
+    /// Assert that geometry is not stale (no-op in release builds).
+    ///
+    /// RFC-HAL-168 INVARIANT-7: Stale detection is debug-only.
+    #[cfg(not(debug_assertions))]
+    #[inline]
+    pub fn assert_not_stale(&self, _current_epoch: u64) {
+        // Intentionally empty in release builds
+    }
 }
 
 impl Default for ColumnGeometryTable {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// =============================================================================
+// GeometryView: Epoch-safe read-only view of column geometry
+// =============================================================================
+
+/// Epoch-safe read-only view of column geometry.
+///
+/// RFC-HAL-168: All geometry reads go through this view, which enforces:
+/// - INVARIANT-6: Panics if geometry not resolved
+/// - INVARIANT-7: Panics (in debug) if geometry is stale
+///
+/// This wrapper ensures callers cannot accidentally read stale geometry.
+#[derive(Debug, Clone, Copy)]
+pub struct GeometryView<'a> {
+    table: &'a ColumnGeometryTable,
+    epoch: u64,
+}
+
+impl<'a> GeometryView<'a> {
+    /// Create a new geometry view with epoch enforcement.
+    ///
+    /// Immediately validates resolved + not-stale invariants.
+    pub fn new(table: &'a ColumnGeometryTable, epoch: u64) -> Self {
+        table.assert_resolved();
+        table.assert_not_stale(epoch);
+        Self { table, epoch }
+    }
+
+    /// Get header column slots.
+    ///
+    /// RFC-HAL-168: Decoupled projection for header domain.
+    pub fn header_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
+        self.table.entries.iter().map(|e| ColumnSlot {
+            column_id: e.column_id,
+            x: e.x_offset,
+            width: e.width,
+        })
+    }
+
+    /// Get body column slots.
+    ///
+    /// RFC-HAL-168: Decoupled projection for body domain.
+    pub fn body_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
+        self.table.entries.iter().map(|e| ColumnSlot {
+            column_id: e.column_id,
+            x: e.x_offset,
+            width: e.width,
+        })
+    }
+
+    /// Get total content width.
+    pub fn total_width(&self) -> f32 {
+        self.table.total_width
+    }
+
+    /// Get slot for a specific column by ID.
+    pub fn get(&self, id: ColumnId) -> Option<ColumnSlot> {
+        self.table
+            .entries
+            .iter()
+            .find(|e| e.column_id == id)
+            .map(|e| ColumnSlot {
+                column_id: e.column_id,
+                x: e.x_offset,
+                width: e.width,
+            })
+    }
+
+    /// Get column index by ID.
+    pub fn index_of(&self, id: ColumnId) -> Option<usize> {
+        self.table.entries.iter().position(|e| e.column_id == id)
+    }
+
+    /// Get column count.
+    pub fn len(&self) -> usize {
+        self.table.entries.len()
+    }
+
+    /// Check if empty.
+    pub fn is_empty(&self) -> bool {
+        self.table.entries.is_empty()
+    }
+
+    /// Get the frame epoch this view is bound to.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
     }
 }
 

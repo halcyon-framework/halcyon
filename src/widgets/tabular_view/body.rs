@@ -10,10 +10,25 @@
 // INVARIANT-5: Geometry for unrealized rows must never be queried.
 // INVARIANT-6: Body interactions may emit intent directives but must not mutate
 //              column geometry, scroll state, or selection state.
+//
+// =============================================================================
+// RFC-HAL-172: Tree Indentation Model (structural constraint)
+// =============================================================================
+//
+// INVARIANT-7: Tree indentation is NOT a column.
+//              It is a row-local horizontal offset applied BEFORE column slots.
+//
+// This means:
+// - Column geometry is invariant; tree depth does not affect column widths.
+// - Header alignment remains intact regardless of tree depth.
+// - Tree indentation is purely vertical (depth) + local horizontal (offset).
+// - Indentation is computed per-row and applied as a transform, not structure.
+//
+// This must be locked in before any tree projection implementation.
 // =============================================================================
 
 use super::column::ColumnId;
-use super::geometry::ColumnGeometryTable;
+use super::geometry::GeometryView;
 use super::intents::{EditIntent, EditPayload, FocusIntent, NavigationDirection, TabularIntent};
 use super::row::{CellId, CellProjection, RowId, RowModel, RowProjection};
 use crate::core::math::RectF;
@@ -126,13 +141,17 @@ impl BodyDomain {
     /// RFC-HAL-167 INVARIANT-4: This is the virtualization entry point.
     /// Only this method (called by the virtualization layer) decides
     /// which rows are realized.
-    pub fn realize_viewport(&mut self, geometry: &ColumnGeometryTable) {
+    /// RFC-HAL-168: Uses GeometryView for epoch-safe access via ColumnSlot.
+    pub fn realize_viewport(&mut self, geometry: GeometryView<'_>) {
         self.realized_rows.clear();
         self.realized_cells.clear();
 
         if self.row_model.is_empty() || geometry.is_empty() {
             return;
         }
+
+        // Collect slots upfront to avoid borrowing issues
+        let slots: Vec<_> = geometry.body_slots().collect();
 
         // Determine visible row range based on scroll offset and viewport height
         let viewport_top = self.scroll_y;
@@ -157,18 +176,16 @@ impl BodyDomain {
 
             // Add cell projections for this row
             // RFC-HAL-167: Exactly one cell per visible column
-            for col_geom in geometry.columns() {
+            // RFC-HAL-168: Uses ColumnSlot, not raw geometry fields
+            for slot in &slots {
                 let cell_rect = RectF::new(
-                    col_geom.x_offset,
+                    slot.x,
                     y_offset + self.viewport.y, // Offset by header height
-                    col_geom.width,
+                    slot.width,
                     row_height,
                 );
-                self.realized_cells.push(CellProjection::new(
-                    row_id,
-                    col_geom.column_id,
-                    cell_rect,
-                ));
+                self.realized_cells
+                    .push(CellProjection::new(row_id, slot.column_id, cell_rect));
             }
 
             y_offset += row_height;
@@ -280,6 +297,7 @@ impl Default for BodyDomain {
 #[cfg(test)]
 mod tests {
     use super::super::column::{Column, ColumnModel};
+    use super::super::geometry::ColumnGeometryTable;
     use super::*;
 
     fn setup_geometry() -> ColumnGeometryTable {
@@ -305,10 +323,11 @@ mod tests {
 
     #[test]
     fn test_body_realize_viewport() {
-        let geometry = setup_geometry();
+        let table = setup_geometry();
+        let view = GeometryView::new(&table, 1);
         let mut body = setup_body();
 
-        body.realize_viewport(&geometry);
+        body.realize_viewport(view);
 
         // With 100px viewport and 30px rows, should realize ~4 rows
         assert!(body.realized_rows().len() >= 3);
@@ -320,12 +339,13 @@ mod tests {
 
     #[test]
     fn test_body_realize_with_scroll() {
-        let geometry = setup_geometry();
+        let table = setup_geometry();
+        let view = GeometryView::new(&table, 1);
         let mut body = setup_body();
 
         // Scroll down 60px (2 rows)
         body.set_scroll_y(60.0);
-        body.realize_viewport(&geometry);
+        body.realize_viewport(view);
 
         // First realized row should be at index 2
         assert_eq!(body.realized_rows()[0].row_index, 2);
@@ -333,9 +353,10 @@ mod tests {
 
     #[test]
     fn test_body_hit_test() {
-        let geometry = setup_geometry();
+        let table = setup_geometry();
+        let view = GeometryView::new(&table, 1);
         let mut body = setup_body();
-        body.realize_viewport(&geometry);
+        body.realize_viewport(view);
 
         // Hit first cell of first row
         let result = body.hit_test(50.0, 34.0); // 24px header + 10px into first row

@@ -122,6 +122,27 @@ impl SortIntent {
 // =============================================================================
 // RFC-HAL-174: Inline Edit Intents
 // =============================================================================
+//
+// INTENDED EXCLUSIVE AUTHORITY RULES (not yet mechanically enforced):
+//
+// These rules describe the intended behavior when edit-session state is
+// implemented. Currently they are design constraints, not runtime invariants.
+//
+// RULE-1: Inline editor should capture focus and pointer until commit/cancel.
+//         No other cell should receive focus while editing is active.
+//         Pointer events outside the editor should trigger cancel.
+//
+// RULE-2: Column resize during active edit should be forbidden or deferred.
+//         When EditSession state exists, resize should be blocked until
+//         editor teardown.
+//
+// RULE-3: Scroll during active edit should not invalidate the cell being
+//         edited. When EditSession state exists, scroll should either
+//         preserve visibility or cancel editing.
+//
+// These rules exist to prevent the "text field inside list" bug class.
+// Enforcement requires EditSession state, which is not yet implemented.
+// =============================================================================
 
 /// Edit intent directive.
 ///

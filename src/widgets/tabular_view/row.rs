@@ -7,6 +7,13 @@
 // INVARIANT-4: Only the virtualization layer may decide which rows are realized.
 // INVARIANT-5: Geometry for unrealized rows must never be queried.
 //
+// INVARIANT-6: Cell identity lifecycle constraint:
+//              A cell's identity is stable ONLY while:
+//              (a) its column is visible, AND
+//              (b) its row is realized.
+//              Editors and other cell-attached state MUST be torn down
+//              deterministically when either condition becomes false.
+//
 // Index-based identity is forbidden.
 // =============================================================================
 
@@ -83,6 +90,11 @@ impl RowProjection {
 /// Cell identity.
 ///
 /// RFC-HAL-167: Cell identity derives from (TabularViewId, RowId, ColumnId).
+///
+/// INVARIANT-6: This identity is stable ONLY while the column is visible AND
+/// the row is realized. Any state attached to a cell (editors, focus, selection)
+/// MUST be torn down deterministically when either condition becomes false.
+/// This is critical for inline editing correctness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CellId {
     pub row_id: RowId,

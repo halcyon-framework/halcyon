@@ -14,7 +14,7 @@
 // =============================================================================
 
 use super::column::ColumnId;
-use super::geometry::{ColumnGeometryTable, ResolvedColumnGeometry};
+use super::geometry::{ColumnSlot, GeometryView};
 use super::intents::{ResizeIntent, SortIntent, TabularIntent};
 use crate::core::math::RectF;
 
@@ -30,11 +30,13 @@ pub struct HeaderCell {
 }
 
 impl HeaderCell {
-    /// Create a new header cell from column geometry.
-    pub fn from_geometry(geom: &ResolvedColumnGeometry, header_height: f32) -> Self {
+    /// Create a new header cell from a column slot.
+    ///
+    /// RFC-HAL-168: Consumes ColumnSlot, not raw geometry fields.
+    pub fn from_slot(slot: ColumnSlot, header_height: f32) -> Self {
         Self {
-            column_id: geom.column_id,
-            rect: RectF::new(geom.x_offset, 0.0, geom.width, header_height),
+            column_id: slot.column_id,
+            rect: RectF::new(slot.x, 0.0, slot.width, header_height),
         }
     }
 }
@@ -111,11 +113,11 @@ impl HeaderDomain {
     /// RFC-HAL-166 INVARIANT-1: Read-only consumer of column geometry.
     /// RFC-HAL-166 INVARIANT-2: Exactly one cell per visible column.
     /// RFC-HAL-166 INVARIANT-3: Consumes resolved geometry without adjustment.
-    pub fn project(&mut self, geometry: &ColumnGeometryTable) {
+    /// RFC-HAL-168: Uses GeometryView for epoch-safe access via ColumnSlot.
+    pub fn project(&mut self, geometry: GeometryView<'_>) {
         self.cells.clear();
-        for col_geom in geometry.columns() {
-            self.cells
-                .push(HeaderCell::from_geometry(col_geom, self.height));
+        for slot in geometry.header_slots() {
+            self.cells.push(HeaderCell::from_slot(slot, self.height));
         }
     }
 
@@ -281,6 +283,7 @@ pub enum HeaderHitResult {
 #[cfg(test)]
 mod tests {
     use super::super::column::{Column, ColumnModel};
+    use super::super::geometry::ColumnGeometryTable;
     use super::*;
 
     fn setup_geometry() -> ColumnGeometryTable {
@@ -296,9 +299,10 @@ mod tests {
 
     #[test]
     fn test_header_projection() {
-        let geometry = setup_geometry();
+        let table = setup_geometry();
+        let view = GeometryView::new(&table, 1);
         let mut header = HeaderDomain::new(30.0);
-        header.project(&geometry);
+        header.project(view);
 
         assert_eq!(header.cells().len(), 3);
         assert_eq!(header.cells()[0].rect.width, 100.0);
@@ -308,9 +312,10 @@ mod tests {
 
     #[test]
     fn test_header_hit_test_cell() {
-        let geometry = setup_geometry();
+        let table = setup_geometry();
+        let view = GeometryView::new(&table, 1);
         let mut header = HeaderDomain::new(30.0);
-        header.project(&geometry);
+        header.project(view);
 
         // Hit first cell
         let result = header.hit_test(50.0, 15.0);
@@ -335,9 +340,10 @@ mod tests {
 
     #[test]
     fn test_header_hit_test_resize_zone() {
-        let geometry = setup_geometry();
+        let table = setup_geometry();
+        let view = GeometryView::new(&table, 1);
         let mut header = HeaderDomain::new(30.0);
-        header.project(&geometry);
+        header.project(view);
 
         // Hit resize zone at edge of first column (x=100)
         let result = header.hit_test(99.0, 15.0);
@@ -352,9 +358,10 @@ mod tests {
 
     #[test]
     fn test_resize_lifecycle() {
-        let geometry = setup_geometry();
+        let table = setup_geometry();
+        let view = GeometryView::new(&table, 1);
         let mut header = HeaderDomain::new(30.0);
-        header.project(&geometry);
+        header.project(view);
 
         let col_id = header.cells()[0].column_id;
 

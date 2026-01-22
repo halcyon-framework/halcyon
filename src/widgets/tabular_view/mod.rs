@@ -165,11 +165,16 @@ impl TabularView {
     // Geometry Access (RFC-HAL-168)
     // =========================================================================
 
-    /// Get resolved column geometry.
+    /// Get epoch-safe geometry view.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    pub fn geometry(&self) -> &ColumnGeometryTable {
-        &self.geometry_table
+    /// RFC-HAL-168: All geometry reads go through this view, which enforces:
+    /// - INVARIANT-6: Panics if geometry not resolved
+    /// - INVARIANT-7: Panics (in debug) if geometry is stale
+    ///
+    /// This is the ONLY public method to access geometry. There is no raw
+    /// &ColumnGeometryTable accessor.
+    pub fn geometry_view(&self) -> GeometryView<'_> {
+        GeometryView::new(&self.geometry_table, self.frame_guard.frame_epoch())
     }
 
     /// Get total content width.
@@ -334,8 +339,11 @@ impl Widget for TabularView {
         self.resolve_geometry(available_width);
 
         // RFC-HAL-166: Project header cells from resolved geometry
+        // RFC-HAL-168: Use GeometryView for epoch-safe access
+        let epoch = self.frame_guard.frame_epoch();
         self.column_guard.lock();
-        self.header.project(&self.geometry_table);
+        self.header
+            .project(GeometryView::new(&self.geometry_table, epoch));
         self.column_guard.unlock();
 
         // RFC-HAL-167: Set body viewport and realize visible rows
@@ -347,7 +355,8 @@ impl Widget for TabularView {
             .set_viewport(RectF::new(0.0, header_height, total_width, body_height));
 
         self.row_guard.unlock();
-        self.body.realize_viewport(&self.geometry_table);
+        self.body
+            .realize_viewport(GeometryView::new(&self.geometry_table, epoch));
         self.row_guard.lock();
 
         // Calculate final size
@@ -405,7 +414,7 @@ impl Widget for TabularView {
 
 pub use body::BodyDomain;
 pub use column::{Column, ColumnId, ColumnModel};
-pub use geometry::{ColumnGeometryTable, ResolvedColumnGeometry};
+pub use geometry::{ColumnGeometryTable, ColumnSlot, GeometryView, ResolvedColumnGeometry};
 pub use header::{HeaderCell, HeaderDomain, HeaderHitResult};
 pub use intents::{
     EditIntent, EditPayload, FocusIntent, NavigationDirection, ResizeIntent, SortDirection,
