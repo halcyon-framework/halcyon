@@ -36,6 +36,7 @@ pub mod radio_group_widget;
 pub mod screen_host;
 pub mod scroll_area;
 pub mod scrollbar;
+pub mod tabular_view;
 pub mod text_area;
 pub mod text_block;
 pub mod text_document;

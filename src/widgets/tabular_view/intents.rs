@@ -1,0 +1,315 @@
+// =============================================================================
+// RFC-HAL-169, 171, 174, 175: TabularView Intent Directives
+// =============================================================================
+//
+// All interactions in TabularView are expressed as intent directives.
+// No geometry mutation occurs inside interaction handlers.
+// Upstream resolution decides actual mutations.
+// =============================================================================
+
+use super::column::ColumnId;
+use super::row::RowId;
+
+// =============================================================================
+// RFC-HAL-169: Column Resize Intents
+// =============================================================================
+
+/// Column resize intent lifecycle phase.
+///
+/// RFC-HAL-169: Resize is modeled as a three-phase intent lifecycle.
+/// All phases emit intent directives only. No geometry mutation occurs
+/// inside interaction handlers.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResizeIntent {
+    /// Begin resize operation.
+    ///
+    /// RFC-HAL-169 INVARIANT-2: Must reference exactly one column_id.
+    Begin {
+        column_id: ColumnId,
+        /// Initial column width at drag start (snapshot).
+        initial_width: f32,
+    },
+
+    /// Update resize with delta.
+    ///
+    /// RFC-HAL-169 INVARIANT-4: Must not read or write column geometry.
+    /// May only reference initial_width (snapshot) and pointer delta.
+    Update {
+        column_id: ColumnId,
+        /// Proposed new width (initial_width + delta).
+        proposed_width: f32,
+    },
+
+    /// Commit resize operation.
+    ///
+    /// RFC-HAL-169: On commit, a structural mutation request is emitted,
+    /// layout invalidation is triggered upstream.
+    Commit {
+        column_id: ColumnId,
+        /// Final resolved width to apply.
+        final_width: f32,
+    },
+
+    /// Cancel resize operation.
+    ///
+    /// RFC-HAL-169: On cancel, no mutation occurs.
+    Cancel { column_id: ColumnId },
+}
+
+impl ResizeIntent {
+    /// Get the column ID this intent targets.
+    pub fn column_id(&self) -> ColumnId {
+        match self {
+            ResizeIntent::Begin { column_id, .. } => *column_id,
+            ResizeIntent::Update { column_id, .. } => *column_id,
+            ResizeIntent::Commit { column_id, .. } => *column_id,
+            ResizeIntent::Cancel { column_id } => *column_id,
+        }
+    }
+}
+
+// =============================================================================
+// RFC-HAL-171: Sort Intents
+// =============================================================================
+
+/// Sort direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortDirection {
+    Ascending,
+    Descending,
+}
+
+impl SortDirection {
+    /// Toggle to the opposite direction.
+    pub fn toggle(self) -> Self {
+        match self {
+            SortDirection::Ascending => SortDirection::Descending,
+            SortDirection::Descending => SortDirection::Ascending,
+        }
+    }
+}
+
+/// Sort intent directive.
+///
+/// RFC-HAL-171: Sort is expressed via intent directives only.
+/// No mutation occurs in the Header Domain. Upstream resolution decides
+/// final direction, multi-column behavior, data reordering, persistence.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SortIntent {
+    /// Request sort on a column.
+    ///
+    /// RFC-HAL-171 INVARIANT-1: Must reference exactly one column_id.
+    RequestSort {
+        column_id: ColumnId,
+        /// Explicit direction or None for toggle.
+        direction: Option<SortDirection>,
+    },
+
+    /// Request to clear sort on a column.
+    RequestClearSort { column_id: ColumnId },
+}
+
+impl SortIntent {
+    /// Get the column ID this intent targets.
+    pub fn column_id(&self) -> ColumnId {
+        match self {
+            SortIntent::RequestSort { column_id, .. } => *column_id,
+            SortIntent::RequestClearSort { column_id } => *column_id,
+        }
+    }
+}
+
+// =============================================================================
+// RFC-HAL-174: Inline Edit Intents
+// =============================================================================
+
+/// Edit intent directive.
+///
+/// RFC-HAL-174: All edit actions are expressed as intent directives.
+/// TabularView does not own edit state. Editing is a mode, not a structure.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditIntent {
+    /// Request to begin editing a cell.
+    ///
+    /// RFC-HAL-174 INVARIANT-4: Must not mutate data, selection, geometry, or focus.
+    RequestBeginEdit { row_id: RowId, column_id: ColumnId },
+
+    /// Request to commit edit with payload.
+    ///
+    /// RFC-HAL-174: TabularView does not interpret payloads.
+    /// Upstream state decides validation, data mutation, persistence.
+    RequestCommitEdit {
+        row_id: RowId,
+        column_id: ColumnId,
+        /// Opaque payload - interpretation is upstream.
+        payload: EditPayload,
+    },
+
+    /// Request to cancel edit.
+    RequestCancelEdit { row_id: RowId, column_id: ColumnId },
+}
+
+impl EditIntent {
+    /// Get the row ID this intent targets.
+    pub fn row_id(&self) -> RowId {
+        match self {
+            EditIntent::RequestBeginEdit { row_id, .. } => *row_id,
+            EditIntent::RequestCommitEdit { row_id, .. } => *row_id,
+            EditIntent::RequestCancelEdit { row_id, .. } => *row_id,
+        }
+    }
+
+    /// Get the column ID this intent targets.
+    pub fn column_id(&self) -> ColumnId {
+        match self {
+            EditIntent::RequestBeginEdit { column_id, .. } => *column_id,
+            EditIntent::RequestCommitEdit { column_id, .. } => *column_id,
+            EditIntent::RequestCancelEdit { column_id, .. } => *column_id,
+        }
+    }
+}
+
+/// Edit payload - opaque value container.
+///
+/// RFC-HAL-174: TabularView does not interpret payloads.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditPayload {
+    /// String value.
+    String(String),
+    /// Numeric value.
+    Number(f64),
+    /// Boolean value.
+    Bool(bool),
+    /// No value (for custom handling).
+    None,
+}
+
+impl Default for EditPayload {
+    fn default() -> Self {
+        EditPayload::None
+    }
+}
+
+// =============================================================================
+// RFC-HAL-175: Focus and Navigation Intents
+// =============================================================================
+
+/// Navigation direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavigationDirection {
+    /// Move left (previous column).
+    Left,
+    /// Move right (next column).
+    Right,
+    /// Move up (previous row).
+    Up,
+    /// Move down (next row).
+    Down,
+    /// Move to first cell in row.
+    Home,
+    /// Move to last cell in row.
+    End,
+    /// Move up by viewport height.
+    PageUp,
+    /// Move down by viewport height.
+    PageDown,
+}
+
+/// Focus/navigation intent directive.
+///
+/// RFC-HAL-175: Navigation is expressed via intent directives only.
+/// Upstream logic decides wrapping behavior, column skipping rules,
+/// tree-aware movement, interaction with selection policies.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FocusIntent {
+    /// Request to focus a specific cell.
+    RequestFocus { row_id: RowId, column_id: ColumnId },
+
+    /// Request to navigate in a direction.
+    ///
+    /// RFC-HAL-175: Emitted intents reference target cell coordinates, not widgets.
+    RequestNavigate {
+        /// Current focused cell (if any).
+        from: Option<(RowId, ColumnId)>,
+        /// Direction to navigate.
+        direction: NavigationDirection,
+    },
+
+    /// Request to clear focus.
+    RequestClearFocus,
+}
+
+// =============================================================================
+// Unified Intent Enum
+// =============================================================================
+
+/// All TabularView intent types.
+///
+/// This unified enum allows routing all intents through a single channel.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TabularIntent {
+    Resize(ResizeIntent),
+    Sort(SortIntent),
+    Edit(EditIntent),
+    Focus(FocusIntent),
+}
+
+impl From<ResizeIntent> for TabularIntent {
+    fn from(intent: ResizeIntent) -> Self {
+        TabularIntent::Resize(intent)
+    }
+}
+
+impl From<SortIntent> for TabularIntent {
+    fn from(intent: SortIntent) -> Self {
+        TabularIntent::Sort(intent)
+    }
+}
+
+impl From<EditIntent> for TabularIntent {
+    fn from(intent: EditIntent) -> Self {
+        TabularIntent::Edit(intent)
+    }
+}
+
+impl From<FocusIntent> for TabularIntent {
+    fn from(intent: FocusIntent) -> Self {
+        TabularIntent::Focus(intent)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sort_direction_toggle() {
+        assert_eq!(SortDirection::Ascending.toggle(), SortDirection::Descending);
+        assert_eq!(SortDirection::Descending.toggle(), SortDirection::Ascending);
+    }
+
+    #[test]
+    fn test_intent_column_id_extraction() {
+        let col_id = ColumnId::new();
+        let row_id = RowId::new();
+
+        let resize = ResizeIntent::Begin {
+            column_id: col_id,
+            initial_width: 100.0,
+        };
+        assert_eq!(resize.column_id(), col_id);
+
+        let sort = SortIntent::RequestSort {
+            column_id: col_id,
+            direction: Some(SortDirection::Ascending),
+        };
+        assert_eq!(sort.column_id(), col_id);
+
+        let edit = EditIntent::RequestBeginEdit {
+            row_id,
+            column_id: col_id,
+        };
+        assert_eq!(edit.column_id(), col_id);
+        assert_eq!(edit.row_id(), row_id);
+    }
+}
