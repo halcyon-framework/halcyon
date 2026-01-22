@@ -2705,7 +2705,13 @@ impl WgpuRenderer {
         let mut combined_batches = Vec::new();
         let mut combined_paths = Vec::new();
         let mut combined_path_clips = Vec::new();
-        // RFC-HAL-163: Iterate in surface_stack order (deterministic) instead of HashMap::values()
+        // ====================================================================
+        // RFC-HAL-163 (INV-SCENE-004): DETERMINISTIC ITERATION REQUIRED
+        // ====================================================================
+        // MUST iterate in surface_stack order, NOT HashMap::values().
+        // HashMap iteration is nondeterministic and violates INV-SCENE-004.
+        // Reverting to `surface_data.values()` is an invariant violation.
+        // ====================================================================
         for surface_desc in draw_plan.surface_stack.iter() {
             if let Some(surface_compiled) = surface_data.get(&surface_desc.id) {
                 combined_batches.extend(surface_compiled.frame_batches.batches.clone());
@@ -2749,7 +2755,7 @@ impl WgpuRenderer {
         // RFC-HAL-163: TRANSITIONAL - Build combined text quads for GPU buffer upload
         // Same rationale as combined FrameBatches above - legacy text buffer path
         // expects a single Vec<TextQuad> for the entire frame.
-        // Iterate in surface_stack order (deterministic) instead of HashMap::values()
+        // MUST iterate in surface_stack order (deterministic), NOT HashMap::values().
         let mut combined_text_quads = Vec::new();
         for surface_desc in draw_plan.surface_stack.iter() {
             if let Some(surface_compiled) = surface_data.get(&surface_desc.id) {

@@ -1712,10 +1712,15 @@ pub fn run_single_frame(
     // The compositor must have a surface whose ID matches a registered render target.
     let surface_stack = compositor.snapshot_multi();
 
+    // ========================================================================
     // RFC-HAL-163: Per-surface scene ownership (INV-SCENE-001)
-    // Each surface owns exactly one SceneGraph. Cloning is FORBIDDEN.
-    // Primary surface (first in stack) receives the actual scene.
-    // Other surfaces receive empty SceneGraphs (valid per INV-SCENE-005).
+    // ========================================================================
+    // INVARIANT: SceneGraphs must NEVER be cloned across surfaces.
+    // Any reintroduction of `scene.clone()` here is an invariant violation.
+    //
+    // Enforcement: Primary surface receives scene via Option::take() (move).
+    // All other surfaces receive SceneGraph::new() (empty, valid per INV-SCENE-005).
+    // ========================================================================
     let mut surface_scenes = std::collections::HashMap::new();
     let mut scene_slot = Some(scene);
     for surface_desc in surface_stack.iter() {
@@ -5019,10 +5024,15 @@ impl App {
                                 // Multi-surface path via snapshot_multi() and build_multi()
                                 let surface_stack = compositor.snapshot_multi();
 
+                                // ============================================================
                                 // RFC-HAL-163: Per-surface scene ownership (INV-SCENE-001)
-                                // Each surface owns exactly one SceneGraph. Cloning is FORBIDDEN.
-                                // Primary surface (first in stack) receives the actual scene.
-                                // Other surfaces receive empty SceneGraphs (valid per INV-SCENE-005).
+                                // ============================================================
+                                // INVARIANT: SceneGraphs must NEVER be cloned across surfaces.
+                                // Any reintroduction of `scene.clone()` here is an invariant violation.
+                                //
+                                // Enforcement: Primary surface receives scene via Option::take() (move).
+                                // All other surfaces receive SceneGraph::new() (empty, valid per INV-SCENE-005).
+                                // ============================================================
                                 let mut surface_scenes = std::collections::HashMap::new();
                                 let mut scene_slot = Some(scene);
                                 for surface_desc in surface_stack.iter() {

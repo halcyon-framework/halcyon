@@ -166,13 +166,25 @@ Those are downstream consumers of this foundation.
 
 ## 10. Acceptance Criteria
 
-This RFC is considered implementable when:
+This RFC's **engine-layer invariants** are satisfied when:
 
-* Surface-scoped scenes are explicitly represented in code.
-* Renderer interfaces enforce per-surface isolation.
-* Background prepass correctness is mechanically enforceable.
+* **INV-SCENE-001**: `DrawPlanBuilder::build_multi` accepts `HashMap<SurfaceId, SceneGraph>`.
+  No cloning. No shared SceneGraph instances. Empty scenes are valid.
+* **INV-SCENE-002**: `INV-BG-TEXT-COHERENCE` is enforced per-surface in `DrawPlanBuilder`.
+* **INV-SCENE-003**: `SINGLE-LAYOUT-PER-FRAME` remains enforced (unchanged by this RFC).
+* **INV-SCENE-004**: Renderer consumes only per-surface compiled data. Transitional combined
+  buffers iterate in deterministic `surface_stack` order, not `HashMap::values()`.
+* **INV-SCENE-005**: Surfaces with no scene or empty scenes receive a valid clear pass.
 
-No implementation is required as part of this RFC.
+**Distinct scene ownership** means:
+* Primary surface receives the actual `SceneGraph` (move semantics).
+* Other surfaces receive `SceneGraph::new()` (empty).
+* `scene.clone()` across surfaces is **forbidden**.
+
+**Not acceptance criteria** (moved to Non-Goals):
+* Per-window widget trees
+* Per-surface layout
+* Feature-level multi-window UI
 
 ---
 
@@ -182,5 +194,17 @@ No implementation is required as part of this RFC.
 
 This RFC establishes a non-negotiable foundation.
 All future multi-window UI work depends on it.
+
+### 11.1 Status Clarification
+
+Engine-layer invariants defined by RFC-HAL-163 are **mechanically enforced**:
+
+* `DrawPlanBuilder`, `DrawPlan`, `MultiTargetDrawPlan`, and `WgpuRenderer` are **RFC-compliant**.
+* Scene cloning across surfaces is mechanically prevented via `Option::take()` at call sites.
+* Transitional combined GPU buffers iterate in deterministic `surface_stack` order.
+* Per-surface compiled data is the sole input to render passes.
+
+RFC-HAL-163 **does not include per-window widget trees**.
+Feature-level multi-window UI remains blocked by missing widget infrastructure, **not by scene partitioning**.
 
 **End of RFC-HAL-163**
