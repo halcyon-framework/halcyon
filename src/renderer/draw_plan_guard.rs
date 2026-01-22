@@ -52,28 +52,27 @@ mod tests {
     ///
     /// Allowed fields (RFC-HAL-084 + RFC-HAL-081B):
     /// - primitives, path_draws, path_clips, batches
-    /// - total_vertices, total_indices, clear_color, surface_stack
+    /// - RFC-HAL-163: surface_data (HashMap<SurfaceId, SurfaceSceneData>), surface_stack
     #[test]
     fn draw_plan_abi_frozen() {
         use crate::compositor::{Compositor, SceneKey};
+        use std::collections::HashMap;
 
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         // RFC-HAL-081B: Use build_multi() - compositor path is mandatory
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let _surface_id =
+        let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-        let plan = builder.build_multi(&scene, compositor.snapshot_multi());
 
-        // Exhaustive destructuring - compile fails if fields added/removed
+        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        let mut surface_scenes = HashMap::new();
+        surface_scenes.insert(surface_id, scene);
+        let plan = builder.build_multi(&surface_scenes, compositor.snapshot_multi());
+
+        // RFC-HAL-163: Exhaustive destructuring - compile fails if fields added/removed
         let DrawPlan {
-            primitives: _,
-            path_draws: _,
-            path_clips: _,
-            batches: _,
-            total_vertices: _,
-            total_indices: _,
-            clear_color: _,
+            surface_data: _,
             surface_stack: _,
         } = plan;
     }

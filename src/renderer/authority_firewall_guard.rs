@@ -69,6 +69,7 @@ mod tests {
         use crate::compositor::{Compositor, SceneKey, SurfaceStackSnapshot};
         use crate::core::math::RectF;
         use crate::core::scene::SceneGraph;
+        use std::collections::HashMap;
 
         // Verify the signature accepts SurfaceStackSnapshot (immutable, mandatory)
         // NOT &mut Compositor, NOT SurfaceStack, NOT any mutator
@@ -81,10 +82,14 @@ mod tests {
 
         // build_multi() takes SurfaceStackSnapshot<MultiSurfaceContract> (immutable, mandatory)
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let _surface_id =
+        let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
         let snapshot: SurfaceStackSnapshot<MultiSurfaceContract> = compositor.snapshot_multi();
-        let _plan: DrawPlan<MultiSurfaceContract> = builder.build_multi(&scene, snapshot);
+
+        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        let mut surface_scenes = HashMap::new();
+        surface_scenes.insert(surface_id, scene);
+        let _plan: DrawPlan<MultiSurfaceContract> = builder.build_multi(&surface_scenes, snapshot);
 
         // If the signature changes to require mutable compositor access,
         // this test will fail to compile.
@@ -189,13 +194,14 @@ mod tests {
         use crate::compositor::{Compositor, SceneKey};
         use crate::core::math::RectF;
         use crate::core::scene::{Color, RectNode, SceneGraph, SceneNode};
+        use std::collections::HashMap;
 
         // Use a non-default scene_key to prove it's not hardcoded
         let test_scene_key = SceneKey::new(42);
 
         // Step 1: Create compositor with surface that has explicit scene_key
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let _surface_id =
+        let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), test_scene_key);
         let snapshot = compositor.snapshot_multi();
 
@@ -219,15 +225,23 @@ mod tests {
             key: None,
         }));
 
-        let mut builder = DrawPlanBuilder::new();
-        let plan = builder.build_multi(&scene, snapshot);
+        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        let mut surface_scenes = HashMap::new();
+        surface_scenes.insert(surface_id, scene);
 
-        // Step 3: Verify batches carry the compositor's scene_key
+        let mut builder = DrawPlanBuilder::new();
+        let plan = builder.build_multi(&surface_scenes, snapshot);
+
+        // Step 3: Verify batches carry the compositor's scene_key (via per-surface data)
+        let surface_data = plan
+            .surface_data
+            .get(&surface_id)
+            .expect("surface should have data");
         assert!(
-            !plan.batches.is_empty(),
+            !surface_data.batches.is_empty(),
             "DrawPlan should have batches from the scene content"
         );
-        for batch in &plan.batches {
+        for batch in &surface_data.batches {
             assert_eq!(
                 batch.scene_key, test_scene_key,
                 "Batch scene_key must come from compositor, not default to 1. \
@@ -237,7 +251,7 @@ mod tests {
         }
 
         // Step 4: Also verify path draws if present get compositor's scene_key
-        for path_draw in &plan.path_draws {
+        for path_draw in &surface_data.path_draws {
             assert_eq!(
                 path_draw.scene_key, test_scene_key,
                 "PathDraw scene_key must come from compositor. \
@@ -267,14 +281,20 @@ mod tests {
         use crate::compositor::{Compositor, SceneKey};
         use crate::core::math::RectF;
         use crate::core::scene::SceneGraph;
+        use std::collections::HashMap;
 
         // Verify build_multi works with default DrawPlanBuilder (MultiSurfaceContract)
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let _surface_id =
+        let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+
+        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        let mut surface_scenes = HashMap::new();
+        surface_scenes.insert(surface_id, scene);
+
         // This compiles because DrawPlanBuilder defaults to MultiSurfaceContract
-        let _plan = builder.build_multi(&scene, compositor.snapshot_multi());
+        let _plan = builder.build_multi(&surface_scenes, compositor.snapshot_multi());
     }
 }

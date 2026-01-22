@@ -146,11 +146,45 @@ impl<P: Contract> CompiledDrawPlan<P> {
 // RFC-HAL-081B: Multi-Target Compiled Draw Plan
 // ============================================================================
 
+// ============================================================================
+// RFC-HAL-163: Per-Surface Compiled Data
+// ============================================================================
+
+/// RFC-HAL-163: Per-surface compiled rendering data.
+///
+/// Each surface has its own frame batches, text quads, and clear color.
+/// This enforces INV-SCENE-001 (surface-scoped scenes) and INV-SCENE-002
+/// (no cross-surface dependency).
+#[derive(Debug, Clone)]
+pub struct SurfaceCompiledData {
+    /// Frame batches for this surface only.
+    pub(crate) frame_batches: FrameBatches,
+    /// Text quads for this surface only.
+    pub(crate) text_quads: Vec<TextQuad>,
+    /// Clear color for this surface.
+    pub(crate) clear_color: wgpu::Color,
+    /// Rounded clip offsets for this surface.
+    pub(crate) rounded_clip_offsets: HashMap<u64, u32>,
+}
+
 /// RFC-HAL-081B: Multi-target compile phase output.
+/// RFC-HAL-163: Extended for surface-scoped scene partitioning.
 ///
 /// A purely declarative GPU work description. Contains target descriptors
-/// (metadata only) and batch data, but NO acquired textures or ownership.
+/// (metadata only) and per-surface batch data, but NO acquired textures or ownership.
 /// Texture acquisition is an execution-time concern handled by `render_multi()`.
+///
+/// # RFC-HAL-163: Surface Isolation
+///
+/// Each surface has its own `SurfaceCompiledData` containing:
+/// - Frame batches specific to that surface
+/// - Text quads specific to that surface
+/// - Clear color for that surface
+///
+/// This enforces:
+/// - INV-SCENE-001: SceneGraphs are surface-scoped
+/// - INV-SCENE-002: No cross-surface background/text dependency
+/// - INV-SCENE-004: Renderer never sees a mixed scene
 ///
 /// # Invariants
 ///
@@ -178,29 +212,11 @@ pub struct MultiTargetDrawPlan {
     pub(crate) target_descriptors: Vec<TargetDescriptor>,
 
     // ========================================================================
-    // Batch Metadata (shared across all targets)
+    // RFC-HAL-163: Per-Surface Compiled Data
     // ========================================================================
-    /// Frame batches with draw ranges and pipeline metadata.
-    /// Batches are filtered per-target using scene_key during render.
-    pub(crate) frame_batches: FrameBatches,
-
-    // ========================================================================
-    // Text Pipeline Data (shared across all targets)
-    // ========================================================================
-    /// Text quads built from primitives using glyph atlas.
-    pub(crate) text_quads: Vec<TextQuad>,
-
-    // ========================================================================
-    // Clip State (shared across all targets)
-    // ========================================================================
-    /// Map from clip_state.hash to dynamic uniform buffer offset.
-    pub(crate) rounded_clip_offsets: HashMap<u64, u32>,
-
-    // ========================================================================
-    // Frame Metadata
-    // ========================================================================
-    /// Clear color for all targets.
-    pub(crate) clear_color: wgpu::Color,
+    /// Per-surface compiled data (batches, text quads, clear color).
+    /// INV-SCENE-001: Each surface has its own rendering data.
+    pub(crate) surface_data: HashMap<SurfaceId, SurfaceCompiledData>,
 
     // ========================================================================
     // RFC-HAL-081B: Surface Stack (Ordering Authority)
@@ -234,23 +250,34 @@ impl MultiTargetDrawPlan {
         self.target_descriptors.iter().find(|t| t.surface_id == id)
     }
 
-    /// Check if there are any rect batches.
+    /// RFC-HAL-163: Get compiled data for a specific surface.
+    pub fn surface_compiled_data(&self, id: SurfaceId) -> Option<&SurfaceCompiledData> {
+        self.surface_data.get(&id)
+    }
+
+    /// Check if any surface has rect batches.
     pub fn has_rect_batches(&self) -> bool {
         use crate::renderer::batcher::PipelineId;
-        self.frame_batches
-            .batches
-            .iter()
-            .any(|b| b.key.pipeline == PipelineId::Rect)
+        self.surface_data.values().any(|data| {
+            data.frame_batches
+                .batches
+                .iter()
+                .any(|b| b.key.pipeline == PipelineId::Rect)
+        })
     }
 
-    /// Check if there are any text quads.
+    /// Check if any surface has text quads.
     pub fn has_text(&self) -> bool {
-        !self.text_quads.is_empty()
+        self.surface_data
+            .values()
+            .any(|data| !data.text_quads.is_empty())
     }
 
-    /// Check if there are any path draws.
+    /// Check if any surface has path draws.
     pub fn has_paths(&self) -> bool {
-        !self.frame_batches.paths.is_empty()
+        self.surface_data
+            .values()
+            .any(|data| !data.frame_batches.paths.is_empty())
     }
 }
 

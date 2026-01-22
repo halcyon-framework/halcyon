@@ -1,6 +1,6 @@
 # RFC-HAL-163: Surface-Scoped Scene Partitioning (FOUNDATION)
 
-**Status:** Draft
+**Status:** Binding
 **Layer:** Rendering / Scene Architecture
 **Scope:** Scene construction, background prepass, multi-surface rendering
 **Depends on:**
@@ -178,7 +178,7 @@ No implementation is required as part of this RFC.
 
 ## 11. Status
 
-**Draft**
+**Binding**
 
 This RFC establishes a non-negotiable foundation.
 All future multi-window UI work depends on it.

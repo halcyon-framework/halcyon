@@ -2354,14 +2354,20 @@ impl WgpuRenderer {
     /// # Panics
     ///
     /// * In debug builds, panics if a SurfaceId from the snapshot has no registered render target
+    ///
+    /// # RFC-HAL-163: Surface-Scoped Scene Partitioning
+    ///
+    /// Each surface's scene is compiled independently (INV-SCENE-004: Renderer never sees a mixed scene).
+    /// Per-surface data is stored in `MultiTargetDrawPlan.surface_data`.
     pub fn compile_multi(
         &mut self,
         draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
     ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
     {
         use crate::compositor::Contracted;
-        use crate::renderer::compiled_draw_plan::MultiTargetDrawPlan;
+        use crate::renderer::compiled_draw_plan::{MultiTargetDrawPlan, SurfaceCompiledData};
         use crate::renderer::render_target::TargetDescriptor;
+        use std::collections::HashMap;
 
         // RFC-HAL-082A: Focus gating removed from renderer (sovereignty fix).
         // The renderer is execution-only; "should we render" decisions belong
@@ -2380,6 +2386,9 @@ impl WgpuRenderer {
             self.compile_consumed.set(false);
         }
 
+        // RFC-HAL-163: Build per-surface compiled data
+        let mut surface_data: HashMap<SurfaceId, SurfaceCompiledData> = HashMap::new();
+
         // Build target descriptors for each base surface in the snapshot.
         // INV-MT-003: Only base surfaces are in the snapshot - enforced by type system
         // (SurfaceStackSnapshot<MultiSurfaceContract> iterates SurfaceDescriptor<BaseSurfaceTag>)
@@ -2394,6 +2403,13 @@ impl WgpuRenderer {
         // (the value passed to Surface::configure()), NOT from compositor snapshot,
         // and NOT derived from bounds × scale_factor (which causes float drift).
         let mut target_descriptors = Vec::new();
+
+        // RFC-HAL-163: Track vertex/index offsets for shared buffer accumulation
+        let mut global_vertex_offset: u32 = 0;
+        let mut global_index_offset: u32 = 0;
+        let mut all_vertices: Vec<RectVertex> = Vec::new();
+        let mut all_indices: Vec<u16> = Vec::new();
+
         for surface_desc in draw_plan.surface_stack.iter() {
             let surface_id = surface_desc.id;
 
@@ -2549,15 +2565,20 @@ impl WgpuRenderer {
                 physical_size.1 as f32,
             );
 
+            // RFC-HAL-163: Get this surface's scene data (INV-SCENE-001: surface-scoped)
+            let surface_scene = draw_plan.surface_data.get(&surface_id);
+
             // RFC-HAL-081B: Upload path clips for this target at its slot offset
             let path_clips_offset = (target_index as u64 * PATH_CLIPS_SLOT_SIZE) as u32;
-            self.upload_path_clips_at_offset(
-                path_clips_offset as u64,
-                &draw_plan.path_clips,
-                physical_size.0 as f32,
-                physical_size.1 as f32,
-                scale_factor,
-            );
+            if let Some(scene) = surface_scene {
+                self.upload_path_clips_at_offset(
+                    path_clips_offset as u64,
+                    &scene.path_clips,
+                    physical_size.0 as f32,
+                    physical_size.1 as f32,
+                    scale_factor,
+                );
+            }
 
             target_descriptors.push(TargetDescriptor {
                 surface_id,
@@ -2567,6 +2588,90 @@ impl WgpuRenderer {
                 globals_offset,
                 path_clips_offset,
             });
+
+            // RFC-HAL-163: Build per-surface vertices/indices and adjust batch ranges
+            if let Some(scene) = surface_scene {
+                // Build vertices/indices from this surface's primitives
+                let (surf_vertices, surf_indices) =
+                    self.build_buffers_from_surface_primitives(&scene.primitives);
+
+                // Adjust batch ranges for global buffer offset and clone
+                let mut adjusted_batches = scene.batches.clone();
+                for batch in &mut adjusted_batches {
+                    batch.vertex_range.start += global_vertex_offset;
+                    batch.index_range.start += global_index_offset;
+                }
+
+                // Compute overlay_start_batch_idx for this surface
+                let overlay_start_batch_idx = adjusted_batches
+                    .iter()
+                    .position(|b| b.key.z_layer >= crate::core::paint::LAYER_OVERLAY)
+                    .unwrap_or(adjusted_batches.len());
+
+                // Build FrameBatches for this surface
+                let frame_batches = FrameBatches {
+                    batches: adjusted_batches,
+                    total_vertices: scene.total_vertices,
+                    total_indices: scene.total_indices,
+                    paths: scene.path_draws.clone(),
+                    path_clips: scene.path_clips.clone(),
+                    overlay_start_batch_idx,
+                };
+
+                // Build text quads for this surface
+                let text_quads =
+                    self.build_text_quads_from_surface_primitives(&scene.primitives, scale_factor);
+
+                // Prepare rounded clips for this surface
+                let rounded_clip_offsets =
+                    self.prepare_rounded_clips(&frame_batches, logical_w, logical_h);
+
+                // Convert clear color
+                let clear_color = wgpu::Color {
+                    r: scene.clear_color.r as f64,
+                    g: scene.clear_color.g as f64,
+                    b: scene.clear_color.b as f64,
+                    a: scene.clear_color.a as f64,
+                };
+
+                // Accumulate into global buffers
+                all_vertices.extend(surf_vertices);
+                all_indices.extend(surf_indices);
+
+                // Update global offsets for next surface
+                global_vertex_offset += scene.total_vertices;
+                global_index_offset += scene.total_indices;
+
+                // Store per-surface compiled data
+                surface_data.insert(
+                    surface_id,
+                    SurfaceCompiledData {
+                        frame_batches,
+                        text_quads,
+                        clear_color,
+                        rounded_clip_offsets,
+                    },
+                );
+            } else {
+                // INV-SCENE-005: Empty surface is valid
+                let empty_frame_batches = FrameBatches {
+                    batches: Vec::new(),
+                    total_vertices: 0,
+                    total_indices: 0,
+                    paths: Vec::new(),
+                    path_clips: Vec::new(),
+                    overlay_start_batch_idx: 0,
+                };
+                surface_data.insert(
+                    surface_id,
+                    SurfaceCompiledData {
+                        frame_batches: empty_frame_batches,
+                        text_quads: Vec::new(),
+                        clear_color: wgpu::Color::BLACK,
+                        rounded_clip_offsets: HashMap::new(),
+                    },
+                );
+            }
         }
 
         if target_descriptors.is_empty() {
@@ -2576,31 +2681,31 @@ impl WgpuRenderer {
         // RFC-HAL-040 Stage 7: Validate pipelines before buffer operations
         self.validate_pipelines();
 
-        // Build vertex/index buffers from flattened primitives
-        let (vertices, indices) = self.build_buffers_from_primitives_generic(draw_plan);
-
-        // Create FrameBatches for compatibility with existing update logic
-        // Compute overlay_start_batch_idx: first batch with z_layer >= LAYER_OVERLAY
-        let overlay_start_batch_idx = draw_plan
-            .batches
-            .iter()
-            .position(|b| b.key.z_layer >= crate::core::paint::LAYER_OVERLAY)
-            .unwrap_or(draw_plan.batches.len());
-        let frame_batches = FrameBatches {
-            batches: draw_plan.batches.clone(),
-            total_vertices: draw_plan.total_vertices,
-            total_indices: draw_plan.total_indices,
-            paths: draw_plan.path_draws.clone(),
-            path_clips: draw_plan.path_clips.clone(),
-            overlay_start_batch_idx,
+        // RFC-HAL-163: Build combined FrameBatches for GPU buffer update
+        // (The renderer uses shared GPU buffers, but per-surface FrameBatches for rendering)
+        let mut combined_batches = Vec::new();
+        let mut combined_paths = Vec::new();
+        let mut combined_path_clips = Vec::new();
+        for surface_compiled in surface_data.values() {
+            combined_batches.extend(surface_compiled.frame_batches.batches.clone());
+            combined_paths.extend(surface_compiled.frame_batches.paths.clone());
+            combined_path_clips.extend(surface_compiled.frame_batches.path_clips.clone());
+        }
+        let combined_frame_batches = FrameBatches {
+            batches: combined_batches,
+            total_vertices: global_vertex_offset,
+            total_indices: global_index_offset,
+            paths: combined_paths,
+            path_clips: combined_path_clips,
+            overlay_start_batch_idx: 0, // Not used for combined
         };
 
-        // RFC-HAL-039: Update GPU buffers
+        // RFC-HAL-039: Update GPU buffers with combined data
         let update = self.build_gpu_update(
             self.last_batches.as_ref(),
-            &frame_batches,
-            vertices,
-            indices,
+            &combined_frame_batches,
+            all_vertices,
+            all_indices,
         );
         self.apply_gpu_update(update);
 
@@ -2617,13 +2722,15 @@ impl WgpuRenderer {
                 (1.0, 1, 1)
             };
 
-        // RFC-HAL-084: Build text quads from primitives
-        let text_quads =
-            self.build_text_quads_from_primitives_generic(draw_plan, text_scale_factor);
+        // RFC-HAL-163: Build combined text quads for GPU buffer upload
+        let mut combined_text_quads = Vec::new();
+        for surface_compiled in surface_data.values() {
+            combined_text_quads.extend(surface_compiled.text_quads.clone());
+        }
 
         // Build and upload text vertex/index buffers
         let (text_vertices, text_indices) = Self::build_text_buffers(
-            &text_quads,
+            &combined_text_quads,
             text_scale_factor,
             text_physical_w,
             text_physical_h,
@@ -2631,53 +2738,31 @@ impl WgpuRenderer {
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
         // RFC-R-004: Prepare path batch (clips already uploaded per-target above)
-        self.build_path_batch_from_frame(&frame_batches);
+        self.build_path_batch_from_frame(&combined_frame_batches);
         self.path_renderer.prepare_frame(&self.device, &self.queue);
 
-        // RFC-R-020 Stage 14: Prepare rounded clips
-        // INV-SCISSOR-001: Use per-target dimensions for fullscreen/no-clip rects
-        // INV-SIZE-001: No global width/height - use per-target values from TargetDescriptor
-        let (clip_logical_w, clip_logical_h) = if let Some(first) = target_descriptors.first() {
-            (first.logical_size.0, first.logical_size.1)
-        } else {
-            // No targets - use (0, 0) as safe fallback (nothing to render anyway)
-            (0, 0)
-        };
-        let rounded_clip_offsets =
-            self.prepare_rounded_clips(&frame_batches, clip_logical_w, clip_logical_h);
-
-        // Convert clear color
-        let clear_color = wgpu::Color {
-            r: draw_plan.clear_color.r as f64,
-            g: draw_plan.clear_color.g as f64,
-            b: draw_plan.clear_color.b as f64,
-            a: draw_plan.clear_color.a as f64,
-        };
-
         // Remember batch layout for next frame diff
-        self.last_batches = Some(frame_batches.clone());
+        self.last_batches = Some(combined_frame_batches);
 
         Ok(Some(MultiTargetDrawPlan {
             target_descriptors,
-            frame_batches,
-            text_quads,
-            rounded_clip_offsets,
-            clear_color,
+            surface_data,
             surface_stack: draw_plan.surface_stack.clone(),
             _phase: Contracted::new(),
         }))
     }
 
-    /// RFC-HAL-081B: Generic buffer building for multi-surface DrawPlan.
-    fn build_buffers_from_primitives_generic<P: crate::compositor::Contract>(
+    /// RFC-HAL-163: Build vertex/index buffers from a surface's primitives.
+    ///
+    /// INV-SCENE-001: Each surface's primitives are processed independently.
+    fn build_buffers_from_surface_primitives(
         &self,
-        draw_plan: &crate::renderer::draw_plan::DrawPlan<P>,
+        primitives: &[crate::renderer::batcher::FlatPrimitive],
     ) -> (Vec<RectVertex>, Vec<u16>) {
-        // Same logic as build_buffers_from_primitives, but generic over contract
-        let mut vertices = Vec::with_capacity(draw_plan.total_vertices as usize);
-        let mut indices = Vec::with_capacity(draw_plan.total_indices as usize);
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
 
-        for prim in draw_plan.primitives.iter() {
+        for prim in primitives.iter() {
             match &prim.data {
                 PrimitiveData::Rect { rect, color } => {
                     self.add_rect(rect, color, &mut vertices, &mut indices);
@@ -2722,18 +2807,18 @@ impl WgpuRenderer {
         (vertices, indices)
     }
 
-    /// RFC-HAL-081B: Generic text quad building for multi-surface DrawPlan.
+    /// RFC-HAL-163: Build text quads from a surface's primitives.
     ///
-    /// Same logic as build_text_quads_from_primitives, but generic over contract.
+    /// INV-SCENE-001: Each surface's primitives are processed independently.
     /// INV-SIZE-001: Takes scale_factor parameter for per-target rendering.
-    fn build_text_quads_from_primitives_generic<P: crate::compositor::Contract>(
+    fn build_text_quads_from_surface_primitives(
         &mut self,
-        draw_plan: &crate::renderer::draw_plan::DrawPlan<P>,
+        primitives: &[crate::renderer::batcher::FlatPrimitive],
         scale_factor: f32,
     ) -> Vec<TextQuad> {
         let mut text_quads = Vec::new();
 
-        for prim in draw_plan.primitives.iter() {
+        for prim in primitives.iter() {
             if let PrimitiveData::Text {
                 position,
                 text,
@@ -2965,16 +3050,25 @@ impl WgpuRenderer {
                 .map(|s| s.scene_key)
                 .unwrap_or(0);
 
-            // Render batches for this target's scene_key
+            // RFC-HAL-163: Get per-surface compiled data (INV-SCENE-004)
+            let surface_compiled = match compiled.surface_data.get(&surface_id) {
+                Some(data) => data,
+                None => {
+                    // INV-SCENE-005: Empty surface is valid, skip rendering
+                    continue;
+                }
+            };
+
+            // Render batches for this target using its per-surface data
             self.encode_render_passes_for_target(
                 &mut encoder,
                 &view,
                 surface_id,
                 target_scene_key,
-                &compiled.frame_batches,
-                &compiled.text_quads,
-                &compiled.rounded_clip_offsets,
-                compiled.clear_color,
+                &surface_compiled.frame_batches,
+                &surface_compiled.text_quads,
+                &surface_compiled.rounded_clip_offsets,
+                surface_compiled.clear_color,
                 globals_offset,
                 path_clips_offset,
                 logical_size,

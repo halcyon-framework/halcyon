@@ -1712,8 +1712,15 @@ pub fn run_single_frame(
     // The compositor must have a surface whose ID matches a registered render target.
     let surface_stack = compositor.snapshot_multi();
 
-    // RFC-HAL-081B: Build phase — consume scene to produce DrawPlan
-    let draw_plan = draw_plan_builder.build_multi(&scene, surface_stack);
+    // RFC-HAL-163: Convert single scene to per-surface HashMap
+    // For single-frame render, all surfaces get the same scene
+    let mut surface_scenes = std::collections::HashMap::new();
+    for surface_desc in surface_stack.iter() {
+        surface_scenes.insert(surface_desc.id, scene.clone());
+    }
+
+    // RFC-HAL-081B + RFC-HAL-163: Build phase — consume scenes to produce DrawPlan
+    let draw_plan = draw_plan_builder.build_multi(&surface_scenes, surface_stack);
     // RFC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
     match renderer.compile_multi(&draw_plan) {
         Ok(Some(compiled)) => {
@@ -5002,11 +5009,19 @@ impl App {
                                     prev_scene_keys = Some(current_keys);
                                 }
 
-                                // RFC-HAL-081B: Build phase — consume scene to produce DrawPlan
+                                // RFC-HAL-081B + RFC-HAL-163: Build phase — consume scene to produce DrawPlan
                                 // Multi-surface path via snapshot_multi() and build_multi()
                                 let surface_stack = compositor.snapshot_multi();
+
+                                // RFC-HAL-163: Convert single scene to per-surface HashMap
+                                // For now, all surfaces get the same scene (per-surface scenes coming later)
+                                let mut surface_scenes = std::collections::HashMap::new();
+                                for surface_desc in surface_stack.iter() {
+                                    surface_scenes.insert(surface_desc.id, scene.clone());
+                                }
+
                                 let draw_plan_start = Instant::now();
-                                let draw_plan = draw_plan_builder.build_multi(&scene, surface_stack);
+                                let draw_plan = draw_plan_builder.build_multi(&surface_scenes, surface_stack);
                                 let draw_plan_us = draw_plan_start.elapsed().as_micros();
                                 resize_profiler::add_draw_plan_time_us(draw_plan_us as u64);
 

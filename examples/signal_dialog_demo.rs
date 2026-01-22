@@ -425,17 +425,29 @@ fn main() {
                             // ============================================================
                             // RENDER PHASE - Scene-only (no widgets)
                             //
-                            // Per-window widget UI requires surface-scoped scene partitioning,
-                            // which is not implemented. This demo validates signal semantics;
-                            // visual rendering is secondary. Windows show theme background color.
+                            // RFC-HAL-163: Surface-scoped scene partitioning.
+                            // Each surface gets its own SceneGraph with its own clear_color.
+                            // This demo validates signal semantics; visual rendering is secondary.
                             // ============================================================
                             let snapshot = compositor.snapshot_multi();
 
-                            // Create scene with theme background color
-                            let mut scene = SceneGraph::new();
-                            scene.clear_color = theme.colors.surfaces.base0.into();
+                            // RFC-HAL-163: Create per-surface scenes (INV-SCENE-001)
+                            let mut surface_scenes: HashMap<
+                                halcyon::compositor::SurfaceId,
+                                SceneGraph,
+                            > = HashMap::new();
 
-                            let draw_plan = draw_plan_builder.build_multi(&scene, snapshot);
+                            // Parent surface scene
+                            let mut parent_scene = SceneGraph::new();
+                            parent_scene.clear_color = theme.colors.surfaces.base0.into();
+                            surface_scenes.insert(parent_surface_id, parent_scene);
+
+                            // Child surface scene
+                            let mut child_scene = SceneGraph::new();
+                            child_scene.clear_color = theme.colors.surfaces.base0.into();
+                            surface_scenes.insert(child_surface_id, child_scene);
+
+                            let draw_plan = draw_plan_builder.build_multi(&surface_scenes, snapshot);
 
                             // Render via compile_multi/render_multi
                             match renderer.compile_multi(&draw_plan) {

@@ -25,12 +25,13 @@
 //! - INV-RG-002: RenderGraph receives DrawPlan, never SceneGraph/SceneCache
 //! - INV-RG-007: No GPU handles — all data is CPU-only
 
-use crate::compositor::{BaseContract, Contract, SurfaceStackSnapshot};
+use crate::compositor::{BaseContract, Contract, SurfaceId, SurfaceStackSnapshot};
 use crate::core::math::RectF;
 use crate::core::scene::Color;
 use crate::renderer::batcher::{DrawBatch, FlatPrimitive, PipelineId};
 use crate::renderer::path::PathDraw;
 use bytemuck::{Pod, Zeroable};
+use std::collections::HashMap;
 
 // ============================================================================
 // RectVertex — CPU vertex data for rect pipeline
@@ -79,16 +80,79 @@ impl RectVertex {
 }
 
 // ============================================================================
+// RFC-HAL-163: Surface-Scoped Scene Data
+// ============================================================================
+
+/// RFC-HAL-163: Per-surface scene data for surface-scoped rendering.
+///
+/// Each surface has its own scene data, enforcing:
+/// - INV-SCENE-001: SceneGraphs are surface-scoped
+/// - INV-SCENE-002: No cross-surface background/text dependency
+///
+/// # Invariants
+///
+/// - No GPU handles — all data is CPU-only
+/// - Background prepass is per-surface
+/// - INV-BG-TEXT-COHERENCE is enforced per-surface
+#[derive(Debug, Clone)]
+pub struct SurfaceSceneData {
+    /// Flattened primitives from this surface's scene.
+    pub(crate) primitives: Vec<FlatPrimitive>,
+    /// Path draws for this surface.
+    pub(crate) path_draws: Vec<PathDraw>,
+    /// Clip rectangles for path rendering (index 0 = fullscreen).
+    pub(crate) path_clips: Vec<RectF>,
+    /// Draw batches with vertex/index ranges.
+    pub(crate) batches: Vec<DrawBatch>,
+    /// Total vertex count for this surface.
+    pub(crate) total_vertices: u32,
+    /// Total index count for this surface.
+    pub(crate) total_indices: u32,
+    /// Clear color for this surface's background.
+    pub(crate) clear_color: Color,
+}
+
+impl SurfaceSceneData {
+    /// Check if this surface has any rect batches.
+    pub fn has_rect_batches(&self) -> bool {
+        self.batches
+            .iter()
+            .any(|b| b.key.pipeline == PipelineId::Rect)
+    }
+
+    /// Check if this surface has any path draws.
+    pub fn has_paths(&self) -> bool {
+        !self.path_draws.is_empty()
+    }
+
+    /// Check if this surface has any content (non-empty).
+    pub fn has_content(&self) -> bool {
+        !self.primitives.is_empty() || !self.path_draws.is_empty()
+    }
+}
+
+// ============================================================================
 // DrawPlan — Build Phase Output
 // ============================================================================
 
 /// RFC-HAL-084: Build phase output containing all CPU-only data for rendering.
+/// RFC-HAL-163: Extended for surface-scoped scene partitioning.
 ///
 /// This is the sole input to the Compile phase. It contains:
-/// - Flattened primitives from scene traversal (includes text info)
-/// - Batch metadata with vertex/index ranges
-/// - Path draws
-/// - Clear color
+/// - Per-surface scene data (primitives, batches, paths, clear_color)
+/// - Compositor surface stack for surface ordering
+///
+/// # RFC-HAL-163: Surface-Scoped Scenes
+///
+/// Each surface has its own `SurfaceSceneData` containing:
+/// - Primitives from that surface's SceneGraph
+/// - Batches for that surface only
+/// - Clear color for that surface
+///
+/// This enforces:
+/// - INV-SCENE-001: SceneGraphs are surface-scoped
+/// - INV-SCENE-002: No cross-surface background/text dependency
+/// - INV-SCENE-004: Renderer never sees a mixed scene
 ///
 /// # Invariants
 ///
@@ -110,38 +174,13 @@ impl RectVertex {
 #[derive(Debug, Clone)]
 pub struct DrawPlan<P: Contract = BaseContract> {
     // ========================================================================
-    // Primitive Data (from Batcher)
+    // RFC-HAL-163: Per-Surface Scene Data
     // ========================================================================
-    /// Flattened primitives from scene traversal.
-    /// Includes PrimitiveData::Text for text rendering.
-    /// Used by renderer to build rect vertices and text quads.
-    pub(crate) primitives: Vec<FlatPrimitive>,
-
-    // ========================================================================
-    // Path Pipeline Data
-    // ========================================================================
-    /// Path draws for the path pipeline.
-    pub(crate) path_draws: Vec<PathDraw>,
-    /// Unique clip rectangles for path rendering.
-    /// Index 0 is always the fullscreen clip (no clipping).
-    /// PathDraw.clip_id indexes into this array.
-    pub(crate) path_clips: Vec<RectF>,
-
-    // ========================================================================
-    // Batch Metadata
-    // ========================================================================
-    /// Draw batches with vertex/index ranges and clip state.
-    pub(crate) batches: Vec<DrawBatch>,
-    /// Total vertex count (for buffer allocation).
-    pub(crate) total_vertices: u32,
-    /// Total index count (for buffer allocation).
-    pub(crate) total_indices: u32,
-
-    // ========================================================================
-    // Frame Metadata
-    // ========================================================================
-    /// Clear color for the background.
-    pub(crate) clear_color: Color,
+    /// Per-surface scene data. Each surface has its own primitives, batches, etc.
+    ///
+    /// INV-SCENE-001: SceneGraphs are surface-scoped
+    /// INV-SCENE-004: Renderer never sees a mixed scene
+    pub(crate) surface_data: HashMap<SurfaceId, SurfaceSceneData>,
 
     // ========================================================================
     // RFC-HAL-081A: Compositor Surface Stack (MANDATORY)
@@ -163,22 +202,25 @@ pub struct DrawPlan<P: Contract = BaseContract> {
 }
 
 impl<P: Contract> DrawPlan<P> {
-    /// Get batches for a specific pipeline (read-only access).
-    pub fn batches_for_pipeline(&self, pipeline: PipelineId) -> impl Iterator<Item = &DrawBatch> {
-        self.batches
-            .iter()
-            .filter(move |b| b.key.pipeline == pipeline)
+    /// Get scene data for a specific surface.
+    pub fn surface_scene(&self, id: SurfaceId) -> Option<&SurfaceSceneData> {
+        self.surface_data.get(&id)
     }
 
-    /// Check if there are any rect batches.
+    /// Check if any surface has rect batches.
     pub fn has_rect_batches(&self) -> bool {
-        self.batches
-            .iter()
-            .any(|b| b.key.pipeline == PipelineId::Rect)
+        self.surface_data.values().any(|s| s.has_rect_batches())
     }
 
-    /// Check if there are any path draws.
+    /// Check if any surface has path draws.
     pub fn has_paths(&self) -> bool {
-        !self.path_draws.is_empty()
+        self.surface_data.values().any(|s| s.has_paths())
+    }
+
+    /// INV-SCENE-005: Check if a surface is empty (valid state).
+    pub fn is_surface_empty(&self, id: SurfaceId) -> bool {
+        self.surface_data
+            .get(&id)
+            .map_or(true, |s| !s.has_content())
     }
 }

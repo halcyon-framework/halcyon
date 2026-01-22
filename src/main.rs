@@ -237,10 +237,15 @@ fn main() {
                                     }
                                 }
 
-                                // RFC-HAL-084: Build phase — consume scene to produce DrawPlan
+                                // RFC-HAL-084 + RFC-HAL-163: Build phase — consume scene to produce DrawPlan
                                 // RFC-HAL-081B: Use frame's surface_stack (MultiSurfaceContract)
+                                // RFC-HAL-163: Convert single scene to per-surface HashMap
+                                let mut surface_scenes = std::collections::HashMap::new();
+                                for surface_desc in frame.surface_stack.iter() {
+                                    surface_scenes.insert(surface_desc.id, frame.scene.clone());
+                                }
                                 let draw_plan = draw_plan_builder
-                                    .build_multi(&frame.scene, frame.surface_stack.clone());
+                                    .build_multi(&surface_scenes, frame.surface_stack.clone());
                                 // RFC-HAL-084: Compile phase (multi-target) — GPU buffer uploads
                                 match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {
