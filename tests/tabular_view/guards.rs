@@ -23,9 +23,9 @@ use halcyon::widgets::tabular_view::{Column, ColumnGeometryTable, ColumnModel};
 // through public APIs:
 
 #[test]
-#[should_panic(expected = "INVARIANT-4")]
+#[should_panic(expected = "INVARIANT-5")]
 fn test_double_geometry_resolution_panics() {
-    // RFC-HAL-165 INVARIANT-4: Geometry resolved at most once per frame
+    // RFC-HAL-168 INVARIANT-5: Re-resolution within same frame is illegal
     let mut model = ColumnModel::new();
     model.push(Column::new(100.0));
 

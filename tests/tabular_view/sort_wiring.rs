@@ -7,7 +7,7 @@
 // =============================================================================
 
 use halcyon::widgets::tabular_view::{
-    Column, ColumnId, NullComparator, RowComparator, RowId, SortDirection, SortIntent, SortState,
+    Column, ColumnId, NullComparator, RowComparator, SortDirection, SortIntent, SortState,
     TabularIntent, TabularView,
 };
 use std::cmp::Ordering;
@@ -111,8 +111,11 @@ fn test_sort_state_clear() {
 
 #[test]
 fn test_null_comparator_preserves_order() {
-    let order =
-        halcyon::widgets::tabular_view::compute_sorted_order(5, &SortState::new(), &NullComparator);
+    let order = halcyon::widgets::tabular_view::sort::compute_sorted_order(
+        5,
+        &SortState::new(),
+        &NullComparator,
+    );
     assert_eq!(order, vec![0, 1, 2, 3, 4]);
 }
 
@@ -134,7 +137,7 @@ fn test_sorted_order_with_comparator() {
     });
 
     let order =
-        halcyon::widgets::tabular_view::compute_sorted_order(5, &state, &ReverseComparator);
+        halcyon::widgets::tabular_view::sort::compute_sorted_order(5, &state, &ReverseComparator);
     assert_eq!(order, vec![4, 3, 2, 1, 0]);
 }
 
@@ -155,7 +158,7 @@ fn test_sorted_order_descending() {
     });
 
     let order =
-        halcyon::widgets::tabular_view::compute_sorted_order(5, &state, &NaturalComparator);
+        halcyon::widgets::tabular_view::sort::compute_sorted_order(5, &state, &NaturalComparator);
     assert_eq!(order, vec![4, 3, 2, 1, 0]);
 }
 
@@ -176,10 +179,16 @@ fn test_sorted_order_determinism() {
         direction: None,
     });
 
-    let order1 =
-        halcyon::widgets::tabular_view::compute_sorted_order(6, &state, &DeterministicComparator);
-    let order2 =
-        halcyon::widgets::tabular_view::compute_sorted_order(6, &state, &DeterministicComparator);
+    let order1 = halcyon::widgets::tabular_view::sort::compute_sorted_order(
+        6,
+        &state,
+        &DeterministicComparator,
+    );
+    let order2 = halcyon::widgets::tabular_view::sort::compute_sorted_order(
+        6,
+        &state,
+        &DeterministicComparator,
+    );
 
     assert_eq!(order1, order2);
 }

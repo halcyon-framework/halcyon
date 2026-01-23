@@ -61,7 +61,10 @@ fn test_edit_intent_extraction() {
     let col_id = ColumnId::new();
     let row_id = RowId::new();
 
-    let begin = EditIntent::RequestBeginEdit { row_id, column_id: col_id };
+    let begin = EditIntent::RequestBeginEdit {
+        row_id,
+        column_id: col_id,
+    };
     assert_eq!(begin.column_id(), col_id);
     assert_eq!(begin.row_id(), row_id);
 
@@ -73,7 +76,10 @@ fn test_edit_intent_extraction() {
     assert_eq!(commit.column_id(), col_id);
     assert_eq!(commit.row_id(), row_id);
 
-    let cancel = EditIntent::RequestCancelEdit { row_id, column_id: col_id };
+    let cancel = EditIntent::RequestCancelEdit {
+        row_id,
+        column_id: col_id,
+    };
     assert_eq!(cancel.column_id(), col_id);
     assert_eq!(cancel.row_id(), row_id);
 }

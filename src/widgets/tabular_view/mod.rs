@@ -484,9 +484,13 @@ impl Widget for TabularView {
         // Process any pending intents (including sort intents)
         self.process_pending_intents();
 
-        // RFC-HAL-171: Begin sort processing - locks RowModel mutation
-        // INVARIANT-SORT-4: Row identity must be stable during sort → realization
-        self.sort_guard.begin_sort_processing();
+        // RFC-HAL-171: Lock RowModel mutation ONLY when sort is active.
+        // INVARIANT-SORT-4: Row identity must be stable during sort → realization.
+        // When sort is inactive, RowModelGuard already protects the realization window.
+        let sort_active = self.sort_state.is_active() || self.sort_state.is_dirty();
+        if sort_active {
+            self.sort_guard.begin_sort_processing();
+        }
 
         // RFC-HAL-171: Compute sorted indices if needed
         self.compute_sorted_indices();
@@ -519,8 +523,16 @@ impl Widget for TabularView {
         );
         self.row_guard.lock();
 
-        // RFC-HAL-171: End sort processing - unlocks RowModel mutation
-        self.sort_guard.end_sort_processing();
+        // RFC-HAL-171: End sort processing - unlocks RowModel mutation.
+        // No early returns exist between begin and end in this code path.
+        if sort_active {
+            self.sort_guard.end_sort_processing();
+        }
+        // Safety net: assert guard is never stuck locked after layout completes
+        debug_assert!(
+            !self.sort_guard.is_sort_processing(),
+            "RFC-HAL-171: SortProcessingGuard stuck in locked state after layout"
+        );
 
         // Calculate final size
         let width = total_width.min(constraints.max_width);

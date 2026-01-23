@@ -267,7 +267,10 @@ fn test_sort_never_mutates_rowmodel_order() {
     assert_eq!(view.row_model().len(), row_ids.len());
     // - Same IDs at same indices
     let ids_after: Vec<RowId> = view.row_model().rows().to_vec();
-    assert_eq!(ids_before, ids_after, "RowModel order must not change after sort");
+    assert_eq!(
+        ids_before, ids_after,
+        "RowModel order must not change after sort"
+    );
 
     // Verify each position
     for (i, &original_id) in row_ids.iter().enumerate() {
