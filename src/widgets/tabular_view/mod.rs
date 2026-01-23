@@ -136,6 +136,12 @@ pub struct TabularView {
     /// RFC-HAL-171 INVARIANT-SORT-6: If None or returns None, sorting is no-op.
     comparator: Option<Box<dyn RowComparator + Send + Sync>>,
 
+    /// Deferred comparator change (RFC-HAL-174).
+    ///
+    /// INV-EDIT-ORDER-2: set_comparator during active edit defers the change here.
+    /// Applied immediately when edit session ends (commit or cancel).
+    pending_comparator: Option<Box<dyn RowComparator + Send + Sync>>,
+
     /// Tree projection state (RFC-HAL-172).
     ///
     /// RFC-HAL-172 INVARIANT-TREE-1: Tree behavior is a row-level projection.
@@ -188,6 +194,7 @@ impl TabularView {
             body: BodyDomain::default(),
             sort_state: SortState::new(),
             comparator: None,
+            pending_comparator: None,
             tree_projection: TreeProjection::new(),
             focus_state: FocusState::new(),
             edit_session: None,
@@ -211,6 +218,7 @@ impl TabularView {
             body: BodyDomain::default(),
             sort_state: SortState::new(),
             comparator: None,
+            pending_comparator: None,
             tree_projection: TreeProjection::new(),
             focus_state: FocusState::new(),
             edit_session: None,
@@ -417,10 +425,20 @@ impl TabularView {
     /// Set row comparator.
     ///
     /// RFC-HAL-171: The comparator is called during sort order computation.
+    /// INV-EDIT-ORDER-2: During active edit, the comparator change is deferred
+    /// and applied when the edit session ends (commit or cancel).
     pub fn set_comparator<C>(&mut self, comparator: C)
     where
         C: RowComparator + Send + Sync + 'static,
     {
+        debug_assert!(
+            !self.is_editing(),
+            "RFC-HAL-174: set_comparator forbidden during active edit session"
+        );
+        if self.is_editing() {
+            self.pending_comparator = Some(Box::new(comparator));
+            return;
+        }
         self.comparator = Some(Box::new(comparator));
         // Mark sort as dirty to recompute with new comparator
         if self.sort_state.is_active() {
@@ -855,6 +873,7 @@ impl TabularView {
                         self.focus_state.version += 1;
                     }
                     self.edit_session = None;
+                    self.apply_pending_comparator();
                 }
             }
             intents::EditIntent::RequestCancelEdit { row_id, column_id } => {
@@ -876,7 +895,25 @@ impl TabularView {
                         self.focus_state.version += 1;
                     }
                     self.edit_session = None;
+                    self.apply_pending_comparator();
                 }
+            }
+        }
+    }
+
+    /// Apply a deferred comparator change after edit session ends.
+    ///
+    /// INV-EDIT-ORDER-2/3: Deferred comparator stored during edit is applied
+    /// here, re-dirtying sort state for the next layout recomputation.
+    fn apply_pending_comparator(&mut self) {
+        if let Some(comparator) = self.pending_comparator.take() {
+            self.comparator = Some(comparator);
+            if self.sort_state.is_active() {
+                self.sort_state
+                    .apply_intent(&intents::SortIntent::RequestSort {
+                        column_id: self.sort_state.active_column().unwrap(),
+                        direction: self.sort_state.direction(),
+                    });
             }
         }
     }

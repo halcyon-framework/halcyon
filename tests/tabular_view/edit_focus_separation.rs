@@ -15,9 +15,10 @@
 
 #[allow(unused_imports)]
 use halcyon::widgets::tabular_view::{
-    Column, ColumnId, EditIntent, EditPayload, FocusIntent, NavigationDirection, RowId,
-    SortDirection, SortIntent, TabularIntent, TabularView, TreeIntent, TreeNodeMeta,
+    Column, ColumnId, EditIntent, EditPayload, FocusIntent, NavigationDirection, RowComparator,
+    RowId, SortDirection, SortIntent, TabularIntent, TabularView, TreeIntent, TreeNodeMeta,
 };
+use std::cmp::Ordering;
 
 fn setup_view() -> (TabularView, Vec<ColumnId>, Vec<RowId>) {
     let mut view = TabularView::new();
@@ -763,4 +764,134 @@ fn test_cancel_mismatch_debug_panics() {
         row_id: rows[2],
         column_id: cols[1],
     }));
+}
+
+// =============================================================================
+// INV-EDIT-ORDER: set_comparator deferred during edit
+// =============================================================================
+
+#[allow(dead_code)]
+struct ReverseComparator;
+impl RowComparator for ReverseComparator {
+    fn compare_rows(&self, a: usize, b: usize, _col: ColumnId) -> Option<Ordering> {
+        Some(b.cmp(&a))
+    }
+}
+
+#[allow(dead_code)]
+struct ForwardComparator;
+impl RowComparator for ForwardComparator {
+    fn compare_rows(&self, a: usize, b: usize, _col: ColumnId) -> Option<Ordering> {
+        Some(a.cmp(&b))
+    }
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn test_set_comparator_during_edit_is_deferred() {
+    let (mut view, cols, rows) = setup_view();
+
+    // Activate sort with initial comparator
+    view.set_comparator(ReverseComparator);
+    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
+        column_id: cols[0],
+        direction: Some(SortDirection::Ascending),
+    }));
+    let version_after_sort = view.sort_state().version();
+    let dirty_after_sort = view.sort_state().is_dirty();
+
+    // Begin edit
+    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
+        row_id: rows[0],
+        column_id: cols[0],
+    }));
+    assert!(view.is_editing());
+
+    // set_comparator during edit: deferred, sort state unchanged
+    view.set_comparator(ForwardComparator);
+    assert_eq!(view.sort_state().version(), version_after_sort);
+    assert_eq!(view.sort_state().is_dirty(), dirty_after_sort);
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn test_set_comparator_after_edit_commit_applies() {
+    let (mut view, cols, rows) = setup_view();
+
+    // Activate sort
+    view.set_comparator(ReverseComparator);
+    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
+        column_id: cols[0],
+        direction: Some(SortDirection::Ascending),
+    }));
+    let version_after_sort = view.sort_state().version();
+
+    // Begin edit
+    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
+        row_id: rows[0],
+        column_id: cols[0],
+    }));
+
+    // Defer comparator change — version unchanged during edit
+    view.set_comparator(ForwardComparator);
+    assert_eq!(view.sort_state().version(), version_after_sort);
+
+    // Commit edit: deferred comparator applied, version bumps
+    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCommitEdit {
+        row_id: rows[0],
+        column_id: cols[0],
+        payload: EditPayload::None,
+    }));
+
+    assert!(!view.is_editing());
+    assert!(view.sort_state().version() > version_after_sort);
+    assert!(view.sort_state().is_dirty());
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn test_set_comparator_after_edit_cancel_applies() {
+    let (mut view, cols, rows) = setup_view();
+
+    // Activate sort
+    view.set_comparator(ReverseComparator);
+    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
+        column_id: cols[0],
+        direction: Some(SortDirection::Ascending),
+    }));
+    let version_after_sort = view.sort_state().version();
+
+    // Begin edit
+    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
+        row_id: rows[0],
+        column_id: cols[0],
+    }));
+
+    // Defer comparator change — version unchanged during edit
+    view.set_comparator(ForwardComparator);
+    assert_eq!(view.sort_state().version(), version_after_sort);
+
+    // Cancel edit: deferred comparator applied, version bumps
+    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCancelEdit {
+        row_id: rows[0],
+        column_id: cols[0],
+    }));
+
+    assert!(!view.is_editing());
+    assert!(view.sort_state().version() > version_after_sort);
+    assert!(view.sort_state().is_dirty());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "RFC-HAL-174: set_comparator forbidden during active edit session")]
+fn test_set_comparator_during_edit_debug_panics() {
+    let (mut view, cols, rows) = setup_view();
+
+    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
+        row_id: rows[0],
+        column_id: cols[0],
+    }));
+
+    view.set_comparator(ForwardComparator);
 }
