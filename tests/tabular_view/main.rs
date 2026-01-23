@@ -8,6 +8,7 @@
 
 mod body_virtualization;
 mod column_model;
+mod focus_navigation;
 mod geometry_resolution;
 mod guards;
 mod header_projection;

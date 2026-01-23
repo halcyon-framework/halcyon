@@ -8,11 +8,11 @@
 // All tests use only public APIs.
 // =============================================================================
 
+use halcyon::widgets::tabular_view::row::RowId;
 use halcyon::widgets::tabular_view::tree_paint::{
-    emit_tree_guide_segments, TreeGuideKind, TreeGuideSegment,
+    TreeGuideKind, TreeGuideSegment, emit_tree_guide_segments,
 };
 use halcyon::widgets::tabular_view::{RowProjection, TreeNodeMeta, TreeProjection};
-use halcyon::widgets::tabular_view::row::RowId;
 
 const INDENT_STEP: f32 = 16.0;
 const LINE_WIDTH: f32 = 1.0;
@@ -50,7 +50,11 @@ fn make_row(row_index: usize, y_offset: f32) -> RowProjection {
 
 /// Helper: filter segments by kind.
 fn filter_kind(segments: &[TreeGuideSegment], kind: TreeGuideKind) -> Vec<TreeGuideSegment> {
-    segments.iter().filter(|s| s.kind == kind).copied().collect()
+    segments
+        .iter()
+        .filter(|s| s.kind == kind)
+        .copied()
+        .collect()
 }
 
 // =============================================================================
@@ -177,8 +181,8 @@ fn test_continuation_suppresses_elbow_vertical() {
 
     let mut tree2 = TreeProjection::new();
     tree2.set_metadata(vec![
-        TreeNodeMeta::root(true), // 0: root0 (NOT last root)
-        TreeNodeMeta::leaf(0, 1), // 1: child0 of root0
+        TreeNodeMeta::root(true),  // 0: root0 (NOT last root)
+        TreeNodeMeta::leaf(0, 1),  // 1: child0 of root0
         TreeNodeMeta::root(false), // 2: root1 (last root)
     ]);
     tree2.compute_visible_indices();
@@ -250,7 +254,11 @@ fn test_deep_tree_continuations() {
     let elbow_h = filter_kind(&segments, TreeGuideKind::ElbowHorizontal);
     assert_eq!(elbow_h.len(), 1);
     let eh = &elbow_h[0];
-    assert_eq!(eh.rect.x, center_x(1), "Horizontal from parent depth 1 center");
+    assert_eq!(
+        eh.rect.x,
+        center_x(1),
+        "Horizontal from parent depth 1 center"
+    );
 }
 
 // =============================================================================
@@ -429,10 +437,7 @@ fn test_viewport_y_offset() {
 #[test]
 fn test_root_no_elbow() {
     let mut tree = TreeProjection::new();
-    tree.set_metadata(vec![
-        TreeNodeMeta::root(true),
-        TreeNodeMeta::leaf(0, 1),
-    ]);
+    tree.set_metadata(vec![TreeNodeMeta::root(true), TreeNodeMeta::leaf(0, 1)]);
     tree.compute_visible_indices();
 
     // Only realize root

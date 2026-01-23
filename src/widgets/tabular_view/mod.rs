@@ -35,6 +35,48 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 
+/// Cell focus state.
+///
+/// RFC-HAL-175: Stores focused cell and anchor for navigation/selection.
+/// Only mutated via FocusIntent in handle_intent(). Sort and tree intents
+/// must NOT mutate FocusState.
+#[derive(Debug, Clone, Default)]
+pub struct FocusState {
+    /// Currently focused cell (None = no focus).
+    focused: Option<CellId>,
+    /// Anchor cell for range selection (None = no anchor).
+    anchor: Option<CellId>,
+    /// Version counter for change detection.
+    version: u64,
+}
+
+impl FocusState {
+    /// Create a new unfocused state.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Get the currently focused cell.
+    pub fn focused(&self) -> Option<CellId> {
+        self.focused
+    }
+
+    /// Get the anchor cell (for range selection).
+    pub fn anchor(&self) -> Option<CellId> {
+        self.anchor
+    }
+
+    /// Get the version counter.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Check if a cell is focused.
+    pub fn is_focused(&self) -> bool {
+        self.focused.is_some()
+    }
+}
+
 /// TabularView widget — root abstraction for columnar views.
 ///
 /// RFC-HAL-164: TabularView is a structural coordinator, not a content container.
@@ -77,6 +119,12 @@ pub struct TabularView {
     /// Produces visible_indices consumed by realization pipeline.
     tree_projection: TreeProjection,
 
+    /// Cell focus state (RFC-HAL-175).
+    ///
+    /// RFC-HAL-175: Only mutated via FocusIntent in handle_intent().
+    /// Sort and tree intents must not touch this.
+    focus_state: FocusState,
+
     /// Cached sorted row indices (recomputed when sort_state.is_dirty()).
     sorted_indices: Vec<usize>,
 
@@ -111,6 +159,7 @@ impl TabularView {
             sort_state: SortState::new(),
             comparator: None,
             tree_projection: TreeProjection::new(),
+            focus_state: FocusState::new(),
             sorted_indices: Vec::new(),
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
@@ -132,6 +181,7 @@ impl TabularView {
             sort_state: SortState::new(),
             comparator: None,
             tree_projection: TreeProjection::new(),
+            focus_state: FocusState::new(),
             sorted_indices: Vec::new(),
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
@@ -413,6 +463,17 @@ impl TabularView {
     }
 
     // =========================================================================
+    // Focus State (RFC-HAL-175)
+    // =========================================================================
+
+    /// Get focus state (read-only).
+    ///
+    /// RFC-HAL-175: Focus state is only mutated via FocusIntent.
+    pub fn focus_state(&self) -> &FocusState {
+        &self.focus_state
+    }
+
+    // =========================================================================
     // Hit Testing (RFC-HAL-172)
     // =========================================================================
 
@@ -492,6 +553,142 @@ impl TabularView {
         }
     }
 
+    /// Process a focus/navigation intent.
+    ///
+    /// RFC-HAL-175: FocusState is only mutated here.
+    /// Sort and tree intents never call this path.
+    fn handle_focus_intent(&mut self, intent: &intents::FocusIntent) {
+        match intent {
+            intents::FocusIntent::RequestFocus { row_id, column_id } => {
+                let cell = row::CellId::new(*row_id, *column_id);
+                self.focus_state.focused = Some(cell);
+                self.focus_state.version += 1;
+            }
+            intents::FocusIntent::RequestClearFocus => {
+                if self.focus_state.focused.is_some() {
+                    self.focus_state.focused = None;
+                    self.focus_state.anchor = None;
+                    self.focus_state.version += 1;
+                }
+            }
+            intents::FocusIntent::RequestNavigate { direction, .. } => {
+                // Ensure tree visible indices are up-to-date for navigation
+                if self.tree_projection.is_active() && self.tree_projection.is_dirty() {
+                    self.tree_projection.compute_visible_indices();
+                }
+                if let Some(target) = self.resolve_navigation(*direction) {
+                    self.focus_state.focused = Some(target);
+                    self.focus_state.version += 1;
+                }
+            }
+        }
+    }
+
+    /// Resolve navigation direction to a target cell.
+    ///
+    /// RFC-HAL-175: Uses effective row order (tree + sort aware) and
+    /// visible columns. Clamps to bounds, never panics.
+    /// If focus is None, defaults to top-left visible cell.
+    fn resolve_navigation(&self, direction: intents::NavigationDirection) -> Option<row::CellId> {
+        let row_order = self.effective_row_order();
+        if row_order.is_empty() {
+            return None;
+        }
+
+        let visible_cols: Vec<column::ColumnId> =
+            self.column_model.visible_columns().map(|c| c.id).collect();
+        if visible_cols.is_empty() {
+            return None;
+        }
+
+        // Find current position in the effective ordering
+        let (row_pos, col_pos) = match self.focus_state.focused {
+            Some(cell_id) => {
+                let rp = row_order
+                    .iter()
+                    .position(|&idx| self.body.row_model().get(idx) == Some(cell_id.row_id))
+                    .unwrap_or(0);
+                let cp = visible_cols
+                    .iter()
+                    .position(|&id| id == cell_id.column_id)
+                    .unwrap_or(0);
+                (rp, cp)
+            }
+            None => (0, 0), // Default: top-left visible cell
+        };
+
+        let last_row = row_order.len() - 1;
+        let last_col = visible_cols.len() - 1;
+
+        let (new_row, new_col) = match direction {
+            intents::NavigationDirection::Up => (row_pos.saturating_sub(1), col_pos),
+            intents::NavigationDirection::Down => ((row_pos + 1).min(last_row), col_pos),
+            intents::NavigationDirection::Left => (row_pos, col_pos.saturating_sub(1)),
+            intents::NavigationDirection::Right => (row_pos, (col_pos + 1).min(last_col)),
+            intents::NavigationDirection::Home => (row_pos, 0),
+            intents::NavigationDirection::End => (row_pos, last_col),
+            intents::NavigationDirection::PageUp => {
+                let page = self.page_size();
+                (row_pos.saturating_sub(page), col_pos)
+            }
+            intents::NavigationDirection::PageDown => {
+                let page = self.page_size();
+                ((row_pos + page).min(last_row), col_pos)
+            }
+        };
+
+        let target_row_idx = row_order[new_row];
+        let target_row_id = self.body.row_model().get(target_row_idx)?;
+        let target_col_id = visible_cols[new_col];
+
+        Some(row::CellId::new(target_row_id, target_col_id))
+    }
+
+    /// Compute effective row order from tree + sort state.
+    ///
+    /// RFC-HAL-175: Navigation uses this ordering to determine next/previous rows.
+    /// Tree active → use visible_indices; sort active → sort visible subset.
+    fn effective_row_order(&self) -> Vec<usize> {
+        if self.tree_projection.is_active() {
+            let mut indices = self.tree_projection.visible_indices().to_vec();
+            if self.sort_state.is_active() {
+                self.sort_visible_indices(&mut indices);
+            }
+            indices
+        } else if self.sort_state.is_active() {
+            if let Some(ref comparator) = self.comparator {
+                compute_sorted_order(
+                    self.body.row_model().len(),
+                    &self.sort_state,
+                    comparator.as_ref(),
+                )
+            } else {
+                (0..self.body.row_model().len()).collect()
+            }
+        } else {
+            (0..self.body.row_model().len()).collect()
+        }
+    }
+
+    /// Compute page size for PageUp/PageDown navigation.
+    ///
+    /// Uses viewport height and first row height as representative.
+    fn page_size(&self) -> usize {
+        let viewport_height = self.body.viewport().height;
+        if viewport_height <= 0.0 {
+            return 10; // Default when viewport not set
+        }
+        let row_height = if !self.body.row_model().is_empty() {
+            self.body.row_model().height_at(0)
+        } else {
+            24.0
+        };
+        if row_height <= 0.0 {
+            return 10;
+        }
+        (viewport_height / row_height).floor().max(1.0) as usize
+    }
+
     /// Handle an intent from the pending queue.
     ///
     /// RFC-HAL-171/172: Called during update phase to process accumulated intents.
@@ -500,8 +697,9 @@ impl TabularView {
             TabularIntent::Resize(resize) => self.handle_resize_intent(resize),
             TabularIntent::Sort(sort) => self.handle_sort_intent(sort),
             TabularIntent::Tree(tree) => self.handle_tree_intent(tree),
-            TabularIntent::Edit(_) | TabularIntent::Focus(_) => {
-                // Edit and focus intents are forwarded to external handlers
+            TabularIntent::Focus(focus) => self.handle_focus_intent(focus),
+            TabularIntent::Edit(_) => {
+                // Edit intents are forwarded to external handlers
                 // TabularView does not resolve them directly
             }
         }

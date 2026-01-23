@@ -84,7 +84,15 @@ pub fn emit_tree_guide_segments<F>(
         let mid_y = row_y + row_h * 0.5;
 
         // 1. Continuation lines: for each bit set in guide_mask
-        emit_continuations(mask, first_col_x, indent_step, half_lw, row_y, row_h, &mut emit);
+        emit_continuations(
+            mask,
+            first_col_x,
+            indent_step,
+            half_lw,
+            row_y,
+            row_h,
+            &mut emit,
+        );
 
         // 2. Elbow connector: non-root nodes branch from parent's depth
         if depth > 0 {
