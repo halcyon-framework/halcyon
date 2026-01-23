@@ -317,8 +317,8 @@ impl TreeProjection {
 
         for i in (0..n).rev() {
             let effective_parent = match self.nodes[i].parent_index {
-                Some(p) if p < n => Some(p),
-                _ => None, // root or broken parent → root group
+                Some(p) if p < n && p < i => Some(p),
+                _ => None, // root or broken/backward parent → root group
             };
             match effective_parent {
                 None => {
@@ -343,7 +343,7 @@ impl TreeProjection {
 
         for i in 0..n {
             let effective_parent = match self.nodes[i].parent_index {
-                Some(p) if p < n => Some(p),
+                Some(p) if p < n && p < i => Some(p),
                 _ => None,
             };
             self.guide_masks[i] = match effective_parent {
@@ -369,20 +369,23 @@ impl TreeProjection {
     /// Check if a row is visible given current expansion state.
     ///
     /// A row is visible if all ancestors up to root are expanded.
-    fn is_row_visible(&self, _index: usize, node: &TreeNodeMeta) -> bool {
-        // Root nodes are always visible
+    /// INVARIANT-TREE-GUIDE-5: If parent_index is out of bounds or >= the
+    /// current node's index (backward/self reference), treat as root (visible).
+    fn is_row_visible(&self, index: usize, node: &TreeNodeMeta) -> bool {
         let mut current_parent = node.parent_index;
+        let mut current_index = index;
 
         while let Some(parent_idx) = current_parent {
-            if let Some(parent) = self.nodes.get(parent_idx) {
-                if !parent.expanded {
-                    return false;
-                }
-                current_parent = parent.parent_index;
-            } else {
-                // Parent index out of bounds — treat as visible (broken tree)
+            if parent_idx >= self.nodes.len() || parent_idx >= current_index {
+                // Out of bounds or backward/self reference — treat as root (visible)
                 break;
             }
+            let parent = &self.nodes[parent_idx];
+            if !parent.expanded {
+                return false;
+            }
+            current_index = parent_idx;
+            current_parent = parent.parent_index;
         }
 
         true
