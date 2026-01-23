@@ -14,6 +14,19 @@
 //                                 only, never RowId identity or physical order.
 // INVARIANT-TREE-5 (Stability): RowModel is never reordered, copied, or
 //                                resized by tree operations.
+//
+// INVARIANT-TREE-GUIDE-1 (Projection-only): Guide data is derived solely from
+//                         TreeNodeMeta + structural ordering. No external state,
+//                         no RowModel access, no side effects.
+// INVARIANT-TREE-GUIDE-2 (Deterministic): For identical nodes[] + expanded flags,
+//                         guide data is bit-identical.
+// INVARIANT-TREE-GUIDE-3 (No geometry authority): Guide data does not alter any
+//                         RectF / cell rect / column width/offset.
+// INVARIANT-TREE-GUIDE-4 (Visibility-aware): Guide data is defined for all rows.
+// INVARIANT-TREE-GUIDE-5 (Broken-parent handling): If parent_index is invalid,
+//                         treat the node as root for guide purposes (no panic).
+// INVARIANT-TREE-GUIDE-6 (No O(n²) per query): Computing guide data is amortized
+//                         O(n) per recompute.
 // =============================================================================
 
 /// Per-row tree metadata.
@@ -78,6 +91,15 @@ pub struct TreeProjection {
     nodes: Vec<TreeNodeMeta>,
     /// Cached visible row indices (subset of 0..nodes.len()).
     visible_indices: Vec<usize>,
+    /// Per-row guide mask: bit `d` set means "draw vertical continuation line at depth d".
+    ///
+    /// INVARIANT-TREE-GUIDE-1: Derived solely from structural ordering + parent relationships.
+    /// INVARIANT-TREE-GUIDE-6: Computed in O(n) per recompute.
+    guide_masks: Vec<u64>,
+    /// Per-row stem-down flag: true when node is expanded and has children.
+    ///
+    /// Indicates "draw vertical stem down from this node at its depth level".
+    stem_down_flags: Vec<bool>,
     /// Version counter for change detection.
     version: u64,
     /// Whether visible indices need recomputation.
@@ -90,6 +112,8 @@ impl TreeProjection {
         Self {
             nodes: Vec::new(),
             visible_indices: Vec::new(),
+            guide_masks: Vec::new(),
+            stem_down_flags: Vec::new(),
             version: 0,
             dirty: false,
         }
@@ -138,6 +162,35 @@ impl TreeProjection {
         self.nodes.get(row_index).map_or(false, |n| n.has_children)
     }
 
+    /// Get the guide mask for a row.
+    ///
+    /// INVARIANT-TREE-GUIDE-1: Derived solely from TreeNodeMeta + structural ordering.
+    /// Bit `d` set means "draw vertical continuation line at depth d".
+    /// Returns 0 for inactive/out-of-range indices.
+    pub fn guide_mask(&self, row_index: usize) -> u64 {
+        self.guide_masks.get(row_index).copied().unwrap_or(0)
+    }
+
+    /// Get the stem-down flag for a row.
+    ///
+    /// True means "draw vertical stem down from this node at its depth level"
+    /// (the node is expanded and has children).
+    /// Returns false for inactive/out-of-range indices.
+    pub fn stem_down(&self, row_index: usize) -> bool {
+        self.stem_down_flags
+            .get(row_index)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Get the elbow depth for a row.
+    ///
+    /// The elbow/branch connector is drawn at the node's own depth level.
+    /// Returns 0 for inactive/out-of-range indices.
+    pub fn elbow_depth(&self, row_index: usize) -> u32 {
+        self.nodes.get(row_index).map_or(0, |n| n.depth)
+    }
+
     /// Set tree metadata for all rows.
     ///
     /// RFC-HAL-172: Tree metadata is external state. This replaces
@@ -155,6 +208,8 @@ impl TreeProjection {
         if !self.nodes.is_empty() {
             self.nodes.clear();
             self.visible_indices.clear();
+            self.guide_masks.clear();
+            self.stem_down_flags.clear();
             self.version += 1;
             self.dirty = true;
         }
@@ -204,10 +259,14 @@ impl TreeProjection {
         self.dirty = false;
     }
 
-    /// Compute visible row indices from current expansion state.
+    /// Compute visible row indices and guide caches from current state.
     ///
     /// RFC-HAL-172 INVARIANT-TREE-4: Only determines which rows appear
     /// in the realization set. Never mutates RowModel.
+    ///
+    /// Also computes guide_masks and stem_down_flags:
+    /// - INVARIANT-TREE-GUIDE-1: Derived solely from TreeNodeMeta + structural ordering.
+    /// - INVARIANT-TREE-GUIDE-6: O(n) total computation.
     ///
     /// A row is visible if:
     /// - It is a root node (parent_index is None), OR
@@ -216,16 +275,95 @@ impl TreeProjection {
         self.visible_indices.clear();
 
         if self.nodes.is_empty() {
+            self.guide_masks.clear();
+            self.stem_down_flags.clear();
+            self.dirty = false;
             return;
         }
 
+        // Compute visible indices
         for (index, node) in self.nodes.iter().enumerate() {
             if self.is_row_visible(index, node) {
                 self.visible_indices.push(index);
             }
         }
 
+        // Compute guide caches (O(n) amortized)
+        self.compute_guide_caches();
+
         self.dirty = false;
+    }
+
+    /// Compute guide_masks and stem_down_flags for all nodes.
+    ///
+    /// INVARIANT-TREE-GUIDE-6: O(n) total — no per-query ancestor walks.
+    ///
+    /// Algorithm:
+    /// 1. Reverse pass: determine last-child status for each node (based on
+    ///    full nodes[] order, not visibility).
+    /// 2. Forward pass: compute guide_masks top-down by inheriting parent mask
+    ///    and setting bit(parent.depth) when parent is NOT last-child.
+    /// 3. Linear pass: compute stem_down from expanded + has_children.
+    fn compute_guide_caches(&mut self) {
+        let n = self.nodes.len();
+
+        // Phase 1: Determine last-child status per node.
+        // A node is "last child" of its parent if no later node in nodes[]
+        // shares the same parent_index.
+        // INVARIANT-TREE-GUIDE-5: Invalid parent_index → treat as root group.
+        let mut is_last_child = vec![false; n];
+        let mut seen_child_of: Vec<bool> = vec![false; n];
+        let mut seen_root_group = false;
+
+        for i in (0..n).rev() {
+            let effective_parent = match self.nodes[i].parent_index {
+                Some(p) if p < n => Some(p),
+                _ => None, // root or broken parent → root group
+            };
+            match effective_parent {
+                None => {
+                    if !seen_root_group {
+                        is_last_child[i] = true;
+                        seen_root_group = true;
+                    }
+                }
+                Some(p) => {
+                    if !seen_child_of[p] {
+                        is_last_child[i] = true;
+                        seen_child_of[p] = true;
+                    }
+                }
+            }
+        }
+
+        // Phase 2: Compute guide masks top-down.
+        // guide_mask[child] = guide_mask[parent] | (if parent NOT last-child: 1 << parent.depth)
+        self.guide_masks.clear();
+        self.guide_masks.resize(n, 0);
+
+        for i in 0..n {
+            let effective_parent = match self.nodes[i].parent_index {
+                Some(p) if p < n => Some(p),
+                _ => None,
+            };
+            self.guide_masks[i] = match effective_parent {
+                None => 0,
+                Some(p) => {
+                    let mut mask = self.guide_masks[p];
+                    if !is_last_child[p] {
+                        mask |= 1u64 << self.nodes[p].depth.min(63);
+                    }
+                    mask
+                }
+            };
+        }
+
+        // Phase 3: Compute stem_down flags.
+        self.stem_down_flags.clear();
+        self.stem_down_flags.resize(n, false);
+        for i in 0..n {
+            self.stem_down_flags[i] = self.nodes[i].has_children && self.nodes[i].expanded;
+        }
     }
 
     /// Check if a row is visible given current expansion state.
