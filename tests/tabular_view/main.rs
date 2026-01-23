@@ -15,6 +15,7 @@ mod intents;
 mod row_identity_stability;
 mod sort_virtualization;
 mod sort_wiring;
+mod tree_guide_paint;
 mod tree_guides;
 mod tree_intents;
 mod tree_projection;

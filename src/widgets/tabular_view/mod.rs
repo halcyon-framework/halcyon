@@ -23,6 +23,7 @@ pub mod intents;
 pub mod row;
 pub mod sort;
 pub mod tree;
+pub mod tree_paint;
 
 use guards::{ColumnModelGuard, FramePhaseGuard, RowModelGuard, SortProcessingGuard};
 use sort::compute_sorted_order;
@@ -717,17 +718,37 @@ impl Widget for TabularView {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // RFC-HAL-164: Paint phase - geometry is read-only
-        // Foundation pass: no visuals, just structure verification
 
-        // In a full implementation, this would:
-        // 1. Paint header background
-        // 2. Paint header cells with resolved geometry
-        // 3. Paint body background
-        // 4. Paint visible rows and cells
-        // 5. Paint separators (RFC-HAL-170)
+        // RFC-HAL-172: Paint tree guide lines for realized rows.
+        // INVARIANT-TREE-2: No mutation of column model, geometry, or header.
+        // INVARIANT-TREE-GUIDE-3: No alteration of any RectF / cell rect.
+        if self.tree_projection.is_active()
+            && !self.body.realized_rows().is_empty()
+            && self.geometry_table.is_resolved()
+        {
+            if let Some(first_col) = self.geometry_table.columns().first() {
+                let viewport_y = self.body.viewport().y;
+                let guide_color = crate::core::paint::Color::from_linear(0.5, 0.5, 0.5, 0.4);
+                tree_paint::emit_tree_guide_segments(
+                    self.body.realized_rows(),
+                    &self.tree_projection,
+                    first_col.x_offset,
+                    TREE_INDENT_STEP,
+                    TREE_GUIDE_LINE_WIDTH,
+                    viewport_y,
+                    |segment| {
+                        cx.scene.push_rect(
+                            segment.rect,
+                            guide_color,
+                            crate::core::paint::LAYER_CONTENT,
+                            None,
+                        );
+                    },
+                );
+            }
+        }
 
-        // For now, paint a simple placeholder rect to verify structure
-        let _ = (cx, rect);
+        let _ = rect;
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -768,6 +789,7 @@ pub use intents::{
 pub use row::{CellId, CellProjection, RowId, RowModel, RowProjection, RowRealizationState};
 pub use sort::{NullComparator, RowComparator, SortState};
 pub use tree::{TreeNodeMeta, TreeProjection};
+pub use tree_paint::{TreeGuideKind, TreeGuideSegment};
 
 /// Tree indentation step in pixels per depth level.
 ///
@@ -780,3 +802,8 @@ pub const TREE_INDENT_STEP: f32 = 16.0;
 /// RFC-HAL-172: The disclosure toggle affordance occupies this width
 /// at the left side of the first column's indented cell rect.
 pub const TREE_CONTROL_WIDTH: f32 = 16.0;
+
+/// Tree guide line width in pixels.
+///
+/// RFC-HAL-172: Width of vertical/horizontal guide line segments.
+pub const TREE_GUIDE_LINE_WIDTH: f32 = 1.0;
