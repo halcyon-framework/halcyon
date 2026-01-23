@@ -5,8 +5,9 @@
 **Audience:** Engine, Interaction, State  
 **Depends on:**  
 RFC-HAL-009, RFC-HAL-037, RFC-HAL-079, RFC-HAL-140, RFC-HAL-144, RFC-HAL-158  
-**Parent:** RFC-HAL-164  
+**Parent:** RFC-HAL-164
 **Consumes:** RFC-HAL-167, RFC-HAL-173
+**Addenda:** RFC-HAL-174A (Deferred Comparator Application During Edit)
 
 ---
 
