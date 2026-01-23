@@ -22,6 +22,7 @@ pub mod header;
 pub mod intents;
 pub mod row;
 pub mod sort;
+pub mod tree;
 
 use guards::{ColumnModelGuard, FramePhaseGuard, RowModelGuard, SortProcessingGuard};
 use sort::compute_sorted_order;
@@ -69,6 +70,12 @@ pub struct TabularView {
     /// RFC-HAL-171 INVARIANT-SORT-6: If None or returns None, sorting is no-op.
     comparator: Option<Box<dyn RowComparator + Send + Sync>>,
 
+    /// Tree projection state (RFC-HAL-172).
+    ///
+    /// RFC-HAL-172 INVARIANT-TREE-1: Tree behavior is a row-level projection.
+    /// Produces visible_indices consumed by realization pipeline.
+    tree_projection: TreeProjection,
+
     /// Cached sorted row indices (recomputed when sort_state.is_dirty()).
     sorted_indices: Vec<usize>,
 
@@ -102,6 +109,7 @@ impl TabularView {
             body: BodyDomain::default(),
             sort_state: SortState::new(),
             comparator: None,
+            tree_projection: TreeProjection::new(),
             sorted_indices: Vec::new(),
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
@@ -122,6 +130,7 @@ impl TabularView {
             body: BodyDomain::default(),
             sort_state: SortState::new(),
             comparator: None,
+            tree_projection: TreeProjection::new(),
             sorted_indices: Vec::new(),
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
@@ -346,6 +355,63 @@ impl TabularView {
     }
 
     // =========================================================================
+    // Tree Projection (RFC-HAL-172)
+    // =========================================================================
+
+    /// Get tree projection state (read-only).
+    ///
+    /// RFC-HAL-172 INVARIANT-TREE-1: Tree is a row-level projection.
+    pub fn tree_projection(&self) -> &TreeProjection {
+        &self.tree_projection
+    }
+
+    /// Set tree metadata for all rows.
+    ///
+    /// RFC-HAL-172 INVARIANT-TREE-5: Does NOT mutate RowModel.
+    /// Length of `nodes` must match RowModel length.
+    ///
+    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    pub fn set_tree_metadata(&mut self, nodes: Vec<tree::TreeNodeMeta>) {
+        self.sort_guard.assert_row_mutation_allowed();
+        self.tree_projection.set_metadata(nodes);
+    }
+
+    /// Clear tree metadata (deactivates tree projection).
+    ///
+    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    pub fn clear_tree(&mut self) {
+        self.sort_guard.assert_row_mutation_allowed();
+        self.tree_projection.clear();
+    }
+
+    /// Expand a tree node (make its children visible).
+    ///
+    /// RFC-HAL-172 INVARIANT-TREE-4: Only affects realization indices.
+    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    pub fn tree_expand(&mut self, row_index: usize) {
+        self.sort_guard.assert_row_mutation_allowed();
+        self.tree_projection.expand(row_index);
+    }
+
+    /// Collapse a tree node (hide its children).
+    ///
+    /// RFC-HAL-172 INVARIANT-TREE-4: Only affects realization indices.
+    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    pub fn tree_collapse(&mut self, row_index: usize) {
+        self.sort_guard.assert_row_mutation_allowed();
+        self.tree_projection.collapse(row_index);
+    }
+
+    /// Toggle a tree node's expansion state.
+    ///
+    /// RFC-HAL-172 INVARIANT-TREE-4: Only affects realization indices.
+    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    pub fn tree_toggle(&mut self, row_index: usize) {
+        self.sort_guard.assert_row_mutation_allowed();
+        self.tree_projection.toggle(row_index);
+    }
+
+    // =========================================================================
     // Intent Handling
     // =========================================================================
 
@@ -415,25 +481,74 @@ impl TabularView {
         self.pending_intents = intents;
     }
 
-    /// Compute sorted row indices if needed.
+    /// Compute realization indices from tree projection and sort state.
     ///
-    /// RFC-HAL-171 INVARIANT-SORT-3: Deterministic given same inputs.
+    /// Pipeline: tree (filter) → sort (order) → realization.
+    ///
+    /// RFC-HAL-172 INVARIANT-TREE-4: Tree affects which rows are visible.
+    /// RFC-HAL-171 INVARIANT-SORT-3: Sort affects order of visible rows.
+    /// Neither mutates RowModel.
     fn compute_sorted_indices(&mut self) {
         let row_count = self.body.row_model().len();
+        let tree_active = self.tree_projection.is_active();
+        let tree_dirty = self.tree_projection.is_dirty();
 
-        // Always recompute if row count changed
-        let needs_recompute = self.sort_state.is_dirty() || self.sorted_indices.len() != row_count;
+        // Phase 1: Compute visible indices from tree state
+        if tree_active && tree_dirty {
+            self.tree_projection.compute_visible_indices();
+        }
+
+        // Determine base indices (tree-filtered or full range)
+        let base_count = if tree_active {
+            self.tree_projection.visible_indices().len()
+        } else {
+            row_count
+        };
+
+        // Phase 2: Apply sort ordering to visible set
+        let needs_recompute =
+            self.sort_state.is_dirty() || tree_dirty || self.sorted_indices.len() != base_count;
 
         if needs_recompute {
-            if let Some(ref comparator) = self.comparator {
-                self.sorted_indices =
-                    compute_sorted_order(row_count, &self.sort_state, comparator.as_ref());
+            if tree_active {
+                // Start with tree-visible indices
+                let mut indices = self.tree_projection.visible_indices().to_vec();
+                // Sort the visible subset using RowModel indices for comparison
+                self.sort_visible_indices(&mut indices);
+                self.sorted_indices = indices;
             } else {
-                // No comparator: use NullComparator (natural order)
-                self.sorted_indices =
-                    compute_sorted_order(row_count, &self.sort_state, &NullComparator);
+                // No tree: sort all rows (original behavior)
+                if let Some(ref comparator) = self.comparator {
+                    self.sorted_indices =
+                        compute_sorted_order(row_count, &self.sort_state, comparator.as_ref());
+                } else {
+                    self.sorted_indices =
+                        compute_sorted_order(row_count, &self.sort_state, &NullComparator);
+                }
             }
             self.sort_state.clear_dirty();
+        }
+    }
+
+    /// Sort a set of row indices in-place using the current sort state.
+    ///
+    /// RFC-HAL-171: Applies sort ordering to an arbitrary index set.
+    /// Used when tree projection filters rows before sort.
+    fn sort_visible_indices(&self, indices: &mut Vec<usize>) {
+        let (column_id, direction) =
+            match (self.sort_state.active_column(), self.sort_state.direction()) {
+                (Some(col), Some(dir)) => (col, dir),
+                _ => return, // No active sort
+            };
+
+        if let Some(ref comparator) = self.comparator {
+            indices.sort_by(|&a, &b| match comparator.compare_rows(a, b, column_id) {
+                Some(ord) => match direction {
+                    intents::SortDirection::Ascending => ord,
+                    intents::SortDirection::Descending => ord.reverse(),
+                },
+                None => a.cmp(&b),
+            });
         }
     }
 
@@ -484,11 +599,15 @@ impl Widget for TabularView {
         // Process any pending intents (including sort intents)
         self.process_pending_intents();
 
-        // RFC-HAL-171: Lock RowModel mutation ONLY when sort is active.
+        // RFC-HAL-171/172: Lock RowModel mutation when sort or tree is active.
         // INVARIANT-SORT-4: Row identity must be stable during sort → realization.
-        // When sort is inactive, RowModelGuard already protects the realization window.
-        let sort_active = self.sort_state.is_active() || self.sort_state.is_dirty();
-        if sort_active {
+        // INVARIANT-TREE-4: Row identity must be stable during tree → realization.
+        // When neither is active, RowModelGuard already protects the realization window.
+        let projection_active = self.sort_state.is_active()
+            || self.sort_state.is_dirty()
+            || self.tree_projection.is_active()
+            || self.tree_projection.is_dirty();
+        if projection_active {
             self.sort_guard.begin_sort_processing();
         }
 
@@ -523,9 +642,9 @@ impl Widget for TabularView {
         );
         self.row_guard.lock();
 
-        // RFC-HAL-171: End sort processing - unlocks RowModel mutation.
+        // RFC-HAL-171/172: End sort processing - unlocks RowModel mutation.
         // No early returns exist between begin and end in this code path.
-        if sort_active {
+        if projection_active {
             self.sort_guard.end_sort_processing();
         }
         // Safety net: assert guard is never stuck locked after layout completes
@@ -597,3 +716,4 @@ pub use intents::{
 };
 pub use row::{CellId, CellProjection, RowId, RowModel, RowProjection, RowRealizationState};
 pub use sort::{NullComparator, RowComparator, SortState};
+pub use tree::{TreeNodeMeta, TreeProjection};
