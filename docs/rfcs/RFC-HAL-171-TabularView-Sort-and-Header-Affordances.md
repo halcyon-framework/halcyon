@@ -134,7 +134,25 @@ Explicitly illegal:
 
 ---
 
-## 10. Scope Boundaries
+## 10. Edit Interaction
+
+Comparator changes are **configuration**, not intents.
+They do not flow through `handle_intent` or `emit_intent`.
+
+During an active edit session:
+
+- Sort order is frozen. No sort dirtiness or version change may occur.
+- Comparator changes are deferred until the edit session ends.
+- No path may apply a new comparator while `is_editing() == true`.
+
+**INVARIANT-6:**
+Comparator application must not occur during active edit.
+
+See **RFC-HAL-174A** (Deferred Comparator Application During Edit) for binding mechanics.
+
+---
+
+## 11. Scope Boundaries
 
 This RFC does **not** define:
 
@@ -148,7 +166,7 @@ Those are layered elsewhere.
 
 ---
 
-## 11. Relationship to Deprecated RFCs
+## 12. Relationship to Deprecated RFCs
 
 This RFC replaces sort-affordance intent from:
 
@@ -158,7 +176,7 @@ No behavior is inherited.
 
 ---
 
-## 12. Next RFC
+## 13. Next RFC
 
 RFC-HAL-172 will define:
 
