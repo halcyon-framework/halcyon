@@ -13,6 +13,7 @@ mod guards;
 mod header_projection;
 mod intents;
 mod row_identity_stability;
+mod sort_tree_composition;
 mod sort_virtualization;
 mod sort_wiring;
 mod tree_guide_paint;
