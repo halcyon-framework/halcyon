@@ -556,8 +556,18 @@ impl TabularView {
         std::mem::take(&mut self.pending_intents)
     }
 
-    /// Emit an intent (internal use).
+    /// Emit an intent into the pending queue (internal use).
+    ///
+    /// RFC-HAL-174: While an edit session is active, only Edit and Resize
+    /// intents are accepted. Focus/Sort/Tree intents are dropped at the
+    /// queue boundary to prevent accumulation and reordering.
     fn emit_intent(&mut self, intent: TabularIntent) {
+        if self.is_editing() {
+            match &intent {
+                TabularIntent::Edit(_) | TabularIntent::Resize(_) => {}
+                _ => return,
+            }
+        }
         if let Some(handler) = &self.on_intent {
             handler(&intent);
         }
@@ -1152,3 +1162,175 @@ pub const TREE_CONTROL_WIDTH: f32 = 16.0;
 ///
 /// RFC-HAL-172: Width of vertical/horizontal guide line segments.
 pub const TREE_GUIDE_LINE_WIDTH: f32 = 1.0;
+
+// =============================================================================
+// Unit Tests
+// =============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup_view() -> (TabularView, Vec<column::ColumnId>, Vec<row::RowId>) {
+        let mut view = TabularView::new();
+        view.add_column(Column::new(100.0));
+        view.add_column(Column::new(100.0));
+        let col_a = view.column_model().columns()[0].id;
+        let col_b = view.column_model().columns()[1].id;
+
+        let r0 = row::RowId::new();
+        let r1 = row::RowId::new();
+        let r2 = row::RowId::new();
+        view.add_row(r0);
+        view.add_row(r1);
+        view.add_row(r2);
+
+        (view, vec![col_a, col_b], vec![r0, r1, r2])
+    }
+
+    // =========================================================================
+    // RFC-HAL-174: emit_intent queue-boundary guard
+    // =========================================================================
+
+    #[test]
+    fn test_queue_drops_focus_sort_tree_during_edit() {
+        let (mut view, cols, rows) = setup_view();
+
+        // Begin edit
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+        assert!(view.is_editing());
+
+        // Enqueue Focus, Sort, Tree — all dropped
+        view.emit_intent(TabularIntent::Focus(intents::FocusIntent::RequestFocus {
+            row_id: rows[2],
+            column_id: cols[1],
+        }));
+        view.emit_intent(TabularIntent::Focus(
+            intents::FocusIntent::RequestNavigate {
+                from: Some((rows[0], cols[0])),
+                direction: intents::NavigationDirection::Down,
+            },
+        ));
+        view.emit_intent(TabularIntent::Focus(
+            intents::FocusIntent::RequestClearFocus,
+        ));
+        view.emit_intent(TabularIntent::Sort(intents::SortIntent::RequestSort {
+            column_id: cols[0],
+            direction: Some(intents::SortDirection::Ascending),
+        }));
+        view.emit_intent(TabularIntent::Tree(intents::TreeIntent::Toggle {
+            row_index: 0,
+        }));
+
+        // Enqueue CommitEdit — accepted
+        view.emit_intent(TabularIntent::Edit(
+            intents::EditIntent::RequestCommitEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+                payload: intents::EditPayload::String("done".into()),
+            },
+        ));
+
+        // Only CommitEdit in queue
+        let pending = view.take_intents();
+        assert_eq!(pending.len(), 1);
+        assert!(matches!(
+            pending[0],
+            TabularIntent::Edit(intents::EditIntent::RequestCommitEdit { .. })
+        ));
+
+        // Process it
+        view.handle_intent(&pending[0]);
+        assert!(!view.is_editing());
+        assert_eq!(view.focus_state().focused().unwrap().row_id, rows[0]);
+        assert!(!view.sort_state().is_active());
+    }
+
+    #[test]
+    fn test_queue_accepts_resize_during_edit() {
+        let (mut view, cols, rows) = setup_view();
+
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+
+        view.emit_intent(TabularIntent::Resize(intents::ResizeIntent::Begin {
+            column_id: cols[0],
+            initial_width: 100.0,
+        }));
+
+        let pending = view.take_intents();
+        assert_eq!(pending.len(), 1);
+        assert!(matches!(pending[0], TabularIntent::Resize(_)));
+    }
+
+    #[test]
+    fn test_queue_accepts_all_intents_when_not_editing() {
+        let (mut view, cols, rows) = setup_view();
+        assert!(!view.is_editing());
+
+        view.emit_intent(TabularIntent::Focus(intents::FocusIntent::RequestFocus {
+            row_id: rows[0],
+            column_id: cols[0],
+        }));
+        view.emit_intent(TabularIntent::Sort(intents::SortIntent::RequestSort {
+            column_id: cols[0],
+            direction: Some(intents::SortDirection::Ascending),
+        }));
+        view.emit_intent(TabularIntent::Tree(intents::TreeIntent::Toggle {
+            row_index: 0,
+        }));
+        view.emit_intent(TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
+            row_id: rows[1],
+            column_id: cols[1],
+        }));
+
+        let pending = view.take_intents();
+        assert_eq!(pending.len(), 4);
+    }
+
+    #[test]
+    fn test_queue_resumes_accepting_after_edit_ends() {
+        let (mut view, cols, rows) = setup_view();
+
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+
+        // Dropped during edit
+        view.emit_intent(TabularIntent::Sort(intents::SortIntent::RequestSort {
+            column_id: cols[0],
+            direction: Some(intents::SortDirection::Ascending),
+        }));
+
+        // End edit
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestCommitEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+                payload: intents::EditPayload::None,
+            },
+        ));
+
+        // Accepted after edit
+        view.emit_intent(TabularIntent::Sort(intents::SortIntent::RequestSort {
+            column_id: cols[1],
+            direction: Some(intents::SortDirection::Descending),
+        }));
+
+        let pending = view.take_intents();
+        assert_eq!(pending.len(), 1);
+        assert!(matches!(pending[0], TabularIntent::Sort(_)));
+    }
+}
