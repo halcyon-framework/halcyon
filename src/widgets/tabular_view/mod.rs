@@ -550,6 +550,25 @@ impl TabularView {
     // =========================================================================
     // Intent Handling
     // =========================================================================
+    //
+    // INTENT AUTHORITY INVARIANTS (RFC-HAL-174):
+    //
+    // * Edit authority is exclusive: while editing, only Edit and Resize pass.
+    // * Focus/Sort/Tree intents are rejected during active edit session.
+    // * Queue guard (emit_intent): drops forbidden intents before queue entry.
+    //   - Prevents accumulation and reordering in pending_intents.
+    //   - Authority: queue-filtered only.
+    // * Execution guard (handle_intent): rejects forbidden intents at processing.
+    //   - debug_assert + release ignore for Focus/Sort/Tree during edit.
+    //   - Authority: execution-filtered only.
+    // * Both guards apply on the queue path (emit → process_pending → handle).
+    //   Double-guarded by design: distinct failure modes.
+    // * Intent sources (HeaderState, BodyDomain): pure constructors, no queueing.
+    //   External caller feeds returned intents into handle_intent directly,
+    //   or into emit_intent for deferred processing.
+    // * emit_intent is the sole queue entry point. No public alternative exists.
+    //
+    // =========================================================================
 
     /// Take pending intents (clears the list).
     pub fn take_intents(&mut self) -> Vec<TabularIntent> {
