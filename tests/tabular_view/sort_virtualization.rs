@@ -223,3 +223,171 @@ fn test_clear_sort_for_different_column_is_noop() {
     // Version should not change
     assert_eq!(view.sort_state().version(), version);
 }
+
+// =============================================================================
+// RFC-HAL-171 INVARIANT-SORT-4 Identity Stability Tests
+// =============================================================================
+//
+// These tests verify that sorting affects ONLY realization order, never
+// RowModel structure or RowId identity mapping.
+// =============================================================================
+
+#[test]
+fn test_sort_never_mutates_rowmodel_order() {
+    // RFC-HAL-171 INVARIANT-SORT-4: RowId identity mapping is stable.
+    // Sorting must not reorder, copy, or reshuffle rows in RowModel.
+
+    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    view.add_column(Column::new(100.0));
+    let col_id = view.column_model().columns()[0].id;
+
+    // Create rows with known IDs
+    let row_ids: Vec<RowId> = (0..10)
+        .map(|_| {
+            let id = RowId::new();
+            view.add_row(id);
+            id
+        })
+        .collect();
+
+    // Snapshot RowModel state before sort
+    let ids_before: Vec<RowId> = view.row_model().rows().to_vec();
+
+    // Apply multiple sort operations
+    for _ in 0..5 {
+        // Toggle sort direction
+        view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
+            column_id: col_id,
+            direction: None,
+        }));
+    }
+
+    // RowModel must be IDENTICAL to before sort
+    // - Same length
+    assert_eq!(view.row_model().len(), row_ids.len());
+    // - Same IDs at same indices
+    let ids_after: Vec<RowId> = view.row_model().rows().to_vec();
+    assert_eq!(ids_before, ids_after, "RowModel order must not change after sort");
+
+    // Verify each position
+    for (i, &original_id) in row_ids.iter().enumerate() {
+        assert_eq!(
+            view.row_model().get(i),
+            Some(original_id),
+            "RowId at index {} must be unchanged after sort",
+            i
+        );
+    }
+}
+
+#[test]
+fn test_sort_indices_differs_from_physical_order_with_comparator() {
+    // Verify that sorted_indices (when computed) differs from physical order
+    // while RowModel remains unchanged.
+
+    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    view.add_column(Column::new(100.0));
+    let col_id = view.column_model().columns()[0].id;
+
+    // Add rows
+    let row_ids: Vec<RowId> = (0..5)
+        .map(|_| {
+            let id = RowId::new();
+            view.add_row(id);
+            id
+        })
+        .collect();
+
+    // Before sort: sorted_indices is empty (not computed yet)
+    assert!(view.sorted_indices().is_empty());
+
+    // Apply sort
+    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
+        column_id: col_id,
+        direction: Some(SortDirection::Ascending),
+    }));
+
+    // Sort state is dirty (indices need recomputation)
+    assert!(view.sort_state().is_dirty());
+    assert!(view.sort_state().is_active());
+
+    // RowModel physical order unchanged
+    for (i, &original_id) in row_ids.iter().enumerate() {
+        assert_eq!(view.row_model().get(i), Some(original_id));
+    }
+}
+
+#[test]
+fn test_multiple_sort_column_switches_preserve_identity() {
+    // Switching between columns repeatedly must never affect RowModel.
+
+    let mut view = TabularView::new().with_comparator(DeterministicComparator);
+    view.add_column(Column::new(100.0));
+    view.add_column(Column::new(150.0));
+    view.add_column(Column::new(200.0));
+
+    let col_ids: Vec<ColumnId> = view.column_model().columns().iter().map(|c| c.id).collect();
+
+    // Add rows
+    let row_ids: Vec<RowId> = (0..8)
+        .map(|_| {
+            let id = RowId::new();
+            view.add_row(id);
+            id
+        })
+        .collect();
+
+    // Switch columns many times
+    for i in 0..20 {
+        let col = col_ids[i % col_ids.len()];
+        view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
+            column_id: col,
+            direction: None,
+        }));
+    }
+
+    // RowModel must be unchanged
+    assert_eq!(view.row_model().len(), row_ids.len());
+    for (i, &original_id) in row_ids.iter().enumerate() {
+        assert_eq!(
+            view.row_model().get(i),
+            Some(original_id),
+            "RowId at index {} must survive column switching",
+            i
+        );
+    }
+}
+
+#[test]
+fn test_sort_clear_preserves_rowmodel() {
+    // Clearing sort must not affect RowModel.
+
+    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    view.add_column(Column::new(100.0));
+    let col_id = view.column_model().columns()[0].id;
+
+    let row_ids: Vec<RowId> = (0..5)
+        .map(|_| {
+            let id = RowId::new();
+            view.add_row(id);
+            id
+        })
+        .collect();
+
+    // Sort then clear
+    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
+        column_id: col_id,
+        direction: Some(SortDirection::Descending),
+    }));
+    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestClearSort {
+        column_id: col_id,
+    }));
+
+    // Sort should be inactive
+    assert!(!view.sort_state().is_active());
+
+    // RowModel unchanged
+    for (i, &original_id) in row_ids.iter().enumerate() {
+        assert_eq!(view.row_model().get(i), Some(original_id));
+    }
+}

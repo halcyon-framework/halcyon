@@ -23,7 +23,7 @@ pub mod intents;
 pub mod row;
 pub mod sort;
 
-use guards::{ColumnModelGuard, FramePhaseGuard, RowModelGuard};
+use guards::{ColumnModelGuard, FramePhaseGuard, RowModelGuard, SortProcessingGuard};
 use sort::compute_sorted_order;
 
 use crate::core::event::{Event, EventPhase};
@@ -81,6 +81,9 @@ pub struct TabularView {
     /// Row realization guard.
     row_guard: RowModelGuard,
 
+    /// Sort processing guard (RFC-HAL-171 identity stability).
+    sort_guard: SortProcessingGuard,
+
     /// Pending intents emitted during the current frame.
     pending_intents: Vec<TabularIntent>,
 
@@ -103,6 +106,7 @@ impl TabularView {
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
             row_guard: RowModelGuard::new(),
+            sort_guard: SortProcessingGuard::new(),
             pending_intents: Vec::new(),
             on_intent: None,
         }
@@ -122,6 +126,7 @@ impl TabularView {
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
             row_guard: RowModelGuard::new(),
+            sort_guard: SortProcessingGuard::new(),
             pending_intents: Vec::new(),
             on_intent: None,
         }
@@ -234,17 +239,26 @@ impl TabularView {
     }
 
     /// Add a row.
+    ///
+    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
     pub fn add_row(&mut self, id: RowId) {
+        self.sort_guard.assert_row_mutation_allowed();
         self.body.row_model_mut().push(id);
     }
 
     /// Add a row with specific height.
+    ///
+    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
     pub fn add_row_with_height(&mut self, id: RowId, height: f32) {
+        self.sort_guard.assert_row_mutation_allowed();
         self.body.row_model_mut().push_with_height(id, height);
     }
 
     /// Clear all rows.
+    ///
+    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
     pub fn clear_rows(&mut self) {
+        self.sort_guard.assert_row_mutation_allowed();
         self.body.row_model_mut().clear();
     }
 
@@ -470,6 +484,10 @@ impl Widget for TabularView {
         // Process any pending intents (including sort intents)
         self.process_pending_intents();
 
+        // RFC-HAL-171: Begin sort processing - locks RowModel mutation
+        // INVARIANT-SORT-4: Row identity must be stable during sort → realization
+        self.sort_guard.begin_sort_processing();
+
         // RFC-HAL-171: Compute sorted indices if needed
         self.compute_sorted_indices();
 
@@ -500,6 +518,9 @@ impl Widget for TabularView {
             &self.sorted_indices,
         );
         self.row_guard.lock();
+
+        // RFC-HAL-171: End sort processing - unlocks RowModel mutation
+        self.sort_guard.end_sort_processing();
 
         // Calculate final size
         let width = total_width.min(constraints.max_width);

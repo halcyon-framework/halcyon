@@ -295,3 +295,71 @@ impl Default for RowModelGuard {
         Self::new()
     }
 }
+
+/// Guard for ensuring row identity stability during sort processing.
+///
+/// RFC-HAL-171 INVARIANT-SORT-4: Sorting never changes RowId identity mapping
+/// for a given underlying data row; it only changes realization order.
+///
+/// This guard prevents structural mutations to RowModel (push, remove, reorder)
+/// during the sort → realization pipeline, ensuring row identity is stable.
+#[derive(Debug)]
+pub struct SortProcessingGuard {
+    /// Whether sort processing is currently active.
+    sort_processing: Cell<bool>,
+}
+
+impl SortProcessingGuard {
+    /// Create a new guard with sort processing inactive.
+    pub fn new() -> Self {
+        Self {
+            sort_processing: Cell::new(false),
+        }
+    }
+
+    /// Begin sort processing (locks RowModel mutation).
+    ///
+    /// RFC-HAL-171: Called before compute_sorted_indices and realize_viewport_sorted.
+    pub fn begin_sort_processing(&self) {
+        self.sort_processing.set(true);
+    }
+
+    /// End sort processing (unlocks RowModel mutation).
+    ///
+    /// RFC-HAL-171: Called after realization is complete.
+    pub fn end_sort_processing(&self) {
+        self.sort_processing.set(false);
+    }
+
+    /// Check if sort processing is active.
+    pub fn is_sort_processing(&self) -> bool {
+        self.sort_processing.get()
+    }
+
+    /// Assert that RowModel mutation is allowed.
+    ///
+    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    /// RowModel must not be structurally mutated during the sort → realization pipeline.
+    pub fn assert_row_mutation_allowed(&self) {
+        if self.sort_processing.get() {
+            panic!(
+                "\n\
+                ╔══════════════════════════════════════════════════════════════════════╗\n\
+                ║  RFC-HAL-171 INVARIANT-SORT-4 VIOLATION: RowModel mutation during    ║\n\
+                ║  sort processing                                                      ║\n\
+                ╠══════════════════════════════════════════════════════════════════════╣\n\
+                ║  Attempted to mutate RowModel during sort → realization pipeline.    ║\n\
+                ║  Sorting affects only realization order, never row identity.          ║\n\
+                ║  RowModel must not be structurally changed (push, remove, reorder)    ║\n\
+                ║  while sort processing is active.                                     ║\n\
+                ╚══════════════════════════════════════════════════════════════════════╝"
+            );
+        }
+    }
+}
+
+impl Default for SortProcessingGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
