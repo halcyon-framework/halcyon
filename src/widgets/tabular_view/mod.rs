@@ -35,6 +35,29 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 
+/// Active edit session state.
+///
+/// RFC-HAL-174: Tracks which cell is being edited and the focus state
+/// prior to edit entry. Used to enforce exclusive edit authority and
+/// restore focus on cancel.
+#[derive(Debug, Clone)]
+pub struct EditSession {
+    editing_cell: CellId,
+    pre_edit_focus: Option<CellId>,
+}
+
+impl EditSession {
+    /// Get the cell currently being edited.
+    pub fn editing_cell(&self) -> CellId {
+        self.editing_cell
+    }
+
+    /// Get the focus state before edit began (restored on cancel).
+    pub fn pre_edit_focus(&self) -> Option<CellId> {
+        self.pre_edit_focus
+    }
+}
+
 /// Cell focus state.
 ///
 /// RFC-HAL-175: Stores focused cell and anchor for navigation/selection.
@@ -125,6 +148,13 @@ pub struct TabularView {
     /// Sort and tree intents must not touch this.
     focus_state: FocusState,
 
+    /// Active edit session (RFC-HAL-174).
+    ///
+    /// RFC-HAL-174: While active, navigation intents are blocked,
+    /// sort/tree intents are rejected. Commit preserves focus,
+    /// cancel restores pre-edit focus.
+    edit_session: Option<EditSession>,
+
     /// Cached sorted row indices (recomputed when sort_state.is_dirty()).
     sorted_indices: Vec<usize>,
 
@@ -160,6 +190,7 @@ impl TabularView {
             comparator: None,
             tree_projection: TreeProjection::new(),
             focus_state: FocusState::new(),
+            edit_session: None,
             sorted_indices: Vec::new(),
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
@@ -182,6 +213,7 @@ impl TabularView {
             comparator: None,
             tree_projection: TreeProjection::new(),
             focus_state: FocusState::new(),
+            edit_session: None,
             sorted_indices: Vec::new(),
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
@@ -474,6 +506,25 @@ impl TabularView {
     }
 
     // =========================================================================
+    // Edit Session (RFC-HAL-174)
+    // =========================================================================
+
+    /// Get edit session state (read-only).
+    ///
+    /// RFC-HAL-174: Returns Some if an edit session is active.
+    pub fn edit_session(&self) -> Option<&EditSession> {
+        self.edit_session.as_ref()
+    }
+
+    /// Check if an edit session is active.
+    ///
+    /// RFC-HAL-174: While true, navigation is blocked and sort/tree intents
+    /// are rejected.
+    pub fn is_editing(&self) -> bool {
+        self.edit_session.is_some()
+    }
+
+    // =========================================================================
     // Hit Testing (RFC-HAL-172)
     // =========================================================================
 
@@ -691,16 +742,112 @@ impl TabularView {
 
     /// Handle an intent from the pending queue.
     ///
-    /// RFC-HAL-171/172: Called during update phase to process accumulated intents.
+    /// RFC-HAL-171/172/174: Called during update phase to process accumulated intents.
+    /// RFC-HAL-174: While editing, only Edit and Resize intents are allowed.
+    /// All Focus, Sort, and Tree intents are rejected (debug panic, release ignore).
     pub fn handle_intent(&mut self, intent: &TabularIntent) {
         match intent {
             TabularIntent::Resize(resize) => self.handle_resize_intent(resize),
-            TabularIntent::Sort(sort) => self.handle_sort_intent(sort),
-            TabularIntent::Tree(tree) => self.handle_tree_intent(tree),
-            TabularIntent::Focus(focus) => self.handle_focus_intent(focus),
-            TabularIntent::Edit(_) => {
-                // Edit intents are forwarded to external handlers
-                // TabularView does not resolve them directly
+            TabularIntent::Sort(sort) => {
+                debug_assert!(
+                    !self.is_editing(),
+                    "RFC-HAL-174: SortIntent rejected during active edit session"
+                );
+                if !self.is_editing() {
+                    self.handle_sort_intent(sort);
+                }
+            }
+            TabularIntent::Tree(tree) => {
+                debug_assert!(
+                    !self.is_editing(),
+                    "RFC-HAL-174: TreeIntent rejected during active edit session"
+                );
+                if !self.is_editing() {
+                    self.handle_tree_intent(tree);
+                }
+            }
+            TabularIntent::Focus(focus) => {
+                debug_assert!(
+                    !self.is_editing(),
+                    "RFC-HAL-174: FocusIntent rejected during active edit session"
+                );
+                if !self.is_editing() {
+                    self.handle_focus_intent(focus);
+                }
+            }
+            TabularIntent::Edit(edit) => self.handle_edit_intent(edit),
+        }
+    }
+
+    /// Process an edit intent.
+    ///
+    /// RFC-HAL-174: Manages edit session lifecycle.
+    /// BeginEdit: stores pre-edit focus, activates session. Nested begin is forbidden.
+    /// CommitEdit: ends session, focus remains on edited cell. Target must match.
+    /// CancelEdit: ends session, restores pre-edit focus. Target must match.
+    fn handle_edit_intent(&mut self, intent: &intents::EditIntent) {
+        match intent {
+            intents::EditIntent::RequestBeginEdit { row_id, column_id } => {
+                debug_assert!(
+                    !self.is_editing(),
+                    "RFC-HAL-174: nested RequestBeginEdit forbidden"
+                );
+                if self.is_editing() {
+                    return;
+                }
+                let cell = row::CellId::new(*row_id, *column_id);
+                self.edit_session = Some(EditSession {
+                    editing_cell: cell,
+                    pre_edit_focus: self.focus_state.focused,
+                });
+                // Focus moves to the edited cell
+                self.focus_state.focused = Some(cell);
+                self.focus_state.version += 1;
+            }
+            intents::EditIntent::RequestCommitEdit {
+                row_id, column_id, ..
+            } => {
+                if let Some(ref session) = self.edit_session {
+                    let target = row::CellId::new(*row_id, *column_id);
+                    debug_assert!(
+                        session.editing_cell == target,
+                        "RFC-HAL-174: commit target mismatch (expected {:?}, got {:?})",
+                        session.editing_cell,
+                        target
+                    );
+                    if session.editing_cell != target {
+                        return;
+                    }
+                    // Focus remains on the edited cell
+                    let cell = session.editing_cell;
+                    let focus_changed = self.focus_state.focused != Some(cell);
+                    self.focus_state.focused = Some(cell);
+                    if focus_changed {
+                        self.focus_state.version += 1;
+                    }
+                    self.edit_session = None;
+                }
+            }
+            intents::EditIntent::RequestCancelEdit { row_id, column_id } => {
+                if let Some(ref session) = self.edit_session {
+                    let target = row::CellId::new(*row_id, *column_id);
+                    debug_assert!(
+                        session.editing_cell == target,
+                        "RFC-HAL-174: cancel target mismatch (expected {:?}, got {:?})",
+                        session.editing_cell,
+                        target
+                    );
+                    if session.editing_cell != target {
+                        return;
+                    }
+                    let pre_focus = session.pre_edit_focus;
+                    let focus_changed = self.focus_state.focused != pre_focus;
+                    self.focus_state.focused = pre_focus;
+                    if focus_changed {
+                        self.focus_state.version += 1;
+                    }
+                    self.edit_session = None;
+                }
             }
         }
     }
