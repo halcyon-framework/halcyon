@@ -261,6 +261,36 @@ pub enum FocusIntent {
 }
 
 // =============================================================================
+// RFC-HAL-172: Tree Intents
+// =============================================================================
+
+/// Tree intent directive.
+///
+/// RFC-HAL-172: Tree expansion/collapse is expressed via intent directives only.
+/// Hit-test paths must NOT directly mutate tree state.
+/// Intent carries `row_index` (RowModel index), not RowId.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeIntent {
+    /// Toggle expansion state of a node.
+    Toggle { row_index: usize },
+    /// Expand a node (make children visible).
+    Expand { row_index: usize },
+    /// Collapse a node (hide children).
+    Collapse { row_index: usize },
+}
+
+impl TreeIntent {
+    /// Get the row index this intent targets.
+    pub fn row_index(&self) -> usize {
+        match self {
+            TreeIntent::Toggle { row_index } => *row_index,
+            TreeIntent::Expand { row_index } => *row_index,
+            TreeIntent::Collapse { row_index } => *row_index,
+        }
+    }
+}
+
+// =============================================================================
 // Unified Intent Enum
 // =============================================================================
 
@@ -273,6 +303,7 @@ pub enum TabularIntent {
     Sort(SortIntent),
     Edit(EditIntent),
     Focus(FocusIntent),
+    Tree(TreeIntent),
 }
 
 impl From<ResizeIntent> for TabularIntent {
@@ -296,5 +327,11 @@ impl From<EditIntent> for TabularIntent {
 impl From<FocusIntent> for TabularIntent {
     fn from(intent: FocusIntent) -> Self {
         TabularIntent::Focus(intent)
+    }
+}
+
+impl From<TreeIntent> for TabularIntent {
+    fn from(intent: TreeIntent) -> Self {
+        TabularIntent::Tree(intent)
     }
 }

@@ -412,6 +412,29 @@ impl TabularView {
     }
 
     // =========================================================================
+    // Hit Testing (RFC-HAL-172)
+    // =========================================================================
+
+    /// Hit-test the body domain with tree-aware control zone detection.
+    ///
+    /// RFC-HAL-172: Returns `BodyHitResult::TreeControl` if the point hits
+    /// the tree disclosure zone (first column, left side), otherwise returns
+    /// `BodyHitResult::Cell` for regular cell hits.
+    ///
+    /// The caller should convert `TreeControl` results into `TreeIntent`
+    /// and pass through `handle_intent`. Hit-test paths must NOT mutate
+    /// tree state directly.
+    pub fn body_hit_test(&self, x: f32, y: f32) -> Option<body::BodyHitResult> {
+        let first_col_id = self.column_model.visible_columns().next().map(|c| c.id);
+        if let Some(col_id) = first_col_id {
+            self.body
+                .hit_test_with_tree(x, y, &self.tree_projection, col_id, TREE_CONTROL_WIDTH)
+        } else {
+            self.body.hit_test(x, y).map(body::BodyHitResult::Cell)
+        }
+    }
+
+    // =========================================================================
     // Intent Handling
     // =========================================================================
 
@@ -454,13 +477,28 @@ impl TabularView {
         self.sort_state.apply_intent(intent);
     }
 
+    /// Process a tree intent.
+    ///
+    /// RFC-HAL-172: Tree expansion/collapse via intent pipeline.
+    /// INVARIANT-TREE-4: Only affects realization indices, not RowModel.
+    fn handle_tree_intent(&mut self, intent: &intents::TreeIntent) {
+        match intent {
+            intents::TreeIntent::Toggle { row_index } => self.tree_projection.toggle(*row_index),
+            intents::TreeIntent::Expand { row_index } => self.tree_projection.expand(*row_index),
+            intents::TreeIntent::Collapse { row_index } => {
+                self.tree_projection.collapse(*row_index)
+            }
+        }
+    }
+
     /// Handle an intent from the pending queue.
     ///
-    /// RFC-HAL-171: Called during update phase to process accumulated intents.
+    /// RFC-HAL-171/172: Called during update phase to process accumulated intents.
     pub fn handle_intent(&mut self, intent: &TabularIntent) {
         match intent {
             TabularIntent::Resize(resize) => self.handle_resize_intent(resize),
             TabularIntent::Sort(sort) => self.handle_sort_intent(sort),
+            TabularIntent::Tree(tree) => self.handle_tree_intent(tree),
             TabularIntent::Edit(_) | TabularIntent::Focus(_) => {
                 // Edit and focus intents are forwarded to external handlers
                 // TabularView does not resolve them directly
@@ -640,6 +678,19 @@ impl Widget for TabularView {
             GeometryView::new(&self.geometry_table, epoch),
             &self.sorted_indices,
         );
+
+        // RFC-HAL-172: Apply tree indentation to first column cell content rects.
+        // INVARIANT-TREE-3: Does not modify column geometry.
+        if self.tree_projection.is_active() {
+            if let Some(first_col) = self.column_model.visible_columns().next() {
+                self.body.apply_tree_indentation(
+                    &self.tree_projection,
+                    first_col.id,
+                    TREE_INDENT_STEP,
+                );
+            }
+        }
+
         self.row_guard.lock();
 
         // RFC-HAL-171/172: End sort processing - unlocks RowModel mutation.
@@ -706,14 +757,26 @@ impl Widget for TabularView {
 // Re-exports for convenience
 // =============================================================================
 
-pub use body::BodyDomain;
+pub use body::{BodyDomain, BodyHitResult};
 pub use column::{Column, ColumnId, ColumnModel};
 pub use geometry::{ColumnGeometryTable, ColumnSlot, GeometryView, ResolvedColumnGeometry};
 pub use header::{HeaderCell, HeaderDomain, HeaderHitResult};
 pub use intents::{
     EditIntent, EditPayload, FocusIntent, NavigationDirection, ResizeIntent, SortDirection,
-    SortIntent, TabularIntent,
+    SortIntent, TabularIntent, TreeIntent,
 };
 pub use row::{CellId, CellProjection, RowId, RowModel, RowProjection, RowRealizationState};
 pub use sort::{NullComparator, RowComparator, SortState};
 pub use tree::{TreeNodeMeta, TreeProjection};
+
+/// Tree indentation step in pixels per depth level.
+///
+/// RFC-HAL-172 INVARIANT-TREE-3: This is a content offset only.
+/// Column geometry is invariant.
+pub const TREE_INDENT_STEP: f32 = 16.0;
+
+/// Tree control zone width in pixels.
+///
+/// RFC-HAL-172: The disclosure toggle affordance occupies this width
+/// at the left side of the first column's indented cell rect.
+pub const TREE_CONTROL_WIDTH: f32 = 16.0;

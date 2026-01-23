@@ -31,7 +31,21 @@ use super::column::ColumnId;
 use super::geometry::GeometryView;
 use super::intents::{EditIntent, EditPayload, FocusIntent, NavigationDirection, TabularIntent};
 use super::row::{CellId, CellProjection, RowId, RowModel, RowProjection};
+use super::tree::TreeProjection;
 use crate::core::math::RectF;
+
+/// Result of body hit-testing with tree awareness.
+///
+/// RFC-HAL-172: Distinguishes between regular cell hits and tree control zone hits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyHitResult {
+    /// Hit a regular cell.
+    Cell(CellId),
+    /// Hit the tree expand/collapse control zone.
+    ///
+    /// RFC-HAL-172: row_index is RowModel index (not RowId).
+    TreeControl { row_index: usize },
+}
 
 /// Body domain state.
 ///
@@ -280,6 +294,95 @@ impl BodyDomain {
         }
 
         None
+    }
+
+    /// Hit-test a point with tree-aware control zone detection.
+    ///
+    /// RFC-HAL-172: If tree projection is active and the point hits the tree
+    /// control zone (left side of first column, `control_width` pixels wide),
+    /// returns `TreeControl` instead of `Cell`.
+    ///
+    /// The tree control zone is active only when:
+    /// - `tree.is_active()` is true, AND
+    /// - `tree.has_children(row_index)` is true for the hit row.
+    pub fn hit_test_with_tree(
+        &self,
+        x: f32,
+        y: f32,
+        tree: &TreeProjection,
+        first_column_id: ColumnId,
+        control_width: f32,
+    ) -> Option<BodyHitResult> {
+        if !self.viewport.contains_point(x, y) {
+            return None;
+        }
+
+        let local_x = x + self.scroll_x;
+
+        // Find the realized row at this y position
+        let hit_row = self.realized_rows.iter().find(|r| {
+            let row_y = r.y_offset + self.viewport.y;
+            y >= row_y && y < row_y + r.height
+        });
+
+        if let Some(row_proj) = hit_row {
+            let row_index = row_proj.row_index;
+            let row_id = row_proj.row_id;
+
+            // Check tree control zone first (higher priority than cell)
+            if tree.is_active() && tree.has_children(row_index) {
+                if let Some(cell) = self
+                    .realized_cells
+                    .iter()
+                    .find(|c| c.row_id() == row_id && c.column_id() == first_column_id)
+                {
+                    // Tree control zone: left side of the (indented) cell rect
+                    if local_x >= cell.rect.left() && local_x < cell.rect.left() + control_width {
+                        return Some(BodyHitResult::TreeControl { row_index });
+                    }
+                }
+            }
+
+            // Regular cell hit
+            for cell in &self.realized_cells {
+                if cell.row_id() == row_id
+                    && local_x >= cell.rect.left()
+                    && local_x < cell.rect.right()
+                {
+                    return Some(BodyHitResult::Cell(cell.cell_id));
+                }
+            }
+        }
+
+        None
+    }
+
+    /// Apply tree indentation to realized cells.
+    ///
+    /// RFC-HAL-172 INVARIANT-TREE-3: Indentation does not modify column geometry.
+    /// It only offsets the cell content rect for the first visible column.
+    ///
+    /// For column `first_column_id`, each cell's x is shifted right by
+    /// `depth * indent_step` and its width is reduced accordingly.
+    pub fn apply_tree_indentation(
+        &mut self,
+        tree: &TreeProjection,
+        first_column_id: ColumnId,
+        indent_step: f32,
+    ) {
+        if !tree.is_active() {
+            return;
+        }
+        for cell in &mut self.realized_cells {
+            if cell.column_id() == first_column_id {
+                if let Some(row_index) = self.row_model.index_of(cell.row_id()) {
+                    let depth = tree.depth(row_index);
+                    let indent = depth as f32 * indent_step;
+                    cell.rect.x += indent;
+                    cell.rect.width = (cell.rect.width - indent).max(0.0);
+                }
+            }
+        }
     }
 
     /// Request to begin editing a cell.
