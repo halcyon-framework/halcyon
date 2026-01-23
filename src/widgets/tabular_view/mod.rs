@@ -136,9 +136,10 @@ pub struct TabularView {
     /// RFC-HAL-171 INVARIANT-SORT-6: If None or returns None, sorting is no-op.
     comparator: Option<Box<dyn RowComparator + Send + Sync>>,
 
-    /// Deferred comparator change (RFC-HAL-174).
+    /// Deferred comparator change (RFC-HAL-174A).
     ///
-    /// INV-EDIT-ORDER-2: set_comparator during active edit defers the change here.
+    /// RFC-HAL-174A: Comparator changes are configuration, not intents.
+    /// During active edit, set_comparator defers here instead of applying.
     /// Applied immediately when edit session ends (commit or cancel).
     pending_comparator: Option<Box<dyn RowComparator + Send + Sync>>,
 
@@ -425,8 +426,8 @@ impl TabularView {
     /// Set row comparator.
     ///
     /// RFC-HAL-171: The comparator is called during sort order computation.
-    /// INV-EDIT-ORDER-2: During active edit, the comparator change is deferred
-    /// and applied when the edit session ends (commit or cancel).
+    /// RFC-HAL-174A: During active edit, the comparator change is deferred
+    /// to `pending_comparator` and applied when the edit session ends.
     pub fn set_comparator<C>(&mut self, comparator: C)
     where
         C: RowComparator + Send + Sync + 'static,
@@ -826,6 +827,20 @@ impl TabularView {
         }
     }
 
+    // -------------------------------------------------------------------------
+    // EDIT SESSION INVARIANTS (RFC-HAL-174 + RFC-HAL-174A):
+    //
+    // * Comparator changes are configuration, not intents.
+    //   They do NOT flow through handle_intent or emit_intent.
+    // * During active edit, set_comparator defers to pending_comparator (RFC-HAL-174A).
+    //   Sort state is never dirtied while is_editing() == true.
+    // * On edit end (commit/cancel), apply_pending_comparator is called.
+    //   This is the sole post-edit comparator application path.
+    // * All comparator application funnels through exactly two paths:
+    //   - set_comparator (normal, not editing)
+    //   - apply_pending_comparator (post-edit only)
+    // -------------------------------------------------------------------------
+
     /// Process an edit intent.
     ///
     /// RFC-HAL-174: Manages edit session lifecycle.
@@ -903,8 +918,8 @@ impl TabularView {
 
     /// Apply a deferred comparator change after edit session ends.
     ///
-    /// INV-EDIT-ORDER-2/3: Deferred comparator stored during edit is applied
-    /// here, re-dirtying sort state for the next layout recomputation.
+    /// RFC-HAL-174A: Sole post-edit application path for deferred comparators.
+    /// Re-dirties sort state for the next layout recomputation.
     fn apply_pending_comparator(&mut self) {
         if let Some(comparator) = self.pending_comparator.take() {
             self.comparator = Some(comparator);
