@@ -21,6 +21,7 @@ pub mod guards;
 pub mod header;
 pub mod intents;
 pub mod row;
+pub mod separators;
 pub mod sort;
 pub mod tree;
 pub mod tree_paint;
@@ -1181,6 +1182,30 @@ impl Widget for TabularView {
             }
         }
 
+        // RFC-HAL-170: Paint column separators.
+        // INV-170-1: Derived from Column Geometry Table only.
+        // INV-170-2: No persistent state; computed fresh each frame.
+        // INV-170-3: Hard guard — columns() panics if geometry unresolved.
+        // INV-170-4: Exactly visible_columns - 1 separators.
+        {
+            let columns = self.geometry_table.columns();
+            let total_height = self.header.height() + self.body.content_height();
+            let active_resize = self.header.resizing_column();
+            separators::emit_column_separators(
+                columns,
+                total_height,
+                active_resize,
+                |segment, color| {
+                    cx.scene.push_rect(
+                        segment.rect,
+                        color,
+                        crate::core::paint::LAYER_CONTENT,
+                        None,
+                    );
+                },
+            );
+        }
+
         let _ = rect;
     }
 
@@ -1220,6 +1245,10 @@ pub use intents::{
     SortIntent, TabularIntent, TreeIntent,
 };
 pub use row::{CellId, CellProjection, RowId, RowModel, RowProjection, RowRealizationState};
+pub use separators::{
+    SEPARATOR_COLOR, SEPARATOR_HOVER_COLOR, SEPARATOR_WIDTH, SeparatorSegment,
+    emit_column_separators,
+};
 pub use sort::{NullComparator, RowComparator, SortState};
 pub use tree::{TreeNodeMeta, TreeProjection};
 pub use tree_paint::{TreeGuideKind, TreeGuideSegment};

@@ -1,6 +1,6 @@
 # RFC-HAL-170: TabularView — Column Separators and Visual Guides
 
-**Status:** Draft  
+**Status:** Implemented / Closed
 **Layer:** Structural Visualization (Non-Authoritative)  
 **Audience:** Engine, Rendering, Interaction  
 **Depends on:**  
@@ -159,3 +159,22 @@ No semantics are inherited.
 RFC-HAL-171 will define:
 
 **Sort and Header Affordances**
+
+---
+
+## 12. Closure
+
+**This RFC is fully implemented and closed.**
+
+Implementation: `src/widgets/tabular_view/separators.rs`
+
+Enforcement:
+
+- **INVARIANT-1 & INVARIANT-2:** `emit_column_separators` takes `&[ResolvedColumnGeometry]` — no other geometry source is possible, no mutation path exists.
+- **INVARIANT-3:** No hit-testing code in separator module. Header Domain owns resize zones (unchanged).
+- **INVARIANT-4:** Separator positions are in content space (same coordinate frame as header cells and body cells). No compensating transforms.
+- **Hard guard:** Paint calls `geometry_table.columns()` which panics unconditionally (all builds) if geometry is unresolved.
+- **Count invariant:** `debug_assert` verifies exactly `visible_columns - 1` separators emitted.
+- **No persistent state:** No fields added to TabularView. Style constants are module-local.
+
+Future changes to separator semantics, separator interaction, or separator-driven layout require a new RFC.
