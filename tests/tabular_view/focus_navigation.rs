@@ -15,8 +15,8 @@
 // =============================================================================
 
 use halcyon::widgets::tabular_view::{
-    Column, ColumnId, FocusIntent, FocusState, NavigationDirection, RowComparator, RowId,
-    SortDirection, SortIntent, TabularIntent, TabularView, TreeIntent, TreeNodeMeta,
+    Column, ColumnId, EditIntent, FocusIntent, FocusState, NavigationDirection, RowComparator,
+    RowId, SortDirection, SortIntent, TabularIntent, TabularView, TreeIntent, TreeNodeMeta,
 };
 use std::cmp::Ordering;
 
@@ -806,4 +806,503 @@ fn test_version_increments_on_change() {
     }));
     // resolve_navigation returns Some(same cell) → version still increments
     assert_eq!(view.focus_state().version(), 2);
+}
+
+// =============================================================================
+// Test 23: Hidden column skipped during navigation (INV-175-4)
+// =============================================================================
+
+#[test]
+fn test_navigate_skips_hidden_column() {
+    let mut view = TabularView::new();
+    view.add_column(Column::new(100.0));
+    view.add_column(Column::new(100.0));
+    view.add_column(Column::new(100.0));
+    let col_ids: Vec<ColumnId> = view.column_model().columns().iter().map(|c| c.id).collect();
+
+    let row_id = RowId::new();
+    view.add_row(row_id);
+
+    // Hide middle column
+    view.set_column_visible(col_ids[1], false);
+
+    // Focus on first column
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id,
+        column_id: col_ids[0],
+    }));
+
+    // Navigate right — should skip hidden col_ids[1], land on col_ids[2]
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Right,
+    }));
+
+    assert_eq!(
+        view.focus_state().focused().unwrap().column_id,
+        col_ids[2],
+        "Right from col 0 with col 1 hidden → col 2"
+    );
+
+    // Navigate left — should skip hidden col_ids[1], land on col_ids[0]
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Left,
+    }));
+
+    assert_eq!(
+        view.focus_state().focused().unwrap().column_id,
+        col_ids[0],
+        "Left from col 2 with col 1 hidden → col 0"
+    );
+}
+
+// =============================================================================
+// Test 24: Home/End respect hidden columns (INV-175-4)
+// =============================================================================
+
+#[test]
+fn test_home_end_respect_hidden_columns() {
+    let mut view = TabularView::new();
+    view.add_column(Column::new(100.0));
+    view.add_column(Column::new(100.0));
+    view.add_column(Column::new(100.0));
+    view.add_column(Column::new(100.0));
+    let col_ids: Vec<ColumnId> = view.column_model().columns().iter().map(|c| c.id).collect();
+
+    let row_id = RowId::new();
+    view.add_row(row_id);
+
+    // Hide first and last columns
+    view.set_column_visible(col_ids[0], false);
+    view.set_column_visible(col_ids[3], false);
+
+    // Focus on col 1
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id,
+        column_id: col_ids[1],
+    }));
+
+    // Home → first visible column (col_ids[1])
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Home,
+    }));
+    assert_eq!(
+        view.focus_state().focused().unwrap().column_id,
+        col_ids[1],
+        "Home → first visible column"
+    );
+
+    // End → last visible column (col_ids[2])
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::End,
+    }));
+    assert_eq!(
+        view.focus_state().focused().unwrap().column_id,
+        col_ids[2],
+        "End → last visible column"
+    );
+}
+
+// =============================================================================
+// Test 25: Virtualization-safe — focus works without viewport realization (INV-175-5)
+// =============================================================================
+
+#[test]
+fn test_focus_independent_of_realization() {
+    let mut view = TabularView::new();
+    view.add_column(Column::new(100.0));
+    let col_id = view.column_model().columns()[0].id;
+
+    let ids: Vec<RowId> = (0..100)
+        .map(|_| {
+            let id = RowId::new();
+            view.add_row(id);
+            id
+        })
+        .collect();
+
+    // No viewport set, no realization. Navigation should still work.
+    // Focus on row 0
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id: ids[0],
+        column_id: col_id,
+    }));
+    assert!(view.focus_state().is_focused());
+
+    // Navigate down 50 times — all unrealized rows, focus should still work
+    for _ in 0..50 {
+        view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+            from: None,
+            direction: NavigationDirection::Down,
+        }));
+    }
+
+    assert_eq!(
+        view.focus_state().focused().unwrap().row_id,
+        ids[50],
+        "Focus should reach row 50 regardless of realization"
+    );
+    assert_eq!(view.focus_state().focused().unwrap().column_id, col_id);
+}
+
+// =============================================================================
+// Test 26: Focus is identity-sticky, not index-based (INV-175-5)
+// =============================================================================
+
+#[test]
+fn test_focus_sticky_across_sort() {
+    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    view.add_column(Column::new(100.0));
+    let col_id = view.column_model().columns()[0].id;
+
+    let ids: Vec<RowId> = (0..5)
+        .map(|_| {
+            let id = RowId::new();
+            view.add_row(id);
+            id
+        })
+        .collect();
+
+    // Focus on ids[2] — natural index 2
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id: ids[2],
+        column_id: col_id,
+    }));
+    assert_eq!(view.focus_state().focused().unwrap().row_id, ids[2]);
+
+    // Apply reverse sort — ids[2] moves to a different position in order
+    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
+        column_id: col_id,
+        direction: Some(SortDirection::Ascending),
+    }));
+
+    // Focus still on ids[2] (identity-sticky, NOT moved to index 2's new occupant)
+    assert_eq!(
+        view.focus_state().focused().unwrap().row_id,
+        ids[2],
+        "Focus must remain on same RowId after sort"
+    );
+
+    // Navigate down from ids[2] in reversed order: 4,3,2,1,0 → ids[2] is at position 2
+    // Down from position 2 → position 3 → ids[1]
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Down,
+    }));
+    assert_eq!(
+        view.focus_state().focused().unwrap().row_id,
+        ids[1],
+        "Down from ids[2] in reverse order → ids[1]"
+    );
+}
+
+// =============================================================================
+// Test 27: Navigation during edit cancels edit then navigates (INV-175-8)
+// =============================================================================
+
+#[test]
+fn test_navigate_during_edit_cancels_then_navigates() {
+    let mut view = TabularView::new();
+    view.add_column(Column::new(100.0));
+    let col_id = view.column_model().columns()[0].id;
+
+    let ids: Vec<RowId> = (0..5)
+        .map(|_| {
+            let id = RowId::new();
+            view.add_row(id);
+            id
+        })
+        .collect();
+
+    // Focus on row 2
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id: ids[2],
+        column_id: col_id,
+    }));
+
+    // Begin edit on row 2
+    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
+        row_id: ids[2],
+        column_id: col_id,
+    }));
+    assert!(view.is_editing());
+
+    // Navigate down — should cancel edit, then navigate
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Down,
+    }));
+
+    // Edit must be cancelled
+    assert!(!view.is_editing());
+    // Focus should have moved (cancel restores pre-edit focus, then navigate proceeds)
+    assert!(view.focus_state().is_focused());
+}
+
+// =============================================================================
+// Test 28: RequestFocus during edit cancels edit (INV-175-8)
+// =============================================================================
+
+#[test]
+fn test_request_focus_during_edit_cancels_edit() {
+    let mut view = TabularView::new();
+    view.add_column(Column::new(100.0));
+    let col_id = view.column_model().columns()[0].id;
+
+    let ids: Vec<RowId> = (0..3)
+        .map(|_| {
+            let id = RowId::new();
+            view.add_row(id);
+            id
+        })
+        .collect();
+
+    // Focus and edit row 0
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id: ids[0],
+        column_id: col_id,
+    }));
+    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
+        row_id: ids[0],
+        column_id: col_id,
+    }));
+    assert!(view.is_editing());
+
+    // RequestFocus on different cell — should cancel edit, then focus
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id: ids[2],
+        column_id: col_id,
+    }));
+
+    assert!(!view.is_editing());
+    assert_eq!(view.focus_state().focused().unwrap().row_id, ids[2]);
+}
+
+// =============================================================================
+// Test 29: All 8 directions with 3 columns and 12 rows
+// =============================================================================
+
+#[test]
+fn test_all_directions_multi_column_multi_row() {
+    let mut view = TabularView::new();
+    view.add_column(Column::new(100.0));
+    view.add_column(Column::new(100.0));
+    view.add_column(Column::new(100.0));
+    let col_ids: Vec<ColumnId> = view.column_model().columns().iter().map(|c| c.id).collect();
+
+    let ids: Vec<RowId> = (0..12)
+        .map(|_| {
+            let id = RowId::new();
+            view.add_row(id);
+            id
+        })
+        .collect();
+
+    // Start at row 5, col 1 (middle)
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id: ids[5],
+        column_id: col_ids[1],
+    }));
+
+    // Up → row 4
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Up,
+    }));
+    assert_eq!(view.focus_state().focused().unwrap().row_id, ids[4]);
+    assert_eq!(view.focus_state().focused().unwrap().column_id, col_ids[1]);
+
+    // Down → row 5
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Down,
+    }));
+    assert_eq!(view.focus_state().focused().unwrap().row_id, ids[5]);
+
+    // Left → col 0
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Left,
+    }));
+    assert_eq!(view.focus_state().focused().unwrap().column_id, col_ids[0]);
+
+    // Right → col 1
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Right,
+    }));
+    assert_eq!(view.focus_state().focused().unwrap().column_id, col_ids[1]);
+
+    // Home → col 0
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Home,
+    }));
+    assert_eq!(view.focus_state().focused().unwrap().column_id, col_ids[0]);
+
+    // End → col 2
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::End,
+    }));
+    assert_eq!(view.focus_state().focused().unwrap().column_id, col_ids[2]);
+
+    // PageDown (default page=10) from row 5 → row 11 (clamped to last)
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::PageDown,
+    }));
+    assert_eq!(view.focus_state().focused().unwrap().row_id, ids[11]);
+
+    // PageUp from row 11 → row 1 (11-10=1)
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::PageUp,
+    }));
+    assert_eq!(view.focus_state().focused().unwrap().row_id, ids[1]);
+}
+
+// =============================================================================
+// Test 30: Focus sticky across tree collapse — stale focus, fallback on navigate
+// =============================================================================
+
+#[test]
+fn test_focus_sticky_across_tree_collapse() {
+    let mut view = TabularView::new();
+    view.add_column(Column::new(100.0));
+    let col_id = view.column_model().columns()[0].id;
+
+    let ids: Vec<RowId> = (0..5)
+        .map(|_| {
+            let id = RowId::new();
+            view.add_row(id);
+            id
+        })
+        .collect();
+
+    view.set_tree_metadata(vec![
+        TreeNodeMeta::root(true),        // 0
+        TreeNodeMeta::child(0, 1, true), // 1
+        TreeNodeMeta::leaf(1, 2),        // 2
+        TreeNodeMeta::leaf(1, 2),        // 3
+        TreeNodeMeta::leaf(0, 1),        // 4
+    ]);
+
+    // Focus on row 2 (child of node 1)
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id: ids[2],
+        column_id: col_id,
+    }));
+    assert_eq!(view.focus_state().focused().unwrap().row_id, ids[2]);
+
+    // Collapse node 1 → rows 2, 3 hidden
+    view.tree_collapse(1);
+
+    // Focus is still on ids[2] (identity-sticky, not cleared)
+    assert_eq!(
+        view.focus_state().focused().unwrap().row_id,
+        ids[2],
+        "Focus stays on hidden row (sticky)"
+    );
+
+    // Navigate down — ids[2] not in visible set, fallback to pos (0,0), then Down → position 1
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Down,
+    }));
+
+    let focused = view.focus_state().focused().unwrap();
+    // Should NOT be on hidden row
+    assert_ne!(focused.row_id, ids[2]);
+    assert_ne!(focused.row_id, ids[3]);
+}
+
+// =============================================================================
+// Test 31: Version monotonic — never decreases, never skips
+// =============================================================================
+
+#[test]
+fn test_version_strictly_monotonic() {
+    let mut view = TabularView::new();
+    view.add_column(Column::new(100.0));
+    let col_id = view.column_model().columns()[0].id;
+
+    let ids: Vec<RowId> = (0..3)
+        .map(|_| {
+            let id = RowId::new();
+            view.add_row(id);
+            id
+        })
+        .collect();
+
+    let mut prev_version = view.focus_state().version();
+
+    // Each accepted focus change increments by exactly 1
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id: ids[0],
+        column_id: col_id,
+    }));
+    assert_eq!(view.focus_state().version(), prev_version + 1);
+    prev_version = view.focus_state().version();
+
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Down,
+    }));
+    assert_eq!(view.focus_state().version(), prev_version + 1);
+    prev_version = view.focus_state().version();
+
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestClearFocus));
+    assert_eq!(view.focus_state().version(), prev_version + 1);
+    prev_version = view.focus_state().version();
+
+    // Clear when already None → no increment
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestClearFocus));
+    assert_eq!(view.focus_state().version(), prev_version);
+}
+
+// =============================================================================
+// Test 32: Navigation on hidden-column-focused cell falls back correctly
+// =============================================================================
+
+#[test]
+fn test_focus_sticky_across_column_hide() {
+    let mut view = TabularView::new();
+    view.add_column(Column::new(100.0));
+    view.add_column(Column::new(100.0));
+    view.add_column(Column::new(100.0));
+    let col_ids: Vec<ColumnId> = view.column_model().columns().iter().map(|c| c.id).collect();
+
+    let row_id = RowId::new();
+    view.add_row(row_id);
+
+    // Focus on middle column
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id,
+        column_id: col_ids[1],
+    }));
+    assert_eq!(view.focus_state().focused().unwrap().column_id, col_ids[1]);
+
+    // Hide the focused column
+    view.set_column_visible(col_ids[1], false);
+
+    // Focus still on col_ids[1] (identity-sticky)
+    assert_eq!(
+        view.focus_state().focused().unwrap().column_id,
+        col_ids[1],
+        "Focus stays on hidden column (sticky)"
+    );
+
+    // Navigate right — col_ids[1] not in visible set, fallback to col pos 0, then Right → pos 1
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: None,
+        direction: NavigationDirection::Right,
+    }));
+
+    let focused = view.focus_state().focused().unwrap();
+    // Should be on a visible column, not col_ids[1]
+    assert_ne!(focused.column_id, col_ids[1]);
 }

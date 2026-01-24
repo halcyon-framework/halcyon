@@ -1,16 +1,38 @@
 # RFC-HAL-175: TabularView — Cell Focus and Navigation Semantics
 
-**Status:** Draft  
-**Layer:** Focus Projection / Navigation Semantics  
-**Audience:** Engine, Interaction, Accessibility  
-**Depends on:**  
-RFC-HAL-009, RFC-HAL-037, RFC-HAL-038, RFC-HAL-079, RFC-HAL-140, RFC-HAL-158  
-**Parent:** RFC-HAL-164  
+**Status:** Implemented / Closed
+**Layer:** Focus Projection / Navigation Semantics
+**Audience:** Engine, Interaction, Accessibility
+**Depends on:**
+RFC-HAL-009, RFC-HAL-037, RFC-HAL-038, RFC-HAL-079, RFC-HAL-140, RFC-HAL-158
+**Parent:** RFC-HAL-164
 **Consumes:** RFC-HAL-167, RFC-HAL-173, RFC-HAL-174
 
 ---
 
-## 1. Purpose
+## 1. Binding Invariants
+
+**INV-175-1:** Focus is a single cell: `Option<CellId>`. No multi-focus.
+
+**INV-175-2:** Focus changes are versioned strictly monotonic (`u64`). Exactly +1 per accepted focus change.
+
+**INV-175-3:** Navigation is a pure function of (current focus, direction, effective row order, visible columns). No hidden inputs.
+
+**INV-175-4:** Navigation respects visibility: hidden columns and non-visible (tree-collapsed) rows are not navigable targets.
+
+**INV-175-5:** Navigation is virtualization-safe: focus is logical (RowId+ColumnId), not tied to physical viewport realization. Navigation targets any row in the effective row order regardless of current realization state. Viewport realization catches up on next update cycle.
+
+**INV-175-6:** Tree projection is honored: when active, navigation operates over `TreeProjection.visible_indices()` as the row set.
+
+**INV-175-7:** Sort is honored: navigation operates over `effective_row_order()` which applies `compute_sorted_order()` to the visible row set.
+
+**INV-175-8:** While editing (RFC-HAL-174), any focus/navigation intent triggers `cancel_edit_for_destabilization()` first, then proceeds normally.
+
+**INV-175-9:** No RowModel identity mutation. No ColumnModel mutation. No geometry table mutation. `resolve_navigation()` is `&self`.
+
+---
+
+## 2. Purpose
 
 This RFC defines **focus projection and navigation semantics within TabularView**.
 
@@ -25,133 +47,133 @@ Focus is **projected**, not owned.
 
 ---
 
-## 2. Focus Projection Principle
+## 3. FocusState
 
-**INVARIANT-1:**  
-TabularView does not own global focus.
-
-**INVARIANT-2:**  
-TabularView projects focus **into exactly one cell at a time**.
-
-**INVARIANT-3:**  
-Cell focus is represented externally as:
-
+```rust
+pub struct FocusState {
+    focused: Option<CellId>,
+    anchor: Option<CellId>,
+    version: u64,
+}
 ```
 
-FocusedCell := (row_id, column_id) | None
+- `focused`: The single focused cell, or None.
+- `anchor`: Reserved for range selection (future RFC).
+- `version`: Monotonic counter, incremented exactly once per accepted focus change.
 
+---
+
+## 4. FocusIntent
+
+```rust
+pub enum FocusIntent {
+    RequestFocus { row_id: RowId, column_id: ColumnId },
+    RequestNavigate { from: Option<(RowId, ColumnId)>, direction: NavigationDirection },
+    RequestClearFocus,
+}
 ```
 
-TabularView never infers focus.
+FocusState is **only** mutated in `handle_focus_intent()`. No other code path may write to it.
 
 ---
 
-## 3. Focus Eligibility
+## 5. NavigationDirection Behavior
 
-A cell may receive focus only if:
+| Direction | Behavior |
+|-----------|----------|
+| Up | Previous row in effective order. Clamps at first row. |
+| Down | Next row in effective order. Clamps at last row. |
+| Left | Previous visible column. Clamps at first column. |
+| Right | Next visible column. Clamps at last column. |
+| Home | First visible column in current row. |
+| End | Last visible column in current row. |
+| PageUp | Up by `page_size()` rows. Clamps at first row. |
+| PageDown | Down by `page_size()` rows. Clamps at last row. |
 
-- its row is realized
-- its column is visible
-- it exposes a focusable content projection
-
-Non-focusable cells are skipped.
-
----
-
-## 4. Navigation Model
-
-Navigation is expressed via **intent directives** only.
-
-Supported directions:
-
-- Left / Right (column-wise)
-- Up / Down (row-wise)
-- Home / End (row-local)
-- PageUp / PageDown (viewport-relative)
-
-Emitted intents reference **target cell coordinates**, not widgets.
+`page_size()` = `floor(viewport_height / row_height)`, minimum 1. Default 10 when viewport not set.
 
 ---
 
-## 5. Navigation Resolution
+## 6. Boundary Behavior
 
-Navigation resolution is upstream.
-
-Upstream logic decides:
-
-- wrapping behavior
-- column skipping rules
-- tree-aware movement (if RFC-HAL-172 applies)
-- interaction with selection policies
-
-TabularView consumes the resolved target and re-projects focus.
+- **Top row + Up:** No movement. Focus unchanged. Version still increments (resolve returns Some).
+- **Bottom row + Down:** No movement. Focus unchanged. Version still increments.
+- **Leftmost column + Left:** No movement.
+- **Rightmost column + Right:** No movement.
+- **Home at first column:** No-op (already there).
+- **End at last column:** No-op (already there).
+- **PageUp past top:** Clamps to row 0.
+- **PageDown past bottom:** Clamps to last row.
 
 ---
 
-## 6. Focus and Inline Editing
+## 7. Focus When None
 
-If the focused cell is in `Editing` state:
+When `focused` is `None` and a `RequestNavigate` arrives:
 
-- navigation intents may be suppressed or rerouted
-- edit commit/cancel may precede focus movement
-
-**INVARIANT-4:**  
-Navigation must not implicitly commit edits.
-
-Commit/cancel is explicit via RFC-HAL-174 intents.
+- Navigation treats current position as `(0, 0)` in effective ordering.
+- Direction is applied from that position.
+- Result: Down from None → row 1, col 0. Right from None → row 0, col 1. Etc.
+- If effective ordering is empty (no rows or no visible columns), navigation returns None (no focus change, no version increment).
 
 ---
 
-## 7. Virtualization Interaction
+## 8. Focused Cell Becomes Invalid
 
-**INVARIANT-5:**  
-If the focused cell’s row is virtualized out, focus is cleared.
+Focus is **identity-sticky** (RowId+ColumnId), not index-based.
 
-Optional upstream behavior:
+| Invalidation | Behavior |
+|--------------|----------|
+| Sort reorder | Focus retains same RowId+ColumnId. Navigation finds its new position in sorted order. |
+| Tree collapse (focused row hidden) | Focus retains stale CellId. Next navigation treats position as fallback (0,0). |
+| Column hide (focused column hidden) | Focus retains stale CellId. Next navigation treats column position as fallback (0). |
+| Scroll (virtualization) | Focus retains CellId unchanged. Logical focus is independent of viewport realization. |
 
-- remember last focused cell
-- restore focus when row re-enters realization
-
-TabularView does not retain focus memory.
-
----
-
-## 8. Pointer vs Keyboard Focus
-
-Pointer interaction may request focus projection via intent.
-
-**INVARIANT-6:**  
-Pointer focus requests must not override modal capture or higher-priority focus domains.
-
-Keyboard focus remains authoritative when active.
+Focus is never implicitly cleared by sort/tree/column/scroll changes.
+It is only cleared explicitly via `RequestClearFocus` or by `cancel_edit_for_destabilization()` restoring pre-edit focus.
 
 ---
 
-## 9. Accessibility Projection
+## 9. Focus and Inline Editing (RFC-HAL-174)
 
-TabularView exposes:
+INV-175-8: `handle_intent()` calls `cancel_edit_for_destabilization()` before dispatching to `handle_focus_intent()` when `is_editing()` is true.
 
-- logical focus position
-- navigation order
-- role information per cell
+This means:
+- Navigation during edit → edit cancelled → pre-edit focus restored → navigation proceeds from restored state.
+- `RequestFocus` during edit → edit cancelled → focus set to requested cell.
+- `RequestClearFocus` during edit → edit cancelled → focus cleared.
 
-No accessibility state is stored locally.
+Navigation must not implicitly commit edits. Commit/cancel is explicit via RFC-HAL-174 intents.
 
 ---
 
-## 10. Forbidden Behaviors
+## 10. Effective Row Order
+
+`effective_row_order()` computes the navigation row sequence:
+
+1. Tree active → `visible_indices()` (collapsed rows excluded)
+2. Sort active on visible set → apply `compute_sorted_order()` or `sort_visible_indices()`
+3. Neither → natural order `0..row_count`
+
+Navigation never operates on raw model indices when tree or sort is active.
+
+---
+
+## 11. Forbidden Behaviors
 
 Explicitly illegal:
 
 - storing focus state inside cell widgets
-- index-based focus tracking
+- index-based focus tracking (focus is by RowId+ColumnId identity)
 - focus-driven layout invalidation
 - preventing virtualization to preserve focus
 - global shortcut registration by cell content
+- multi-cell focus
+- implicit focus clear on sort/tree/scroll
 
 ---
 
-## 11. Scope Boundaries
+## 12. Scope Boundaries
 
 This RFC does **not** define:
 
@@ -159,25 +181,30 @@ This RFC does **not** define:
 - clipboard behavior
 - text navigation inside editors
 - global focus traversal
+- accessibility projection
 
 Those are layered elsewhere.
 
 ---
 
-## 12. Relationship to Deprecated RFCs
+## 13. Closure
 
-This RFC replaces focus/navigation assumptions from:
+**This RFC is fully implemented and closed.**
 
-- RFC-HAL-114
-- RFC-HAL-135B
-- RFC-HAL-126 (Tabular aspects only)
+Implementation: `src/widgets/tabular_view/mod.rs` (FocusState, handle_focus_intent, resolve_navigation, effective_row_order, page_size).
 
-No semantics are inherited.
+Enforcement:
 
----
+- **INV-175-1:** `FocusState.focused: Option<CellId>` — single cell, no Vec, no multi-focus API.
+- **INV-175-2:** `version` incremented exactly once per accepted change in `handle_focus_intent`. No other code path increments it (except `cancel_edit_for_destabilization` which restores pre-edit focus).
+- **INV-175-3:** `resolve_navigation(&self, direction) -> Option<CellId>` — pure function of `self.focus_state.focused`, `direction`, `effective_row_order()`, `visible_columns()`. No external state read.
+- **INV-175-4:** `visible_columns()` excludes hidden columns. `effective_row_order()` uses `visible_indices()` when tree active.
+- **INV-175-5:** `resolve_navigation` operates on full logical row model (or tree-visible subset). Does not check viewport realization. Focus is logical.
+- **INV-175-6:** `effective_row_order()` → `tree_projection.visible_indices()` when `is_active()`.
+- **INV-175-7:** `effective_row_order()` → `compute_sorted_order()` or `sort_visible_indices()` when `sort_state.is_active()`.
+- **INV-175-8:** `handle_intent` for `Focus` variant: `if self.is_editing() { self.cancel_edit_for_destabilization(); }` before dispatch.
+- **INV-175-9:** `resolve_navigation` takes `&self`. No `&mut self` in navigation path. No RowModel/ColumnModel/geometry writes.
 
-## 13. Completion
+Integration tests in `focus_navigation.rs` (32 tests covering all invariants).
 
-RFC-HAL-175 completes the **TabularView extension set (173–175)**.
-
-No further TabularView RFCs may weaken RFC-HAL-164 invariants.
+Future changes to focus semantics, multi-focus, selection, or navigation wrapping require a new RFC.
