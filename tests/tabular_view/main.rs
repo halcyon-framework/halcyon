@@ -7,6 +7,7 @@
 // =============================================================================
 
 mod body_virtualization;
+mod cell_content_projection;
 mod column_model;
 mod edit_focus_separation;
 mod focus_navigation;

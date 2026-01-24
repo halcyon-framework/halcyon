@@ -1,6 +1,6 @@
 # RFC-HAL-173: TabularView — Cell Content Projection Contract
 
-**Status:** Draft  
+**Status:** Implemented / Closed
 **Layer:** Content Projection / Virtualization-Safe Embedding  
 **Audience:** Engine, Widget, Virtualization  
 **Depends on:**  
@@ -164,3 +164,25 @@ No semantics are inherited.
 RFC-HAL-174 will define:
 
 **Inline Editing Lifecycle and Intent Model**
+
+---
+
+## 12. Closure
+
+**This RFC is fully implemented and closed.**
+
+Implementation: `src/widgets/tabular_view/cell_content.rs`, body integration in `body.rs`.
+
+Enforcement:
+
+- **INVARIANT-1:** `CellContentProjection` is a plain data struct — no methods beyond field access, no rendering, no ownership.
+- **INVARIANT-2:** `project_from_cell()` copies `cell.cell_id` and `cell.rect` directly — no independent derivation from row/column/viewport.
+- **INVARIANT-3:** `content_projections` is cleared at the start of `realize_viewport_sorted()` alongside `realized_cells`. Content projections exist only for realized rows with visible columns.
+- **INVARIANT-4:** `project_from_cell()` is a pure function — same CellProjection always produces same CellContentProjection.
+- **INVARIANT-5:** No geometry table, column model, or row model is read or mutated by projection code.
+- **INVARIANT-6:** `apply_tree_indentation()` mutates content projections lockstep with realized_cells — `proj.content_rect = cell.rect` after indent.
+- **Count invariant:** `content_projections.len() == realized_cells.len()` — 1:1, same ordering.
+
+11 integration tests in `cell_content_projection.rs`.
+
+Future changes to cell content embedding, widget hosting, or content-rect derivation require a new RFC.

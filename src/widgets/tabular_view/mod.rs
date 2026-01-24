@@ -15,6 +15,7 @@
 // =============================================================================
 
 pub mod body;
+pub mod cell_content;
 pub mod column;
 pub mod geometry;
 pub mod guards;
@@ -1237,6 +1238,7 @@ impl Widget for TabularView {
 // =============================================================================
 
 pub use body::{BodyDomain, BodyHitResult};
+pub use cell_content::{CellContentProjection, project_from_cell};
 pub use column::{Column, ColumnId, ColumnModel};
 pub use geometry::{ColumnGeometryTable, ColumnSlot, GeometryView, ResolvedColumnGeometry};
 pub use header::{HeaderCell, HeaderDomain, HeaderHitResult};

@@ -27,6 +27,7 @@
 // This must be locked in before any tree projection implementation.
 // =============================================================================
 
+use super::cell_content::{CellContentProjection, project_from_cell};
 use super::column::ColumnId;
 use super::geometry::GeometryView;
 use super::intents::{EditIntent, EditPayload, FocusIntent, NavigationDirection, TabularIntent};
@@ -59,6 +60,8 @@ pub struct BodyDomain {
     realized_rows: Vec<RowProjection>,
     /// Currently realized cells.
     realized_cells: Vec<CellProjection>,
+    /// RFC-HAL-173: Content projections — 1:1 with realized_cells, same ordering.
+    content_projections: Vec<CellContentProjection>,
     /// Viewport rect (relative to TabularView origin).
     viewport: RectF,
     /// Vertical scroll offset.
@@ -74,6 +77,7 @@ impl BodyDomain {
             row_model: RowModel::default(),
             realized_rows: Vec::new(),
             realized_cells: Vec::new(),
+            content_projections: Vec::new(),
             viewport: RectF::zero(),
             scroll_y: 0.0,
             scroll_x: 0.0,
@@ -86,6 +90,7 @@ impl BodyDomain {
             row_model,
             realized_rows: Vec::new(),
             realized_cells: Vec::new(),
+            content_projections: Vec::new(),
             viewport: RectF::zero(),
             scroll_y: 0.0,
             scroll_x: 0.0,
@@ -150,6 +155,14 @@ impl BodyDomain {
         &self.realized_cells
     }
 
+    /// Get content projections.
+    ///
+    /// RFC-HAL-173: 1:1 with realized_cells, same ordering.
+    /// Exists IFF row is realized AND column is visible.
+    pub fn content_projections(&self) -> &[CellContentProjection] {
+        &self.content_projections
+    }
+
     /// Realize rows for the current viewport (natural order).
     ///
     /// RFC-HAL-167 INVARIANT-4: This is the virtualization entry point.
@@ -182,6 +195,7 @@ impl BodyDomain {
     ) {
         self.realized_rows.clear();
         self.realized_cells.clear();
+        self.content_projections.clear();
 
         if self.row_model.is_empty() || geometry.is_empty() || sorted_indices.is_empty() {
             return;
@@ -249,6 +263,11 @@ impl BodyDomain {
 
             y_offset += row_height;
         }
+
+        // RFC-HAL-173: Build content projections 1:1 from realized_cells.
+        // INV-173-2: content_rect copied directly from CellProjection.rect.
+        self.content_projections
+            .extend(self.realized_cells.iter().map(project_from_cell));
     }
 
     /// Compute total content height for sorted order.
@@ -382,13 +401,19 @@ impl BodyDomain {
         if !tree.is_active() {
             return;
         }
-        for cell in &mut self.realized_cells {
+        // RFC-HAL-173 INV-173-6: Content projections mutated lockstep with realized_cells.
+        for (cell, proj) in self
+            .realized_cells
+            .iter_mut()
+            .zip(self.content_projections.iter_mut())
+        {
             if cell.column_id() == first_column_id {
                 if let Some(row_index) = self.row_model.index_of(cell.row_id()) {
                     let depth = tree.depth(row_index);
                     let indent = depth as f32 * indent_step;
                     cell.rect.x += indent;
                     cell.rect.width = (cell.rect.width - indent).max(0.0);
+                    proj.content_rect = cell.rect;
                 }
             }
         }
