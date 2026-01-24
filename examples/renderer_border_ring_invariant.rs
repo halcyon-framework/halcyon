@@ -143,7 +143,7 @@ impl Widget for BorderInvariantWidget {
         cx.scene.push_rect(rect, bg_color, 0, cx.scene_key);
 
         // Column headers (radius values)
-        #[cfg(any(debug_assertions, feature = "widget-demo"))]
+        #[cfg(debug_assertions)]
         {
             for (col, &radius) in RADII.iter().enumerate() {
                 let x = PADDING + col as f32 * (CELL_SIZE + CELL_GAP);
@@ -180,7 +180,7 @@ impl Widget for BorderInvariantWidget {
         }
 
         // Footer with test description
-        #[cfg(any(debug_assertions, feature = "widget-demo"))]
+        #[cfg(debug_assertions)]
         {
             let footer_y = rect.height - 50.0;
             cx.scene.push_text_probe(

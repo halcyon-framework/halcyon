@@ -139,7 +139,7 @@ impl Screen for TransactionalDemo {
             .slot_factory(slot_factory)
             .item_count(ITEM_COUNT)
             .item_height(ITEM_HEIGHT)
-            .build_demo()
+            .build()
             .on_selection_changed(move |selection| {
                 let count = selection.len();
                 *status_text.borrow_mut() = format!("Working selection: {} items", count);

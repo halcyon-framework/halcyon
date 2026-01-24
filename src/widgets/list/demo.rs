@@ -11,8 +11,8 @@
 // This widget is ONLY for demos/tests. Production code should use ListItem.
 // =============================================================================
 //
-// COMPILE-TIME FENCE: This module is only available when `widget-demo` feature
-// is enabled or during tests. Production builds must NOT include this code.
+// COMPILE-TIME FENCE: This module is available in debug builds and tests.
+// Release builds must NOT include this code.
 // =============================================================================
 
 use std::cell::Cell;

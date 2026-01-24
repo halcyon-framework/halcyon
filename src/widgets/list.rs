@@ -56,16 +56,12 @@ use crate::widgets::list_interaction_policy::ListInteractionPolicy;
 use crate::widgets::list_item::ListItem;
 
 // =============================================================================
-// DEMO MODULE - OPT-IN ONLY
+// DEMO MODULE - DEBUG/TEST ONLY
 // =============================================================================
-// Demo widgets (VirtualizedSlot) are only available when:
-//   - Running tests (cfg(test))
-//   - widget-demo feature is enabled
-//
-// Production builds must NOT include demo code.
-// Examples must explicitly enable --features widget-demo.
+// Demo widgets (VirtualizedSlot) are available in tests and debug builds.
+// Release builds must NOT include demo code.
 // =============================================================================
-#[cfg(any(test, feature = "widget-demo"))]
+#[cfg(any(test, debug_assertions))]
 pub mod demo;
 
 // =============================================================================
@@ -487,7 +483,7 @@ pub type SlotFactory = Rc<dyn Fn(usize, f32) -> Box<dyn Widget>>;
 //
 // INV-BUILDER-1: slot_factory is required for production builds.
 // INV-BUILDER-2: build() panics immediately if slot_factory missing.
-// INV-BUILDER-3: build_demo() available only with widget-demo feature or tests.
+// INV-BUILDER-3: build_demo() available only in tests.
 // =============================================================================
 
 /// Builder for List widget with construction-time validation.
@@ -600,14 +596,11 @@ impl ListBuilder {
         list
     }
 
-    /// Build a List with VirtualizedSlot fallback for demos/tests.
+    /// Build a List with VirtualizedSlot fallback for tests.
     ///
-    /// This method is only available when:
-    /// - Running tests (cfg(test))
-    /// - widget-demo feature is enabled
-    ///
+    /// This method is only available in tests (cfg(test)).
     /// Production builds do NOT have this method.
-    #[cfg(any(test, feature = "widget-demo"))]
+    #[cfg(test)]
     pub fn build_demo(self) -> List {
         let mut list = List::new_internal(self.selection_mode);
         // Use provided factory if set, otherwise fall back to VirtualizedSlot
@@ -751,7 +744,7 @@ impl List {
     ///     .build();
     /// ```
     ///
-    /// # Example (demo/test with widget-demo feature)
+    /// # Example (test-only)
     /// ```ignore
     /// let list = List::builder(SelectionMode::Multi).build_demo();
     /// ```
@@ -2463,15 +2456,15 @@ impl Widget for List {
 
             for slot_idx in current_slots..required_slots {
                 // Production code MUST provide a slot_factory.
-                // Demo builds may fall back to VirtualizedSlot if widget-demo feature is enabled.
+                // Debug/test builds fall back to VirtualizedSlot.
                 let slot: Box<dyn Widget> = if let Some(factory) = &self.slot_factory {
                     factory(slot_idx, slot_height)
                 } else {
-                    #[cfg(any(test, feature = "widget-demo"))]
+                    #[cfg(any(test, debug_assertions))]
                     {
                         Box::new(demo::VirtualizedSlot::new(slot_idx, slot_height))
                     }
-                    #[cfg(not(any(test, feature = "widget-demo")))]
+                    #[cfg(not(any(test, debug_assertions)))]
                     {
                         panic!(
                             "List::slot_factory not set. Production code MUST use \
@@ -2551,9 +2544,9 @@ impl Widget for List {
                     }
                 }
 
-                // ===== DEMO-ONLY: Set base_index on VirtualizedSlot widgets =====
-                // This block is only compiled when widget-demo feature is enabled.
-                #[cfg(any(test, feature = "widget-demo"))]
+                // ===== DEBUG/TEST: Set base_index on VirtualizedSlot widgets =====
+                // This block is only compiled in debug/test builds.
+                #[cfg(any(test, debug_assertions))]
                 if let Some(slot) = child_widget
                     .as_any_mut()
                     .downcast_mut::<demo::VirtualizedSlot>()

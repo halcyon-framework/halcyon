@@ -99,7 +99,7 @@ impl Screen for VirtualizedListDemo {
             })
             .item_count(ITEM_COUNT)
             .item_height(ITEM_HEIGHT)
-            .build_demo();
+            .build();
 
         // Create ScrollArea - content_size is the full logical size
         // Viewport size determined by layout constraints, NOT fixed here

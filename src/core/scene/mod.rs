@@ -1485,8 +1485,8 @@ impl SceneBuilder {
     /// - Anything that should survive to release builds
     ///
     /// This function is intentionally ugly (`_probe`) to discourage casual use.
-    /// Available in debug builds and with `widget-demo` feature for renderer test demos.
-    #[cfg(any(debug_assertions, feature = "widget-demo"))]
+    /// Available in debug builds for renderer test demos.
+    #[cfg(debug_assertions)]
     #[track_caller]
     pub fn push_text_probe(
         &mut self,
@@ -2075,7 +2075,7 @@ impl PaintSink for SceneBuilder {
         self.clear_current_painting_widget();
     }
 
-    #[cfg(any(debug_assertions, feature = "widget-demo"))]
+    #[cfg(debug_assertions)]
     fn push_text_probe(
         &mut self,
         position: (f32, f32),

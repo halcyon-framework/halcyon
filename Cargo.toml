@@ -6,8 +6,6 @@ edition = "2024"
 [features]
 default = []
 test-harness = []           # Enables test-only APIs for widget testing
-widget-demo = []            # Enables demo-only widgets (VirtualizedSlot, etc.) - for examples only
-style-stack-experimental = [] # RFC-HAL-096A: Experimental DecorationStack in Button
 
 [dependencies]
 winit = "0.30.12"

@@ -191,7 +191,7 @@ impl Widget for CompositorDemoWidget {
         // Widget does NOT iterate compositor during paint - this is architectural correctness.
 
         // Label showing compositor info
-        #[cfg(any(debug_assertions, feature = "widget-demo"))]
+        #[cfg(debug_assertions)]
         {
             cx.scene.push_text_probe(
                 (20.0, 20.0),

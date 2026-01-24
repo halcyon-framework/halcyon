@@ -144,7 +144,7 @@ impl Widget for AlphaProbeWidget {
         );
 
         // Labels (probe API per RFC-HAL-159)
-        #[cfg(any(debug_assertions, feature = "widget-demo"))]
+        #[cfg(debug_assertions)]
         {
             let label_y = row2_y + RECT_SIZE + 20.0;
             cx.scene.push_text_probe(

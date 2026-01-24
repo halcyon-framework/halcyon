@@ -9,11 +9,8 @@ use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::math::{RectF, Size};
-#[cfg(not(feature = "style-stack-experimental"))]
 use crate::core::paint::{Color, LAYER_FOCUS, RoundedCorners};
 use crate::core::scene_identity::SceneNodeKey;
-#[cfg(feature = "style-stack-experimental")]
-use crate::core::style::{DecorationStack, DecorationState, FocusStyle, HoverStyle};
 use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
 use crate::core::widget::WidgetDowncast;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
@@ -229,38 +226,6 @@ impl Widget for Button {
             //
             // Any reordering or z-index change breaks visual equivalence.
             // ========================================================================
-            #[cfg(feature = "style-stack-experimental")]
-            {
-                let radius = cx.theme.geometry.button.radius;
-
-                // Build decoration stack from theme values
-                let stack = DecorationStack::background(bg_color, radius)
-                    .with_focus(FocusStyle::stroke_rect(
-                        cx.theme.styles.focus_button.thickness, // 1.5
-                        cx.theme.colors.borders.focus,
-                        radius,
-                    ))
-                    .with_hover(HoverStyle::new(
-                        cx.theme.styles.hover.max_alpha, // 0.20
-                        radius,
-                    ));
-
-                // Build runtime state
-                let state = DecorationState {
-                    focused: self.focused,
-                    hover_t: self.hover_t.get(),
-                    draw_hover: self.state != ButtonState::Pressed,
-                };
-
-                // Paint all decorations in correct order
-                // base_z=2 matches existing: background at 2, hover at 3, focus at LAYER_FOCUS
-                stack.paint(cx.scene, rect, state, 2);
-            }
-
-            // ========================================================================
-            // Original path (default, no feature flag)
-            // ========================================================================
-            #[cfg(not(feature = "style-stack-experimental"))]
             {
                 // Draw background with border radius from theme
                 // rect is already absolute coordinates from paint_node()

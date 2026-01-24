@@ -123,7 +123,7 @@ These are derived/computed during layout, not caller-set in normal operation. Th
 /// This method does NOT propagate dirty to the widget tree.
 /// Callers MUST ensure layout will run before next paint.
 /// Production code MUST NOT call this method.
-#[cfg(any(test, feature = "widget-demo"))]
+#[cfg(test)]
 pub fn set_viewport_size(&mut self, size: Size)
 
 /// Test-only: Set content size without layout cycle.
@@ -132,7 +132,7 @@ pub fn set_viewport_size(&mut self, size: Size)
 /// This method does NOT propagate dirty to the widget tree.
 /// Callers MUST ensure layout will run before next paint.
 /// Production code MUST NOT call this method.
-#[cfg(any(test, feature = "widget-demo"))]
+#[cfg(test)]
 pub fn set_content_size(&mut self, size: Size)
 ```
 

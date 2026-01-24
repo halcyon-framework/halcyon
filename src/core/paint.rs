@@ -349,7 +349,7 @@ pub trait PaintSink {
     ///
     /// This is the PaintSink equivalent of SceneBuilder::push_text_probe().
     /// Available only in debug builds. Use for FPS counters, debug HUDs, etc.
-    #[cfg(any(debug_assertions, feature = "widget-demo"))]
+    #[cfg(debug_assertions)]
     fn push_text_probe(
         &mut self,
         position: (f32, f32),
