@@ -1,6 +1,6 @@
 # RFC-HAL-172: Tree Projection over TabularView
 
-**Status:** Draft  
+**Status:** Implemented / Closed
 **Layer:** Structural Projection / Indentation Semantics  
 **Audience:** Engine, Layout, Virtualization  
 **Depends on:**  
@@ -145,3 +145,25 @@ No substrate assumptions are inherited.
 This RFC completes the **TabularView base series (164–172)**.
 
 Further extensions must not modify RFC-HAL-164 invariants.
+
+---
+
+## 12. Closure
+
+**This RFC is fully implemented and closed.**
+
+Implementation: `src/widgets/tabular_view/tree.rs`, `tree_paint.rs`, body integration in `body.rs`.
+
+Enforcement:
+
+- **INVARIANT-TREE-1:** `visible_indices` is a strict subset of `[0..nodes.len()]` — no reordering.
+- **INVARIANT-TREE-2/3:** Indentation modifies cell content rects only; column geometry table untouched.
+- **INVARIANT-TREE-4:** Expand/collapse mark dirty flag; RowModel identity never mutated.
+- **INVARIANT-TREE-5:** `set_metadata()` replaces node array wholesale; no in-place row reordering.
+- **INVARIANT-TREE-GUIDE-1 through 6:** Guide masks and stems computed in O(n) three-pass algorithm from node metadata only.
+- **Sort composition:** `compute_sorted_indices()` consumes `visible_indices` as base set, applies sort within that subset.
+- **Hit-testing:** Tree control zones use indented cell rects; no new event routing.
+
+45 integration tests across `tree_projection.rs`, `tree_intents.rs`, `sort_tree_composition.rs`.
+
+Future changes to tree semantics, parent-child ordering, or tree-driven layout require a new RFC.
