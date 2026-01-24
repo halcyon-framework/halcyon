@@ -815,10 +815,6 @@ impl TabularView {
                 }
             }
             intents::FocusIntent::RequestNavigate { direction, .. } => {
-                // Ensure tree visible indices are up-to-date for navigation
-                if self.tree_projection.is_active() && self.tree_projection.is_dirty() {
-                    self.tree_projection.compute_visible_indices();
-                }
                 if let Some(target) = self.resolve_navigation(*direction) {
                     self.focus_state.focused = Some(target);
                     self.focus_state.version += 1;
@@ -835,23 +831,37 @@ impl TabularView {
     fn handle_selection_intent(&mut self, intent: &intents::SelectionIntent) {
         match intent {
             intents::SelectionIntent::SelectRow { row_id } => {
-                self.selection_state.anchor = Some(*row_id);
-                self.selection_state.selected_rows.clear();
-                self.selection_state.selected_rows.push(*row_id);
-                self.selection_state.version += 1;
+                let new_anchor = Some(*row_id);
+                if self.selection_state.anchor != new_anchor
+                    || self.selection_state.selected_rows.len() != 1
+                    || self.selection_state.selected_rows[0] != *row_id
+                {
+                    self.selection_state.anchor = new_anchor;
+                    self.selection_state.selected_rows.clear();
+                    self.selection_state.selected_rows.push(*row_id);
+                    self.selection_state.version += 1;
+                }
             }
             intents::SelectionIntent::ExtendToRow { row_id } => {
                 if self.selection_state.anchor.is_none() {
-                    // No anchor: set anchor and select just this row
-                    self.selection_state.anchor = Some(*row_id);
-                    self.selection_state.selected_rows.clear();
-                    self.selection_state.selected_rows.push(*row_id);
+                    let new_anchor = Some(*row_id);
+                    if self.selection_state.anchor != new_anchor
+                        || self.selection_state.selected_rows.len() != 1
+                        || self.selection_state.selected_rows[0] != *row_id
+                    {
+                        self.selection_state.anchor = new_anchor;
+                        self.selection_state.selected_rows.clear();
+                        self.selection_state.selected_rows.push(*row_id);
+                        self.selection_state.version += 1;
+                    }
                 } else {
-                    // Compute range from anchor to target in effective order
                     let anchor = self.selection_state.anchor.unwrap();
-                    self.selection_state.selected_rows = self.compute_row_range(anchor, *row_id);
+                    let new_rows = self.compute_row_range(anchor, *row_id);
+                    if self.selection_state.selected_rows != new_rows {
+                        self.selection_state.selected_rows = new_rows;
+                        self.selection_state.version += 1;
+                    }
                 }
-                self.selection_state.version += 1;
             }
             intents::SelectionIntent::ToggleRow { row_id } => {
                 if let Some(pos) = self
@@ -886,7 +896,7 @@ impl TabularView {
     /// Compute all rows between anchor and target in effective order.
     ///
     /// RFC-HAL-178 INV-178-7: Range computed over effective_row_order().
-    fn compute_row_range(&self, anchor: row::RowId, target: row::RowId) -> Vec<row::RowId> {
+    fn compute_row_range(&mut self, anchor: row::RowId, target: row::RowId) -> Vec<row::RowId> {
         let row_order = self.effective_row_order();
         let anchor_pos = row_order
             .iter()
@@ -915,7 +925,10 @@ impl TabularView {
     /// RFC-HAL-175: Uses effective row order (tree + sort aware) and
     /// visible columns. Clamps to bounds, never panics.
     /// If focus is None, defaults to top-left visible cell.
-    fn resolve_navigation(&self, direction: intents::NavigationDirection) -> Option<row::CellId> {
+    fn resolve_navigation(
+        &mut self,
+        direction: intents::NavigationDirection,
+    ) -> Option<row::CellId> {
         let row_order = self.effective_row_order();
         if row_order.is_empty() {
             return None;
@@ -972,10 +985,14 @@ impl TabularView {
 
     /// Compute effective row order from tree + sort state.
     ///
-    /// RFC-HAL-175: Navigation uses this ordering to determine next/previous rows.
+    /// RFC-HAL-175/178: Navigation and selection use this ordering.
     /// Tree active → use visible_indices; sort active → sort visible subset.
-    fn effective_row_order(&self) -> Vec<usize> {
+    /// Ensures tree visible indices are fresh before reading.
+    fn effective_row_order(&mut self) -> Vec<usize> {
         if self.tree_projection.is_active() {
+            if self.tree_projection.is_dirty() {
+                self.tree_projection.compute_visible_indices();
+            }
             let mut indices = self.tree_projection.visible_indices().to_vec();
             if self.sort_state.is_active() {
                 self.sort_visible_indices(&mut indices);
