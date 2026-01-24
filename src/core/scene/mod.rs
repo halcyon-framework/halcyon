@@ -1420,7 +1420,7 @@ impl SceneBuilder {
     /// - `src/platform/*text_engine*.rs` — TextEngine trait implementations
     /// - `src/widgets/*.rs` — Widget internal implementation (e.g., caret/selection)
     ///
-    /// # Unauthorized Callsites (use `push_text_with_backgrounds_probe` instead)
+    /// # Unauthorized Callsites (use `push_text_probe` instead)
     ///
     /// - `examples/` — Renderer probes MUST use probe API (debug-only)
     /// - Debug overlays — MUST use probe API (debug-only)
@@ -1514,47 +1514,6 @@ impl SceneBuilder {
             color,
             z_index,
             backgrounds: Vec::new(),
-            key,
-        }));
-    }
-
-    /// **DEBUG-ONLY ESCAPE HATCH — RFC-HAL-159**
-    ///
-    /// Intentional scene-level text with backgrounds for probes and diagnostics.
-    /// This API explicitly acknowledges layout bypass.
-    ///
-    /// See [`push_text_probe`] for usage guidelines.
-    ///
-    /// Available in debug builds and with `widget-demo` feature for renderer test demos.
-    #[cfg(any(debug_assertions, feature = "widget-demo"))]
-    #[track_caller]
-    pub fn push_text_with_backgrounds_probe(
-        &mut self,
-        position: Point,
-        text: String,
-        font_size: f32,
-        color: Color,
-        backgrounds: Vec<TextBackgroundSpan>,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    ) {
-        let location = std::panic::Location::caller();
-        tracing::debug!(
-            "[RFC-HAL-159] Explicit scene text probe at {}:{} — layout bypass acknowledged",
-            location.file(),
-            location.line()
-        );
-
-        #[cfg(debug_assertions)]
-        self.assert_key_unique(key.as_ref());
-
-        self.nodes.push(SceneNode::Text(TextNode {
-            position,
-            text,
-            font_size,
-            color,
-            z_index,
-            backgrounds,
             key,
         }));
     }

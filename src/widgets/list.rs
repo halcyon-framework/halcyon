@@ -768,11 +768,11 @@ impl List {
 
     /// Create a new List with the specified selection mode.
     ///
-    /// This constructor is only available for demos/tests.
-    /// Requires one of: widget-demo feature, test-harness feature, or unit test builds.
+    /// This constructor is only available for tests.
+    /// Requires one of: test-harness feature or unit test builds.
     /// Production code MUST use `List::builder()` to ensure slot_factory is provided.
     #[deprecated(note = "Use List::builder() in production code. List::new is demo/test only.")]
-    #[cfg(any(test, feature = "widget-demo", feature = "test-harness"))]
+    #[cfg(any(test, feature = "test-harness"))]
     pub fn new(selection_mode: SelectionMode) -> Self {
         Self::new_internal(selection_mode)
     }
@@ -920,7 +920,7 @@ impl List {
     ///
     /// RFC-HAL-158B INV-DIRTY-SCROLL-1: This is a test-only API.
     /// Production code MUST use set_item_count() with tree context.
-    #[cfg(any(test, feature = "widget-demo"))]
+    #[cfg(test)]
     pub fn set_item_count_for_test(&mut self, count: usize) {
         self.item_count = count;
         self.visible_range = 0..count;
@@ -935,7 +935,7 @@ impl List {
     ///
     /// RFC-HAL-158B INV-DIRTY-SCROLL-1: This is a test-only API.
     /// Production code MUST use set_item_height() with tree context.
-    #[cfg(any(test, feature = "widget-demo"))]
+    #[cfg(test)]
     pub fn set_item_height_for_test(&mut self, height: f32) {
         self.item_height = height;
         if self.item_count > 0 && height > 0.0 {

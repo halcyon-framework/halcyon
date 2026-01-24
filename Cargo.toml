@@ -59,3 +59,7 @@ required-features = ["widget-demo"]
 name = "renderer_path_rect_parity"
 required-features = ["widget-demo"]
 
+[[example]]
+name = "compositor_surface_order_demo"
+required-features = ["widget-demo"]
+
