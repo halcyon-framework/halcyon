@@ -143,6 +143,58 @@ impl FocusState {
     }
 }
 
+/// Selection state for TabularView.
+///
+/// RFC-HAL-178: Selection is a set of RowId identities.
+/// Independent of FocusState (INV-178-2). Never mutates focus.
+/// Identity-sticky across sort/tree/scroll (INV-178-3).
+#[derive(Debug, Clone, Default)]
+pub struct SelectionState {
+    /// Anchor row for range operations (where the range started).
+    anchor: Option<row::RowId>,
+    /// Selected rows (identity-based, not index-based).
+    selected_rows: Vec<row::RowId>,
+    /// Version counter for change detection.
+    version: u64,
+}
+
+impl SelectionState {
+    /// Create a new empty selection state.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Get the anchor row.
+    pub fn anchor(&self) -> Option<row::RowId> {
+        self.anchor
+    }
+
+    /// Get the selected rows.
+    pub fn selected_rows(&self) -> &[row::RowId] {
+        &self.selected_rows
+    }
+
+    /// Get the version counter.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Check if any rows are selected.
+    pub fn has_selection(&self) -> bool {
+        !self.selected_rows.is_empty()
+    }
+
+    /// Check if a specific row is selected.
+    pub fn is_selected(&self, row_id: row::RowId) -> bool {
+        self.selected_rows.contains(&row_id)
+    }
+
+    /// Get the number of selected rows.
+    pub fn count(&self) -> usize {
+        self.selected_rows.len()
+    }
+}
+
 /// TabularView widget — root abstraction for columnar views.
 ///
 /// RFC-HAL-164: TabularView is a structural coordinator, not a content container.
@@ -204,6 +256,12 @@ pub struct TabularView {
     /// INV-174-5: Sort/tree/scroll/column-hide during edit → Cancel.
     edit_state: EditState,
 
+    /// Selection state (RFC-HAL-178).
+    ///
+    /// RFC-HAL-178: Row-level selection, identity-sticky.
+    /// Independent of FocusState. Cleared on edit begin.
+    selection_state: SelectionState,
+
     /// Cached sorted row indices (recomputed when sort_state.is_dirty()).
     sorted_indices: Vec<usize>,
 
@@ -241,6 +299,7 @@ impl TabularView {
             tree_projection: TreeProjection::new(),
             focus_state: FocusState::new(),
             edit_state: EditState::Idle,
+            selection_state: SelectionState::new(),
             sorted_indices: Vec::new(),
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
@@ -265,6 +324,7 @@ impl TabularView {
             tree_projection: TreeProjection::new(),
             focus_state: FocusState::new(),
             edit_state: EditState::Idle,
+            selection_state: SelectionState::new(),
             sorted_indices: Vec::new(),
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
@@ -579,6 +639,13 @@ impl TabularView {
         &self.focus_state
     }
 
+    /// Get the selection state (read-only).
+    ///
+    /// RFC-HAL-178: Selection is independent of focus.
+    pub fn selection_state(&self) -> &SelectionState {
+        &self.selection_state
+    }
+
     // =========================================================================
     // Edit State (RFC-HAL-174)
     // =========================================================================
@@ -760,6 +827,89 @@ impl TabularView {
         }
     }
 
+    /// Process a selection intent.
+    ///
+    /// RFC-HAL-178: SelectionState is only mutated here.
+    /// Focus, sort, tree intents never call this path.
+    /// INV-178-2: FocusState is never mutated here.
+    fn handle_selection_intent(&mut self, intent: &intents::SelectionIntent) {
+        match intent {
+            intents::SelectionIntent::SelectRow { row_id } => {
+                self.selection_state.anchor = Some(*row_id);
+                self.selection_state.selected_rows.clear();
+                self.selection_state.selected_rows.push(*row_id);
+                self.selection_state.version += 1;
+            }
+            intents::SelectionIntent::ExtendToRow { row_id } => {
+                if self.selection_state.anchor.is_none() {
+                    // No anchor: set anchor and select just this row
+                    self.selection_state.anchor = Some(*row_id);
+                    self.selection_state.selected_rows.clear();
+                    self.selection_state.selected_rows.push(*row_id);
+                } else {
+                    // Compute range from anchor to target in effective order
+                    let anchor = self.selection_state.anchor.unwrap();
+                    self.selection_state.selected_rows = self.compute_row_range(anchor, *row_id);
+                }
+                self.selection_state.version += 1;
+            }
+            intents::SelectionIntent::ToggleRow { row_id } => {
+                if let Some(pos) = self
+                    .selection_state
+                    .selected_rows
+                    .iter()
+                    .position(|&r| r == *row_id)
+                {
+                    self.selection_state.selected_rows.remove(pos);
+                    if self.selection_state.anchor == Some(*row_id) {
+                        self.selection_state.anchor =
+                            self.selection_state.selected_rows.first().copied();
+                    }
+                } else {
+                    self.selection_state.selected_rows.push(*row_id);
+                    if self.selection_state.anchor.is_none() {
+                        self.selection_state.anchor = Some(*row_id);
+                    }
+                }
+                self.selection_state.version += 1;
+            }
+            intents::SelectionIntent::ClearSelection => {
+                if self.selection_state.has_selection() || self.selection_state.anchor.is_some() {
+                    self.selection_state.anchor = None;
+                    self.selection_state.selected_rows.clear();
+                    self.selection_state.version += 1;
+                }
+            }
+        }
+    }
+
+    /// Compute all rows between anchor and target in effective order.
+    ///
+    /// RFC-HAL-178 INV-178-7: Range computed over effective_row_order().
+    fn compute_row_range(&self, anchor: row::RowId, target: row::RowId) -> Vec<row::RowId> {
+        let row_order = self.effective_row_order();
+        let anchor_pos = row_order
+            .iter()
+            .position(|&idx| self.body.row_model().get(idx) == Some(anchor));
+        let target_pos = row_order
+            .iter()
+            .position(|&idx| self.body.row_model().get(idx) == Some(target));
+
+        match (anchor_pos, target_pos) {
+            (Some(a), Some(t)) => {
+                let (start, end) = if a <= t { (a, t) } else { (t, a) };
+                row_order[start..=end]
+                    .iter()
+                    .filter_map(|&idx| self.body.row_model().get(idx))
+                    .collect()
+            }
+            _ => {
+                // Anchor or target not in effective order — select just the target
+                vec![target]
+            }
+        }
+    }
+
     /// Resolve navigation direction to a target cell.
     ///
     /// RFC-HAL-175: Uses effective row order (tree + sort aware) and
@@ -892,6 +1042,12 @@ impl TabularView {
                 self.handle_focus_intent(focus);
             }
             TabularIntent::Edit(edit) => self.handle_edit_intent(edit),
+            TabularIntent::Selection(sel) => {
+                if self.is_editing() {
+                    self.cancel_edit_for_destabilization();
+                }
+                self.handle_selection_intent(sel);
+            }
         }
     }
 
@@ -935,6 +1091,12 @@ impl TabularView {
                 // Focus moves to the edited cell
                 self.focus_state.focused = Some(cell);
                 self.focus_state.version += 1;
+                // RFC-HAL-178 INV-178-5: Beginning edit clears selection
+                if self.selection_state.has_selection() || self.selection_state.anchor.is_some() {
+                    self.selection_state.anchor = None;
+                    self.selection_state.selected_rows.clear();
+                    self.selection_state.version += 1;
+                }
             }
             intents::EditIntent::RequestCommitEdit {
                 row_id, column_id, ..
@@ -1311,8 +1473,8 @@ pub use column::{Column, ColumnId, ColumnModel};
 pub use geometry::{ColumnGeometryTable, ColumnSlot, GeometryView, ResolvedColumnGeometry};
 pub use header::{HeaderCell, HeaderDomain, HeaderHitResult};
 pub use intents::{
-    EditIntent, EditPayload, FocusIntent, NavigationDirection, ResizeIntent, SortDirection,
-    SortIntent, TabularIntent, TreeIntent,
+    EditIntent, EditPayload, FocusIntent, NavigationDirection, ResizeIntent, SelectionIntent,
+    SortDirection, SortIntent, TabularIntent, TreeIntent,
 };
 pub use row::{CellId, CellProjection, RowId, RowModel, RowProjection, RowRealizationState};
 pub use separators::{

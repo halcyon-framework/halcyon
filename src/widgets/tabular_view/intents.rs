@@ -291,6 +291,29 @@ impl TreeIntent {
 }
 
 // =============================================================================
+// RFC-HAL-178: Selection Intents
+// =============================================================================
+
+/// Selection intent directive.
+///
+/// RFC-HAL-178: Selection is expressed via intent directives only.
+/// Selection operates on RowId identity (INV-178-1).
+/// Selection never mutates FocusState (INV-178-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionIntent {
+    /// Select a single row. Clears previous selection, sets anchor.
+    SelectRow { row_id: RowId },
+    /// Extend range from anchor to target row (Shift+click / Shift+Nav).
+    /// If no anchor, sets anchor = row_id and selects that row.
+    ExtendToRow { row_id: RowId },
+    /// Toggle a single row in selection (Ctrl+click semantics).
+    /// Adds if absent, removes if present. Sets anchor if none.
+    ToggleRow { row_id: RowId },
+    /// Clear all selection and anchor.
+    ClearSelection,
+}
+
+// =============================================================================
 // Unified Intent Enum
 // =============================================================================
 
@@ -304,6 +327,7 @@ pub enum TabularIntent {
     Edit(EditIntent),
     Focus(FocusIntent),
     Tree(TreeIntent),
+    Selection(SelectionIntent),
 }
 
 impl From<ResizeIntent> for TabularIntent {
@@ -333,5 +357,11 @@ impl From<FocusIntent> for TabularIntent {
 impl From<TreeIntent> for TabularIntent {
     fn from(intent: TreeIntent) -> Self {
         TabularIntent::Tree(intent)
+    }
+}
+
+impl From<SelectionIntent> for TabularIntent {
+    fn from(intent: SelectionIntent) -> Self {
+        TabularIntent::Selection(intent)
     }
 }
