@@ -37,12 +37,12 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 
-/// Active edit session state.
+/// Active edit session data.
 ///
 /// RFC-HAL-174: Tracks which cell is being edited and the focus state
 /// prior to edit entry. Used to enforce exclusive edit authority and
 /// restore focus on cancel.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EditSession {
     editing_cell: CellId,
     pre_edit_focus: Option<CellId>,
@@ -57,6 +57,47 @@ impl EditSession {
     /// Get the focus state before edit began (restored on cancel).
     pub fn pre_edit_focus(&self) -> Option<CellId> {
         self.pre_edit_focus
+    }
+}
+
+/// Edit lifecycle state.
+///
+/// RFC-HAL-174 INV-174-2: Explicit lifecycle: Idle → Armed → Editing → Idle.
+/// No implicit transitions.
+///
+/// INV-174-1: Exactly one CellId at a time. No multi-edit.
+/// INV-174-3: Owned by TabularView, not by embedded widgets.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditState {
+    /// No active edit.
+    Idle,
+    /// Edit intent received, preparing to edit.
+    /// (Transitions immediately to Editing in current implementation.)
+    Armed(EditSession),
+    /// Actively editing a cell.
+    Editing(EditSession),
+}
+
+impl EditState {
+    /// Check if an edit is active (Armed or Editing).
+    pub fn is_active(&self) -> bool {
+        !matches!(self, EditState::Idle)
+    }
+
+    /// Get the edit session if in Editing state.
+    pub fn session(&self) -> Option<&EditSession> {
+        match self {
+            EditState::Editing(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Get the editing cell if in Armed or Editing state.
+    pub fn editing_cell(&self) -> Option<CellId> {
+        match self {
+            EditState::Armed(s) | EditState::Editing(s) => Some(s.editing_cell),
+            EditState::Idle => None,
+        }
     }
 }
 
@@ -157,12 +198,11 @@ pub struct TabularView {
     /// Sort and tree intents must not touch this.
     focus_state: FocusState,
 
-    /// Active edit session (RFC-HAL-174).
+    /// Edit lifecycle state (RFC-HAL-174).
     ///
-    /// RFC-HAL-174: While active, navigation intents are blocked,
-    /// sort/tree intents are rejected. Commit preserves focus,
-    /// cancel restores pre-edit focus.
-    edit_session: Option<EditSession>,
+    /// RFC-HAL-174 INV-174-3: Owned by TabularView, not embedded widgets.
+    /// INV-174-5: Sort/tree/scroll/column-hide during edit → Cancel.
+    edit_state: EditState,
 
     /// Cached sorted row indices (recomputed when sort_state.is_dirty()).
     sorted_indices: Vec<usize>,
@@ -200,7 +240,7 @@ impl TabularView {
             pending_comparator: None,
             tree_projection: TreeProjection::new(),
             focus_state: FocusState::new(),
-            edit_session: None,
+            edit_state: EditState::Idle,
             sorted_indices: Vec::new(),
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
@@ -224,7 +264,7 @@ impl TabularView {
             pending_comparator: None,
             tree_projection: TreeProjection::new(),
             focus_state: FocusState::new(),
-            edit_session: None,
+            edit_state: EditState::Idle,
             sorted_indices: Vec::new(),
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
@@ -289,7 +329,15 @@ impl TabularView {
     /// Set column visibility.
     ///
     /// RFC-HAL-165: Visibility toggling triggers layout invalidation.
+    /// RFC-HAL-174 INV-174-5: Hiding the editing column → Cancel.
     pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
+        if !visible {
+            if let Some(cell_id) = self.edit_state.editing_cell() {
+                if cell_id.column_id == id {
+                    self.cancel_edit_for_destabilization();
+                }
+            }
+        }
         self.column_guard.assert_mutation_allowed();
         self.column_model.set_visible(id, visible)
     }
@@ -392,7 +440,12 @@ impl TabularView {
     }
 
     /// Set vertical scroll offset.
+    ///
+    /// RFC-HAL-174 INV-174-5: Scroll during editing → Cancel.
     pub fn set_scroll_y(&mut self, offset: f32) {
+        if self.is_editing() && offset != self.body.scroll_y() {
+            self.cancel_edit_for_destabilization();
+        }
         self.body.set_scroll_y(offset);
     }
 
@@ -527,22 +580,58 @@ impl TabularView {
     }
 
     // =========================================================================
-    // Edit Session (RFC-HAL-174)
+    // Edit State (RFC-HAL-174)
     // =========================================================================
+
+    /// Get edit state (read-only).
+    ///
+    /// RFC-HAL-174 INV-174-2: Explicit lifecycle Idle/Armed/Editing.
+    pub fn edit_state(&self) -> &EditState {
+        &self.edit_state
+    }
 
     /// Get edit session state (read-only).
     ///
-    /// RFC-HAL-174: Returns Some if an edit session is active.
+    /// RFC-HAL-174: Returns Some if in Editing state.
     pub fn edit_session(&self) -> Option<&EditSession> {
-        self.edit_session.as_ref()
+        self.edit_state.session()
     }
 
     /// Check if an edit session is active.
     ///
-    /// RFC-HAL-174: While true, navigation is blocked and sort/tree intents
-    /// are rejected.
+    /// RFC-HAL-174 INV-174-1: Exactly one CellId at a time.
     pub fn is_editing(&self) -> bool {
-        self.edit_session.is_some()
+        self.edit_state.is_active()
+    }
+
+    /// Get the content projection for the currently editing cell.
+    ///
+    /// RFC-HAL-174 INV-174-4: CellContentProjection is the ONLY geometry
+    /// source for editor placement.
+    pub fn editing_content_projection(&self) -> Option<&CellContentProjection> {
+        let cell_id = self.edit_state.editing_cell()?;
+        self.body
+            .content_projections()
+            .iter()
+            .find(|p| p.cell_id == cell_id)
+    }
+
+    /// Cancel the current edit due to a destabilizing operation.
+    ///
+    /// RFC-HAL-174 INV-174-5: Scroll, sort, tree collapse, column hide
+    /// during editing deterministically resolve to Cancel.
+    /// Restores pre-edit focus, applies pending comparator.
+    fn cancel_edit_for_destabilization(&mut self) {
+        if let EditState::Editing(session) | EditState::Armed(session) = &self.edit_state {
+            let pre_focus = session.pre_edit_focus;
+            let focus_changed = self.focus_state.focused != pre_focus;
+            self.focus_state.focused = pre_focus;
+            if focus_changed {
+                self.focus_state.version += 1;
+            }
+            self.edit_state = EditState::Idle;
+            self.apply_pending_comparator();
+        }
     }
 
     // =========================================================================
@@ -574,16 +663,9 @@ impl TabularView {
     //
     // INTENT AUTHORITY INVARIANTS (RFC-HAL-174):
     //
-    // * Edit authority is exclusive: while editing, only Edit and Resize pass.
-    // * Focus/Sort/Tree intents are rejected during active edit session.
-    // * Queue guard (emit_intent): drops forbidden intents before queue entry.
-    //   - Prevents accumulation and reordering in pending_intents.
-    //   - Authority: queue-filtered only.
-    // * Execution guard (handle_intent): rejects forbidden intents at processing.
-    //   - debug_assert + release ignore for Focus/Sort/Tree during edit.
-    //   - Authority: execution-filtered only.
-    // * Both guards apply on the queue path (emit → process_pending → handle).
-    //   Double-guarded by design: distinct failure modes.
+    // * INV-174-5: Sort/tree/focus intents during edit → cancel edit first,
+    //   then apply the intent normally.
+    // * Resize intents pass through (do not affect edit).
     // * Intent sources (HeaderState, BodyDomain): pure constructors, no queueing.
     //   External caller feeds returned intents into handle_intent directly,
     //   or into emit_intent for deferred processing.
@@ -596,18 +678,11 @@ impl TabularView {
         std::mem::take(&mut self.pending_intents)
     }
 
-    /// Emit an intent into the pending queue (internal use).
+    /// Emit an intent into the pending queue.
     ///
-    /// RFC-HAL-174: While an edit session is active, only Edit and Resize
-    /// intents are accepted. Focus/Sort/Tree intents are dropped at the
-    /// queue boundary to prevent accumulation and reordering.
+    /// RFC-HAL-174 INV-174-5: All intents are accepted into the queue.
+    /// Destabilization cancel happens at handle_intent time, not at queue entry.
     fn emit_intent(&mut self, intent: TabularIntent) {
-        if self.is_editing() {
-            match &intent {
-                TabularIntent::Edit(_) | TabularIntent::Resize(_) => {}
-                _ => return,
-            }
-        }
         if let Some(handler) = &self.on_intent {
             handler(&intent);
         }
@@ -793,37 +868,28 @@ impl TabularView {
     /// Handle an intent from the pending queue.
     ///
     /// RFC-HAL-171/172/174: Called during update phase to process accumulated intents.
-    /// RFC-HAL-174: While editing, only Edit and Resize intents are allowed.
-    /// All Focus, Sort, and Tree intents are rejected (debug panic, release ignore).
+    /// RFC-HAL-174 INV-174-5: Sort/Tree/Focus intents during edit → cancel edit,
+    /// then apply the intent normally. Resize passes through.
     pub fn handle_intent(&mut self, intent: &TabularIntent) {
         match intent {
             TabularIntent::Resize(resize) => self.handle_resize_intent(resize),
             TabularIntent::Sort(sort) => {
-                debug_assert!(
-                    !self.is_editing(),
-                    "RFC-HAL-174: SortIntent rejected during active edit session"
-                );
-                if !self.is_editing() {
-                    self.handle_sort_intent(sort);
+                if self.is_editing() {
+                    self.cancel_edit_for_destabilization();
                 }
+                self.handle_sort_intent(sort);
             }
             TabularIntent::Tree(tree) => {
-                debug_assert!(
-                    !self.is_editing(),
-                    "RFC-HAL-174: TreeIntent rejected during active edit session"
-                );
-                if !self.is_editing() {
-                    self.handle_tree_intent(tree);
+                if self.is_editing() {
+                    self.cancel_edit_for_destabilization();
                 }
+                self.handle_tree_intent(tree);
             }
             TabularIntent::Focus(focus) => {
-                debug_assert!(
-                    !self.is_editing(),
-                    "RFC-HAL-174: FocusIntent rejected during active edit session"
-                );
-                if !self.is_editing() {
-                    self.handle_focus_intent(focus);
+                if self.is_editing() {
+                    self.cancel_edit_for_destabilization();
                 }
+                self.handle_focus_intent(focus);
             }
             TabularIntent::Edit(edit) => self.handle_edit_intent(edit),
         }
@@ -845,25 +911,27 @@ impl TabularView {
 
     /// Process an edit intent.
     ///
-    /// RFC-HAL-174: Manages edit session lifecycle.
-    /// BeginEdit: stores pre-edit focus, activates session. Nested begin is forbidden.
-    /// CommitEdit: ends session, focus remains on edited cell. Target must match.
-    /// CancelEdit: ends session, restores pre-edit focus. Target must match.
+    /// RFC-HAL-174 INV-174-2: Explicit lifecycle transitions.
+    /// BeginEdit: Idle → Editing (Armed → Editing immediate). Nested begin forbidden.
+    /// CommitEdit: Editing → Idle. Focus remains on edited cell. Target must match.
+    /// CancelEdit: Editing → Idle. Restores pre-edit focus. Target must match.
     fn handle_edit_intent(&mut self, intent: &intents::EditIntent) {
         match intent {
             intents::EditIntent::RequestBeginEdit { row_id, column_id } => {
                 debug_assert!(
                     !self.is_editing(),
-                    "RFC-HAL-174: nested RequestBeginEdit forbidden"
+                    "RFC-HAL-174 INV-174-1: nested RequestBeginEdit forbidden"
                 );
                 if self.is_editing() {
                     return;
                 }
                 let cell = row::CellId::new(*row_id, *column_id);
-                self.edit_session = Some(EditSession {
+                let session = EditSession {
                     editing_cell: cell,
                     pre_edit_focus: self.focus_state.focused,
-                });
+                };
+                // Armed → Editing is immediate (synchronous)
+                self.edit_state = EditState::Editing(session);
                 // Focus moves to the edited cell
                 self.focus_state.focused = Some(cell);
                 self.focus_state.version += 1;
@@ -871,7 +939,7 @@ impl TabularView {
             intents::EditIntent::RequestCommitEdit {
                 row_id, column_id, ..
             } => {
-                if let Some(ref session) = self.edit_session {
+                if let EditState::Editing(ref session) = self.edit_state {
                     let target = row::CellId::new(*row_id, *column_id);
                     debug_assert!(
                         session.editing_cell == target,
@@ -889,12 +957,12 @@ impl TabularView {
                     if focus_changed {
                         self.focus_state.version += 1;
                     }
-                    self.edit_session = None;
+                    self.edit_state = EditState::Idle;
                     self.apply_pending_comparator();
                 }
             }
             intents::EditIntent::RequestCancelEdit { row_id, column_id } => {
-                if let Some(ref session) = self.edit_session {
+                if let EditState::Editing(ref session) = self.edit_state {
                     let target = row::CellId::new(*row_id, *column_id);
                     debug_assert!(
                         session.editing_cell == target,
@@ -911,7 +979,7 @@ impl TabularView {
                     if focus_changed {
                         self.focus_state.version += 1;
                     }
-                    self.edit_session = None;
+                    self.edit_state = EditState::Idle;
                     self.apply_pending_comparator();
                 }
             }
@@ -1298,11 +1366,11 @@ mod tests {
     }
 
     // =========================================================================
-    // RFC-HAL-174: emit_intent queue-boundary guard
+    // RFC-HAL-174: Intent queue and destabilization cancel
     // =========================================================================
 
     #[test]
-    fn test_queue_drops_focus_sort_tree_during_edit() {
+    fn test_queue_accepts_all_intents_during_edit() {
         let (mut view, cols, rows) = setup_view();
 
         // Begin edit
@@ -1314,20 +1382,11 @@ mod tests {
         ));
         assert!(view.is_editing());
 
-        // Enqueue Focus, Sort, Tree — all dropped
+        // INV-174-5: All intents accepted into queue during edit
         view.emit_intent(TabularIntent::Focus(intents::FocusIntent::RequestFocus {
             row_id: rows[2],
             column_id: cols[1],
         }));
-        view.emit_intent(TabularIntent::Focus(
-            intents::FocusIntent::RequestNavigate {
-                from: Some((rows[0], cols[0])),
-                direction: intents::NavigationDirection::Down,
-            },
-        ));
-        view.emit_intent(TabularIntent::Focus(
-            intents::FocusIntent::RequestClearFocus,
-        ));
         view.emit_intent(TabularIntent::Sort(intents::SortIntent::RequestSort {
             column_id: cols[0],
             direction: Some(intents::SortDirection::Ascending),
@@ -1335,71 +1394,9 @@ mod tests {
         view.emit_intent(TabularIntent::Tree(intents::TreeIntent::Toggle {
             row_index: 0,
         }));
-
-        // Enqueue CommitEdit — accepted
-        view.emit_intent(TabularIntent::Edit(
-            intents::EditIntent::RequestCommitEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-                payload: intents::EditPayload::String("done".into()),
-            },
-        ));
-
-        // Only CommitEdit in queue
-        let pending = view.take_intents();
-        assert_eq!(pending.len(), 1);
-        assert!(matches!(
-            pending[0],
-            TabularIntent::Edit(intents::EditIntent::RequestCommitEdit { .. })
-        ));
-
-        // Process it
-        view.handle_intent(&pending[0]);
-        assert!(!view.is_editing());
-        assert_eq!(view.focus_state().focused().unwrap().row_id, rows[0]);
-        assert!(!view.sort_state().is_active());
-    }
-
-    #[test]
-    fn test_queue_accepts_resize_during_edit() {
-        let (mut view, cols, rows) = setup_view();
-
-        view.handle_intent(&TabularIntent::Edit(
-            intents::EditIntent::RequestBeginEdit {
-                row_id: rows[0],
-                column_id: cols[0],
-            },
-        ));
-
         view.emit_intent(TabularIntent::Resize(intents::ResizeIntent::Begin {
             column_id: cols[0],
             initial_width: 100.0,
-        }));
-
-        let pending = view.take_intents();
-        assert_eq!(pending.len(), 1);
-        assert!(matches!(pending[0], TabularIntent::Resize(_)));
-    }
-
-    #[test]
-    fn test_queue_accepts_all_intents_when_not_editing() {
-        let (mut view, cols, rows) = setup_view();
-        assert!(!view.is_editing());
-
-        view.emit_intent(TabularIntent::Focus(intents::FocusIntent::RequestFocus {
-            row_id: rows[0],
-            column_id: cols[0],
-        }));
-        view.emit_intent(TabularIntent::Sort(intents::SortIntent::RequestSort {
-            column_id: cols[0],
-            direction: Some(intents::SortDirection::Ascending),
-        }));
-        view.emit_intent(TabularIntent::Tree(intents::TreeIntent::Toggle {
-            row_index: 0,
-        }));
-        view.emit_intent(TabularIntent::Edit(intents::EditIntent::RequestBeginEdit {
-            row_id: rows[1],
-            column_id: cols[1],
         }));
 
         let pending = view.take_intents();
@@ -1407,7 +1404,181 @@ mod tests {
     }
 
     #[test]
-    fn test_queue_resumes_accepting_after_edit_ends() {
+    fn test_sort_during_edit_cancels_then_applies() {
+        let (mut view, cols, rows) = setup_view();
+
+        // Set pre-edit focus
+        view.handle_intent(&TabularIntent::Focus(intents::FocusIntent::RequestFocus {
+            row_id: rows[1],
+            column_id: cols[1],
+        }));
+        let pre_focus = view.focus_state().focused();
+
+        // Begin edit
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+        assert!(view.is_editing());
+
+        // Sort intent → cancels edit, then applies sort
+        view.handle_intent(&TabularIntent::Sort(intents::SortIntent::RequestSort {
+            column_id: cols[0],
+            direction: Some(intents::SortDirection::Ascending),
+        }));
+
+        assert!(!view.is_editing());
+        assert!(view.sort_state().is_active());
+        // Focus restored to pre-edit state (cancel semantics)
+        assert_eq!(view.focus_state().focused(), pre_focus);
+    }
+
+    #[test]
+    fn test_focus_during_edit_cancels_then_applies() {
+        let (mut view, cols, rows) = setup_view();
+
+        // Begin edit
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+        assert!(view.is_editing());
+
+        // Focus intent → cancels edit, then applies new focus
+        view.handle_intent(&TabularIntent::Focus(intents::FocusIntent::RequestFocus {
+            row_id: rows[2],
+            column_id: cols[1],
+        }));
+
+        assert!(!view.is_editing());
+        // Focus is now the target of the focus intent (applied after cancel)
+        let focused = view.focus_state().focused().unwrap();
+        assert_eq!(focused.row_id, rows[2]);
+        assert_eq!(focused.column_id, cols[1]);
+    }
+
+    #[test]
+    fn test_resize_during_edit_does_not_cancel() {
+        let (mut view, cols, rows) = setup_view();
+
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+        assert!(view.is_editing());
+
+        // Resize passes through without affecting edit
+        view.handle_intent(&TabularIntent::Resize(intents::ResizeIntent::Begin {
+            column_id: cols[0],
+            initial_width: 100.0,
+        }));
+
+        assert!(view.is_editing());
+    }
+
+    #[test]
+    fn test_scroll_during_edit_cancels() {
+        let (mut view, cols, rows) = setup_view();
+
+        // Set pre-edit focus
+        view.handle_intent(&TabularIntent::Focus(intents::FocusIntent::RequestFocus {
+            row_id: rows[1],
+            column_id: cols[0],
+        }));
+
+        // Begin edit
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+        assert!(view.is_editing());
+
+        // Scroll change → destabilization cancel
+        view.set_scroll_y(50.0);
+
+        assert!(!view.is_editing());
+        // Focus restored to pre-edit (rows[1], cols[0])
+        let focused = view.focus_state().focused().unwrap();
+        assert_eq!(focused.row_id, rows[1]);
+    }
+
+    #[test]
+    fn test_column_hide_during_edit_cancels() {
+        let (mut view, cols, rows) = setup_view();
+
+        // Begin edit on cols[0]
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+        assert!(view.is_editing());
+
+        // Hide the editing column → destabilization cancel
+        view.set_column_visible(cols[0], false);
+
+        assert!(!view.is_editing());
+    }
+
+    #[test]
+    fn test_column_hide_other_column_no_cancel() {
+        let (mut view, cols, rows) = setup_view();
+
+        // Begin edit on cols[0]
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+        assert!(view.is_editing());
+
+        // Hide a different column — no cancel
+        view.set_column_visible(cols[1], false);
+
+        assert!(view.is_editing());
+    }
+
+    #[test]
+    fn test_edit_state_lifecycle() {
+        let (mut view, cols, rows) = setup_view();
+
+        // Initially Idle
+        assert_eq!(*view.edit_state(), EditState::Idle);
+
+        // Begin → Editing
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+        assert!(matches!(*view.edit_state(), EditState::Editing(_)));
+        assert_eq!(view.edit_state().editing_cell().unwrap().row_id, rows[0]);
+
+        // Commit → Idle
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestCommitEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+                payload: intents::EditPayload::None,
+            },
+        ));
+        assert_eq!(*view.edit_state(), EditState::Idle);
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn test_nested_begin_edit_rejected() {
         let (mut view, cols, rows) = setup_view();
 
         view.handle_intent(&TabularIntent::Edit(
@@ -1417,13 +1588,70 @@ mod tests {
             },
         ));
 
-        // Dropped during edit
-        view.emit_intent(TabularIntent::Sort(intents::SortIntent::RequestSort {
-            column_id: cols[0],
-            direction: Some(intents::SortDirection::Ascending),
+        // Nested begin — rejected, still editing original cell
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[1],
+                column_id: cols[1],
+            },
+        ));
+
+        assert_eq!(view.edit_state().editing_cell().unwrap().row_id, rows[0]);
+        assert_eq!(view.edit_state().editing_cell().unwrap().column_id, cols[0]);
+    }
+
+    #[test]
+    fn test_cancel_restores_pre_edit_focus() {
+        let (mut view, cols, rows) = setup_view();
+
+        // Set initial focus
+        view.handle_intent(&TabularIntent::Focus(intents::FocusIntent::RequestFocus {
+            row_id: rows[2],
+            column_id: cols[1],
         }));
 
-        // End edit
+        // Begin edit on different cell
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+        // Focus moved to editing cell
+        assert_eq!(view.focus_state().focused().unwrap().row_id, rows[0]);
+
+        // Cancel → restores pre-edit focus
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestCancelEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+
+        let focused = view.focus_state().focused().unwrap();
+        assert_eq!(focused.row_id, rows[2]);
+        assert_eq!(focused.column_id, cols[1]);
+    }
+
+    #[test]
+    fn test_commit_keeps_focus_on_edited_cell() {
+        let (mut view, cols, rows) = setup_view();
+
+        // Set initial focus
+        view.handle_intent(&TabularIntent::Focus(intents::FocusIntent::RequestFocus {
+            row_id: rows[2],
+            column_id: cols[1],
+        }));
+
+        // Begin edit
+        view.handle_intent(&TabularIntent::Edit(
+            intents::EditIntent::RequestBeginEdit {
+                row_id: rows[0],
+                column_id: cols[0],
+            },
+        ));
+
+        // Commit → focus remains on edited cell
         view.handle_intent(&TabularIntent::Edit(
             intents::EditIntent::RequestCommitEdit {
                 row_id: rows[0],
@@ -1432,14 +1660,8 @@ mod tests {
             },
         ));
 
-        // Accepted after edit
-        view.emit_intent(TabularIntent::Sort(intents::SortIntent::RequestSort {
-            column_id: cols[1],
-            direction: Some(intents::SortDirection::Descending),
-        }));
-
-        let pending = view.take_intents();
-        assert_eq!(pending.len(), 1);
-        assert!(matches!(pending[0], TabularIntent::Sort(_)));
+        let focused = view.focus_state().focused().unwrap();
+        assert_eq!(focused.row_id, rows[0]);
+        assert_eq!(focused.column_id, cols[0]);
     }
 }

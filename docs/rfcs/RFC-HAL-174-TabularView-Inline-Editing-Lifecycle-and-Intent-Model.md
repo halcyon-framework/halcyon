@@ -1,10 +1,10 @@
 # RFC-HAL-174: TabularView — Inline Editing Lifecycle and Intent Model
 
-**Status:** Draft  
-**Layer:** Interaction Semantics / Intent Routing (Non-Mutating)  
-**Audience:** Engine, Interaction, State  
-**Depends on:**  
-RFC-HAL-009, RFC-HAL-037, RFC-HAL-079, RFC-HAL-140, RFC-HAL-144, RFC-HAL-158  
+**Status:** Implemented / Closed
+**Layer:** Interaction Semantics / Intent Routing (Non-Mutating)
+**Audience:** Engine, Interaction, State
+**Depends on:**
+RFC-HAL-009, RFC-HAL-037, RFC-HAL-079, RFC-HAL-140, RFC-HAL-144, RFC-HAL-158
 **Parent:** RFC-HAL-164
 **Consumes:** RFC-HAL-167, RFC-HAL-173
 **Addenda:** RFC-HAL-174A (Deferred Comparator Application During Edit)
@@ -27,135 +27,113 @@ Editing is a **mode**, not a structure.
 
 ---
 
-## 2. Editing Principle
+## 2. Binding Invariants
 
-**INVARIANT-1:**  
-Inline editing is a **cell content substitution**, not a layout change.
+**INV-174-1:** Editing is scoped to exactly one CellId at a time (RowId x ColumnId). No multi-edit.
 
-**INVARIANT-2:**  
-TabularView does not own edit state.
+**INV-174-2:** Edit lifecycle is explicit: Idle → Armed → Editing → Commit|Cancel → Idle. No implicit transitions.
 
-**INVARIANT-3:**  
-All edit actions are expressed as **intent directives**.
+**INV-174-3:** Edit state is owned by TabularView, not by embedded widgets.
 
----
+**INV-174-4:** CellContentProjection is the only geometry source for editor placement. No direct use of CellProjection, ColumnSlot, or geometry tables.
 
-## 3. Edit Lifecycle States
+**INV-174-5:** Scrolling, sorting, column hide, or tree collapse while editing must deterministically resolve to Cancel. No silent behavior.
 
-A cell may be in one of the following projection states:
+**INV-174-6:** RowModel identity is never mutated by entering, updating, or exiting edit mode.
 
-- `Display`
-- `Editing`
-
-This state is **external** to TabularView and supplied during projection.
-
-TabularView never stores or infers edit mode.
+**INV-174-7:** No rendering logic inside edit state; rendering remains in paint path using existing primitives.
 
 ---
 
-## 4. Edit Initiation
+## 3. EditState Enum
 
-Edit initiation occurs via intent emission only.
-
-Allowed triggers:
-
-- pointer activation (e.g. double click)
-- keyboard activation (e.g. Enter)
-- programmatic request
-
-Emitted intent:
-
+```rust
+pub enum EditState {
+    Idle,
+    Armed(EditSession),
+    Editing(EditSession),
+}
 ```
 
-RequestBeginEdit(row_id, column_id)
-
-```
-
-**INVARIANT-4:**  
-Edit initiation must not mutate:
-
-- data
-- selection
-- geometry
-- focus ownership
+`EditSession` stores:
+- `editing_cell: CellId` — the cell being edited
+- `pre_edit_focus: Option<CellId>` — focus state before edit began
 
 ---
 
-## 5. Editor Projection
+## 4. Transition Table
 
-When external state authorizes editing:
+| From     | Event                   | To       | Side Effect                           |
+|----------|-------------------------|----------|---------------------------------------|
+| Idle     | RequestBeginEdit        | Editing  | Store pre-edit focus, focus → cell    |
+| Editing  | RequestCommitEdit       | Idle     | Focus remains on cell, apply pending  |
+| Editing  | RequestCancelEdit       | Idle     | Restore pre-edit focus, apply pending |
+| Editing  | Scroll                  | Idle     | Cancel semantics (restore focus)      |
+| Editing  | Sort intent             | Idle     | Cancel, then apply sort               |
+| Editing  | Tree collapse           | Idle     | Cancel, then apply tree               |
+| Editing  | Column hide             | Idle     | Cancel semantics                      |
+| Editing  | Focus intent            | Idle     | Cancel, then apply focus              |
 
-- the cell projection swaps display content for an editor projection
-- geometry remains unchanged
-- row realization remains unchanged
-
-**INVARIANT-5:**  
-Editor widgets must comply fully with RFC-HAL-173 constraints.
-
----
-
-## 6. Edit Commit and Cancel
-
-Editors emit one of:
-
-```
-
-RequestCommitEdit(row_id, column_id, payload)
-RequestCancelEdit(row_id, column_id)
-
-```
-
-TabularView does not interpret payloads.
-
-Upstream state decides:
-
-- validation
-- data mutation
-- persistence
-- projection transition back to Display
+Armed → Editing is immediate (synchronous). Armed exists as a state for future async permission checks.
 
 ---
 
-## 7. Focus Semantics During Editing
+## 5. Event Triggers
+
+**Idle → Editing:**
+- RequestBeginEdit intent (pointer double-click, Enter key, programmatic)
+
+**Editing → Idle (Commit):**
+- RequestCommitEdit intent (Enter key, blur commit)
+
+**Editing → Idle (Cancel):**
+- RequestCancelEdit intent (Escape key)
+- Scroll position change (destabilization)
+- Sort intent received (destabilization)
+- Tree collapse intent received (destabilization)
+- Column hide (destabilization)
+- Focus intent to different cell (destabilization)
+
+---
+
+## 6. Commit and Cancel Semantics
+
+**Commit:**
+- Edit session ends
+- Focus remains on the edited cell
+- Pending comparator applied (RFC-HAL-174A)
+- TabularView does not interpret payload
+
+**Cancel:**
+- Edit session ends
+- Focus restored to pre-edit state
+- Pending comparator applied (RFC-HAL-174A)
+- No data mutation
+
+**Destabilization cancel:**
+- Same as Cancel semantics
+- Triggering operation proceeds after cancel completes
+
+---
+
+## 7. Authority Rules
 
 While editing:
-
-- focus is **projected** into the editor
-- focus loss may emit `RequestCancelEdit`
-- TabularView does not retain focus memory
-
-No implicit commit on blur is permitted.
+- Sort/Tree/Focus intents cancel the edit, then apply normally
+- Resize intents pass through (do not affect edit)
+- Scroll cancels the edit
+- Column hide cancels the edit if editing column is hidden
 
 ---
 
-## 8. Virtualization Constraints
+## 8. CellContentProjection as Geometry Source
 
-**INVARIANT-6:**  
-If a row is virtualized out, any active editor is destroyed.
-
-Upstream state must tolerate:
-
-- edit interruption
-- delayed commit
-- re-projection on re-realization
-
-Editors must externalize partial state if needed.
+**INV-174-4:** Editor placement uses `content_projections()` exclusively.
+No direct access to column slots, geometry tables, or raw cell projection rects.
 
 ---
 
-## 9. Interaction Isolation
-
-During editing:
-
-- resize capture may supersede editing
-- scroll gestures may interrupt editing
-- modal capture cancels editing
-
-No editor may block higher-priority interaction domains.
-
----
-
-## 10. Forbidden Behaviors
+## 9. Forbidden Behaviors
 
 Explicitly illegal:
 
@@ -163,24 +141,26 @@ Explicitly illegal:
 - resizing columns from editor
 - forcing row realization
 - preventing virtualization
-- storing editor state inside TabularView
+- multi-cell editing
+- implicit commit on blur
+- nested RequestBeginEdit
 
 ---
 
-## 11. Scope Boundaries
+## 10. Scope Boundaries
 
 This RFC does **not** define:
 
 - editor widget APIs
 - validation rules
 - undo/redo semantics
-- multi-cell editing
+- rendering of editor content
 
 Those are layered elsewhere.
 
 ---
 
-## 12. Relationship to Deprecated RFCs
+## 11. Relationship to Deprecated RFCs
 
 This RFC replaces inline-edit assumptions from:
 
@@ -191,8 +171,31 @@ No semantics are inherited.
 
 ---
 
-## 13. Next RFC
+## 12. Next RFC
 
 RFC-HAL-175 will define:
 
 **Cell Focus and Navigation Semantics**
+
+---
+
+## 13. Closure
+
+**This RFC is fully implemented and closed.**
+
+Implementation: `src/widgets/tabular_view/mod.rs` (EditState enum, lifecycle transitions, destabilization cancel).
+
+Enforcement:
+
+- **INV-174-1:** `EditState::Editing` carries exactly one CellId. Nested BeginEdit rejected.
+- **INV-174-2:** Explicit `EditState` enum with Idle/Armed/Editing variants. All transitions via `handle_edit_intent` or `cancel_edit_for_destabilization`.
+- **INV-174-3:** `edit_state: EditState` field on TabularView. No embedded widget state.
+- **INV-174-4:** `editing_content_projection()` returns CellContentProjection for the editing cell.
+- **INV-174-5:** `handle_intent` cancels edit before applying sort/tree/focus. `set_scroll_y` and `set_column_visible` cancel edit on destabilization.
+- **INV-174-6:** No RowModel mutation in any edit lifecycle path.
+- **INV-174-7:** No rendering logic in EditState or handle_edit_intent.
+- **Deferred comparator:** RFC-HAL-174A `apply_pending_comparator()` called on both commit and cancel.
+
+Integration tests in `edit_focus_separation.rs` and `edit_lifecycle.rs`.
+
+Future changes to edit lifecycle, multi-cell editing, or editor widget embedding require a new RFC.
