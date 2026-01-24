@@ -1,6 +1,6 @@
 # RFC-HAL-171: TabularView — Sort and Header Affordances
 
-**Status:** Draft  
+**Status:** Implemented / Closed
 **Layer:** Interaction Affordance / Intent Emission (Non-Mutating)  
 **Audience:** Engine, Interaction, State  
 **Depends on:**  
@@ -181,3 +181,16 @@ No behavior is inherited.
 RFC-HAL-172 will define:
 
 **Tree Projection over TabularView**
+
+---
+
+## 14. Closure
+
+**This RFC is fully implemented and closed.**
+
+All invariants (INVARIANT-1 through INVARIANT-6) are enforced in code with hard guards.
+The sort → realization → virtualization pipeline is identity-stable and tested.
+No further work remains under this RFC.
+
+Future changes to sort semantics, sort intent routing, or sort-related identity
+guarantees require a new RFC.
