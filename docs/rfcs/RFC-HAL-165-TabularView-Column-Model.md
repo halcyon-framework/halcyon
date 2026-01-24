@@ -1,6 +1,6 @@
 # RFC-HAL-165: TabularView — Column Model and Geometry Resolution
 
-**Status:** Draft  
+**Status:** Implemented / Closed
 **Layer:** Structural Geometry / Layout Authority  
 **Audience:** Engine, Layout, Virtualization, Widget Authors  
 **Depends on:**  
@@ -178,3 +178,9 @@ RFC-HAL-166 will define:
 **Header / Body / Footer Domains and Their Wiring**
 
 No interaction semantics yet.
+
+---
+
+## 13. Closure
+
+**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/column.rs` (Column, ColumnId, ColumnModel). Geometry resolution via `ColumnGeometryTable` in `geometry.rs`. All invariants (INVARIANT-1 through INVARIANT-7) enforced by ownership rules and single-resolution-per-frame guards. No further work permitted under this RFC.

@@ -1,6 +1,6 @@
 # RFC-HAL-169: TabularView — Column Resize Interaction Contract
 
-**Status:** Draft  
+**Status:** Implemented / Closed
 **Layer:** Interaction / Intent Routing (Non-Mutating)  
 **Audience:** Engine, Interaction, Layout  
 **Depends on:**  
@@ -181,3 +181,9 @@ No behavior is inherited.
 RFC-HAL-170 will define:
 
 **Column Separators and Structural Visual Guides**
+
+---
+
+## 14. Closure
+
+**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/intents.rs` (ResizeIntent enum with Begin/Update/Commit/Cancel phases), `mod.rs` (handle_intent dispatch). All invariants (INVARIANT-1 through INVARIANT-5) enforced by intent-only mutation model and pointer capture arbitration. No further work permitted under this RFC.

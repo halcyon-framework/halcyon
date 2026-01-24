@@ -1,4 +1,18 @@
-**INVARIANT-4:**  
+# RFC-HAL-166: TabularView — Header Domain
+
+**Status:** Implemented / Closed
+**Layer:** Structural Domains / Interaction Routing
+**Audience:** Engine, Layout, Interaction
+**Depends on:**
+RFC-HAL-008, RFC-HAL-024, RFC-HAL-037, RFC-HAL-079, RFC-HAL-141, RFC-HAL-158
+**Parent:** RFC-HAL-164
+**Consumes:** RFC-HAL-165
+
+---
+
+## 5. Header Cell Identity (continued)
+
+**INVARIANT-4:**
 Header cell identity is stable across:
 
 - scrolling
@@ -97,3 +111,9 @@ No semantics are inherited.
 RFC-HAL-167 will define:
 
 **Body Domain, Row Projection, and Virtualization Wiring**
+
+---
+
+## 13. Closure
+
+**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/header.rs` (HeaderDomain, header cell projection, hit-testing). All invariants (INVARIANT-4 through INVARIANT-7) enforced by domain isolation and intent-only interaction routing. No further work permitted under this RFC.

@@ -28,7 +28,7 @@ RFC-HAL-009, RFC-HAL-037, RFC-HAL-038, RFC-HAL-079, RFC-HAL-140, RFC-HAL-158
 
 **INV-175-8:** While editing (RFC-HAL-174), any focus/navigation intent triggers `cancel_edit_for_destabilization()` first, then proceeds normally.
 
-**INV-175-9:** No RowModel identity mutation. No ColumnModel mutation. No geometry table mutation. `resolve_navigation()` is `&self`.
+**INV-175-9:** No RowModel identity mutation. No ColumnModel mutation. No geometry table mutation. `resolve_navigation()` takes `&mut self` solely for tree dirty-flag housekeeping in `effective_row_order()`; no structural mutation occurs.
 
 ---
 
@@ -203,7 +203,7 @@ Enforcement:
 - **INV-175-6:** `effective_row_order()` → `tree_projection.visible_indices()` when `is_active()`.
 - **INV-175-7:** `effective_row_order()` → `compute_sorted_order()` or `sort_visible_indices()` when `sort_state.is_active()`.
 - **INV-175-8:** `handle_intent` for `Focus` variant: `if self.is_editing() { self.cancel_edit_for_destabilization(); }` before dispatch.
-- **INV-175-9:** `resolve_navigation` takes `&self`. No `&mut self` in navigation path. No RowModel/ColumnModel/geometry writes.
+- **INV-175-9:** `resolve_navigation` takes `&mut self` for tree dirty-flag housekeeping via `effective_row_order()`. No RowModel/ColumnModel/geometry writes occur — the `&mut` is limited to `TreeProjection::compute_visible_indices()` refresh.
 
 Integration tests in `focus_navigation.rs` (32 tests covering all invariants).
 

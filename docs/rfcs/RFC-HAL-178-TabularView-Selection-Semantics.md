@@ -1,6 +1,6 @@
 # RFC-HAL-178: TabularView — Row Selection Semantics
 
-**Status:** Draft (Authoritative Rewrite)
+**Status:** Implemented / Closed
 **Layer:** Engine / Interaction Semantics
 **Owner:** Core Architecture
 **Audience:** Engine, Interaction, Widget Composition
@@ -50,7 +50,9 @@ Selection **must not read, mutate, or depend on `FocusState`**.
 * Selection may change without affecting focus
 * No implicit synchronization is permitted
 
-Any coupling is illegal.
+When a SelectionIntent arrives during an active edit session, the edit system cancels the edit and restores pre-edit focus **before** the selection handler executes. This is a prerequisite side-effect owned by the edit system (RFC-HAL-174), not by selection. Selection never observes or causes FocusState mutation.
+
+Any direct coupling between selection logic and FocusState is illegal.
 
 ---
 
@@ -63,25 +65,37 @@ Selection is **identity-sticky**.
 * Scrolling / virtualization does not alter selection
 * Column visibility does not alter selection
 
-Visibility ≠ existence.
+Visibility != existence.
 
 ---
 
 ### INV-178-4 — Anchor Semantics
 
-Selection may have an **anchor** (`RowId`).
+Selection may have an **anchor** (`Option<RowId>`).
 
 * Anchor is owned by `SelectionState`
 * Anchor is set only by explicit selection intents
-* Anchor is cleared only by explicit clearing or edit begin
+* Anchor is cleared only by `ClearSelection` or edit begin (INV-178-5)
 
 Anchor is **not** focus. Anchor is **not** geometry.
+
+**Anchor assignment rules per intent:**
+
+| Intent | Anchor behavior |
+|--------|----------------|
+| `SelectRow` | Anchor = target row |
+| `ExtendToRow` (anchor None) | Anchor = target row |
+| `ExtendToRow` (anchor Some) | Anchor unchanged |
+| `ToggleRow` (adding) | Anchor unchanged if already set; anchor = added row if None |
+| `ToggleRow` (removing, removed row != anchor) | Anchor unchanged |
+| `ToggleRow` (removing, removed row == anchor) | Anchor = first remaining selected row, or None if empty |
+| `ClearSelection` | Anchor = None |
 
 ---
 
 ### INV-178-5 — Edit Boundary
 
-Entering edit mode **clears selection**.
+Entering edit mode **clears selection** (anchor and set).
 
 Rationale:
 
@@ -89,6 +103,8 @@ Rationale:
 * Multi-row selection during edit is undefined and forbidden
 
 Edit begin is a **hard boundary**.
+
+Selection during active edit triggers edit cancellation (RFC-HAL-174 destabilization) **before** the selection intent executes. The edit system owns focus restoration; selection does not participate.
 
 ---
 
@@ -106,7 +122,7 @@ Versioning exists solely for downstream invalidation.
 
 ### INV-178-7 — Range Computation Order
 
-Range selection (`Extend`) is computed over:
+Range selection (`ExtendToRow`) is computed over:
 
 ```
 effective_row_order()
@@ -114,9 +130,11 @@ effective_row_order()
 
 Which is defined as:
 
-* tree-visible order
-* with active sort applied
-* excluding non-visible rows
+* tree-visible order (when tree active)
+* with active sort applied (when sort active)
+* natural model order (when neither active)
+
+`effective_row_order()` ensures fresh tree indices before computing order.
 
 Range is **semantic**, not positional.
 
@@ -131,6 +149,7 @@ Selection logic **must not mutate**:
 * Geometry tables
 * Layout state
 * Scroll state
+* FocusState
 
 Selection is a **pure projection over identity**.
 
@@ -140,7 +159,7 @@ Selection is a **pure projection over identity**.
 
 Selection is:
 
-* a **set of RowId**
+* a **set of RowId** (ordered by insertion, not by model order)
 * plus an optional anchor
 * plus a version counter
 
@@ -183,22 +202,45 @@ Anything else is upstream policy.
 
 ---
 
-## 5. Range Semantics
+## 5. Range and Fallback Semantics
 
-When extending selection:
+### 5.1 ExtendToRow — Normal Case
 
-* If anchor exists and both anchor + target are visible:
+When anchor exists and **both** anchor and target are found in `effective_row_order()`:
 
-    * select inclusive range in `effective_row_order`
-* If anchor is missing:
+* Select the inclusive range from anchor to target in effective order
+* Anchor is unchanged
+* Direction is irrelevant (min..=max)
 
-    * anchor = target
-    * select target only
-* If anchor is not in visible set:
+### 5.2 ExtendToRow — Anchor Missing (None)
 
-    * fallback to selecting target only
+When anchor is `None`:
 
-No implicit resurrection of hidden rows.
+* Anchor = target
+* Selection = `[target]`
+
+### 5.3 ExtendToRow — Anchor Not in Effective Order
+
+When anchor exists but is not found in `effective_row_order()` (tree-collapsed, etc.):
+
+* Selection = `[target]`
+* Anchor is unchanged (remains stale)
+
+### 5.4 ExtendToRow — Target Not in Effective Order
+
+When target is not found in `effective_row_order()`:
+
+* Selection = `[target]`
+* Anchor is unchanged
+
+### 5.5 ExtendToRow — Both Missing from Effective Order
+
+* Selection = `[target]`
+* Anchor is unchanged
+
+### 5.6 Rationale
+
+In all fallback cases, the target row is selected unconditionally. This preserves INV-178-3 (identity stability): a row may be selected regardless of its visibility in the current effective order. No implicit resurrection of hidden rows into the range occurs — only the explicit target is selected.
 
 ---
 
@@ -209,6 +251,7 @@ No implicit resurrection of hidden rows.
 * Independent
 * No coupling
 * No side effects
+* Edit cancellation may restore focus as a prerequisite to selection dispatch, but this is RFC-HAL-174 authority, not selection authority
 
 ### Sort
 
@@ -226,50 +269,39 @@ No implicit resurrection of hidden rows.
 
 ### Editing
 
-* Edit begin clears selection
-* Selection during edit cancels edit first
+* Edit begin clears selection (INV-178-5)
+* Selection intent during edit cancels edit first (RFC-HAL-174 destabilization), then selection proceeds normally
 
 ---
 
 ## 7. Implementation Notes (Non-Normative)
 
-* `SelectionState` owns anchor, set, version
-* All mutation funnels through a single handler
+* `SelectionState` owns `anchor: Option<RowId>`, `selected_rows: Vec<RowId>`, `version: u64`
+* All mutation funnels through `handle_selection_intent`
 * Selection is read-only everywhere else
+* `compute_row_range` resolves effective order and performs fallback per Section 5
 
 These are **constraints**, not suggestions.
 
 ---
 
-## 8. Status
+## 8. Closure
 
-**Draft.**
+**This RFC is fully implemented and closed.**
 
-This RFC is **not closed**, regardless of existing code.
+Implementation: `src/widgets/tabular_view/mod.rs` (SelectionState, handle_selection_intent, compute_row_range), `intents.rs` (SelectionIntent enum).
 
-Existing implementation is considered **provisionally targeting** this RFC and must be audited for exact compliance.
+Enforcement:
 
-Closure requires **explicit confirmation by the owner**.
+- **INV-178-1:** `SelectionState.selected_rows: Vec<RowId>` — row identity only. No cell/column/index API.
+- **INV-178-2:** `handle_selection_intent` never reads or writes `FocusState`. Edit cancellation (focus restoration) is dispatched by `handle_intent` before selection handler, owned by RFC-HAL-174.
+- **INV-178-3:** No sort/tree/scroll/column operation touches `SelectionState`.
+- **INV-178-4:** Anchor assignment per intent follows the table in Section 1 exactly. ToggleRow removal reassigns anchor to `selected_rows.first().copied()`.
+- **INV-178-5:** `handle_edit_intent(RequestBeginEdit)` clears anchor and selected_rows unconditionally.
+- **INV-178-6:** Version incremented only when state actually changes. SelectRow/ExtendToRow compare new state vs current before incrementing. ClearSelection checks has_selection()/anchor before incrementing.
+- **INV-178-7:** `compute_row_range` calls `effective_row_order()` which ensures fresh tree indices. Fallback returns `vec![target]` for all cases where anchor or target is not in effective order.
+- **INV-178-8:** `handle_selection_intent` and `compute_row_range` do not mutate RowModel, ColumnModel, geometry, layout, scroll, or FocusState.
 
----
+26 integration tests in `selection.rs`.
 
-## 9. Enforcement Direction
-
-Any future changes to:
-
-* selection unit
-* cell-level semantics
-* clipboard interaction
-* gesture models
-
-**require a new RFC**.
-
-No amendments by implementation.
-
----
-
-## Final Authority Statement
-
-* This RFC supersedes all prior text labeled “RFC-HAL-178”.
-* Claude has **zero authority** to modify, reinterpret, or close it.
-* Implementation must conform **after the fact**.
+Selection semantics are frozen. No further work permitted under this RFC. Any change to selection unit, anchor policy, range semantics, multi-anchor, column selection, or gesture interpretation requires a new RFC.

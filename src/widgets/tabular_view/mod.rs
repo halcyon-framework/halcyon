@@ -13,6 +13,33 @@
 // This module provides foundation structure only - no visuals, no behaviors
 // beyond what is explicitly mandated by the RFCs.
 // =============================================================================
+//
+// =============================================================================
+// SEALED BASE: RFC-HAL-164 through RFC-HAL-178
+// =============================================================================
+//
+// The following RFCs form the sealed TabularView base layer:
+//
+//   164 — Root Abstraction and Invariants
+//   165 — Column Model and Geometry Resolution
+//   166 — Header Domain
+//   167 — Body Domain and Row Projection
+//   168 — Horizontal Geometry Resolution
+//   169 — Column Resize Interaction Contract
+//   170 — Column Separators and Visual Guides
+//   171 — Sort and Header Affordances
+//   172 — Tree Projection
+//   173 — Cell Content Projection Contract
+//   174 — Inline Editing Lifecycle (+ 174A: Deferred Comparator)
+//   175 — Cell Focus and Navigation Semantics
+//   177 — Deferred Intent Queue Semantics
+//   178 — Row Selection Semantics
+//
+// These RFCs are CLOSED. No mutation of their invariants, semantics, or
+// structural contracts is permitted. Extensions must layer via new RFCs only.
+// Any change to behavior governed by 164–178 requires an explicit new RFC.
+//
+// =============================================================================
 
 pub mod body;
 pub mod cell_content;

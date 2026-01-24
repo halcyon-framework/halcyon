@@ -1,6 +1,6 @@
 # RFC-HAL-168: TabularView — Horizontal Geometry Resolution
 
-**Status:** Draft  
+**Status:** Implemented / Closed
 **Layer:** Layout Authority / Geometry Resolution  
 **Audience:** Engine, Layout, Scroll, Virtualization  
 **Depends on:**  
@@ -177,3 +177,9 @@ No behavior is inherited.
 RFC-HAL-169 will define:
 
 **Column Resize Interaction Contract**
+
+---
+
+## 14. Closure
+
+**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/geometry.rs` (ColumnGeometryTable, ColumnSlot, GeometryView). All invariants (INVARIANT-1 through INVARIANT-8) enforced by single-resolution architecture and epoch-guarded read access. No further work permitted under this RFC.

@@ -1,6 +1,6 @@
 # RFC-HAL-167: TabularView — Body Domain and Row Projection
 
-**Status:** Draft  
+**Status:** Implemented / Closed
 **Layer:** Structural Domains / Virtualization Projection  
 **Audience:** Engine, Layout, Virtualization  
 **Depends on:**  
@@ -195,3 +195,9 @@ No behavior is inherited.
 RFC-HAL-168 will define:
 
 **Horizontal Geometry Resolution and Scroll Coupling**
+
+---
+
+## 14. Closure
+
+**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/body.rs` (BodyDomain, RowProjection, CellProjection), `row.rs` (RowId, RowModel, CellId). All invariants (INVARIANT-1 through INVARIANT-6) enforced by structural domain separation, identity-based row/cell projection, and virtualization lifecycle. No further work permitted under this RFC.

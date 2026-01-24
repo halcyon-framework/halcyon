@@ -1,6 +1,6 @@
 # RFC-HAL-164: TabularView — Root Abstraction and Invariants
 
-**Status:** Draft  
+**Status:** Implemented / Closed
 **Layer:** Widget / Structural Composition  
 **Audience:** Engine, Widget, Layout, Virtualization  
 **Depends on:**  
@@ -194,3 +194,9 @@ Follow-up RFCs will define:
 * tree projection
 
 No implementation work is permitted until **RFC-HAL-165** is written and accepted.
+
+---
+
+## 12. Closure
+
+**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/mod.rs` (TabularView struct, domain coordination), with Header, Body, and Column domains as sibling modules. All invariants enforced by structural separation and geometry authority wiring. No further work permitted under this RFC.

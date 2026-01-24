@@ -99,3 +99,9 @@ This mirrors existing edit authority enforcement patterns.
 - RFC-HAL-171: TabularView Sort Semantics
 - `TabularView::set_comparator`
 - `TabularView::handle_edit_intent`
+
+---
+
+## Closure
+
+**This addendum is fully implemented and closed.** Implementation: `src/widgets/tabular_view/mod.rs` (`set_comparator`, `apply_pending_comparator`, `pending_comparator` field). All invariants (INV-EDIT-ORDER-1 through INV-EDIT-ORDER-3) enforced by deferred-slot storage during edit and immediate application on edit end. No further work permitted under this addendum.

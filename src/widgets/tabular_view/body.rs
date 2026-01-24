@@ -221,14 +221,21 @@ impl BodyDomain {
         // to find the first visible row in the sorted sequence.
         let mut cumulative_height = 0.0;
         let mut first_visible_sorted_idx = 0;
+        let mut found_visible = false;
 
         for (sorted_idx, &row_index) in sorted_indices.iter().enumerate() {
             let row_height = self.row_model.height_at(row_index);
             if cumulative_height + row_height > viewport_top {
                 first_visible_sorted_idx = sorted_idx;
+                found_visible = true;
                 break;
             }
             cumulative_height += row_height;
+        }
+
+        // All rows are above the viewport — nothing to realize.
+        if !found_visible {
+            return;
         }
 
         // Realize rows starting from first visible in sorted order

@@ -1,6 +1,6 @@
 # RFC-HAL-177: Deferred Intent Queue Semantics for TabularView
 
-**Status:** Draft
+**Status:** Implemented / Closed
 **Scope:** TabularView intent infrastructure
 **Depends on:** RFC-HAL-174 (Edit Authority)
 
@@ -118,3 +118,9 @@ Violation or removal of these invariants requires an explicit superseding RFC.
     * `process_pending_intents`
     * `take_intents`
 * RFC-HAL-174: Edit Authority and Exclusive Edit Semantics
+
+---
+
+## Closure
+
+**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/mod.rs` (`emit_intent`, `pending_intents`, `process_pending_intents`, `take_intents`). All invariants (INVARIANT-QUEUE-1 through INVARIANT-QUEUE-7) enforced by private visibility, single-entry-point mutation, and edit authority gating at queue entry. No further work permitted under this RFC.
