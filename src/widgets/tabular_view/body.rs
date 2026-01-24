@@ -187,6 +187,15 @@ impl BodyDomain {
             return;
         }
 
+        // RFC-HAL-171: Guard — sorted_indices must reference valid RowModel positions.
+        // Any invalid index triggers hard failure, not silent behavior.
+        let row_count = self.row_model.len();
+        debug_assert!(
+            sorted_indices.iter().all(|&idx| idx < row_count),
+            "RFC-HAL-171 INVARIANT-SORT-4 VIOLATION: sorted_indices contains out-of-range index (row_count={})",
+            row_count
+        );
+
         // Collect slots upfront to avoid borrowing issues
         let slots: Vec<_> = geometry.body_slots().collect();
 

@@ -6,8 +6,10 @@
 // All tests use only public APIs via TabularView.
 // =============================================================================
 
+use halcyon::core::math::RectF;
 use halcyon::widgets::tabular_view::{
-    Column, ColumnId, RowComparator, RowId, SortDirection, SortIntent, TabularIntent, TabularView,
+    BodyDomain, Column, ColumnGeometryTable, ColumnId, ColumnModel, GeometryView, RowComparator,
+    RowId, RowModel, SortDirection, SortIntent, TabularIntent, TabularView,
 };
 use std::cmp::Ordering;
 
@@ -392,5 +394,119 @@ fn test_sort_clear_preserves_rowmodel() {
     // RowModel unchanged
     for (i, &original_id) in row_ids.iter().enumerate() {
         assert_eq!(view.row_model().get(i), Some(original_id));
+    }
+}
+
+// =============================================================================
+// RFC-HAL-171: Sort Realization + Virtualization Identity Stability
+// =============================================================================
+//
+// Verifies the full pipeline:
+// - RowId order in RowModel is unchanged after sort.
+// - Realized row order differs from physical order.
+// - Virtualized window respects sorted order when scrolled.
+// =============================================================================
+
+#[test]
+fn test_sort_realization_identity_stable_and_order_differs() {
+    // RFC-HAL-171 INVARIANT-SORT-4: Sorting affects ONLY realization order.
+    // RowModel identity must be stable; realized row order must differ.
+
+    let mut row_model = RowModel::with_fixed_height(30.0);
+    let row_ids: Vec<RowId> = (0..5)
+        .map(|_| {
+            let id = RowId::new();
+            row_model.push(id);
+            id
+        })
+        .collect();
+
+    let mut body = BodyDomain::with_row_model(row_model);
+    body.set_viewport(RectF::new(0.0, 0.0, 300.0, 200.0)); // Fits all 5 rows (150px total)
+
+    let mut col_model = ColumnModel::new();
+    col_model.push(Column::new(100.0));
+    let mut table = ColumnGeometryTable::new();
+    table.resolve(&col_model, 300.0, 1);
+    let view = GeometryView::new(&table, 1);
+
+    // Reversed sorted order: [4, 3, 2, 1, 0]
+    let sorted_indices: Vec<usize> = (0..5).rev().collect();
+
+    // Realize with sorted order
+    body.realize_viewport_sorted(view, &sorted_indices);
+
+    // 1. RowModel identity unchanged
+    for (i, &original_id) in row_ids.iter().enumerate() {
+        assert_eq!(
+            body.row_model().get(i),
+            Some(original_id),
+            "RowModel[{}] identity changed after sorted realization",
+            i
+        );
+    }
+
+    // 2. Realized row order differs from physical order
+    let realized_indices: Vec<usize> = body.realized_rows().iter().map(|r| r.row_index).collect();
+    assert_eq!(
+        realized_indices,
+        vec![4, 3, 2, 1, 0],
+        "Realized order must match sorted_indices"
+    );
+
+    // 3. Realized RowIds come from the correct RowModel positions
+    for (i, row_proj) in body.realized_rows().iter().enumerate() {
+        assert_eq!(
+            row_proj.row_id, row_ids[sorted_indices[i]],
+            "Realized row {} has wrong RowId",
+            i
+        );
+    }
+}
+
+#[test]
+fn test_sorted_virtualization_respects_scroll() {
+    // RFC-HAL-171: Virtualized window must respect sorted order when scrolled.
+
+    let mut row_model = RowModel::with_fixed_height(30.0);
+    let row_ids: Vec<RowId> = (0..10)
+        .map(|_| {
+            let id = RowId::new();
+            row_model.push(id);
+            id
+        })
+        .collect();
+
+    let mut body = BodyDomain::with_row_model(row_model);
+    // Viewport fits ~3 rows (90px viewport, 30px rows)
+    body.set_viewport(RectF::new(0.0, 0.0, 300.0, 90.0));
+
+    let mut col_model = ColumnModel::new();
+    col_model.push(Column::new(100.0));
+    let mut table = ColumnGeometryTable::new();
+    table.resolve(&col_model, 300.0, 1);
+    let view = GeometryView::new(&table, 1);
+
+    // Reversed sorted order: [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+    let sorted_indices: Vec<usize> = (0..10).rev().collect();
+
+    // No scroll: first 3 rows in sorted order should be realized
+    body.realize_viewport_sorted(view, &sorted_indices);
+
+    // First realized row should be physical index 9 (first in reversed order)
+    assert_eq!(body.realized_rows()[0].row_index, 9);
+    assert_eq!(body.realized_rows()[0].row_id, row_ids[9]);
+
+    // Scroll down 60px (skip 2 rows in sorted order)
+    body.set_scroll_y(60.0);
+    body.realize_viewport_sorted(view, &sorted_indices);
+
+    // After scrolling past sorted[0]=9 and sorted[1]=8, first visible is sorted[2]=7
+    assert_eq!(body.realized_rows()[0].row_index, 7);
+    assert_eq!(body.realized_rows()[0].row_id, row_ids[7]);
+
+    // RowModel must still be unchanged
+    for (i, &original_id) in row_ids.iter().enumerate() {
+        assert_eq!(body.row_model().get(i), Some(original_id));
     }
 }

@@ -991,6 +991,13 @@ impl TabularView {
                         compute_sorted_order(row_count, &self.sort_state, &NullComparator);
                 }
             }
+            // RFC-HAL-171: Guard — computed indices must reference valid RowModel positions.
+            // Sorting is logically read-only; invalid indices indicate corruption.
+            debug_assert!(
+                self.sorted_indices.iter().all(|&idx| idx < row_count),
+                "RFC-HAL-171 INVARIANT-SORT-4 VIOLATION: compute_sorted_indices produced invalid index (row_count={})",
+                row_count
+            );
             self.sort_state.clear_dirty();
         }
     }
