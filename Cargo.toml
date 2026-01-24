@@ -37,29 +37,4 @@ foreign-types = "0.5"
 [target.'cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
 freetype-rs = "0.38.0"
 
-# Examples that use demo-only widgets require widget-demo feature
-[[example]]
-name = "virtualized_list_minimal"
-required-features = ["widget-demo"]
-
-[[example]]
-name = "list_transactional_demo"
-required-features = ["widget-demo"]
-
-# Renderer test demos use push_text_probe (requires widget-demo in release)
-[[example]]
-name = "renderer_opacity_reference"
-required-features = ["widget-demo"]
-
-[[example]]
-name = "renderer_alpha_probe"
-required-features = ["widget-demo"]
-
-[[example]]
-name = "renderer_path_rect_parity"
-required-features = ["widget-demo"]
-
-[[example]]
-name = "compositor_surface_order_demo"
-required-features = ["widget-demo"]
 

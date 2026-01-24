@@ -49,5 +49,8 @@ pub mod text_widget_test_harness;
 // RFC-HAL-020 Stage 6: Action Palette Widget
 pub use action_palette::ActionPalette;
 
+// RFC-HAL-179–182: ListView
+pub use list_view::{ListView, RowActivateIntent};
+
 // RFC-HAL-130/131: RadioGroup
 pub use radio_group_widget::RadioGroupId;
