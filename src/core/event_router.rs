@@ -4112,6 +4112,7 @@ mod tests {
                 pointer_type: PointerType::Mouse,
             }),
             EventPhase::Target,
+            None, // text_engine_ptr - not needed for this test
             &mut domain_state,
         );
     }

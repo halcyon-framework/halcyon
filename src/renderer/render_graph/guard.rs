@@ -63,8 +63,12 @@ mod tests {
         let scene = SceneGraph::new();
         let mut plan_builder = DrawPlanBuilder::new();
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-        plan_builder.build_multi(&scene, compositor.snapshot_multi())
+        let surface_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        let mut surface_scenes = HashMap::new();
+        surface_scenes.insert(surface_id, scene);
+        plan_builder.build_multi(&surface_scenes, compositor.snapshot_multi())
     }
 
     // ========================================================================

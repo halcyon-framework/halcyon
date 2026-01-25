@@ -135,17 +135,21 @@ mod tests {
     #[test]
     fn draw_plan_builder_with_surfaces() {
         use crate::compositor::{Compositor, SceneKey};
+        use std::collections::HashMap;
 
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
 
         // build_multi() with surfaces - mandatory path per RFC-HAL-081B
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let _surface_id =
+        let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
         let snapshot = compositor.snapshot_multi();
 
-        let plan = builder.build_multi(&scene, snapshot);
+        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        let mut surface_scenes = HashMap::new();
+        surface_scenes.insert(surface_id, scene);
+        let plan = builder.build_multi(&surface_scenes, snapshot);
         // RFC-HAL-081B: surface_stack is mandatory (not Option), verify it has data
         assert!(!plan.surface_stack.is_empty());
     }
@@ -222,6 +226,7 @@ mod tests {
     #[test]
     fn build_compile_boundary_types() {
         use crate::compositor::{Compositor, SceneKey};
+        use std::collections::HashMap;
 
         // DrawPlan is the input to compile phase
         fn takes_draw_plan(_plan: DrawPlan<MultiSurfaceContract>) {}
@@ -231,10 +236,14 @@ mod tests {
         let scene = SceneGraph::new();
         // RFC-HAL-081B: Use build_multi() - compositor path is mandatory
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let _surface_id =
+        let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+
+        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        let mut surface_scenes = HashMap::new();
+        surface_scenes.insert(surface_id, scene);
         let plan: DrawPlan<MultiSurfaceContract> =
-            builder.build_multi(&scene, compositor.snapshot_multi());
+            builder.build_multi(&surface_scenes, compositor.snapshot_multi());
 
         // DrawPlan can be passed to compile phase (by value)
         takes_draw_plan(plan);
@@ -246,27 +255,35 @@ mod tests {
     /// Verify DrawPlan does not expose GPU internals.
     ///
     /// DrawPlan should not contain any wgpu types directly.
+    /// RFC-HAL-163: Fields are now per-surface in surface_data.
     #[test]
     fn draw_plan_no_gpu_types() {
         use crate::compositor::{Compositor, SceneKey};
+        use std::collections::HashMap;
 
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
         // RFC-HAL-081B: Use build_multi() - compositor path is mandatory
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
-        let _surface_id =
+        let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-        let plan = builder.build_multi(&scene, compositor.snapshot_multi());
 
-        // Access all public/crate-visible fields to verify they're CPU types
-        // If any GPU types were added, the Send + Sync test would fail
-        let _primitives: &Vec<FlatPrimitive> = &plan.primitives;
-        let _paths: &Vec<PathDraw> = &plan.path_draws;
-        let _clips: &Vec<RectF> = &plan.path_clips;
-        let _batches: &Vec<DrawBatch> = &plan.batches;
-        let _verts: u32 = plan.total_vertices;
-        let _idxs: u32 = plan.total_indices;
-        let _color: Color = plan.clear_color;
+        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        let mut surface_scenes = HashMap::new();
+        surface_scenes.insert(surface_id, scene);
+        let plan = builder.build_multi(&surface_scenes, compositor.snapshot_multi());
+
+        // RFC-HAL-163: Access per-surface data to verify CPU types
+        // Fields are now in surface_data per surface, not on DrawPlan directly
+        if let Some(surface_data) = plan.surface_data.get(&surface_id) {
+            let _primitives: &Vec<FlatPrimitive> = &surface_data.primitives;
+            let _paths: &Vec<PathDraw> = &surface_data.path_draws;
+            let _clips: &Vec<RectF> = &surface_data.path_clips;
+            let _batches: &Vec<DrawBatch> = &surface_data.batches;
+            let _verts: u32 = surface_data.total_vertices;
+            let _idxs: u32 = surface_data.total_indices;
+            let _color: Color = surface_data.clear_color;
+        }
 
         // All types above are CPU-only (no wgpu::Buffer, wgpu::Texture, etc.)
     }
