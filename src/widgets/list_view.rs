@@ -310,3 +310,222 @@ impl Widget for ListView {
         "ListView"
     }
 }
+
+// =============================================================================
+// TESTS: RFC-HAL-179/180/181/182 Compliance
+// =============================================================================
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::tabular_view::{Column, SelectionIntent, TabularIntent};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    fn make_test_tabular_view() -> TabularView {
+        let mut tv = TabularView::new();
+        tv.add_column(Column::new(100.0));
+        for _ in 0..10 {
+            tv.add_row_with_height(RowId::new(), 30.0);
+        }
+        tv
+    }
+
+    // =========================================================================
+    // RFC-HAL-180: ListView emits only row-targeted intents
+    // =========================================================================
+
+    /// All emitted intents must be row-targeted (RowId), never CellId.
+    /// RFC-HAL-180: RowActivateIntent contains RowId only.
+    #[test]
+    fn emitted_intents_are_row_targeted() {
+        // RowActivateIntent by construction contains only RowId, no CellId.
+        // This test verifies the type definition itself.
+        let row_id = RowId::new();
+        let intent = RowActivateIntent { row_id };
+        assert_eq!(intent.row_id, row_id);
+        // Compile-time: RowActivateIntent has no cell_id field.
+    }
+
+    /// ListView activation callback receives RowActivateIntent with correct RowId.
+    /// RFC-HAL-180: Activation emits row-targeted intent.
+    #[test]
+    fn activation_callback_receives_row_id() {
+        let tv = make_test_tabular_view();
+        let first_row = tv.body().row_model().rows()[0];
+
+        let received_row = Arc::new(std::sync::Mutex::new(None));
+        let received_clone = Arc::clone(&received_row);
+
+        let lv = ListView::new(tv).with_on_activate(move |intent| {
+            *received_clone.lock().unwrap() = Some(intent.row_id);
+        });
+
+        // Simulate activation via emit_activate
+        lv.emit_activate(first_row);
+
+        assert_eq!(*received_row.lock().unwrap(), Some(first_row));
+    }
+
+    // =========================================================================
+    // RFC-HAL-178/179: ListView does not own selection/focus/scroll
+    // =========================================================================
+
+    /// ListView struct contains no selection/focus/scroll state fields.
+    /// RFC-HAL-178/179: Selection/focus owned by TabularView, not ListView.
+    #[test]
+    fn no_selection_focus_scroll_state_fields() {
+        // Structural assertion: ListView fields are:
+        // - id (widget identity)
+        // - inner (TabularView composition)
+        // - hovered_row (paint-only visual state)
+        // - on_activate (callback)
+        // - on_paint_content (callback)
+        //
+        // NO: selection_set, selection_anchor, drag_anchor, working_selection,
+        //     focus_cell, scroll_offset, etc.
+        //
+        // This is verified by struct definition. Test documents the invariant.
+        let tv = make_test_tabular_view();
+        let lv = ListView::new(tv);
+
+        // hovered_row is None by default (paint-only, RFC-HAL-181)
+        assert!(lv.hovered_row.is_none());
+
+        // Selection/focus accessed through TabularView only (immutable reads)
+        let _ = lv.tabular_view().selection_state();
+        let _ = lv.tabular_view().focus_state();
+    }
+
+    /// Mutating selection on TabularView is independent of ListView.
+    /// RFC-HAL-178: Selection state owned by TabularView.
+    #[test]
+    fn selection_mutation_via_tabular_view_only() {
+        let mut tv = make_test_tabular_view();
+        let row0 = tv.body().row_model().rows()[0];
+        let row1 = tv.body().row_model().rows()[1];
+
+        // Pre-select row0 via TabularView intent (RFC-HAL-178)
+        tv.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
+            row_id: row0,
+        }));
+
+        let lv = ListView::new(tv);
+
+        // Selection readable through ListView's inner TabularView
+        assert!(lv.tabular_view().selection_state().is_selected(row0));
+        assert!(!lv.tabular_view().selection_state().is_selected(row1));
+
+        // ListView has no method to mutate selection directly.
+        // Mutation requires tabular_view_mut() which exposes TabularView.
+    }
+
+    // =========================================================================
+    // RFC-HAL-181: Visual state is paint-only, does not affect interaction
+    // =========================================================================
+
+    /// hovered_row is paint-only state; it does not influence event handling.
+    /// RFC-HAL-181: Hover highlight is visual affordance only.
+    #[test]
+    fn hover_state_is_paint_only() {
+        let tv = make_test_tabular_view();
+        let first_row = tv.body().row_model().rows()[0];
+
+        let mut lv = ListView::new(tv);
+
+        // Set hover state directly (simulating what Move event does)
+        lv.hovered_row = Some(first_row);
+
+        // Hover state does not affect:
+        // - Selection (still empty unless TabularView mutated)
+        assert!(!lv.tabular_view().selection_state().is_selected(first_row));
+        // - Focus (still None unless TabularView mutated)
+        assert!(lv.tabular_view().focus_state().focused().is_none());
+        // - Activation (only emitted on double-click/Enter, not hover)
+    }
+
+    // =========================================================================
+    // RFC-HAL-182: Composition invariant
+    // =========================================================================
+
+    /// ListView wraps exactly one TabularView.
+    /// RFC-HAL-182: Composition structure.
+    #[test]
+    fn wraps_exactly_one_tabular_view() {
+        let tv = make_test_tabular_view();
+        let column_count = tv.column_model().len();
+        let row_count = tv.body().row_model().len();
+
+        let lv = ListView::new(tv);
+
+        // Inner TabularView accessible
+        assert_eq!(lv.tabular_view().column_model().len(), column_count);
+        assert_eq!(lv.tabular_view().body().row_model().len(), row_count);
+    }
+
+    // =========================================================================
+    // RFC-HAL-180: Permitted intents only (double-click, Enter)
+    // =========================================================================
+
+    /// Activation counter tracks emit_activate calls.
+    /// RFC-HAL-180: ListView emits intents, never performs actions.
+    #[test]
+    fn activation_emits_intent_only() {
+        let tv = make_test_tabular_view();
+        let row0 = tv.body().row_model().rows()[0];
+
+        let emit_count = Arc::new(AtomicU32::new(0));
+        let emit_clone = Arc::clone(&emit_count);
+
+        let lv = ListView::new(tv).with_on_activate(move |_intent| {
+            emit_clone.fetch_add(1, Ordering::SeqCst);
+        });
+
+        // emit_activate triggers callback
+        lv.emit_activate(row0);
+        assert_eq!(emit_count.load(Ordering::SeqCst), 1);
+
+        lv.emit_activate(row0);
+        assert_eq!(emit_count.load(Ordering::SeqCst), 2);
+
+        // ListView does not perform the action; it only emits.
+        // The callback (if any) decides what to do.
+    }
+
+    // =========================================================================
+    // Removal invariant: Removing ListView changes visuals only
+    // =========================================================================
+
+    /// TabularView behavior is identical with or without ListView wrapper.
+    /// RFC-HAL-179: ListView = TabularView + list-oriented meaning.
+    #[test]
+    fn tabular_view_behavior_identical_without_wrapper() {
+        // Create two identical TabularViews
+        let mut tv1 = make_test_tabular_view();
+        let mut tv2 = make_test_tabular_view();
+
+        // Must use same row IDs for comparison
+        let rows1: Vec<RowId> = tv1.body().row_model().rows().to_vec();
+        let rows2: Vec<RowId> = tv2.body().row_model().rows().to_vec();
+
+        // Apply same selection intent to both
+        tv1.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
+            row_id: rows1[0],
+        }));
+        tv2.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
+            row_id: rows2[0],
+        }));
+
+        // Wrap tv1 in ListView
+        let lv = ListView::new(tv1);
+
+        // Selection state accessible and consistent
+        assert!(lv.tabular_view().selection_state().is_selected(rows1[0]));
+        assert!(tv2.selection_state().is_selected(rows2[0]));
+
+        // Focus state accessible and consistent (both None initially)
+        assert!(lv.tabular_view().focus_state().focused().is_none());
+        assert!(tv2.focus_state().focused().is_none());
+
+        // ListView adds no mechanics; only paint-time overlays differ.
+    }
+}
