@@ -251,26 +251,31 @@ impl Widget for ListView {
         match event {
             Event::Pointer(pe) => {
                 // =====================================================================
-                // COORDINATE FIX: Compute visual-local coords from global_pos
+                // RFC-HAL-131C COORDINATE CONTRACT: Use TabularView-local coords
                 // =====================================================================
-                // Do NOT use pe.local_pos - in Target phase it has scroll baked in
-                // (see event_router.rs:734-738), but body.hit_test expects visual-local
-                // coords and adds scroll_y internally. Using local_pos would double-count.
+                // Compute TabularView-local coordinates from global_pos and abs_rect.
+                // abs_rect is in content space (scroll NOT applied during layout).
+                // body.hit_test expects TabularView-local coords and adds scroll_y
+                // internally to convert to content space.
+                //
+                // DO NOT use pe.local_pos here - it has scroll_offset baked in by
+                // event_router (global + scroll_offset - abs_rect), which would cause
+                // double-counting when body.hit_test adds scroll_y again.
                 //
                 // This mirrors the List widget pattern (list.rs:2788-2792).
                 // =====================================================================
                 let Some(rect) = cx.widget_global_rect() else {
                     return false;
                 };
-                let visual_local_x = pe.global_pos.0 - rect.x;
-                let visual_local_y = pe.global_pos.1 - rect.y;
+                let tabular_local_x = pe.global_pos.0 - rect.x;
+                let tabular_local_y = pe.global_pos.1 - rect.y;
 
                 match pe.kind {
                     PointerEventKind::Down => {
                         if pe.button == Some(PointerButton::Primary) {
                             // RFC-HAL-180: PointerDown → Selection + Focus intents
                             if let Some(cell_id) =
-                                self.inner.body().hit_test(visual_local_x, visual_local_y)
+                                self.inner.body().hit_test(tabular_local_x, tabular_local_y)
                             {
                                 let row_id = cell_id.row_id;
                                 let column_id = cell_id.column_id;
@@ -291,9 +296,12 @@ impl Widget for ListView {
                                     FocusIntent::RequestFocus { row_id, column_id },
                                 ));
 
-                                return true;
+                                // RFC-HAL-180: Do NOT consume event - allow propagation
+                                // to ancestors (ScrollArea) for drag/scroll coordination.
+                                // TabularView.handle_event returns false, so this is safe.
                             }
                         }
+                        // Never consume Down - let ancestors see it for drag tracking
                         false
                     }
                     PointerEventKind::DoubleClick => {
@@ -301,9 +309,10 @@ impl Widget for ListView {
                             // RFC-HAL-180: Double click → RowActivateIntent (emit only).
                             // Selection already handled by preceding Down event.
                             if let Some(cell_id) =
-                                self.inner.body().hit_test(visual_local_x, visual_local_y)
+                                self.inner.body().hit_test(tabular_local_x, tabular_local_y)
                             {
                                 self.emit_activate(cell_id.row_id);
+                                // Consume double-click - activation is handled
                                 return true;
                             }
                         }
@@ -314,7 +323,7 @@ impl Widget for ListView {
                         self.hovered_row = self
                             .inner
                             .body()
-                            .hit_test(visual_local_x, visual_local_y)
+                            .hit_test(tabular_local_x, tabular_local_y)
                             .map(|c| c.row_id);
                         false
                     }
