@@ -242,31 +242,48 @@ impl Widget for ListView {
 
         // ListView adds only: activation emission and hover tracking.
         match event {
-            Event::Pointer(pe) => match pe.kind {
-                PointerEventKind::DoubleClick => {
-                    if pe.button == Some(PointerButton::Primary) {
-                        // RFC-HAL-180: Double click → RowActivateIntent (emit only).
-                        // Use TabularView body hit-test for row derivation.
-                        if let Some(cell_id) =
-                            self.inner.body().hit_test(pe.local_pos.0, pe.local_pos.1)
-                        {
-                            self.emit_activate(cell_id.row_id);
-                            return true;
+            Event::Pointer(pe) => {
+                // =====================================================================
+                // COORDINATE FIX: Compute visual-local coords from global_pos
+                // =====================================================================
+                // Do NOT use pe.local_pos - in Target phase it has scroll baked in
+                // (see event_router.rs:734-738), but body.hit_test expects visual-local
+                // coords and adds scroll_y internally. Using local_pos would double-count.
+                //
+                // This mirrors the List widget pattern (list.rs:2788-2792).
+                // =====================================================================
+                let Some(rect) = cx.widget_global_rect() else {
+                    return false;
+                };
+                let visual_local_x = pe.global_pos.0 - rect.x;
+                let visual_local_y = pe.global_pos.1 - rect.y;
+
+                match pe.kind {
+                    PointerEventKind::DoubleClick => {
+                        if pe.button == Some(PointerButton::Primary) {
+                            // RFC-HAL-180: Double click → RowActivateIntent (emit only).
+                            // Use TabularView body hit-test for row derivation.
+                            if let Some(cell_id) =
+                                self.inner.body().hit_test(visual_local_x, visual_local_y)
+                            {
+                                self.emit_activate(cell_id.row_id);
+                                return true;
+                            }
                         }
+                        false
                     }
-                    false
+                    PointerEventKind::Move => {
+                        // RFC-HAL-181: Hover is paint-only, does not consume event.
+                        self.hovered_row = self
+                            .inner
+                            .body()
+                            .hit_test(visual_local_x, visual_local_y)
+                            .map(|c| c.row_id);
+                        false
+                    }
+                    _ => false,
                 }
-                PointerEventKind::Move => {
-                    // RFC-HAL-181: Hover is paint-only, does not consume event.
-                    self.hovered_row = self
-                        .inner
-                        .body()
-                        .hit_test(pe.local_pos.0, pe.local_pos.1)
-                        .map(|c| c.row_id);
-                    false
-                }
-                _ => false,
-            },
+            }
             Event::Key(ke) if ke.is_down && !ke.is_repeat => {
                 if ke.key_code == KeyCode::Enter {
                     // RFC-HAL-180: Enter → RowActivateIntent for focused row.
