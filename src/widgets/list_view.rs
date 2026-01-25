@@ -103,6 +103,14 @@ pub struct ListView {
     hovered_row: Option<RowId>,
     on_activate: Option<Box<dyn Fn(RowActivateIntent) + Send + Sync>>,
     on_paint_content: Option<ContentPaintFn>,
+    // =========================================================================
+    // RFC-HAL-135: Drag Selection State (interaction state, NOT selection state)
+    // =========================================================================
+    // Selection state is owned by TabularView. This is only drag tracking.
+    // INV-LISTVIEW-DRAG-1: drag_anchor is set on PointerDown, cleared on Up.
+    // INV-LISTVIEW-DRAG-2: During drag, Move events emit ExtendToRow intents.
+    // =========================================================================
+    drag_anchor: Option<RowId>,
 }
 
 impl ListView {
@@ -113,6 +121,7 @@ impl ListView {
             hovered_row: None,
             on_activate: None,
             on_paint_content: None,
+            drag_anchor: None,
         }
     }
 
@@ -246,23 +255,29 @@ impl Widget for ListView {
         // RFC-HAL-180: ListView Interaction → Intent Adapter
         // =========================================================================
         // ListView translates pointer/keyboard events into TabularIntents and
-        // forwards them to TabularView::handle_intent. No state mutation here.
+        // forwards them to TabularView::handle_intent. No state mutation here
+        // except drag_anchor tracking (interaction state, not selection state).
         // =========================================================================
         match event {
             Event::Pointer(pe) => {
                 // =====================================================================
-                // RFC-HAL-131C COORDINATE CONTRACT: Use TabularView-local coords
+                // RFC-HAL-131C COORDINATE CONTRACT
                 // =====================================================================
-                // Compute TabularView-local coordinates from global_pos and abs_rect.
-                // abs_rect is in content space (scroll NOT applied during layout).
-                // body.hit_test expects TabularView-local coords and adds scroll_y
-                // internally to convert to content space.
+                // event_router.rs (Target phase, lines 734-738) computes:
+                //   pe.local_pos = global_pos + cumulative_scroll_offset - abs_rect
                 //
-                // DO NOT use pe.local_pos here - it has scroll_offset baked in by
-                // event_router (global + scroll_offset - abs_rect), which would cause
-                // double-counting when body.hit_test adds scroll_y again.
+                // body.hit_test (body.rs:379-387) expects TabularView-local visual
+                // coords and ADDS scroll_y internally:
+                //   content_y = input_y - viewport.y + scroll_y
                 //
-                // This mirrors the List widget pattern (list.rs:2788-2792).
+                // Since pe.local_pos already has scroll_offset baked in, using it
+                // directly would double-count scroll. Instead, compute:
+                //   tabular_local = global_pos - abs_rect
+                //
+                // This gives visual-local coords (no scroll), which body.hit_test
+                // then converts to content coords by adding scroll_y.
+                //
+                // This mirrors List widget (list.rs:2788-2792).
                 // =====================================================================
                 let Some(rect) = cx.widget_global_rect() else {
                     return false;
@@ -296,12 +311,37 @@ impl Widget for ListView {
                                     FocusIntent::RequestFocus { row_id, column_id },
                                 ));
 
-                                // RFC-HAL-180: Do NOT consume event - allow propagation
-                                // to ancestors (ScrollArea) for drag/scroll coordination.
-                                // TabularView.handle_event returns false, so this is safe.
+                                // RFC-HAL-135: Start drag - capture pointer and set anchor
+                                self.drag_anchor = Some(row_id);
+                                cx.capture_pointer(PointerButton::Primary);
                             }
                         }
-                        // Never consume Down - let ancestors see it for drag tracking
+                        // Return true to indicate we handled it (for capture to work)
+                        // but pointer capture allows ancestors to still process via bubble
+                        self.drag_anchor.is_some()
+                    }
+                    PointerEventKind::Move => {
+                        // RFC-HAL-181: Hover tracking (paint-only)
+                        let hit_cell = self.inner.body().hit_test(tabular_local_x, tabular_local_y);
+                        self.hovered_row = hit_cell.map(|c| c.row_id);
+
+                        // RFC-HAL-135: Drag selection - extend range during drag
+                        if self.drag_anchor.is_some() && cx.has_pointer_capture() {
+                            if let Some(cell_id) = hit_cell {
+                                // Emit ExtendToRow to update selection range
+                                self.inner.handle_intent(&TabularIntent::Selection(
+                                    SelectionIntent::ExtendToRow {
+                                        row_id: cell_id.row_id,
+                                    },
+                                ));
+                            }
+                        }
+                        false
+                    }
+                    PointerEventKind::Up => {
+                        // RFC-HAL-135: End drag - clear anchor
+                        // Pointer capture is auto-released by event system
+                        self.drag_anchor = None;
                         false
                     }
                     PointerEventKind::DoubleClick => {
@@ -312,19 +352,9 @@ impl Widget for ListView {
                                 self.inner.body().hit_test(tabular_local_x, tabular_local_y)
                             {
                                 self.emit_activate(cell_id.row_id);
-                                // Consume double-click - activation is handled
                                 return true;
                             }
                         }
-                        false
-                    }
-                    PointerEventKind::Move => {
-                        // RFC-HAL-181: Hover is paint-only, does not consume event.
-                        self.hovered_row = self
-                            .inner
-                            .body()
-                            .hit_test(tabular_local_x, tabular_local_y)
-                            .map(|c| c.row_id);
                         false
                     }
                     _ => false,
@@ -359,11 +389,19 @@ impl Widget for ListView {
                             FocusIntent::RequestNavigate { from, direction },
                         ));
 
-                        // RFC-HAL-178: Shift+Arrow extends selection range
-                        if ke.modifiers.shift {
-                            if let Some(cell_id) = self.inner.focus_state().focused() {
+                        // After navigation, update selection based on modifiers
+                        if let Some(cell_id) = self.inner.focus_state().focused() {
+                            if ke.modifiers.shift {
+                                // RFC-HAL-178: Shift+Arrow extends selection range
                                 self.inner.handle_intent(&TabularIntent::Selection(
                                     SelectionIntent::ExtendToRow {
+                                        row_id: cell_id.row_id,
+                                    },
+                                ));
+                            } else {
+                                // RFC-HAL-178: Plain arrow selects focused row
+                                self.inner.handle_intent(&TabularIntent::Selection(
+                                    SelectionIntent::SelectRow {
                                         row_id: cell_id.row_id,
                                     },
                                 ));
