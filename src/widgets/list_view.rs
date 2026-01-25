@@ -104,13 +104,19 @@ pub struct ListView {
     on_activate: Option<Box<dyn Fn(RowActivateIntent) + Send + Sync>>,
     on_paint_content: Option<ContentPaintFn>,
     // =========================================================================
-    // RFC-HAL-135: Drag Selection State (interaction state, NOT selection state)
+    // RFC-HAL-135: Drag Selection State (mirrors List widget, list.rs:712-728)
     // =========================================================================
-    // Selection state is owned by TabularView. This is only drag tracking.
-    // INV-LISTVIEW-DRAG-1: drag_anchor is set on PointerDown, cleared on Up.
-    // INV-LISTVIEW-DRAG-2: During drag, Move events emit ExtendToRow intents.
+    // Selection state is owned by TabularView. These are interaction state ONLY.
+    // INV-LISTVIEW-DRAG-SHIFT-ONLY: drag_active ONLY when Shift + primary button.
+    // INV-LISTVIEW-DRAG-ANCHOR: drag_anchor set on Shift+Down, NOT plain click.
+    // INV-LISTVIEW-DRAG-MOVE: Drag selection on Move uses drag_anchor.
+    // INV-LISTVIEW-DRAG-EXTEND: drag_did_extend tracks actual movement.
+    // INV-LISTVIEW-ACTIVATE: Activation suppressed if drag_did_extend == true.
     // =========================================================================
+    drag_active: bool,
     drag_anchor: Option<RowId>,
+    drag_last_row: Option<RowId>,
+    drag_did_extend: bool,
 }
 
 impl ListView {
@@ -121,7 +127,11 @@ impl ListView {
             hovered_row: None,
             on_activate: None,
             on_paint_content: None,
+            // RFC-HAL-135: Drag state mirrors List (list.rs:812-815)
+            drag_active: false,
             drag_anchor: None,
+            drag_last_row: None,
+            drag_did_extend: false,
         }
     }
 
@@ -246,132 +256,233 @@ impl Widget for ListView {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // Delegate to inner first. If TabularView handles the event, respect that.
-        if self.inner.handle_event(cx, event, phase) {
-            return true;
-        }
-
         // =========================================================================
         // RFC-HAL-180: ListView Interaction → Intent Adapter
         // =========================================================================
-        // ListView translates pointer/keyboard events into TabularIntents and
-        // forwards them to TabularView::handle_intent. No state mutation here
-        // except drag_anchor tracking (interaction state, not selection state).
+        // This implementation mirrors List widget (list.rs:2784-2986) exactly.
+        // ListView translates pointer/keyboard events into TabularIntents.
+        // Drag state is interaction-only; selection state owned by TabularView.
+        //
+        // KEY DIFFERENCES from previous implementation (fixing bugs A/B/C):
+        // - PointerDown in Capture phase only (not Target)
+        // - Plain click selects immediately, no drag/capture
+        // - Shift+Down starts drag (sets drag_active, captures pointer)
+        // - Move extends selection only if drag_active
+        // - Up completes drag OR resolves shift+click (if no movement)
+        // - Returns false for Down/Move (never consume), true for Up during drag
         // =========================================================================
+
         match event {
             Event::Pointer(pe) => {
                 // =====================================================================
-                // RFC-HAL-131C COORDINATE CONTRACT
+                // COORDINATE CONTRACT (mirrors List, list.rs:2787-2792)
                 // =====================================================================
-                // event_router.rs (Target phase, lines 734-738) computes:
-                //   pe.local_pos = global_pos + cumulative_scroll_offset - abs_rect
-                //
-                // body.hit_test (body.rs:379-387) expects TabularView-local visual
-                // coords and ADDS scroll_y internally:
-                //   content_y = input_y - viewport.y + scroll_y
-                //
-                // Since pe.local_pos already has scroll_offset baked in, using it
-                // directly would double-count scroll. Instead, compute:
-                //   tabular_local = global_pos - abs_rect
-                //
-                // This gives visual-local coords (no scroll), which body.hit_test
-                // then converts to content coords by adding scroll_y.
-                //
-                // This mirrors List widget (list.rs:2788-2792).
+                // Use global_pos - widget_rect to get widget-local visual coords.
+                // Do NOT use pe.local_pos (includes scroll offset, would double-count).
+                // body.hit_test adds scroll_y internally.
                 // =====================================================================
                 let Some(rect) = cx.widget_global_rect() else {
                     return false;
                 };
-                let tabular_local_x = pe.global_pos.0 - rect.x;
-                let tabular_local_y = pe.global_pos.1 - rect.y;
+                let local_x = pe.global_pos.0 - rect.x;
+                let local_y = pe.global_pos.1 - rect.y;
+
+                // TRACE-LISTVIEW: Log event entry
+                #[cfg(feature = "trace-listview")]
+                if matches!(pe.kind, PointerEventKind::Down | PointerEventKind::Up) {
+                    tracing::info!(
+                        "[LISTVIEW.handle_event] phase={:?} kind={:?} global_pos=({:.1},{:.1}) rect=({:.1},{:.1},{:.1},{:.1}) local=({:.1},{:.1}) mods={:?}",
+                        phase,
+                        pe.kind,
+                        pe.global_pos.0,
+                        pe.global_pos.1,
+                        rect.x,
+                        rect.y,
+                        rect.width,
+                        rect.height,
+                        local_x,
+                        local_y,
+                        pe.modifiers
+                    );
+                }
 
                 match pe.kind {
-                    PointerEventKind::Down => {
-                        if pe.button == Some(PointerButton::Primary) {
-                            // RFC-HAL-180: PointerDown → Selection + Focus intents
-                            if let Some(cell_id) =
-                                self.inner.body().hit_test(tabular_local_x, tabular_local_y)
-                            {
+                    // =================================================================
+                    // PointerMove: Hover + Drag Selection (list.rs:2805-2838)
+                    // Handle in Capture OR Target (captured events route to Target)
+                    // =================================================================
+                    PointerEventKind::Move => {
+                        if phase == EventPhase::Capture || phase == EventPhase::Target {
+                            let hit_cell = self.inner.body().hit_test(local_x, local_y);
+
+                            // RFC-HAL-135: Drag selection (list.rs:2809-2828)
+                            if self.drag_active {
+                                if let (Some(anchor), Some(cell_id)) = (self.drag_anchor, hit_cell)
+                                {
+                                    let current_row = cell_id.row_id;
+                                    // Only update if moved to different row
+                                    if self.drag_last_row != Some(current_row) {
+                                        self.inner.handle_intent(&TabularIntent::Selection(
+                                            SelectionIntent::ExtendToRow {
+                                                row_id: current_row,
+                                            },
+                                        ));
+                                        // Track extension for activation suppression
+                                        if anchor != current_row {
+                                            self.drag_did_extend = true;
+                                        }
+                                        self.drag_last_row = Some(current_row);
+                                    }
+                                }
+                            }
+
+                            // Hover tracking (paint-only, list.rs:2831-2834)
+                            let new_hover = hit_cell.map(|c| c.row_id);
+                            if self.hovered_row != new_hover {
+                                self.hovered_row = new_hover;
+                            }
+                        }
+                        // Never consume Move (list.rs:2837)
+                        false
+                    }
+
+                    // =================================================================
+                    // PointerDown: Selection + Drag Start (list.rs:2851-2920)
+                    // Capture phase ONLY - matches List behavior
+                    // =================================================================
+                    PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
+                        if phase == EventPhase::Capture {
+                            let hit_cell = self.inner.body().hit_test(local_x, local_y);
+
+                            if let Some(cell_id) = hit_cell {
                                 let row_id = cell_id.row_id;
                                 let column_id = cell_id.column_id;
+                                let is_ctrl_or_cmd = pe.modifiers.ctrl || pe.modifiers.meta;
+                                let is_shift = pe.modifiers.shift;
 
-                                // RFC-HAL-178: Selection intent based on modifiers
-                                let selection_intent = if pe.modifiers.ctrl {
-                                    SelectionIntent::ToggleRow { row_id }
-                                } else if pe.modifiers.shift {
-                                    SelectionIntent::ExtendToRow { row_id }
+                                if is_ctrl_or_cmd {
+                                    // Ctrl+Click: toggle selection (list.rs:2872-2888)
+                                    self.inner.handle_intent(&TabularIntent::Selection(
+                                        SelectionIntent::ToggleRow { row_id },
+                                    ));
+                                    self.inner.handle_intent(&TabularIntent::Focus(
+                                        FocusIntent::RequestFocus { row_id, column_id },
+                                    ));
+                                } else if is_shift {
+                                    // Shift+Down: Start drag session (list.rs:2890-2898)
+                                    // NO selection mutation yet - selection on Move or Up
+                                    self.drag_active = true;
+                                    self.drag_anchor = Some(row_id);
+                                    self.drag_last_row = Some(row_id);
+                                    self.drag_did_extend = false;
+                                    cx.capture_pointer(PointerButton::Primary);
+                                    // Set focus but don't change selection yet
+                                    self.inner.handle_intent(&TabularIntent::Focus(
+                                        FocusIntent::RequestFocus { row_id, column_id },
+                                    ));
                                 } else {
-                                    SelectionIntent::SelectRow { row_id }
-                                };
-                                self.inner
-                                    .handle_intent(&TabularIntent::Selection(selection_intent));
+                                    // Plain Click: select single, set focus (list.rs:2904-2907)
+                                    self.inner.handle_intent(&TabularIntent::Selection(
+                                        SelectionIntent::SelectRow { row_id },
+                                    ));
+                                    self.inner.handle_intent(&TabularIntent::Focus(
+                                        FocusIntent::RequestFocus { row_id, column_id },
+                                    ));
+                                }
+                            }
 
-                                // RFC-HAL-175: Establish focus on clicked cell
-                                self.inner.handle_intent(&TabularIntent::Focus(
-                                    FocusIntent::RequestFocus { row_id, column_id },
-                                ));
-
-                                // RFC-HAL-135: Start drag - capture pointer and set anchor
-                                self.drag_anchor = Some(row_id);
-                                cx.capture_pointer(PointerButton::Primary);
+                            // Update hover
+                            let new_hover = hit_cell.map(|c| c.row_id);
+                            if self.hovered_row != new_hover {
+                                self.hovered_row = new_hover;
                             }
                         }
-                        // Return true to indicate we handled it (for capture to work)
-                        // but pointer capture allows ancestors to still process via bubble
-                        self.drag_anchor.is_some()
+                        // Never consume Down (list.rs:2918-2919)
+                        false
                     }
-                    PointerEventKind::Move => {
-                        // RFC-HAL-181: Hover tracking (paint-only)
-                        let hit_cell = self.inner.body().hit_test(tabular_local_x, tabular_local_y);
-                        self.hovered_row = hit_cell.map(|c| c.row_id);
 
-                        // RFC-HAL-135: Drag selection - extend range during drag
-                        if self.drag_anchor.is_some() && cx.has_pointer_capture() {
+                    // =================================================================
+                    // PointerUp: Drag End / Shift+Click Resolution (list.rs:2922-2975)
+                    // Handle in Capture OR Target
+                    // =================================================================
+                    PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
+                        if phase == EventPhase::Capture || phase == EventPhase::Target {
+                            if self.drag_active {
+                                // Capture state before clearing (list.rs:2936-2938)
+                                let did_extend = self.drag_did_extend;
+                                let anchor_row = self.drag_anchor;
+
+                                // Clear all drag state (list.rs:2940-2946)
+                                self.drag_active = false;
+                                self.drag_anchor = None;
+                                self.drag_last_row = None;
+                                self.drag_did_extend = false;
+
+                                // Shift+Click (no drag): extend from anchor (list.rs:2948-2954)
+                                // If did_extend is false, user clicked without moving
+                                if !did_extend {
+                                    if let Some(row_id) = anchor_row {
+                                        // Extend selection to clicked row
+                                        self.inner.handle_intent(&TabularIntent::Selection(
+                                            SelectionIntent::ExtendToRow { row_id },
+                                        ));
+                                    }
+                                }
+
+                                // Consume Up when drag was active (list.rs:2963)
+                                return true;
+                            }
+                        }
+                        false
+                    }
+
+                    // =================================================================
+                    // DoubleClick: Activation (ListView-specific, not in List)
+                    // =================================================================
+                    PointerEventKind::DoubleClick if pe.button == Some(PointerButton::Primary) => {
+                        if phase == EventPhase::Target {
+                            let hit_cell = self.inner.body().hit_test(local_x, local_y);
                             if let Some(cell_id) = hit_cell {
-                                // Emit ExtendToRow to update selection range
-                                self.inner.handle_intent(&TabularIntent::Selection(
-                                    SelectionIntent::ExtendToRow {
-                                        row_id: cell_id.row_id,
-                                    },
-                                ));
-                            }
-                        }
-                        false
-                    }
-                    PointerEventKind::Up => {
-                        // RFC-HAL-135: End drag - clear anchor
-                        // Pointer capture is auto-released by event system
-                        self.drag_anchor = None;
-                        false
-                    }
-                    PointerEventKind::DoubleClick => {
-                        if pe.button == Some(PointerButton::Primary) {
-                            // RFC-HAL-180: Double click → RowActivateIntent (emit only).
-                            // Selection already handled by preceding Down event.
-                            if let Some(cell_id) =
-                                self.inner.body().hit_test(tabular_local_x, tabular_local_y)
-                            {
                                 self.emit_activate(cell_id.row_id);
                                 return true;
                             }
                         }
                         false
                     }
+
                     _ => false,
                 }
             }
-            Event::Key(ke) if ke.is_down && !ke.is_repeat => {
+
+            // =====================================================================
+            // Keyboard: Navigation + Selection (mirrors List, list.rs:1906-2031)
+            // Target phase only
+            // =====================================================================
+            Event::Key(ke) if phase == EventPhase::Target && ke.is_down => {
+                // TRACE-LISTVIEW: Log keyboard event
+                #[cfg(feature = "trace-listview")]
+                tracing::info!(
+                    "[LISTVIEW.handle_event] KEY phase={:?} key={:?} mods={:?}",
+                    phase,
+                    ke.key_code,
+                    ke.modifiers
+                );
+
+                let shift = ke.modifiers.shift;
+                let ctrl_or_cmd = ke.modifiers.ctrl || ke.modifiers.meta;
+
                 match ke.key_code {
+                    // Enter: Activate focused row (list.rs:2004)
                     KeyCode::Enter => {
-                        // RFC-HAL-180: Enter → RowActivateIntent for focused row.
                         if let Some(cell_id) = self.inner.focus_state().focused() {
                             self.emit_activate(cell_id.row_id);
                             return true;
                         }
                         false
                     }
+
+                    // Up/Down navigation (list.rs:1916-1940)
                     KeyCode::Up | KeyCode::Down => {
-                        // RFC-HAL-175: Arrow keys → Navigation intent
                         let direction = if ke.key_code == KeyCode::Up {
                             NavigationDirection::Up
                         } else {
@@ -384,22 +495,25 @@ impl Widget for ListView {
                             .focused()
                             .map(|c| (c.row_id, c.column_id));
 
-                        // RFC-HAL-175: Navigate focus
+                        // Navigate focus
                         self.inner.handle_intent(&TabularIntent::Focus(
                             FocusIntent::RequestNavigate { from, direction },
                         ));
 
-                        // After navigation, update selection based on modifiers
+                        // Update selection based on modifiers (list.rs behavior)
                         if let Some(cell_id) = self.inner.focus_state().focused() {
-                            if ke.modifiers.shift {
-                                // RFC-HAL-178: Shift+Arrow extends selection range
+                            if shift {
+                                // Shift+Arrow: extend selection (list.rs:1917-1919)
                                 self.inner.handle_intent(&TabularIntent::Selection(
                                     SelectionIntent::ExtendToRow {
                                         row_id: cell_id.row_id,
                                     },
                                 ));
+                            } else if ctrl_or_cmd {
+                                // Ctrl+Arrow: move focus only, no selection change
+                                // (list.rs:1920-1922) - already moved focus above
                             } else {
-                                // RFC-HAL-178: Plain arrow selects focused row
+                                // Plain arrow: move focus and select (list.rs:1927)
                                 self.inner.handle_intent(&TabularIntent::Selection(
                                     SelectionIntent::SelectRow {
                                         row_id: cell_id.row_id,
@@ -407,12 +521,106 @@ impl Widget for ListView {
                                 ));
                             }
                         }
-
                         true
                     }
+
+                    // Home/End navigation (list.rs:1942-1965)
+                    KeyCode::Home | KeyCode::End => {
+                        let direction = if ke.key_code == KeyCode::Home {
+                            NavigationDirection::Home
+                        } else {
+                            NavigationDirection::End
+                        };
+
+                        let from = self
+                            .inner
+                            .focus_state()
+                            .focused()
+                            .map(|c| (c.row_id, c.column_id));
+
+                        self.inner.handle_intent(&TabularIntent::Focus(
+                            FocusIntent::RequestNavigate { from, direction },
+                        ));
+
+                        if let Some(cell_id) = self.inner.focus_state().focused() {
+                            if shift {
+                                self.inner.handle_intent(&TabularIntent::Selection(
+                                    SelectionIntent::ExtendToRow {
+                                        row_id: cell_id.row_id,
+                                    },
+                                ));
+                            } else if !ctrl_or_cmd {
+                                self.inner.handle_intent(&TabularIntent::Selection(
+                                    SelectionIntent::SelectRow {
+                                        row_id: cell_id.row_id,
+                                    },
+                                ));
+                            }
+                        }
+                        true
+                    }
+
+                    // PageUp/PageDown (list.rs:1966-1998)
+                    KeyCode::PageUp | KeyCode::PageDown => {
+                        let direction = if ke.key_code == KeyCode::PageUp {
+                            NavigationDirection::PageUp
+                        } else {
+                            NavigationDirection::PageDown
+                        };
+
+                        let from = self
+                            .inner
+                            .focus_state()
+                            .focused()
+                            .map(|c| (c.row_id, c.column_id));
+
+                        self.inner.handle_intent(&TabularIntent::Focus(
+                            FocusIntent::RequestNavigate { from, direction },
+                        ));
+
+                        if let Some(cell_id) = self.inner.focus_state().focused() {
+                            if shift {
+                                self.inner.handle_intent(&TabularIntent::Selection(
+                                    SelectionIntent::ExtendToRow {
+                                        row_id: cell_id.row_id,
+                                    },
+                                ));
+                            } else if !ctrl_or_cmd {
+                                self.inner.handle_intent(&TabularIntent::Selection(
+                                    SelectionIntent::SelectRow {
+                                        row_id: cell_id.row_id,
+                                    },
+                                ));
+                            }
+                        }
+                        true
+                    }
+
+                    // Space: toggle focused row (list.rs:2001)
+                    KeyCode::Space => {
+                        if let Some(cell_id) = self.inner.focus_state().focused() {
+                            self.inner.handle_intent(&TabularIntent::Selection(
+                                SelectionIntent::ToggleRow {
+                                    row_id: cell_id.row_id,
+                                },
+                            ));
+                            return true;
+                        }
+                        false
+                    }
+
+                    // Escape: clear selection (list.rs:2005-2020)
+                    KeyCode::Escape => {
+                        self.inner.handle_intent(&TabularIntent::Selection(
+                            SelectionIntent::ClearSelection,
+                        ));
+                        true
+                    }
+
                     _ => false,
                 }
             }
+
             _ => false,
         }
     }

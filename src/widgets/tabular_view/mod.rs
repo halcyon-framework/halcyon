@@ -876,6 +876,12 @@ impl TabularView {
     /// Focus, sort, tree intents never call this path.
     /// INV-178-2: FocusState is never mutated here.
     fn handle_selection_intent(&mut self, intent: &intents::SelectionIntent) {
+        // TRACE-LISTVIEW: Log selection state before/after
+        #[cfg(feature = "trace-listview")]
+        let before_count = self.selection_state.selected_rows.len();
+        #[cfg(feature = "trace-listview")]
+        let before_anchor = self.selection_state.anchor;
+
         match intent {
             intents::SelectionIntent::SelectRow { row_id } => {
                 let new_anchor = Some(*row_id);
@@ -938,6 +944,17 @@ impl TabularView {
                 }
             }
         }
+
+        // TRACE-LISTVIEW: Log selection state after
+        #[cfg(feature = "trace-listview")]
+        tracing::info!(
+            "[TABULAR.handle_selection_intent] intent={:?} before=(anchor={:?}, count={}) after=(anchor={:?}, count={})",
+            intent,
+            before_anchor,
+            before_count,
+            self.selection_state.anchor,
+            self.selection_state.selected_rows.len()
+        );
     }
 
     /// Compute all rows between anchor and target in effective order.

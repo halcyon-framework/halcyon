@@ -7,6 +7,7 @@ edition = "2024"
 default = []
 test-harness = []           # Enables test-only APIs for widget testing
 list-view-tests = []        # Enables ListView RFC compliance tests
+trace-listview = []         # Enables ListView/TabularView hit-test tracing
 
 [dependencies]
 winit = "0.30.12"

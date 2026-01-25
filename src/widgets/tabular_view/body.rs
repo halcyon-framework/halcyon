@@ -377,6 +377,20 @@ impl BodyDomain {
     /// Point should be in TabularView coordinates.
     /// Returns cell ID if hit, None otherwise.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<CellId> {
+        // TRACE-LISTVIEW: Log hit_test entry point
+        #[cfg(feature = "trace-listview")]
+        {
+            let contains = self.viewport.contains_point(x, y);
+            tracing::info!(
+                "[BODY.hit_test] input=({:.1},{:.1}) viewport={:?} scroll_y={:.1} contains={}",
+                x,
+                y,
+                self.viewport,
+                self.scroll_y,
+                contains
+            );
+        }
+
         // Check if in body bounds
         if !self.viewport.contains_point(x, y) {
             return None;
@@ -386,8 +400,24 @@ impl BodyDomain {
         let local_x = x + self.scroll_x;
         let local_y = y - self.viewport.y + self.scroll_y;
 
+        #[cfg(feature = "trace-listview")]
+        tracing::info!(
+            "[BODY.hit_test] local_y={:.1} (y={:.1} - viewport.y={:.1} + scroll_y={:.1})",
+            local_y,
+            y,
+            self.viewport.y,
+            self.scroll_y
+        );
+
         // Find row at y position
-        let row_index = self.row_model.row_at_y(local_y)?;
+        let row_index = self.row_model.row_at_y(local_y);
+        #[cfg(feature = "trace-listview")]
+        tracing::info!(
+            "[BODY.hit_test] row_at_y({:.1}) -> {:?}",
+            local_y,
+            row_index
+        );
+        let row_index = row_index?;
         let row_id = self.row_model.get(row_index)?;
 
         // Find column at x position

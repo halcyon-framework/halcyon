@@ -1146,6 +1146,14 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         // Phase 4: Update each ListView's inner TabularView visible range
         // INV-SCROLL-SYNC-LISTVIEW: ListView wraps TabularView; sync through to inner
         for lv_id in list_view_nodes {
+            // TRACE-LISTVIEW: Log scroll sync to ListView
+            #[cfg(feature = "trace-listview")]
+            tracing::info!(
+                "[PRE-SCROLL-SYNC] ListView lv_id={:?} scroll_y={:.1}",
+                lv_id,
+                scroll_y
+            );
+
             let changed = if let Some(node) = tree.node_mut(lv_id) {
                 if let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() {
                     lv.tabular_view_mut()
@@ -1251,6 +1259,14 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         // Phase 4: Update each ListView's inner TabularView visible range
         // INV-SCROLL-SYNC-LISTVIEW: ListView wraps TabularView; sync through to inner
         for lv_id in list_view_nodes {
+            // TRACE-LISTVIEW: Log scroll sync to ListView (post-layout)
+            #[cfg(feature = "trace-listview")]
+            tracing::info!(
+                "[POST-SCROLL-SYNC] ListView lv_id={:?} scroll_y={:.1}",
+                lv_id,
+                scroll_y
+            );
+
             let changed = if let Some(node) = tree.node_mut(lv_id) {
                 if let Some(lv) = node.widget.as_any_mut().downcast_mut::<ListView>() {
                     lv.tabular_view_mut()
