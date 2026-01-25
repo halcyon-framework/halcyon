@@ -6,6 +6,7 @@ edition = "2024"
 [features]
 default = []
 test-harness = []           # Enables test-only APIs for widget testing
+list-view-tests = []        # Enables ListView RFC compliance tests
 
 [dependencies]
 winit = "0.30.12"

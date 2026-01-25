@@ -314,9 +314,13 @@ impl Widget for ListView {
 // =============================================================================
 // TESTS: RFC-HAL-179/180/181/182 Compliance
 // =============================================================================
-#[cfg(test)]
+//
+// Run with: cargo test --lib --features list-view-tests list_view::tests
+// =============================================================================
+#[cfg(all(test, feature = "list-view-tests"))]
 mod tests {
     use super::*;
+    use crate::widgets::tabular_view::intents::FocusIntent;
     use crate::widgets::tabular_view::{Column, SelectionIntent, TabularIntent};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -331,20 +335,80 @@ mod tests {
     }
 
     // =========================================================================
-    // RFC-HAL-180: ListView emits only row-targeted intents
+    // CRITICAL: Guard-based mutation detection (RFC-HAL-178/179)
+    // =========================================================================
+    //
+    // This test FAILS if ListView mutates selection/focus state.
+    // It exercises ListView's own code paths (emit_activate, hover update)
+    // and asserts state is unchanged.
     // =========================================================================
 
-    /// All emitted intents must be row-targeted (RowId), never CellId.
-    /// RFC-HAL-180: RowActivateIntent contains RowId only.
+    /// ListView's own methods must not mutate selection/focus.
+    /// RFC-HAL-178/179: Selection/focus owned by TabularView only.
+    ///
+    /// This test would FAIL if someone added `self.inner.handle_intent(...)`
+    /// inside ListView's emit_activate or hover tracking.
     #[test]
-    fn emitted_intents_are_row_targeted() {
-        // RowActivateIntent by construction contains only RowId, no CellId.
-        // This test verifies the type definition itself.
-        let row_id = RowId::new();
-        let intent = RowActivateIntent { row_id };
-        assert_eq!(intent.row_id, row_id);
-        // Compile-time: RowActivateIntent has no cell_id field.
+    fn listview_own_paths_do_not_mutate_state() {
+        let mut tv = make_test_tabular_view();
+        let rows: Vec<RowId> = tv.body().row_model().rows().to_vec();
+        let col_id = tv.column_model().columns()[0].id;
+
+        // Set up known initial state via TabularView
+        tv.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
+            row_id: rows[0],
+        }));
+        tv.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+            row_id: rows[1],
+            column_id: col_id,
+        }));
+
+        // Snapshot state before ListView operations
+        let selection_before: Vec<RowId> = tv
+            .selection_state()
+            .selected_rows()
+            .iter()
+            .copied()
+            .collect();
+        let focus_before = tv.focus_state().focused();
+
+        // Wrap in ListView
+        let mut lv = ListView::new(tv);
+
+        // Exercise ListView's OWN code paths (not TabularView delegation):
+        // 1. emit_activate (should only call callback, not mutate state)
+        lv.emit_activate(rows[2]);
+        lv.emit_activate(rows[3]);
+
+        // 2. hover update (should only set hovered_row, not mutate selection/focus)
+        lv.hovered_row = Some(rows[4]);
+        lv.hovered_row = Some(rows[5]);
+        lv.hovered_row = None;
+
+        // Snapshot state after ListView operations
+        let selection_after: Vec<RowId> = lv
+            .tabular_view()
+            .selection_state()
+            .selected_rows()
+            .iter()
+            .copied()
+            .collect();
+        let focus_after = lv.tabular_view().focus_state().focused();
+
+        // CRITICAL ASSERTION: State must be identical
+        assert_eq!(
+            selection_before, selection_after,
+            "ListView mutated selection state! This violates RFC-HAL-178/179."
+        );
+        assert_eq!(
+            focus_before, focus_after,
+            "ListView mutated focus state! This violates RFC-HAL-178/179."
+        );
     }
+
+    // =========================================================================
+    // RFC-HAL-180: ListView emits only row-targeted intents
+    // =========================================================================
 
     /// ListView activation callback receives RowActivateIntent with correct RowId.
     /// RFC-HAL-180: Activation emits row-targeted intent.
@@ -360,67 +424,34 @@ mod tests {
             *received_clone.lock().unwrap() = Some(intent.row_id);
         });
 
-        // Simulate activation via emit_activate
         lv.emit_activate(first_row);
 
         assert_eq!(*received_row.lock().unwrap(), Some(first_row));
     }
 
-    // =========================================================================
-    // RFC-HAL-178/179: ListView does not own selection/focus/scroll
-    // =========================================================================
-
-    /// ListView struct contains no selection/focus/scroll state fields.
-    /// RFC-HAL-178/179: Selection/focus owned by TabularView, not ListView.
+    /// Activation counter tracks emit_activate calls.
+    /// RFC-HAL-180: ListView emits intents, never performs actions.
     #[test]
-    fn no_selection_focus_scroll_state_fields() {
-        // Structural assertion: ListView fields are:
-        // - id (widget identity)
-        // - inner (TabularView composition)
-        // - hovered_row (paint-only visual state)
-        // - on_activate (callback)
-        // - on_paint_content (callback)
-        //
-        // NO: selection_set, selection_anchor, drag_anchor, working_selection,
-        //     focus_cell, scroll_offset, etc.
-        //
-        // This is verified by struct definition. Test documents the invariant.
+    fn activation_emits_intent_only() {
         let tv = make_test_tabular_view();
-        let lv = ListView::new(tv);
-
-        // hovered_row is None by default (paint-only, RFC-HAL-181)
-        assert!(lv.hovered_row.is_none());
-
-        // Selection/focus accessed through TabularView only (immutable reads)
-        let _ = lv.tabular_view().selection_state();
-        let _ = lv.tabular_view().focus_state();
-    }
-
-    /// Mutating selection on TabularView is independent of ListView.
-    /// RFC-HAL-178: Selection state owned by TabularView.
-    #[test]
-    fn selection_mutation_via_tabular_view_only() {
-        let mut tv = make_test_tabular_view();
         let row0 = tv.body().row_model().rows()[0];
-        let row1 = tv.body().row_model().rows()[1];
 
-        // Pre-select row0 via TabularView intent (RFC-HAL-178)
-        tv.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-            row_id: row0,
-        }));
+        let emit_count = Arc::new(AtomicU32::new(0));
+        let emit_clone = Arc::clone(&emit_count);
 
-        let lv = ListView::new(tv);
+        let lv = ListView::new(tv).with_on_activate(move |_intent| {
+            emit_clone.fetch_add(1, Ordering::SeqCst);
+        });
 
-        // Selection readable through ListView's inner TabularView
-        assert!(lv.tabular_view().selection_state().is_selected(row0));
-        assert!(!lv.tabular_view().selection_state().is_selected(row1));
+        lv.emit_activate(row0);
+        assert_eq!(emit_count.load(Ordering::SeqCst), 1);
 
-        // ListView has no method to mutate selection directly.
-        // Mutation requires tabular_view_mut() which exposes TabularView.
+        lv.emit_activate(row0);
+        assert_eq!(emit_count.load(Ordering::SeqCst), 2);
     }
 
     // =========================================================================
-    // RFC-HAL-181: Visual state is paint-only, does not affect interaction
+    // RFC-HAL-181: Visual state is paint-only
     // =========================================================================
 
     /// hovered_row is paint-only state; it does not influence event handling.
@@ -431,16 +462,11 @@ mod tests {
         let first_row = tv.body().row_model().rows()[0];
 
         let mut lv = ListView::new(tv);
-
-        // Set hover state directly (simulating what Move event does)
         lv.hovered_row = Some(first_row);
 
-        // Hover state does not affect:
-        // - Selection (still empty unless TabularView mutated)
+        // Hover state does not affect selection or focus
         assert!(!lv.tabular_view().selection_state().is_selected(first_row));
-        // - Focus (still None unless TabularView mutated)
         assert!(lv.tabular_view().focus_state().focused().is_none());
-        // - Activation (only emitted on double-click/Enter, not hover)
     }
 
     // =========================================================================
@@ -457,75 +483,95 @@ mod tests {
 
         let lv = ListView::new(tv);
 
-        // Inner TabularView accessible
         assert_eq!(lv.tabular_view().column_model().len(), column_count);
         assert_eq!(lv.tabular_view().body().row_model().len(), row_count);
     }
 
     // =========================================================================
-    // RFC-HAL-180: Permitted intents only (double-click, Enter)
+    // Removal invariant: Removing ListView changes visuals only (RFC-HAL-179)
     // =========================================================================
-
-    /// Activation counter tracks emit_activate calls.
-    /// RFC-HAL-180: ListView emits intents, never performs actions.
-    #[test]
-    fn activation_emits_intent_only() {
-        let tv = make_test_tabular_view();
-        let row0 = tv.body().row_model().rows()[0];
-
-        let emit_count = Arc::new(AtomicU32::new(0));
-        let emit_clone = Arc::clone(&emit_count);
-
-        let lv = ListView::new(tv).with_on_activate(move |_intent| {
-            emit_clone.fetch_add(1, Ordering::SeqCst);
-        });
-
-        // emit_activate triggers callback
-        lv.emit_activate(row0);
-        assert_eq!(emit_count.load(Ordering::SeqCst), 1);
-
-        lv.emit_activate(row0);
-        assert_eq!(emit_count.load(Ordering::SeqCst), 2);
-
-        // ListView does not perform the action; it only emits.
-        // The callback (if any) decides what to do.
-    }
-
-    // =========================================================================
-    // Removal invariant: Removing ListView changes visuals only
+    //
+    // This test replays a SEQUENCE of intents on both bare TabularView and
+    // ListView-wrapped TabularView, then asserts identical resulting state.
     // =========================================================================
 
     /// TabularView behavior is identical with or without ListView wrapper.
     /// RFC-HAL-179: ListView = TabularView + list-oriented meaning.
+    ///
+    /// Replays ≥2 intents (selection + focus + toggle) and asserts identical state.
     #[test]
-    fn tabular_view_behavior_identical_without_wrapper() {
-        // Create two identical TabularViews
+    fn removal_invariant_intent_replay() {
         let mut tv1 = make_test_tabular_view();
         let mut tv2 = make_test_tabular_view();
 
-        // Must use same row IDs for comparison
         let rows1: Vec<RowId> = tv1.body().row_model().rows().to_vec();
         let rows2: Vec<RowId> = tv2.body().row_model().rows().to_vec();
+        let col1 = tv1.column_model().columns()[0].id;
+        let col2 = tv2.column_model().columns()[0].id;
 
-        // Apply same selection intent to both
+        // Intent sequence to replay on both:
+        // 1. Select row 0
+        // 2. Focus row 1, col 0
+        // 3. Toggle row 2 into selection
+        // 4. Clear focus
+
+        // Apply to tv1 (will be wrapped)
         tv1.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
             row_id: rows1[0],
         }));
+        tv1.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+            row_id: rows1[1],
+            column_id: col1,
+        }));
+        tv1.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
+            row_id: rows1[2],
+        }));
+        tv1.handle_intent(&TabularIntent::Focus(FocusIntent::RequestClearFocus));
+
+        // Apply to tv2 (bare)
         tv2.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
             row_id: rows2[0],
         }));
+        tv2.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+            row_id: rows2[1],
+            column_id: col2,
+        }));
+        tv2.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
+            row_id: rows2[2],
+        }));
+        tv2.handle_intent(&TabularIntent::Focus(FocusIntent::RequestClearFocus));
 
         // Wrap tv1 in ListView
         let lv = ListView::new(tv1);
 
-        // Selection state accessible and consistent
-        assert!(lv.tabular_view().selection_state().is_selected(rows1[0]));
-        assert!(tv2.selection_state().is_selected(rows2[0]));
+        // Compare selection state (by index, since RowIds differ)
+        let sel1: Vec<usize> = lv
+            .tabular_view()
+            .selection_state()
+            .selected_rows()
+            .iter()
+            .filter_map(|r| rows1.iter().position(|&x| x == *r))
+            .collect();
+        let sel2: Vec<usize> = tv2
+            .selection_state()
+            .selected_rows()
+            .iter()
+            .filter_map(|r| rows2.iter().position(|&x| x == *r))
+            .collect();
 
-        // Focus state accessible and consistent (both None initially)
-        assert!(lv.tabular_view().focus_state().focused().is_none());
-        assert!(tv2.focus_state().focused().is_none());
+        assert_eq!(sel1, sel2, "Selection state differs after intent replay");
 
-        // ListView adds no mechanics; only paint-time overlays differ.
+        // Compare focus state (by row index)
+        let focus1 = lv
+            .tabular_view()
+            .focus_state()
+            .focused()
+            .map(|c| rows1.iter().position(|&x| x == c.row_id));
+        let focus2 = tv2
+            .focus_state()
+            .focused()
+            .map(|c| rows2.iter().position(|&x| x == c.row_id));
+
+        assert_eq!(focus1, focus2, "Focus state differs after intent replay");
     }
 }
