@@ -26,16 +26,67 @@ pub struct RowActivateIntent {
     pub row_id: RowId,
 }
 
+// =============================================================================
+// INVARIANTS: ContentPaintFn (RFC-HAL-173 Content Rendering Extension Point)
+// =============================================================================
+//
+// This callback is a NARROWLY-SCOPED extension point for RFC-HAL-173 content
+// rendering ONLY. It is NOT a general-purpose render hook.
+//
+// HARD INVARIANTS (violations are architectural bugs):
+//
+// 1. PAINT-ONLY: Callback must perform rendering operations exclusively.
+//    No side effects. No state mutation. No event dispatch.
+//
+// 2. NO MUTATION: Callback must NOT mutate:
+//    - ListView state
+//    - TabularView state (received as &TabularView, immutable by construction)
+//    - Any engine state (LayoutContext, EventContext are not exposed)
+//    - PaintContext.scene is append-only for rendering; no widget state access
+//
+// 3. NO CACHING: Callback must NOT cache or retain:
+//    - Geometry values (projections, rects, offsets)
+//    - References to TabularView or its internals
+//    - Any data across frames
+//    Projections are recomputed each frame; cached values will be stale.
+//
+// 4. NO ORDERING ASSUMPTIONS: Callback must NOT depend on:
+//    - Projection iteration order
+//    - Projection stability across frames
+//    - Specific projection count (virtualization changes visible set)
+//
+// 5. NO LAYOUT/EVENT INTERFERENCE: Callback must NOT:
+//    - Trigger layout invalidation
+//    - Dispatch or consume events
+//    - Modify hit-test behavior
+//    - Affect scroll state
+//
+// 6. SCOPE: This extension point exists SOLELY to implement RFC-HAL-173
+//    content rendering (text, icons, images in cells). Any behavior expansion
+//    REQUIRES A NEW RFC.
+//
+// WHY THESE INVARIANTS EXIST:
+// - ListView must remain a pure semantic wrapper over TabularView
+// - Geometry/content separation (RFC-HAL-173) must be preserved
+// - Scroll sync and virtualization depend on predictable state
+// - Future maintainers must not abuse this as a general hook
+//
+// =============================================================================
+
 /// Content paint callback signature for ListView.
 ///
 /// Called after ListView paints row backgrounds (selection/hover/focus)
 /// but before TabularView structural painting. Use this to render cell content
-/// (text, icons, etc.) based on content_projections.
+/// (text, icons, etc.) based on `content_projections`.
 ///
-/// Arguments:
-/// - `cx`: Paint context with scene, theme, text engine
+/// # Arguments
+/// - `cx`: Paint context with scene, theme, text engine (append-only rendering)
 /// - `rect`: Widget rect in parent coordinates
-/// - `tabular`: Reference to inner TabularView for reading content_projections
+/// - `tabular`: Immutable reference to inner TabularView for reading projections
+///
+/// # Invariants
+/// See INVARIANTS block above. This is paint-only, RFC-HAL-173 scoped.
+/// Mutation, caching, and side effects are prohibited.
 pub type ContentPaintFn = Box<dyn Fn(&mut PaintContext<'_>, RectF, &TabularView) + Send + Sync>;
 
 /// ListView — semantic wrapper over TabularView.
@@ -71,14 +122,28 @@ impl ListView {
         self
     }
 
-    /// Set a callback for painting cell content.
+    /// Set a callback for painting cell content (RFC-HAL-173).
     ///
-    /// The callback is invoked during paint() after row backgrounds are drawn
+    /// The callback is invoked during `paint()` after row backgrounds are drawn
     /// but before TabularView structural elements. Use this to render text,
-    /// icons, or other content based on TabularView::body().content_projections().
+    /// icons, or other content based on `TabularView::body().content_projections()`.
     ///
     /// This allows ListView to be used directly in the widget tree while
     /// external code controls content rendering.
+    ///
+    /// # Invariants (BINDING)
+    ///
+    /// This is a **narrowly-scoped RFC-HAL-173 extension point**, not a general
+    /// render hook. The callback:
+    ///
+    /// - **Must be paint-only** — no side effects, no state mutation
+    /// - **Must not mutate** ListView, TabularView, or engine state
+    /// - **Must not cache** geometry or references across frames
+    /// - **Must not depend** on projection ordering or stability
+    /// - **Must not trigger** layout invalidation or event dispatch
+    ///
+    /// See `ContentPaintFn` invariants block for full rationale.
+    /// Behavior expansion requires a new RFC.
     pub fn with_on_paint_content(
         mut self,
         f: impl Fn(&mut PaintContext<'_>, RectF, &TabularView) + Send + Sync + 'static,
@@ -148,8 +213,20 @@ impl Widget for ListView {
             }
         }
 
-        // Call content paint callback if set (for rendering text, icons, etc.)
+        // =========================================================================
+        // PAINT-ONLY ZONE: Content callback invocation (RFC-HAL-173)
+        // =========================================================================
+        // INVARIANT: Callback must NOT mutate state, cache geometry, or dispatch
+        // events. TabularView is passed as &immutable. PaintContext.scene is
+        // append-only for rendering. Any violation breaks scroll sync and
+        // virtualization guarantees. See ContentPaintFn invariants.
+        // =========================================================================
         if let Some(ref paint_content) = self.on_paint_content {
+            #[cfg(debug_assertions)]
+            {
+                // Debug marker: entering paint-only callback zone.
+                // If you're debugging state corruption, check callback implementation.
+            }
             paint_content(cx, rect, &self.inner);
         }
 
