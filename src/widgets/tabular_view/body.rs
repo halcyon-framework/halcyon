@@ -64,10 +64,13 @@ pub struct BodyDomain {
     content_projections: Vec<CellContentProjection>,
     /// Viewport rect (relative to TabularView origin).
     viewport: RectF,
-    /// Vertical scroll offset.
+    /// Vertical scroll offset (received from ScrollArea, not owned).
     scroll_y: f32,
     /// Horizontal scroll offset.
     scroll_x: f32,
+    /// Cached visible range (first, last) indices for change detection.
+    /// Used to determine if layout invalidation is needed on scroll.
+    cached_visible_range: (usize, usize),
 }
 
 impl BodyDomain {
@@ -81,6 +84,7 @@ impl BodyDomain {
             viewport: RectF::zero(),
             scroll_y: 0.0,
             scroll_x: 0.0,
+            cached_visible_range: (0, 0),
         }
     }
 
@@ -94,6 +98,7 @@ impl BodyDomain {
             viewport: RectF::zero(),
             scroll_y: 0.0,
             scroll_x: 0.0,
+            cached_visible_range: (0, 0),
         }
     }
 
@@ -138,6 +143,71 @@ impl BodyDomain {
     /// and must not modify column widths or offsets.
     pub fn set_scroll_x(&mut self, offset: f32) {
         self.scroll_x = offset;
+    }
+
+    /// Update visible range from external scroll offset (like List pattern).
+    ///
+    /// This is called by the scroll sync mechanism (post_layout_sync_scroll_to_tabular_views)
+    /// to update the scroll offset and detect if the visible range changed.
+    ///
+    /// Returns true if the visible range changed (caller should mark layout dirty).
+    ///
+    /// INV-SCROLL-SYNC: TabularView receives scroll from ScrollArea via this method,
+    /// matching the List widget's update_visible_range_from_scroll pattern.
+    pub fn update_visible_range_from_scroll(
+        &mut self,
+        scroll_y: f32,
+        sorted_indices: &[usize],
+    ) -> bool {
+        self.scroll_y = scroll_y;
+
+        // Compute new visible range
+        let new_range = self.compute_visible_range(sorted_indices);
+
+        // Check if changed
+        let changed = new_range != self.cached_visible_range;
+        self.cached_visible_range = new_range;
+        changed
+    }
+
+    /// Pure helper: compute visible range from current scroll and viewport.
+    ///
+    /// Returns (first_visible_sorted_idx, last_visible_sorted_idx) tuple.
+    /// Matches List's compute_visible_range_* pattern.
+    ///
+    /// This is public for testing the visible range computation invariants.
+    pub fn compute_visible_range(&self, sorted_indices: &[usize]) -> (usize, usize) {
+        if self.row_model.is_empty() || sorted_indices.is_empty() || self.viewport.height <= 0.0 {
+            return (0, 0);
+        }
+
+        let viewport_top = self.scroll_y;
+        let viewport_bottom = viewport_top + self.viewport.height;
+
+        // Find first visible row in sorted order
+        let mut cumulative_height = 0.0;
+        let mut first_visible = sorted_indices.len();
+
+        for (sorted_idx, &row_index) in sorted_indices.iter().enumerate() {
+            let row_height = self.row_model.height_at(row_index);
+            if cumulative_height + row_height > viewport_top {
+                first_visible = sorted_idx;
+                break;
+            }
+            cumulative_height += row_height;
+        }
+
+        // Find last visible row
+        let mut last_visible = first_visible;
+        for &row_index in sorted_indices.iter().skip(first_visible) {
+            if cumulative_height > viewport_bottom {
+                break;
+            }
+            cumulative_height += self.row_model.height_at(row_index);
+            last_visible += 1;
+        }
+
+        (first_visible, last_visible)
     }
 
     /// Get total content height.

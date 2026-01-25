@@ -26,6 +26,18 @@ pub struct RowActivateIntent {
     pub row_id: RowId,
 }
 
+/// Content paint callback signature for ListView.
+///
+/// Called after ListView paints row backgrounds (selection/hover/focus)
+/// but before TabularView structural painting. Use this to render cell content
+/// (text, icons, etc.) based on content_projections.
+///
+/// Arguments:
+/// - `cx`: Paint context with scene, theme, text engine
+/// - `rect`: Widget rect in parent coordinates
+/// - `tabular`: Reference to inner TabularView for reading content_projections
+pub type ContentPaintFn = Box<dyn Fn(&mut PaintContext<'_>, RectF, &TabularView) + Send + Sync>;
+
 /// ListView — semantic wrapper over TabularView.
 ///
 /// RFC-HAL-179: ListView = TabularView + list-oriented meaning.
@@ -37,6 +49,7 @@ pub struct ListView {
     inner: TabularView,
     hovered_row: Option<RowId>,
     on_activate: Option<Box<dyn Fn(RowActivateIntent) + Send + Sync>>,
+    on_paint_content: Option<ContentPaintFn>,
 }
 
 impl ListView {
@@ -46,6 +59,7 @@ impl ListView {
             inner,
             hovered_row: None,
             on_activate: None,
+            on_paint_content: None,
         }
     }
 
@@ -54,6 +68,22 @@ impl ListView {
         f: impl Fn(RowActivateIntent) + Send + Sync + 'static,
     ) -> Self {
         self.on_activate = Some(Box::new(f));
+        self
+    }
+
+    /// Set a callback for painting cell content.
+    ///
+    /// The callback is invoked during paint() after row backgrounds are drawn
+    /// but before TabularView structural elements. Use this to render text,
+    /// icons, or other content based on TabularView::body().content_projections().
+    ///
+    /// This allows ListView to be used directly in the widget tree while
+    /// external code controls content rendering.
+    pub fn with_on_paint_content(
+        mut self,
+        f: impl Fn(&mut PaintContext<'_>, RectF, &TabularView) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_paint_content = Some(Box::new(f));
         self
     }
 
@@ -118,7 +148,12 @@ impl Widget for ListView {
             }
         }
 
-        // Delegate content painting to TabularView.
+        // Call content paint callback if set (for rendering text, icons, etc.)
+        if let Some(ref paint_content) = self.on_paint_content {
+            paint_content(cx, rect, &self.inner);
+        }
+
+        // Delegate structural painting to TabularView.
         self.inner.paint(cx, rect, children);
     }
 

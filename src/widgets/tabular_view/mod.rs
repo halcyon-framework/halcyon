@@ -546,6 +546,26 @@ impl TabularView {
         self.body.scroll_y()
     }
 
+    /// Update visible range from external scroll offset (like List pattern).
+    ///
+    /// This is called by the scroll sync mechanism (post_layout_sync_scroll_to_tabular_views)
+    /// to update the scroll offset and detect if the visible range changed.
+    ///
+    /// Returns true if the visible range changed (caller should mark layout dirty).
+    ///
+    /// INV-SCROLL-SYNC: TabularView receives scroll from ScrollArea via this method,
+    /// matching the List widget's update_visible_range_from_scroll pattern.
+    ///
+    /// RFC-HAL-174 INV-174-5: Scroll during editing → Cancel.
+    pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
+        // Handle edit destabilization
+        if self.is_editing() && scroll_y != self.body.scroll_y() {
+            self.cancel_edit_for_destabilization();
+        }
+        self.body
+            .update_visible_range_from_scroll(scroll_y, &self.sorted_indices)
+    }
+
     // =========================================================================
     // Sort State Access (RFC-HAL-171)
     // =========================================================================
@@ -1869,5 +1889,139 @@ mod tests {
         let focused = view.focus_state().focused().unwrap();
         assert_eq!(focused.row_id, rows[0]);
         assert_eq!(focused.column_id, cols[0]);
+    }
+
+    // =========================================================================
+    // Scroll + Virtualization Tests (regression for hit-testing after scroll)
+    // =========================================================================
+
+    #[test]
+    fn test_update_visible_range_from_scroll_returns_changed() {
+        // Setup: Create view with many rows
+        let mut view = TabularView::new();
+        view.add_column(Column::new(100.0));
+
+        let row_ids: Vec<row::RowId> = (0..100).map(|_| row::RowId::new()).collect();
+        for &id in &row_ids {
+            view.add_row_with_height(id, 30.0); // 30px per row, 3000px total
+        }
+
+        // Simulate first layout to set viewport and sorted_indices
+        // (In real usage, layout() does this)
+        view.body.set_viewport(RectF::new(0.0, 0.0, 100.0, 300.0)); // 300px viewport = ~10 rows
+        view.sorted_indices = (0..100).collect();
+
+        // First call should return true (initial state change)
+        let changed1 = view.update_visible_range_from_scroll(0.0);
+        // Note: Initial state is (0,0), scrolling to 0.0 computes a non-empty range
+        // so this should return true
+        assert!(
+            changed1,
+            "First scroll sync should detect change from initial state"
+        );
+
+        // Same scroll offset should return false
+        let changed2 = view.update_visible_range_from_scroll(0.0);
+        assert!(
+            !changed2,
+            "Same scroll offset should not change visible range"
+        );
+
+        // Different scroll offset should return true
+        let changed3 = view.update_visible_range_from_scroll(300.0); // Scroll down 10 rows
+        assert!(
+            changed3,
+            "Different scroll offset should change visible range"
+        );
+    }
+
+    #[test]
+    fn test_hit_test_after_scroll_targets_correct_row() {
+        // Setup: Create view with 100 rows of 30px height
+        let mut view = TabularView::new();
+        view.add_column(Column::new(100.0));
+
+        let row_ids: Vec<row::RowId> = (0..100).map(|_| row::RowId::new()).collect();
+        for &id in &row_ids {
+            view.add_row_with_height(id, 30.0);
+        }
+
+        // Simulate layout: viewport is 300px tall (fits ~10 rows)
+        let header_height = 0.0;
+        let viewport_height = 300.0;
+        view.body
+            .set_viewport(RectF::new(0.0, header_height, 100.0, viewport_height));
+        view.sorted_indices = (0..100).collect();
+
+        // Scroll to 0, realize viewport
+        view.body.set_scroll_y(0.0);
+        view.body.realize_viewport_sorted(
+            geometry::GeometryView::new(&view.geometry_table, view.frame_guard.frame_epoch()),
+            &view.sorted_indices,
+        );
+
+        // Hit test at y=15 (middle of first row) should hit row 0
+        // Note: hit_test expects TabularView-local coords, so y=15 means y=15 in body space
+        let hit_at_scroll_0 = view.body.hit_test(50.0, 15.0);
+        if let Some(cell_id) = hit_at_scroll_0 {
+            assert_eq!(
+                cell_id.row_id, row_ids[0],
+                "At scroll=0, y=15 should hit row 0"
+            );
+        }
+
+        // Now scroll down by 300px (10 rows worth)
+        view.body.set_scroll_y(300.0);
+        view.body.realize_viewport_sorted(
+            geometry::GeometryView::new(&view.geometry_table, view.frame_guard.frame_epoch()),
+            &view.sorted_indices,
+        );
+
+        // Hit test at y=15 (same screen position) should now hit row 10
+        // Because scroll_y=300 means the viewport shows rows 10-19
+        // Point y=15 in body space with scroll_y=300 maps to content y=315
+        // Row 10 starts at y=300, so y=315 is in row 10
+        let hit_at_scroll_300 = view.body.hit_test(50.0, 15.0);
+        if let Some(cell_id) = hit_at_scroll_300 {
+            assert_eq!(
+                cell_id.row_id, row_ids[10],
+                "At scroll=300, y=15 should hit row 10 (not row 0)"
+            );
+        }
+    }
+
+    #[test]
+    fn test_visible_range_computation_matches_list_pattern() {
+        // This test verifies TabularView visible range follows the List pattern:
+        // visible_range = pure function of (scroll_y, viewport_height, row_heights)
+
+        let mut view = TabularView::new();
+        view.add_column(Column::new(100.0));
+
+        // 50 rows of 20px each = 1000px total content
+        let row_ids: Vec<row::RowId> = (0..50).map(|_| row::RowId::new()).collect();
+        for &id in &row_ids {
+            view.add_row_with_height(id, 20.0);
+        }
+
+        // Viewport is 100px (fits 5 rows exactly)
+        view.body.set_viewport(RectF::new(0.0, 0.0, 100.0, 100.0));
+        view.sorted_indices = (0..50).collect();
+
+        // Test 1: scroll=0 → should see rows 0-4 (first 5 rows)
+        view.body.set_scroll_y(0.0);
+        let range0 = view.body.compute_visible_range(&view.sorted_indices);
+        assert_eq!(range0.0, 0, "scroll=0: first visible should be 0");
+        assert!(range0.1 >= 5, "scroll=0: should see at least 5 rows");
+
+        // Test 2: scroll=100 (5 rows down) → should see rows 5-9
+        view.body.set_scroll_y(100.0);
+        let range100 = view.body.compute_visible_range(&view.sorted_indices);
+        assert_eq!(range100.0, 5, "scroll=100: first visible should be 5");
+
+        // Test 3: scroll=900 (near bottom) → should see rows 45-49
+        view.body.set_scroll_y(900.0);
+        let range900 = view.body.compute_visible_range(&view.sorted_indices);
+        assert_eq!(range900.0, 45, "scroll=900: first visible should be 45");
     }
 }
