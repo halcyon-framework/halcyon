@@ -15,8 +15,10 @@ use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::TabularView;
 use crate::widgets::tabular_view::row::RowId;
+use crate::widgets::tabular_view::{
+    FocusIntent, NavigationDirection, SelectionIntent, TabularIntent, TabularView,
+};
 
 /// Row activation intent emitted by ListView.
 ///
@@ -240,7 +242,12 @@ impl Widget for ListView {
             return true;
         }
 
-        // ListView adds only: activation emission and hover tracking.
+        // =========================================================================
+        // RFC-HAL-180: ListView Interaction → Intent Adapter
+        // =========================================================================
+        // ListView translates pointer/keyboard events into TabularIntents and
+        // forwards them to TabularView::handle_intent. No state mutation here.
+        // =========================================================================
         match event {
             Event::Pointer(pe) => {
                 // =====================================================================
@@ -259,10 +266,40 @@ impl Widget for ListView {
                 let visual_local_y = pe.global_pos.1 - rect.y;
 
                 match pe.kind {
+                    PointerEventKind::Down => {
+                        if pe.button == Some(PointerButton::Primary) {
+                            // RFC-HAL-180: PointerDown → Selection + Focus intents
+                            if let Some(cell_id) =
+                                self.inner.body().hit_test(visual_local_x, visual_local_y)
+                            {
+                                let row_id = cell_id.row_id;
+                                let column_id = cell_id.column_id;
+
+                                // RFC-HAL-178: Selection intent based on modifiers
+                                let selection_intent = if pe.modifiers.ctrl {
+                                    SelectionIntent::ToggleRow { row_id }
+                                } else if pe.modifiers.shift {
+                                    SelectionIntent::ExtendToRow { row_id }
+                                } else {
+                                    SelectionIntent::SelectRow { row_id }
+                                };
+                                self.inner
+                                    .handle_intent(&TabularIntent::Selection(selection_intent));
+
+                                // RFC-HAL-175: Establish focus on clicked cell
+                                self.inner.handle_intent(&TabularIntent::Focus(
+                                    FocusIntent::RequestFocus { row_id, column_id },
+                                ));
+
+                                return true;
+                            }
+                        }
+                        false
+                    }
                     PointerEventKind::DoubleClick => {
                         if pe.button == Some(PointerButton::Primary) {
                             // RFC-HAL-180: Double click → RowActivateIntent (emit only).
-                            // Use TabularView body hit-test for row derivation.
+                            // Selection already handled by preceding Down event.
                             if let Some(cell_id) =
                                 self.inner.body().hit_test(visual_local_x, visual_local_y)
                             {
@@ -285,14 +322,49 @@ impl Widget for ListView {
                 }
             }
             Event::Key(ke) if ke.is_down && !ke.is_repeat => {
-                if ke.key_code == KeyCode::Enter {
-                    // RFC-HAL-180: Enter → RowActivateIntent for focused row.
-                    if let Some(cell_id) = self.inner.focus_state().focused() {
-                        self.emit_activate(cell_id.row_id);
-                        return true;
+                match ke.key_code {
+                    KeyCode::Enter => {
+                        // RFC-HAL-180: Enter → RowActivateIntent for focused row.
+                        if let Some(cell_id) = self.inner.focus_state().focused() {
+                            self.emit_activate(cell_id.row_id);
+                            return true;
+                        }
+                        false
                     }
+                    KeyCode::Up | KeyCode::Down => {
+                        // RFC-HAL-175: Arrow keys → Navigation intent
+                        let direction = if ke.key_code == KeyCode::Up {
+                            NavigationDirection::Up
+                        } else {
+                            NavigationDirection::Down
+                        };
+
+                        let from = self
+                            .inner
+                            .focus_state()
+                            .focused()
+                            .map(|c| (c.row_id, c.column_id));
+
+                        // RFC-HAL-175: Navigate focus
+                        self.inner.handle_intent(&TabularIntent::Focus(
+                            FocusIntent::RequestNavigate { from, direction },
+                        ));
+
+                        // RFC-HAL-178: Shift+Arrow extends selection range
+                        if ke.modifiers.shift {
+                            if let Some(cell_id) = self.inner.focus_state().focused() {
+                                self.inner.handle_intent(&TabularIntent::Selection(
+                                    SelectionIntent::ExtendToRow {
+                                        row_id: cell_id.row_id,
+                                    },
+                                ));
+                            }
+                        }
+
+                        true
+                    }
+                    _ => false,
                 }
-                false
             }
             _ => false,
         }
