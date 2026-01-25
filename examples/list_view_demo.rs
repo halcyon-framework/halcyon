@@ -2,8 +2,19 @@
 //
 // Demonstrates ListView as a semantic wrapper over TabularView.
 // Shows: row hover highlight, selection highlight, activation callback.
-// Cell content is rendered via RFC-HAL-173 content projections.
 // Removing ListView leaves TabularView behavior identical (minus overlay visuals).
+//
+// =============================================================================
+// CONTENT RENDERING PATTERN (RFC-HAL-173)
+// =============================================================================
+// TabularView   = geometry (columns, rows, content_projections)
+// External code = content (reads projections, renders text/widgets)
+// ListView      = interaction + overlays (selection/hover/focus backgrounds)
+//
+// TabularView computes WHERE content goes (content_projections).
+// External code decides WHAT content is and how to render it.
+// ListView adds VISUAL AFFORDANCES on top (paint-only overlays).
+// =============================================================================
 
 use halcyon::core::event::{Event, EventPhase, FusedInputEvent, KeyCode};
 use halcyon::core::math::RectF;
