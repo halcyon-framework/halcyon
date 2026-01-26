@@ -452,13 +452,16 @@ impl BodyDomain {
             return None;
         }
 
+        // RFC-HAL-024: Transform viewport coords → content coords.
+        // MUST match hit_test() transformation exactly.
         let local_x = x + self.scroll_x;
+        let local_y = y - self.viewport.y + self.scroll_y;
 
-        // Find the realized row at this y position
-        let hit_row = self.realized_rows.iter().find(|r| {
-            let row_y = r.y_offset + self.viewport.y;
-            y >= row_y && y < row_y + r.height
-        });
+        // Find the realized row at this y position (content space comparison)
+        let hit_row = self
+            .realized_rows
+            .iter()
+            .find(|r| local_y >= r.y_offset && local_y < r.y_offset + r.height);
 
         if let Some(row_proj) = hit_row {
             let row_index = row_proj.row_index;

@@ -2008,6 +2008,130 @@ mod tests {
     }
 
     #[test]
+    fn test_hit_test_with_tree_after_scroll_matches_hit_test() {
+        // RFC-HAL-024 INVARIANT: hit_test_with_tree() must produce the same RowId
+        // as hit_test() for any (x,y) given identical state, including non-zero scroll_y.
+        //
+        // This test would have caught the bug where hit_test_with_tree() compared
+        // viewport-space y against content-space row positions.
+
+        let mut view = TabularView::new();
+        view.add_column(Column::new(100.0));
+        let col_id = view.column_model().columns()[0].id;
+
+        // Create 50 rows. Default RowModel uses fixed 24px height.
+        // Total content height = 50 * 24 = 1200px
+        let row_ids: Vec<row::RowId> = (0..50).map(|_| row::RowId::new()).collect();
+        for &id in &row_ids {
+            view.add_row(id);
+        }
+        let row_height = 24.0; // Default fixed height
+
+        // Activate tree projection with some rows having children
+        // Use root nodes (parent_index = None) for simplicity
+        let tree_meta: Vec<tree::TreeNodeMeta> = (0..50)
+            .map(|i| tree::TreeNodeMeta {
+                parent_index: None,
+                depth: 0,
+                has_children: i < 25, // First 25 rows have children (enables tree control zone)
+                expanded: true,
+            })
+            .collect();
+        view.set_tree_metadata(tree_meta);
+
+        // Header height = 30px, viewport = 240px (fits 10 rows of 24px)
+        let header_height = 30.0;
+        let viewport_height = 240.0;
+        view.body
+            .set_viewport(RectF::new(0.0, header_height, 100.0, viewport_height));
+        view.sorted_indices = (0..50).collect();
+
+        // CRITICAL: Set non-zero scroll offset
+        // scroll_y = 120 means we skip 5 rows (5 * 24 = 120)
+        // First visible row should be row 5
+        let scroll_y = 120.0;
+        view.body.set_scroll_y(scroll_y);
+
+        // Realize the viewport
+        view.frame_guard.begin_frame();
+        view.geometry_table
+            .resolve(&view.column_model, 100.0, view.frame_guard.frame_epoch());
+        view.frame_guard.mark_geometry_resolved();
+        view.body.realize_viewport_sorted(
+            geometry::GeometryView::new(&view.geometry_table, view.frame_guard.frame_epoch()),
+            &view.sorted_indices,
+        );
+
+        // Test point: y = header_height + 12 = 42 (12px into the body viewport)
+        // Transform to content space: local_y = 42 - 30 + 120 = 132
+        // Row at y=132: floor(132 / 24) = 5 → row 5 (spans 120-144)
+        let test_x = 50.0;
+        let test_y = header_height + 12.0;
+        let expected_row_index = 5_usize;
+        let expected_content_y = test_y - header_height + scroll_y; // 132.0
+        assert_eq!(
+            (expected_content_y / row_height).floor() as usize,
+            expected_row_index,
+            "Sanity check: content y={} should map to row {}",
+            expected_content_y,
+            expected_row_index
+        );
+
+        // hit_test() result
+        let hit_test_result = view.body.hit_test(test_x, test_y);
+
+        // hit_test_with_tree() result
+        let hit_test_tree_result =
+            view.body
+                .hit_test_with_tree(test_x, test_y, &view.tree_projection, col_id, 16.0);
+
+        // INVARIANT: Both must return the same row
+        assert!(
+            hit_test_result.is_some(),
+            "hit_test() should find a row at y={} with scroll_y={}",
+            test_y,
+            scroll_y
+        );
+
+        let cell_id = hit_test_result.unwrap();
+        assert_eq!(
+            cell_id.row_id, row_ids[expected_row_index],
+            "hit_test() at y={} with scroll_y={} should hit row {} (content y={})",
+            test_y, scroll_y, expected_row_index, expected_content_y
+        );
+
+        assert!(
+            hit_test_tree_result.is_some(),
+            "hit_test_with_tree() should find a row at y={} with scroll_y={}",
+            test_y,
+            scroll_y
+        );
+
+        // Extract RowId from tree result
+        let tree_row_id = match hit_test_tree_result.unwrap() {
+            body::BodyHitResult::Cell(cell_id) => cell_id.row_id,
+            body::BodyHitResult::TreeControl { row_index } => {
+                view.body.row_model().get(row_index).unwrap()
+            }
+        };
+
+        // CRITICAL ASSERTION: Both hit-test paths must agree
+        assert_eq!(
+            tree_row_id, cell_id.row_id,
+            "INVARIANT VIOLATION: hit_test_with_tree() returned different row than hit_test() \
+             (tree={:?}, non-tree={:?}) at y={} with scroll_y={}",
+            tree_row_id, cell_id.row_id, test_y, scroll_y
+        );
+
+        // Additional check: verify the row is actually the expected row
+        assert_eq!(
+            tree_row_id, row_ids[expected_row_index],
+            "hit_test_with_tree() at y={} with scroll_y={} should hit row {}",
+            test_y, scroll_y, expected_row_index
+        );
+    }
+
+    #[test]
     fn test_visible_range_computation_matches_list_pattern() {
         // This test verifies TabularView visible range follows the List pattern:
         // visible_range = pure function of (scroll_y, viewport_height, row_heights)
