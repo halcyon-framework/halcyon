@@ -1359,6 +1359,57 @@ impl Default for TabularView {
     }
 }
 
+// =============================================================================
+// Test-only accessors for internal verification
+// =============================================================================
+#[cfg(test)]
+impl TabularView {
+    /// Test accessor: mutable body domain access.
+    pub(crate) fn body_mut(&mut self) -> &mut BodyDomain {
+        &mut self.body
+    }
+
+    /// Test accessor: body domain reference.
+    pub(crate) fn body_ref(&self) -> &BodyDomain {
+        &self.body
+    }
+
+    /// Test accessor: set sorted indices directly.
+    pub(crate) fn set_sorted_indices(&mut self, indices: Vec<usize>) {
+        self.sorted_indices = indices;
+    }
+
+    /// Test accessor: begin frame.
+    pub(crate) fn test_begin_frame(&mut self) {
+        self.frame_guard.begin_frame();
+    }
+
+    /// Test accessor: mark geometry resolved.
+    pub(crate) fn test_mark_geometry_resolved(&mut self) {
+        self.frame_guard.mark_geometry_resolved();
+    }
+
+    /// Test accessor: resolve geometry.
+    pub(crate) fn test_resolve_geometry(&mut self, available_width: f32) {
+        let epoch = self.frame_guard.frame_epoch();
+        self.geometry_table
+            .resolve(&self.column_model, available_width, epoch);
+    }
+
+    /// Test accessor: tree projection reference (for hit_test_with_tree verification).
+    pub(crate) fn tree_projection_ref(&self) -> &TreeProjection {
+        &self.tree_projection
+    }
+
+    /// Test accessor: realize viewport with current state.
+    pub(crate) fn test_realize_viewport(&mut self) {
+        let epoch = self.frame_guard.frame_epoch();
+        let geometry = GeometryView::new(&self.geometry_table, epoch);
+        self.body
+            .realize_viewport_sorted(geometry, &self.sorted_indices);
+    }
+}
+
 impl WidgetDowncast for TabularView {
     fn as_any(&self) -> &dyn std::any::Any {
         self
