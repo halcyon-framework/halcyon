@@ -149,7 +149,7 @@ fn inv_api_clear_selection() {
     assert!(view.selection_state().has_selection());
 
     // Clear
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::Clear));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ClearSelection));
     assert!(!view.selection_state().has_selection());
     assert_eq!(view.selection_state().count(), 0);
 }
