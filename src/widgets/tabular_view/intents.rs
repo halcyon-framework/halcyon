@@ -311,6 +311,20 @@ pub enum SelectionIntent {
     ToggleRow { row_id: RowId },
     /// Clear all selection and anchor.
     ClearSelection,
+    /// Set selection to an exact set of rows with specified anchor.
+    ///
+    /// Generic batch-set capability for widgets that need to compute
+    /// selection externally (e.g., base ∪ range unions, multi-select patterns).
+    ///
+    /// Semantics:
+    /// - Replaces `selected_rows` with `rows` (deterministic, order preserved).
+    /// - Sets `anchor` to provided value (or None to clear anchor).
+    /// - Updates `version` exactly once.
+    /// - No List-specific or policy-specific behavior.
+    SetSelection {
+        rows: Vec<RowId>,
+        anchor: Option<RowId>,
+    },
 }
 
 // =============================================================================

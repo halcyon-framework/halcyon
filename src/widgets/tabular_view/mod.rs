@@ -943,6 +943,17 @@ impl TabularView {
                     self.selection_state.version += 1;
                 }
             }
+            intents::SelectionIntent::SetSelection { rows, anchor } => {
+                // Generic batch-set: replaces selection with exact set, sets anchor.
+                // Deterministic, order-independent, updates version exactly once.
+                let rows_changed = self.selection_state.selected_rows != *rows;
+                let anchor_changed = self.selection_state.anchor != *anchor;
+                if rows_changed || anchor_changed {
+                    self.selection_state.selected_rows = rows.clone();
+                    self.selection_state.anchor = *anchor;
+                    self.selection_state.version += 1;
+                }
+            }
         }
 
         // TRACE-LISTVIEW: Log selection state after
