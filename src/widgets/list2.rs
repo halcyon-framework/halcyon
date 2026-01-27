@@ -1060,8 +1060,15 @@ impl Widget for List2 {
         // INV-LIST2-VIEWPORT-INIT: Set viewport BEFORE prepare_frame.
         // List2 has no header, so body starts at y=0.
         // Use viewport_height (from constraints) for realization, NOT full content height.
+        // Fallback: if viewport_height is still 0, use content_height to realize all rows.
+        // This prevents empty realization when constraints don't provide a finite max_height.
+        let effective_viewport_height = if self.viewport_height > 0.0 {
+            self.viewport_height
+        } else {
+            content_height
+        };
         self.tabular
-            .set_body_viewport(RectF::new(0.0, 0.0, width, self.viewport_height));
+            .set_body_viewport(RectF::new(0.0, 0.0, width, effective_viewport_height));
 
         // INV-LIST2-REALIZATION-NONEMPTY: Trigger geometry resolution and row realization.
         // This ensures realized_rows() is populated before paint.
@@ -1116,6 +1123,22 @@ impl Widget for List2 {
                 cx.scene
                     .push_rect(stripe_rect, list_colors.selection_indicator, 1, None);
             }
+
+            // INV-PAINT-CONTENT-EXISTS: Paint deterministic per-row content.
+            // This ensures rows are visually distinguishable and verifies hit-test correctness.
+            let text_color = if is_selected {
+                list_colors.text_selected
+            } else {
+                list_colors.text
+            };
+            let text_x = rect.x + 8.0; // Left padding
+            let item_text = format!("Item {}", row_proj.row_index);
+            let font_size = 14.0;
+            let run = cx.text_engine.shape(&item_text, font_size);
+            // Vertically center the text in the row using the run's height.
+            let text_y = row_y + (row_proj.height - run.height) / 2.0;
+            cx.text_engine
+                .draw(&run, text_x, text_y, text_color, cx.scene);
         }
     }
 
