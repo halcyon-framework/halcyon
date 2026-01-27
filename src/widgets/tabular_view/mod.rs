@@ -537,6 +537,31 @@ impl TabularView {
         self.body.set_viewport(viewport);
     }
 
+    /// Prepare TabularView for a new frame: resolve geometry and realize visible rows.
+    ///
+    /// **INV-LIST2-REALIZATION-NONEMPTY**: This must be called during layout to ensure
+    /// rows are realized before paint. Without this call, realized_rows() will be empty.
+    ///
+    /// # Arguments
+    /// * `available_width` - The width available for column layout
+    ///
+    /// # Panics
+    /// Panics if body viewport has zero height (must call set_body_viewport first).
+    pub fn prepare_frame(&mut self, available_width: f32) {
+        // Step 1: Resolve column geometry (only if not already resolved this frame)
+        if !self.frame_guard.is_geometry_resolved() {
+            self.resolve_geometry(available_width);
+        }
+
+        // Step 2: Realize visible rows using natural order (no sorting)
+        let epoch = self.frame_guard.frame_epoch();
+        let natural_order: Vec<usize> = (0..self.body.row_model().len()).collect();
+        self.body.realize_viewport_sorted(
+            GeometryView::new(&self.geometry_table, epoch),
+            &natural_order,
+        );
+    }
+
     // =========================================================================
     // Scroll Control (RFC-HAL-168)
     // =========================================================================

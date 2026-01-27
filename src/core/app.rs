@@ -1079,6 +1079,7 @@ pub fn pre_layout_resolve_scroll_intents(tree: &mut WidgetTree) {
 pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     use crate::widgets::list::List;
     use crate::widgets::list_view::ListView;
+    use crate::widgets::list2::List2;
     use crate::widgets::tabular_view::TabularView;
 
     // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
@@ -1096,10 +1097,11 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         }
     }
 
-    // Phase 2: For each ScrollArea, traverse descendants and sync Lists, ListViews, and TabularViews
+    // Phase 2: For each ScrollArea, traverse descendants and sync Lists, ListViews, TabularViews, and List2s
     for (_scroll_id, scroll_y, content_id) in work {
         let mut to_visit = vec![content_id];
         let mut list_nodes = Vec::new();
+        let mut list2_nodes = Vec::new();
         let mut list_view_nodes = Vec::new();
         let mut tabular_nodes = Vec::new();
 
@@ -1107,6 +1109,10 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
             if let Some(node) = tree.node(current_id) {
                 if node.widget.as_any().downcast_ref::<List>().is_some() {
                     list_nodes.push(current_id);
+                }
+                // List2 wraps TabularView internally - detect it separately
+                if node.widget.as_any().downcast_ref::<List2>().is_some() {
+                    list2_nodes.push(current_id);
                 }
                 // ListView wraps TabularView - detect it separately
                 if node.widget.as_any().downcast_ref::<ListView>().is_some() {
@@ -1140,6 +1146,23 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
             // Mark List dirty so layout() runs with new visible_range
             if changed {
                 tree.mark_layout_dirty(list_id);
+            }
+        }
+
+        // Phase 3b: Update each List2's visible range from scroll offset
+        for list2_id in list2_nodes {
+            let changed = if let Some(node) = tree.node_mut(list2_id) {
+                if let Some(list2) = node.widget.as_any_mut().downcast_mut::<List2>() {
+                    list2.update_visible_range_from_scroll(scroll_y)
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            if changed {
+                tree.mark_layout_dirty(list2_id);
             }
         }
 
@@ -1193,6 +1216,7 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
 pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     use crate::widgets::list::List;
     use crate::widgets::list_view::ListView;
+    use crate::widgets::list2::List2;
     use crate::widgets::tabular_view::TabularView;
 
     // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
@@ -1211,13 +1235,14 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         }
     }
 
-    // Phase 2: For each ScrollArea, traverse descendants and sync Lists, ListViews, and TabularViews
+    // Phase 2: For each ScrollArea, traverse descendants and sync Lists, ListViews, TabularViews, and List2s
     // We need to find all virtualizing widgets under each ScrollArea's content subtree
     // INV-SCROLL-SYNC-5: Do NOT descend into nested ScrollAreas (they own their own sync)
     for (_scroll_id, scroll_y, content_id) in work {
         // Collect all descendant node IDs under content_id (including content_id itself)
         let mut to_visit = vec![content_id];
         let mut list_nodes = Vec::new();
+        let mut list2_nodes = Vec::new();
         let mut list_view_nodes = Vec::new();
         let mut tabular_nodes = Vec::new();
 
@@ -1226,6 +1251,10 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
                 // Check if this node is a List
                 if node.widget.as_any().downcast_ref::<List>().is_some() {
                     list_nodes.push(current_id);
+                }
+                // List2 wraps TabularView internally - detect it separately
+                if node.widget.as_any().downcast_ref::<List2>().is_some() {
+                    list2_nodes.push(current_id);
                 }
                 // ListView wraps TabularView - detect it separately
                 if node.widget.as_any().downcast_ref::<ListView>().is_some() {
@@ -1252,6 +1281,15 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
             if let Some(node) = tree.node_mut(list_id) {
                 if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
                     list.update_visible_range_from_scroll(scroll_y);
+                }
+            }
+        }
+
+        // Phase 3b: Update each List2's visible range from scroll offset
+        for list2_id in list2_nodes {
+            if let Some(node) = tree.node_mut(list2_id) {
+                if let Some(list2) = node.widget.as_any_mut().downcast_mut::<List2>() {
+                    list2.update_visible_range_from_scroll(scroll_y);
                 }
             }
         }

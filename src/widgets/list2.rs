@@ -258,6 +258,17 @@ impl List2 {
         self.tabular.scroll_y()
     }
 
+    /// Update visible range from external scroll offset (scroll sync entry point).
+    ///
+    /// Called by the engine's scroll sync mechanism to propagate ScrollArea's
+    /// scroll offset to List2's embedded TabularView.
+    ///
+    /// Returns true if the visible range changed (caller should mark layout dirty).
+    pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
+        self.scroll_y = scroll_y;
+        self.tabular.update_visible_range_from_scroll(scroll_y)
+    }
+
     /// Set selection mode.
     pub fn set_selection_mode(&mut self, mode: SelectionMode) {
         self.selection_mode = mode;
@@ -1039,23 +1050,73 @@ impl Widget for List2 {
 
         let width = constraints.max_width;
         let content_height = self.item_count as f32 * self.item_height;
-        let height = content_height.min(constraints.max_height);
+        // INV-LIST2-PAINT-BG-COVERS-CONTENT: Use FULL content height for layout bounds.
+        // ScrollArea uses result.size (layout bounds) to set child rect, not content_size.
+        // If we use viewport-clamped height, paint rect is too small → gray gaps.
+        let height = content_height;
 
         self.layout_bounds = Size::new(width, height);
 
-        // INV-ROW-GEOM-SINGLE-SOURCE: Sync viewport to TabularView's body.
+        // INV-LIST2-VIEWPORT-INIT: Set viewport BEFORE prepare_frame.
         // List2 has no header, so body starts at y=0.
-        // This ensures TabularView has correct geometry for hit-testing.
+        // Use viewport_height (from constraints) for realization, NOT full content height.
         self.tabular
-            .set_body_viewport(RectF::new(0.0, 0.0, width, height));
+            .set_body_viewport(RectF::new(0.0, 0.0, width, self.viewport_height));
+
+        // INV-LIST2-REALIZATION-NONEMPTY: Trigger geometry resolution and row realization.
+        // This ensures realized_rows() is populated before paint.
+        self.tabular.prepare_frame(width);
 
         LayoutResult::new(self.layout_bounds, Size::new(width, content_height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Paint background.
+        // INV-LIST2-PAINT-BG-COVERS-CONTENT: Paint background covering FULL content height.
+        // This prevents gray gaps when scrolling (same as List v1).
+        // The rect parameter is the content rect, which should cover full content.
         cx.scene
             .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
+
+        // Paint realized rows.
+        let scroll_y = self.tabular.scroll_y();
+        let selection_state = self.tabular.selection_state();
+        let focus_state = self.tabular.focus_state();
+        let list_colors = &cx.theme.colors.list;
+
+        for row_proj in self.tabular.body().realized_rows() {
+            let row_y = rect.y + row_proj.y_offset - scroll_y;
+            let row_rect = RectF::new(rect.x, row_y, rect.width, row_proj.height);
+
+            // Determine row state for styling.
+            let is_selected = selection_state.is_selected(row_proj.row_id);
+            let is_focused = focus_state
+                .focused()
+                .map(|c| c.row_id == row_proj.row_id)
+                .unwrap_or(false);
+
+            // Paint row background based on state.
+            let row_bg = if is_selected {
+                list_colors.row_selected
+            } else if Some(row_proj.row_index) == self.hovered_index {
+                list_colors.row_hover
+            } else {
+                list_colors.row_background
+            };
+            cx.scene.push_rect(row_rect, row_bg, 0, None);
+
+            // Paint focus indicator.
+            if is_focused && self.focused {
+                cx.scene
+                    .push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 1, None);
+            }
+
+            // Paint selection indicator stripe (left edge).
+            if is_selected {
+                let stripe_rect = RectF::new(rect.x, row_y, 3.0, row_proj.height);
+                cx.scene
+                    .push_rect(stripe_rect, list_colors.selection_indicator, 1, None);
+            }
+        }
     }
 
     fn id(&self) -> WidgetInternalId {
