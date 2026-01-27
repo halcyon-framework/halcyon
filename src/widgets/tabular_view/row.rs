@@ -250,6 +250,20 @@ impl RowModel {
         }
     }
 
+    /// Set the fixed row height.
+    ///
+    /// **INV-TV-ROW-HEIGHT-CONSISTENCY**: This sets the uniform height for all rows
+    /// when using fixed-height mode. Call this before adding rows to ensure all
+    /// rows use the correct height.
+    pub fn set_fixed_height(&mut self, height: f32) {
+        self.fixed_height = Some(height);
+    }
+
+    /// Get the fixed row height (if using fixed-height mode).
+    pub fn fixed_height(&self) -> Option<f32> {
+        self.fixed_height
+    }
+
     /// Remove a row by index.
     pub fn remove(&mut self, index: usize) -> Option<RowId> {
         if index < self.rows.len() {

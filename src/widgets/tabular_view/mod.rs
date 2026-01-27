@@ -500,6 +500,20 @@ impl TabularView {
         self.body.row_model_mut().clear();
     }
 
+    /// Set the fixed row height for all rows.
+    ///
+    /// **INV-TV-ROW-HEIGHT-CONSISTENCY**: This sets the uniform height for all rows.
+    /// Must be called BEFORE adding rows to ensure correct geometry.
+    /// When item_height changes, call this then rebuild rows.
+    pub fn set_fixed_row_height(&mut self, height: f32) {
+        self.body.row_model_mut().set_fixed_height(height);
+    }
+
+    /// Get the fixed row height (if using fixed-height mode).
+    pub fn fixed_row_height(&self) -> Option<f32> {
+        self.body.row_model().fixed_height()
+    }
+
     // =========================================================================
     // Domain Access
     // =========================================================================

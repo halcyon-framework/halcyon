@@ -150,6 +150,10 @@ impl List2 {
         // Single column for list.
         tabular.add_column(Column::new(200.0));
 
+        // INV-TV-ROW-HEIGHT-CONSISTENCY: Set fixed row height BEFORE adding rows.
+        // This ensures RowModel uses the correct height for all rows.
+        tabular.set_fixed_row_height(item_height);
+
         // Create row IDs.
         let row_ids: Vec<RowId> = (0..item_count).map(|_| RowId::new()).collect();
         for &id in &row_ids {
@@ -218,12 +222,14 @@ impl List2 {
 
     /// Set item height.
     ///
-    /// **INV-ROW-GEOM-SINGLE-SOURCE**: Updates both List2's cached item_height
+    /// **INV-TV-ROW-HEIGHT-CONSISTENCY**: Updates both List2's cached item_height
     /// and TabularView's RowModel to ensure paint and hit-test use the same geometry.
     pub fn set_item_height(&mut self, height: f32) {
         self.item_height = height;
+        // INV-TV-ROW-HEIGHT-CONSISTENCY: Set fixed row height BEFORE rebuilding rows.
+        // This ensures RowModel uses the correct height for all rows.
+        self.tabular.set_fixed_row_height(height);
         // Rebuild TabularView rows with new height to maintain geometry consistency.
-        // INV-ROW-GEOM-SINGLE-SOURCE: TabularView is the authority for row heights.
         self.tabular.clear_rows();
         for &id in &self.row_ids {
             self.tabular.add_row_with_height(id, height);
