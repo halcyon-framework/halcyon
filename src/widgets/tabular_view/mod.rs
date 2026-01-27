@@ -514,6 +514,15 @@ impl TabularView {
         &self.body
     }
 
+    /// Set the body viewport.
+    ///
+    /// **INV-ROW-GEOM-SINGLE-SOURCE**: Allows external widgets (like List2)
+    /// to configure the body viewport for correct hit-testing geometry.
+    /// The viewport defines where the body starts (after header) and its size.
+    pub fn set_body_viewport(&mut self, viewport: RectF) {
+        self.body.set_viewport(viewport);
+    }
+
     // =========================================================================
     // Scroll Control (RFC-HAL-168)
     // =========================================================================
@@ -769,6 +778,61 @@ impl TabularView {
         } else {
             self.body.hit_test(x, y).map(body::BodyHitResult::Cell)
         }
+    }
+
+    // =========================================================================
+    // Row Hit-Testing (INV-ROW-GEOM-SINGLE-SOURCE)
+    // =========================================================================
+
+    /// Hit-test to find the row at a given viewport-local Y coordinate.
+    ///
+    /// **INV-ROW-GEOM-SINGLE-SOURCE**: This method uses TabularView's internal
+    /// geometry (row heights, offsets, scroll state) exclusively. No external
+    /// row height or scroll state should be used for hit-testing.
+    ///
+    /// **INV-PAINT-HITTEST-IDENTITY**: A pixel that paints row R must hit-test
+    /// to row R. This method uses the exact same geometry model as paint.
+    ///
+    /// # Arguments
+    /// * `viewport_local_y` - Y coordinate relative to the top of the TabularView
+    ///   body viewport (i.e., after header, in viewport space before scroll transform).
+    ///
+    /// # Returns
+    /// * `Some(RowId)` if a row was hit
+    /// * `None` if the point is outside all rows (above content, below content, or invalid)
+    pub fn hit_test_row_id(&self, viewport_local_y: f32) -> Option<RowId> {
+        if viewport_local_y < 0.0 {
+            return None;
+        }
+
+        // Transform viewport-local Y to content-space Y using TabularView's scroll state.
+        // INV-SCROLL-SINGLE-SOURCE: Use body.scroll_y exclusively.
+        let content_y = viewport_local_y + self.body.scroll_y();
+
+        // Use RowModel's row_at_y which respects the actual row heights
+        // (fixed or variable) stored in the RowModel.
+        // INV-ROW-GEOM-SINGLE-SOURCE: No external item_height used here.
+        let row_index = self.body.row_model().row_at_y(content_y)?;
+
+        // Return the RowId for stable identity
+        self.body.row_model().get(row_index)
+    }
+
+    /// Hit-test to find the row index at a given viewport-local Y coordinate.
+    ///
+    /// Similar to `hit_test_row_id` but returns the row index instead of RowId.
+    /// Useful when the caller needs the index for iteration or range computation.
+    ///
+    /// # Arguments
+    /// * `viewport_local_y` - Y coordinate relative to the top of the TabularView
+    ///   body viewport.
+    pub fn hit_test_row_index(&self, viewport_local_y: f32) -> Option<usize> {
+        if viewport_local_y < 0.0 {
+            return None;
+        }
+
+        let content_y = viewport_local_y + self.body.scroll_y();
+        self.body.row_model().row_at_y(content_y)
     }
 
     // =========================================================================

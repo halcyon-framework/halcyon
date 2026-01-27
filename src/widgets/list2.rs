@@ -217,13 +217,39 @@ impl List2 {
     }
 
     /// Set item height.
+    ///
+    /// **INV-ROW-GEOM-SINGLE-SOURCE**: Updates both List2's cached item_height
+    /// and TabularView's RowModel to ensure paint and hit-test use the same geometry.
     pub fn set_item_height(&mut self, height: f32) {
         self.item_height = height;
+        // Rebuild TabularView rows with new height to maintain geometry consistency.
+        // INV-ROW-GEOM-SINGLE-SOURCE: TabularView is the authority for row heights.
+        self.tabular.clear_rows();
+        for &id in &self.row_ids {
+            self.tabular.add_row_with_height(id, height);
+        }
     }
 
     /// Get item height.
     pub fn item_height(&self) -> f32 {
         self.item_height
+    }
+
+    /// Set scroll Y position.
+    ///
+    /// **INV-SCROLL-SINGLE-SOURCE**: Forwards scroll to TabularView.
+    /// TabularView is the authority for scroll state during hit-testing.
+    /// List2 maintains a local copy for backward compatibility only.
+    pub fn set_scroll_y(&mut self, scroll_y: f32) {
+        self.scroll_y = scroll_y;
+        // INV-SCROLL-SINGLE-SOURCE: Forward to TabularView.
+        self.tabular.set_scroll_y(scroll_y);
+    }
+
+    /// Get scroll Y position.
+    pub fn scroll_y(&self) -> f32 {
+        // Return TabularView's scroll_y as the authoritative value.
+        self.tabular.scroll_y()
     }
 
     /// Set selection mode.
@@ -709,17 +735,26 @@ impl List2 {
     // Hit Testing
     // =========================================================================
 
+    /// Hit-test to find the row index at a given viewport-local Y coordinate.
+    ///
+    /// **INV-ROW-GEOM-SINGLE-SOURCE**: Delegates to TabularView for row geometry.
+    /// List2 does NOT compute row indices from `item_height`. TabularView is the
+    /// single source of truth for row heights, offsets, and scroll state.
+    ///
+    /// **INV-PAINT-HITTEST-IDENTITY**: Because this delegates to TabularView's
+    /// geometry, the same row that paints at a pixel will be hit-tested.
+    ///
+    /// # Arguments
+    /// * `local_y` - Y coordinate relative to the top of the List2 widget
+    ///   (viewport-local, before scroll transformation).
     fn hit_test_item(&self, local_y: f32) -> Option<usize> {
-        if self.item_height <= 0.0 || local_y < 0.0 {
-            return None;
-        }
-        let content_y = local_y + self.scroll_y;
-        let index = (content_y / self.item_height).floor() as usize;
-        if index < self.item_count {
-            Some(index)
-        } else {
-            None
-        }
+        // INV-ROW-GEOM-SINGLE-SOURCE: Delegate to TabularView.
+        // TabularView uses its internal scroll_y and RowModel heights.
+        // List2 does NOT use self.item_height or self.scroll_y here.
+        let row_id = self.tabular.hit_test_row_id(local_y)?;
+
+        // Convert RowId back to index via our row_ids mapping
+        self.row_id_to_index(row_id)
     }
 
     // =========================================================================
@@ -1001,6 +1036,12 @@ impl Widget for List2 {
         let height = content_height.min(constraints.max_height);
 
         self.layout_bounds = Size::new(width, height);
+
+        // INV-ROW-GEOM-SINGLE-SOURCE: Sync viewport to TabularView's body.
+        // List2 has no header, so body starts at y=0.
+        // This ensures TabularView has correct geometry for hit-testing.
+        self.tabular
+            .set_body_viewport(RectF::new(0.0, 0.0, width, height));
 
         LayoutResult::new(self.layout_bounds, Size::new(width, content_height))
     }
