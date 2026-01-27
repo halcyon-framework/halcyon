@@ -1043,44 +1043,41 @@ impl Widget for List2 {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Cache viewport height.
+        // INV-LIST2-VIEWPORT-SIZED-WIDGET: Cache viewport height from constraints.
+        // This is the authoritative viewport size for realization.
         if constraints.max_height.is_finite() && constraints.max_height > 0.0 {
             self.viewport_height = constraints.max_height;
         }
 
         let width = constraints.max_width;
         let content_height = self.item_count as f32 * self.item_height;
-        // INV-LIST2-PAINT-BG-COVERS-CONTENT: Use FULL content height for layout bounds.
-        // ScrollArea uses result.size (layout bounds) to set child rect, not content_size.
-        // If we use viewport-clamped height, paint rect is too small → gray gaps.
-        let height = content_height;
 
+        // INV-LIST2-VIEWPORT-SIZED-WIDGET: layout_bounds = viewport-clamped, NOT content-sized.
+        // This ensures ScrollArea treats List2 as a viewport-sized widget.
+        // ScrollArea uses content_size for scroll extent (content_height).
+        let height = content_height.min(constraints.max_height);
         self.layout_bounds = Size::new(width, height);
 
-        // INV-LIST2-VIEWPORT-INIT: Set viewport BEFORE prepare_frame.
-        // List2 has no header, so body starts at y=0.
-        // Use viewport_height (from constraints) for realization, NOT full content height.
-        // Fallback: if viewport_height is still 0, use content_height to realize all rows.
-        // This prevents empty realization when constraints don't provide a finite max_height.
-        let effective_viewport_height = if self.viewport_height > 0.0 {
-            self.viewport_height
-        } else {
-            content_height
-        };
+        // INV-REALIZATION-DRIVEN-BY-SCROLLAREA: Set viewport for realization.
+        // Realization is driven by scroll sync (update_visible_range_from_scroll).
+        // Do NOT use content_height as fallback - that kills virtualization.
         self.tabular
-            .set_body_viewport(RectF::new(0.0, 0.0, width, effective_viewport_height));
+            .set_body_viewport(RectF::new(0.0, 0.0, width, self.viewport_height));
 
-        // INV-LIST2-REALIZATION-NONEMPTY: Trigger geometry resolution and row realization.
-        // This ensures realized_rows() is populated before paint.
+        // Trigger row realization for the current viewport.
+        // prepare_frame guards geometry resolution (won't re-resolve if already done).
+        // Realization updates realized_rows() for paint.
         self.tabular.prepare_frame(width);
 
+        // INV-SA-CONTENT-SIZE-AUTHORITY: Report content_size = full content height.
+        // ScrollArea uses this for scroll extent calculation.
         LayoutResult::new(self.layout_bounds, Size::new(width, content_height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // INV-LIST2-PAINT-BG-COVERS-CONTENT: Paint background covering FULL content height.
-        // This prevents gray gaps when scrolling (same as List v1).
-        // The rect parameter is the content rect, which should cover full content.
+        // INV-LIST2-VIEWPORT-SIZED-WIDGET: Paint background at viewport rect.
+        // With viewport-sized layout, rect covers the viewport (not full content).
+        // ScrollArea handles scroll transform for proper clipping.
         cx.scene
             .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
 
