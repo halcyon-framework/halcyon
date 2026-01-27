@@ -761,14 +761,18 @@ impl List2 {
     /// **INV-PAINT-HITTEST-IDENTITY**: Because this delegates to TabularView's
     /// geometry, the same row that paints at a pixel will be hit-tested.
     ///
+    /// **INV-TV-HITTEST-SPACE-EXPLICIT**: Uses explicit `hit_test_row_id_viewport_y`
+    /// to document that input is viewport-local (caller computes global_pos - rect).
+    ///
     /// # Arguments
-    /// * `local_y` - Y coordinate relative to the top of the List2 widget
-    ///   (viewport-local, before scroll transformation).
-    fn hit_test_item(&self, local_y: f32) -> Option<usize> {
+    /// * `viewport_y` - Y coordinate relative to the top of the List2 widget's
+    ///   viewport (before scroll transformation). Computed as `global_pos.y - rect.y`.
+    fn hit_test_item(&self, viewport_y: f32) -> Option<usize> {
         // INV-ROW-GEOM-SINGLE-SOURCE: Delegate to TabularView.
-        // TabularView uses its internal scroll_y and RowModel heights.
-        // List2 does NOT use self.item_height or self.scroll_y here.
-        let row_id = self.tabular.hit_test_row_id(local_y)?;
+        // INV-TV-HITTEST-SPACE-EXPLICIT: Use explicit viewport-local API.
+        // TabularView adds scroll_y internally to convert to content space.
+        // List2 does NOT compute scroll math here.
+        let row_id = self.tabular.hit_test_row_id_viewport_y(viewport_y)?;
 
         // Convert RowId back to index via our row_ids mapping
         self.row_id_to_index(row_id)
@@ -1157,7 +1161,38 @@ impl Widget for List2 {
                 let Some(rect) = cx.widget_global_rect() else {
                     return false;
                 };
-                let list_local_y = pe.global_pos.1 - rect.y;
+
+                // INV-LIST2-NO-SCROLL-MATH: Compute viewport-local Y from global_pos - rect.
+                // pe.global_pos is screen coords, rect is absolute_paint_rect (no scroll baked in).
+                // Result is viewport-local (relative to widget's fixed layout position).
+                let viewport_local_y = pe.global_pos.1 - rect.y;
+
+                // INV-EVENT-SPACE-SINGLE-SOURCE: Debug verification of coordinate space.
+                // pe.local_pos is CONTENT-local (scroll already applied by widget_tree).
+                // viewport_local_y (computed from global_pos - rect) is VIEWPORT-local.
+                // The difference should equal scroll_y (within floating-point tolerance).
+                #[cfg(debug_assertions)]
+                {
+                    let scroll_y = self.tabular.scroll_y();
+                    // pe.local_pos.y = content-local = viewport_local_y + scroll_y
+                    // Therefore: pe.local_pos.y - viewport_local_y ≈ scroll_y
+                    let computed_scroll = pe.local_pos.1 - viewport_local_y;
+                    let scroll_diff = (computed_scroll - scroll_y).abs();
+
+                    // Verify invariant: computed scroll matches actual scroll
+                    if scroll_diff > 0.5 {
+                        eprintln!(
+                            "[LIST2_HIT_ERROR] Coordinate space mismatch! \
+                             viewport_local_y={:.1} pe.local_pos.y={:.1} scroll_y={:.1} \
+                             computed_scroll={:.1} diff={:.1}",
+                            viewport_local_y,
+                            pe.local_pos.1,
+                            scroll_y,
+                            computed_scroll,
+                            scroll_diff
+                        );
+                    }
+                }
 
                 match pe.kind {
                     // =========================================================
@@ -1165,7 +1200,7 @@ impl Widget for List2 {
                     // =========================================================
                     PointerEventKind::Move => {
                         if phase == EventPhase::Capture || phase == EventPhase::Target {
-                            let hit_index = self.hit_test_item(list_local_y);
+                            let hit_index = self.hit_test_item(viewport_local_y);
 
                             // Drag selection.
                             if self.drag_active {
@@ -1193,7 +1228,7 @@ impl Widget for List2 {
                     // =========================================================
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                         if phase == EventPhase::Capture {
-                            let hit_index = self.hit_test_item(list_local_y);
+                            let hit_index = self.hit_test_item(viewport_local_y);
                             self.pressed_index = hit_index;
 
                             if let Some(idx) = hit_index {
@@ -1257,7 +1292,8 @@ impl Widget for List2 {
 
                         // Empty space click.
                         if phase == EventPhase::Target {
-                            if list_local_y >= self.layout_bounds.height || self.item_count == 0 {
+                            if viewport_local_y >= self.layout_bounds.height || self.item_count == 0
+                            {
                                 self.action_click_empty_space();
                                 return true;
                             }

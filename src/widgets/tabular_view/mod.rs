@@ -832,44 +832,82 @@ impl TabularView {
     /// **INV-PAINT-HITTEST-IDENTITY**: A pixel that paints row R must hit-test
     /// to row R. This method uses the exact same geometry model as paint.
     ///
-    /// # Arguments
-    /// * `viewport_local_y` - Y coordinate relative to the top of the TabularView
-    ///   body viewport (i.e., after header, in viewport space before scroll transform).
+    // =========================================================================
+    // Hit Testing (INV-TV-HITTEST-SPACE-EXPLICIT)
+    // =========================================================================
+    //
+    // Two explicit APIs for different coordinate spaces:
+    // - viewport_y: caller provides viewport-local Y, we add scroll
+    // - content_y: caller provides content-local Y, we use directly
+    //
+    // This prevents "sometimes add scroll, sometimes don't" ambiguity.
+    // =========================================================================
+
+    /// Hit-test to find the row at a VIEWPORT-LOCAL Y coordinate.
     ///
-    /// # Returns
-    /// * `Some(RowId)` if a row was hit
-    /// * `None` if the point is outside all rows (above content, below content, or invalid)
-    pub fn hit_test_row_id(&self, viewport_local_y: f32) -> Option<RowId> {
+    /// INV-TV-HITTEST-SPACE-EXPLICIT: This variant expects viewport-local Y
+    /// (relative to visible viewport top) and internally adds scroll_y.
+    ///
+    /// Use this when the caller has viewport-local coordinates (e.g., from
+    /// `global_pos - widget_rect` where widget_rect doesn't include scroll).
+    ///
+    /// # Arguments
+    /// * `viewport_local_y` - Y relative to the top of the visible viewport.
+    pub fn hit_test_row_id_viewport_y(&self, viewport_local_y: f32) -> Option<RowId> {
         if viewport_local_y < 0.0 {
             return None;
         }
-
-        // Transform viewport-local Y to content-space Y using TabularView's scroll state.
-        // INV-SCROLL-SINGLE-SOURCE: Use body.scroll_y exclusively.
+        // Transform viewport-local → content-local by adding scroll offset.
         let content_y = viewport_local_y + self.body.scroll_y();
+        self.hit_test_row_id_content_y(content_y)
+    }
 
-        // Use RowModel's row_at_y which respects the actual row heights
-        // (fixed or variable) stored in the RowModel.
+    /// Hit-test to find the row at a CONTENT-LOCAL Y coordinate.
+    ///
+    /// INV-TV-HITTEST-SPACE-EXPLICIT: This variant expects content-local Y
+    /// (already includes scroll offset) and does NOT add scroll_y.
+    ///
+    /// Use this when the caller has content-local coordinates (e.g., from
+    /// `pe.local_pos` which the event system computes as pointer + scroll - rect).
+    ///
+    /// # Arguments
+    /// * `content_y` - Y in content space (viewport_y + scroll_y).
+    pub fn hit_test_row_id_content_y(&self, content_y: f32) -> Option<RowId> {
+        if content_y < 0.0 {
+            return None;
+        }
+        // Use RowModel's row_at_y which respects actual row heights.
         // INV-ROW-GEOM-SINGLE-SOURCE: No external item_height used here.
         let row_index = self.body.row_model().row_at_y(content_y)?;
-
-        // Return the RowId for stable identity
         self.body.row_model().get(row_index)
     }
 
-    /// Hit-test to find the row index at a given viewport-local Y coordinate.
+    /// Hit-test to find the row INDEX at a CONTENT-LOCAL Y coordinate.
     ///
-    /// Similar to `hit_test_row_id` but returns the row index instead of RowId.
-    /// Useful when the caller needs the index for iteration or range computation.
+    /// Similar to `hit_test_row_id_content_y` but returns index instead of RowId.
+    pub fn hit_test_row_index_content_y(&self, content_y: f32) -> Option<usize> {
+        if content_y < 0.0 {
+            return None;
+        }
+        self.body.row_model().row_at_y(content_y)
+    }
+
+    /// DEPRECATED: Use `hit_test_row_id_viewport_y` or `hit_test_row_id_content_y` instead.
     ///
-    /// # Arguments
-    /// * `viewport_local_y` - Y coordinate relative to the top of the TabularView
-    ///   body viewport.
+    /// This wrapper exists for backward compatibility. It assumes viewport-local input.
+    #[deprecated(
+        note = "Use hit_test_row_id_viewport_y or hit_test_row_id_content_y for explicit space"
+    )]
+    pub fn hit_test_row_id(&self, viewport_local_y: f32) -> Option<RowId> {
+        self.hit_test_row_id_viewport_y(viewport_local_y)
+    }
+
+    /// DEPRECATED: Use `hit_test_row_index_content_y` instead.
+    #[deprecated(note = "Use hit_test_row_index_content_y for explicit space")]
     pub fn hit_test_row_index(&self, viewport_local_y: f32) -> Option<usize> {
         if viewport_local_y < 0.0 {
             return None;
         }
-
         let content_y = viewport_local_y + self.body.scroll_y();
         self.body.row_model().row_at_y(content_y)
     }
