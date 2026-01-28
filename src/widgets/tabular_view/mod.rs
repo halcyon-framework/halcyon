@@ -633,6 +633,40 @@ impl TabularView {
         &self.sorted_indices
     }
 
+    /// Set the row ordering for virtualization.
+    ///
+    /// **INV-TV-ORDERING-PERMUTATION**: `indices` must be a permutation of `0..row_count`.
+    /// No duplicates, no out-of-range values. Caller owns ordering policy.
+    ///
+    /// For widgets like List2 that don't support sorting, this is identity order `(0..item_count)`.
+    /// For sorted views, this reflects the current sort order.
+    pub fn set_sorted_indices(&mut self, indices: Vec<usize>) {
+        // INV-TV-ORDERING-PERMUTATION:
+        // Must be a permutation of 0..row_count (no dupes, no out-of-range).
+        let row_count = self.body.row_model().len();
+
+        debug_assert_eq!(
+            indices.len(),
+            row_count,
+            "sorted_indices.len() must equal row_count"
+        );
+
+        #[cfg(debug_assertions)]
+        {
+            let mut seen = vec![false; row_count];
+            for &i in &indices {
+                assert!(
+                    i < row_count,
+                    "sorted_indices contains out-of-range index {i}"
+                );
+                assert!(!seen[i], "sorted_indices contains duplicate index {i}");
+                seen[i] = true;
+            }
+        }
+
+        self.sorted_indices = indices;
+    }
+
     /// Set row comparator.
     ///
     /// RFC-HAL-171: The comparator is called during sort order computation.
@@ -1524,11 +1558,6 @@ impl TabularView {
     /// Test accessor: body domain reference.
     pub(crate) fn body_ref(&self) -> &BodyDomain {
         &self.body
-    }
-
-    /// Test accessor: set sorted indices directly.
-    pub(crate) fn set_sorted_indices(&mut self, indices: Vec<usize>) {
-        self.sorted_indices = indices;
     }
 
     /// Test accessor: begin frame.

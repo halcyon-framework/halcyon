@@ -160,6 +160,11 @@ impl List2 {
             tabular.add_row_with_height(id, item_height);
         }
 
+        // INV-LIST2-ROW-ORDERING: List2 owns row ordering for its embedded TabularView.
+        // TabularView requires non-empty sorted_indices for virtualization to work.
+        // List2 uses natural order (identity mapping) since it doesn't support sorting.
+        tabular.set_sorted_indices((0..item_count).collect());
+
         Self {
             id: WidgetInternalId::new(),
             tabular,
@@ -213,6 +218,10 @@ impl List2 {
         }
         self.item_count = count;
         self.visible_range = 0..count;
+
+        // INV-LIST2-ROW-ORDERING: Update sorted_indices after row count change.
+        // Must happen after rows are added/removed, before scroll-based realization.
+        self.tabular.set_sorted_indices((0..count).collect());
     }
 
     /// Get item count.
@@ -234,6 +243,10 @@ impl List2 {
         for &id in &self.row_ids {
             self.tabular.add_row_with_height(id, height);
         }
+
+        // INV-LIST2-ROW-ORDERING: Rebuild sorted_indices after row rebuild.
+        self.tabular
+            .set_sorted_indices((0..self.item_count).collect());
     }
 
     /// Get item height.
@@ -265,8 +278,12 @@ impl List2 {
     ///
     /// Returns true if the visible range changed (caller should mark layout dirty).
     pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
+        // DIAGNOSTIC: Verify scroll sync is calling this method
+        tracing::info!("[LIST2-SCROLL-SYNC] scroll_y={:.1}", scroll_y);
         self.scroll_y = scroll_y;
-        self.tabular.update_visible_range_from_scroll(scroll_y)
+        let changed = self.tabular.update_visible_range_from_scroll(scroll_y);
+        tracing::info!("[LIST2-SCROLL-SYNC] changed={}", changed);
+        changed
     }
 
     /// Set selection mode.
@@ -1048,11 +1065,10 @@ impl Widget for List2 {
         let width = constraints.max_width;
         let content_height = self.item_count as f32 * self.item_height;
 
-        // INV-LIST2-VIEWPORT-SIZED-WIDGET: layout_bounds = viewport-clamped, NOT content-sized.
-        // This ensures ScrollArea treats List2 as a viewport-sized widget.
-        // ScrollArea uses content_size for scroll extent (content_height).
-        let height = content_height.min(constraints.max_height);
-        self.layout_bounds = Size::new(width, height);
+        // INV-LIST2-VIEWPORT-SIZED: layout_bounds = viewport size.
+        // ScrollArea uses content_size (not layout_bounds) for scroll extent.
+        // List2 is viewport-sized; ScrollArea owns scroll transform.
+        self.layout_bounds = Size::new(width, self.viewport_height);
 
         // INV-REALIZATION-DRIVEN-BY-SCROLLAREA: Set viewport for realization.
         // Realization is driven by scroll sync (update_visible_range_from_scroll).
@@ -1065,15 +1081,13 @@ impl Widget for List2 {
         // Realization updates realized_rows() for paint.
         self.tabular.prepare_frame(width);
 
-        // INV-SA-CONTENT-SIZE-AUTHORITY: Report content_size = full content height.
-        // ScrollArea uses this for scroll extent calculation.
+        // layout_bounds = viewport height, content_size = full content height.
+        // ScrollArea uses content_size for scroll extent calculation.
         LayoutResult::new(self.layout_bounds, Size::new(width, content_height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // INV-LIST2-VIEWPORT-SIZED-WIDGET: Paint background at viewport rect.
-        // With viewport-sized layout, rect covers the viewport (not full content).
-        // ScrollArea handles scroll transform for proper clipping.
+        // Paint background at content rect. ScrollArea clips to viewport.
         cx.scene
             .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
 
