@@ -758,20 +758,12 @@ impl List2 {
     /// List2 does NOT compute row indices from `item_height`. TabularView is the
     /// single source of truth for row heights, offsets, and scroll state.
     ///
-    /// **INV-PAINT-HITTEST-IDENTITY**: Because this delegates to TabularView's
-    /// geometry, the same row that paints at a pixel will be hit-tested.
-    ///
-    /// **INV-TV-HITTEST-SPACE-EXPLICIT**: Uses explicit `hit_test_row_id_viewport_y`
-    /// to document that input is viewport-local (caller computes global_pos - rect).
-    ///
     /// # Arguments
-    /// * `viewport_y` - Y coordinate relative to the top of the List2 widget's
-    ///   viewport (before scroll transformation). Computed as `global_pos.y - rect.y`.
+    /// * `viewport_y` - Y coordinate relative to the List2 widget's viewport top.
+    ///   Computed as `global_pos.y - rect.y`. TabularView adds scroll internally.
     fn hit_test_item(&self, viewport_y: f32) -> Option<usize> {
         // INV-ROW-GEOM-SINGLE-SOURCE: Delegate to TabularView.
-        // INV-TV-HITTEST-SPACE-EXPLICIT: Use explicit viewport-local API.
-        // TabularView adds scroll_y internally to convert to content space.
-        // List2 does NOT compute scroll math here.
+        // TabularView.hit_test_row_id_viewport_y adds scroll_y to convert to content space.
         let row_id = self.tabular.hit_test_row_id_viewport_y(viewport_y)?;
 
         // Convert RowId back to index via our row_ids mapping
@@ -1086,13 +1078,15 @@ impl Widget for List2 {
             .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
 
         // Paint realized rows.
-        let scroll_y = self.tabular.scroll_y();
+        // INV-SCROLL-SINGLE-SOURCE: Do NOT subtract scroll_y here.
+        // ScrollArea's ScrollNode already applies -scroll_y to all primitives.
+        // Subtracting here would double-apply scroll.
         let selection_state = self.tabular.selection_state();
         let focus_state = self.tabular.focus_state();
         let list_colors = &cx.theme.colors.list;
 
         for row_proj in self.tabular.body().realized_rows() {
-            let row_y = rect.y + row_proj.y_offset - scroll_y;
+            let row_y = rect.y + row_proj.y_offset;
             let row_rect = RectF::new(rect.x, row_y, rect.width, row_proj.height);
 
             // Determine row state for styling.
@@ -1162,37 +1156,10 @@ impl Widget for List2 {
                     return false;
                 };
 
-                // INV-LIST2-NO-SCROLL-MATH: Compute viewport-local Y from global_pos - rect.
-                // pe.global_pos is screen coords, rect is absolute_paint_rect (no scroll baked in).
-                // Result is viewport-local (relative to widget's fixed layout position).
+                // Compute viewport-local Y coordinate.
+                // rect.y is the widget's layout position (does NOT include scroll offset).
+                // hit_test_item() will add scroll internally via TabularView.
                 let viewport_local_y = pe.global_pos.1 - rect.y;
-
-                // INV-EVENT-SPACE-SINGLE-SOURCE: Debug verification of coordinate space.
-                // pe.local_pos is CONTENT-local (scroll already applied by widget_tree).
-                // viewport_local_y (computed from global_pos - rect) is VIEWPORT-local.
-                // The difference should equal scroll_y (within floating-point tolerance).
-                #[cfg(debug_assertions)]
-                {
-                    let scroll_y = self.tabular.scroll_y();
-                    // pe.local_pos.y = content-local = viewport_local_y + scroll_y
-                    // Therefore: pe.local_pos.y - viewport_local_y ≈ scroll_y
-                    let computed_scroll = pe.local_pos.1 - viewport_local_y;
-                    let scroll_diff = (computed_scroll - scroll_y).abs();
-
-                    // Verify invariant: computed scroll matches actual scroll
-                    if scroll_diff > 0.5 {
-                        eprintln!(
-                            "[LIST2_HIT_ERROR] Coordinate space mismatch! \
-                             viewport_local_y={:.1} pe.local_pos.y={:.1} scroll_y={:.1} \
-                             computed_scroll={:.1} diff={:.1}",
-                            viewport_local_y,
-                            pe.local_pos.1,
-                            scroll_y,
-                            computed_scroll,
-                            scroll_diff
-                        );
-                    }
-                }
 
                 match pe.kind {
                     // =========================================================
