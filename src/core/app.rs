@@ -894,6 +894,7 @@ pub(crate) fn process_linked_scroll_intents(
 pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     use crate::core::scroll_state::ScrollAnchor;
     use crate::widgets::list::List;
+    use crate::widgets::list2::List2;
 
     // RFC-HAL-131A Stage 16: Set anchor resolution phase flag
     // INV-SCROLL-DIRTY-3: Realization code checks this flag and panics if true
@@ -930,6 +931,28 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
         if let Some(scroll_node) = tree.node_mut(scroll_id) {
             if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
                 scroll.set_anchor_at_viewport_y(anchor.target_id.0, anchor.viewport_offset.y);
+            }
+        }
+    }
+
+    // List2 scroll-follow-active: Collect requested scroll positions from List2 nodes.
+    // List2 uses direct scroll_y values instead of anchor-based resolution.
+    let mut list2_scroll_requests: Vec<(NodeId, f32)> = Vec::new();
+    for &(scroll_id, content_id) in &work {
+        if let Some(content_node) = tree.node_mut(content_id) {
+            if let Some(list2) = content_node.widget.as_any_mut().downcast_mut::<List2>() {
+                if let Some(scroll_y) = list2.take_requested_scroll_y() {
+                    list2_scroll_requests.push((scroll_id, scroll_y));
+                }
+            }
+        }
+    }
+
+    // Apply List2 scroll requests directly to ScrollArea.
+    for (scroll_id, scroll_y) in list2_scroll_requests {
+        if let Some(scroll_node) = tree.node_mut(scroll_id) {
+            if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                scroll.scroll_to_y(scroll_y);
             }
         }
     }
@@ -1080,7 +1103,7 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     use crate::widgets::list::List;
     use crate::widgets::list_view::ListView;
     use crate::widgets::list2::List2;
-    use crate::widgets::tabular_view::TabularView;
+    use crate::widgets::tabular_view::TabularSubstrate;
 
     // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
     let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
@@ -1117,7 +1140,12 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
                 // ListView wraps TabularView - detect it separately
                 if node.widget.as_any().downcast_ref::<ListView>().is_some() {
                     list_view_nodes.push(current_id);
-                } else if node.widget.as_any().downcast_ref::<TabularView>().is_some() {
+                } else if node
+                    .widget
+                    .as_any()
+                    .downcast_ref::<TabularSubstrate>()
+                    .is_some()
+                {
                     // Only add as bare TabularView if NOT wrapped in ListView
                     tabular_nodes.push(current_id);
                 }
@@ -1196,7 +1224,7 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         // Phase 5: Update each bare TabularView's visible range from scroll offset
         for tabular_id in tabular_nodes {
             let changed = if let Some(node) = tree.node_mut(tabular_id) {
-                if let Some(tv) = node.widget.as_any_mut().downcast_mut::<TabularView>() {
+                if let Some(tv) = node.widget.as_any_mut().downcast_mut::<TabularSubstrate>() {
                     tv.update_visible_range_from_scroll(scroll_y)
                 } else {
                     false
@@ -1217,7 +1245,7 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     use crate::widgets::list::List;
     use crate::widgets::list_view::ListView;
     use crate::widgets::list2::List2;
-    use crate::widgets::tabular_view::TabularView;
+    use crate::widgets::tabular_view::TabularSubstrate;
 
     // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
     // Read-only pass to gather scroll offsets and content roots
@@ -1259,7 +1287,12 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
                 // ListView wraps TabularView - detect it separately
                 if node.widget.as_any().downcast_ref::<ListView>().is_some() {
                     list_view_nodes.push(current_id);
-                } else if node.widget.as_any().downcast_ref::<TabularView>().is_some() {
+                } else if node
+                    .widget
+                    .as_any()
+                    .downcast_ref::<TabularSubstrate>()
+                    .is_some()
+                {
                     // Only add as bare TabularView if NOT wrapped in ListView
                     tabular_nodes.push(current_id);
                 }
@@ -1325,7 +1358,7 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         // INV-SCROLL-SYNC-TABULAR: TabularView follows same pattern as List
         for tabular_id in tabular_nodes {
             let changed = if let Some(node) = tree.node_mut(tabular_id) {
-                if let Some(tv) = node.widget.as_any_mut().downcast_mut::<TabularView>() {
+                if let Some(tv) = node.widget.as_any_mut().downcast_mut::<TabularSubstrate>() {
                     tv.update_visible_range_from_scroll(scroll_y)
                 } else {
                     false

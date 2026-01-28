@@ -672,6 +672,104 @@ impl TabularSubstrate {
         self.sorted_indices = indices;
     }
 
+    // =========================================================================
+    // Scroll-to-Reveal Computation (RFC-HAL-131E equivalent for TabularSubstrate)
+    // =========================================================================
+
+    /// Compute the scroll_y needed to make a row visible.
+    ///
+    /// Returns `Some(scroll_y)` if the row is outside the viewport.
+    /// Returns `None` if the row is already fully visible or if row_id is invalid.
+    ///
+    /// INV-TS-ORDERING-SINGLE-SOURCE: Uses sorted_indices for row position.
+    pub fn compute_scroll_to_reveal_row(&self, row_id: RowId) -> Option<f32> {
+        // Find row's index in RowModel
+        let row_index = self.body.row_model().index_of(row_id)?;
+
+        // Find row's position in current ordering
+        let visual_position = self
+            .sorted_indices
+            .iter()
+            .position(|&idx| idx == row_index)?;
+
+        // Compute cumulative Y offset for the row
+        let row_height = self.body.row_model().height_at(row_index);
+        let mut row_top: f32 = 0.0;
+        for i in 0..visual_position {
+            let idx = self.sorted_indices[i];
+            row_top += self.body.row_model().height_at(idx);
+        }
+        let row_bottom = row_top + row_height;
+
+        // Get current viewport
+        let viewport = self.body.viewport();
+        let viewport_height = viewport.height;
+        let current_scroll = self.body.scroll_y();
+        let viewport_top = current_scroll;
+        let viewport_bottom = current_scroll + viewport_height;
+
+        // Check if row is already fully visible
+        if row_top >= viewport_top && row_bottom <= viewport_bottom {
+            return None;
+        }
+
+        // Compute scroll_y to reveal the row
+        let scroll_y = if row_top < viewport_top {
+            // Row is above viewport: top-align
+            row_top
+        } else {
+            // Row is below viewport: bottom-align
+            (row_bottom - viewport_height).max(0.0)
+        };
+
+        Some(scroll_y)
+    }
+
+    /// Compute the scroll_y for a specific row index (0-based visual position).
+    ///
+    /// Used for Home (index 0) and End (last index) navigation.
+    /// Returns `Some(scroll_y)` to make the row visible, `None` if already visible.
+    pub fn compute_scroll_to_reveal_index(&self, visual_index: usize) -> Option<f32> {
+        if visual_index >= self.sorted_indices.len() {
+            return None;
+        }
+
+        // Get the row_index from sorted_indices
+        let row_index = self.sorted_indices[visual_index];
+
+        // Compute cumulative Y offset
+        let row_height = self.body.row_model().height_at(row_index);
+        let mut row_top: f32 = 0.0;
+        for i in 0..visual_index {
+            let idx = self.sorted_indices[i];
+            row_top += self.body.row_model().height_at(idx);
+        }
+        let row_bottom = row_top + row_height;
+
+        // Get current viewport
+        let viewport = self.body.viewport();
+        let viewport_height = viewport.height;
+        let current_scroll = self.body.scroll_y();
+        let viewport_top = current_scroll;
+        let viewport_bottom = current_scroll + viewport_height;
+
+        // Check if row is already fully visible
+        if row_top >= viewport_top && row_bottom <= viewport_bottom {
+            return None;
+        }
+
+        // Compute scroll_y to reveal the row
+        let scroll_y = if row_top < viewport_top {
+            // Row is above viewport: top-align
+            row_top
+        } else {
+            // Row is below viewport: bottom-align
+            (row_bottom - viewport_height).max(0.0)
+        };
+
+        Some(scroll_y)
+    }
+
     /// Set row comparator.
     ///
     /// RFC-HAL-171: The comparator is called during sort order computation.
@@ -1238,6 +1336,13 @@ impl TabularSubstrate {
         Some(row::CellId::new(target_row_id, target_col_id))
     }
 
+    /// Check if tree projection is active.
+    ///
+    /// Used to determine if navigation needs tree-filtered ordering.
+    fn has_active_tree_projection(&self) -> bool {
+        self.tree_projection.is_active()
+    }
+
     /// Compute effective row order from tree + sort state.
     ///
     /// RFC-HAL-175/178: Navigation and selection use this ordering.
@@ -1246,6 +1351,10 @@ impl TabularSubstrate {
     ///
     /// INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
     /// This method returns sorted_indices (or tree-derived order) — never generates implicit ordering.
+    ///
+    /// Performance: When tree projection is NOT active, this clones sorted_indices (O(N)).
+    /// For List2's common case (no tree), this is acceptable for typical list sizes.
+    /// Tree projection case also allocates but must filter/reorder anyway.
     fn effective_row_order(&mut self) -> Vec<usize> {
         // INV-TS-ORDERING-NONEMPTY: Must have ordering to navigate.
         debug_assert!(

@@ -73,6 +73,10 @@ pub struct List2 {
     /// Scroll Y position.
     scroll_y: f32,
 
+    /// Requested scroll Y for focus reveal.
+    /// Set by navigation handlers, consumed by post_layout_resolve_scroll_anchors.
+    requested_scroll_y: Option<f32>,
+
     /// Widget has focus.
     focused: bool,
 
@@ -177,6 +181,7 @@ impl List2 {
             layout_bounds: Size::zero(),
             viewport_height: 0.0,
             scroll_y: 0.0,
+            requested_scroll_y: None,
             focused: false,
             disabled: false,
             hovered_index: None,
@@ -271,6 +276,19 @@ impl List2 {
         self.tabular.scroll_y()
     }
 
+    /// Take the requested scroll Y for focus reveal.
+    ///
+    /// Called by post_layout_resolve_scroll_anchors to consume scroll requests.
+    /// Returns None if no scroll request is pending.
+    pub fn take_requested_scroll_y(&mut self) -> Option<f32> {
+        self.requested_scroll_y.take()
+    }
+
+    /// Check if there's a pending scroll request.
+    pub fn has_requested_scroll(&self) -> bool {
+        self.requested_scroll_y.is_some()
+    }
+
     /// Update visible range from external scroll offset (scroll sync entry point).
     ///
     /// Called by the engine's scroll sync mechanism to propagate ScrollArea's
@@ -278,12 +296,8 @@ impl List2 {
     ///
     /// Returns true if the visible range changed (caller should mark layout dirty).
     pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
-        // DIAGNOSTIC: Verify scroll sync is calling this method
-        tracing::info!("[LIST2-SCROLL-SYNC] scroll_y={:.1}", scroll_y);
         self.scroll_y = scroll_y;
-        let changed = self.tabular.update_visible_range_from_scroll(scroll_y);
-        tracing::info!("[LIST2-SCROLL-SYNC] changed={}", changed);
-        changed
+        self.tabular.update_visible_range_from_scroll(scroll_y)
     }
 
     /// Set selection mode.
@@ -660,6 +674,12 @@ impl List2 {
                     row_id,
                     column_id: col_id,
                 }));
+
+            // Request scroll to reveal the focused row.
+            // List2 uses natural order, so index == visual position.
+            if let Some(scroll_y) = self.tabular.compute_scroll_to_reveal_index(index) {
+                self.requested_scroll_y = Some(scroll_y);
+            }
         }
     }
 
