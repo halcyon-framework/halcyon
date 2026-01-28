@@ -553,12 +553,17 @@ impl TabularSubstrate {
             self.resolve_geometry(available_width);
         }
 
-        // Step 2: Realize visible rows using natural order (no sorting)
+        // Step 2: Realize visible rows using sorted_indices
+        // INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
+        // INV-TS-ORDERING-NONEMPTY: Must have ordering to realize.
+        debug_assert!(
+            !self.sorted_indices.is_empty(),
+            "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_frame"
+        );
         let epoch = self.frame_guard.frame_epoch();
-        let natural_order: Vec<usize> = (0..self.body.row_model().len()).collect();
         self.body.realize_viewport_sorted(
             GeometryView::new(&self.geometry_table, epoch),
-            &natural_order,
+            &self.sorted_indices,
         );
     }
 
@@ -1238,7 +1243,16 @@ impl TabularSubstrate {
     /// RFC-HAL-175/178: Navigation and selection use this ordering.
     /// Tree active → use visible_indices; sort active → sort visible subset.
     /// Ensures tree visible indices are fresh before reading.
+    ///
+    /// INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
+    /// This method returns sorted_indices (or tree-derived order) — never generates implicit ordering.
     fn effective_row_order(&mut self) -> Vec<usize> {
+        // INV-TS-ORDERING-NONEMPTY: Must have ordering to navigate.
+        debug_assert!(
+            !self.sorted_indices.is_empty(),
+            "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before effective_row_order"
+        );
+
         if self.tree_projection.is_active() {
             if self.tree_projection.is_dirty() {
                 self.tree_projection.compute_visible_indices();
@@ -1248,18 +1262,10 @@ impl TabularSubstrate {
                 self.sort_visible_indices(&mut indices);
             }
             indices
-        } else if self.sort_state.is_active() {
-            if let Some(ref comparator) = self.comparator {
-                compute_sorted_order(
-                    self.body.row_model().len(),
-                    &self.sort_state,
-                    comparator.as_ref(),
-                )
-            } else {
-                (0..self.body.row_model().len()).collect()
-            }
         } else {
-            (0..self.body.row_model().len()).collect()
+            // INV-TS-ORDERING-SINGLE-SOURCE: Return sorted_indices — the authoritative ordering.
+            // No inline (0..row_count) generation. List2 or other owners set sorted_indices.
+            self.sorted_indices.clone()
         }
     }
 
