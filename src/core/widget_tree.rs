@@ -1428,25 +1428,31 @@ impl WidgetTree {
                 let node = self.node(check_id)?;
                 let viewport_bounds = node.absolute_paint_rect;
 
-                // Convert absolute coords to viewport-local
+                // Compute viewport-local coordinates.
+                // Note: absolute_paint_rect does NOT include scroll offset.
                 let local_x = x - viewport_bounds.x;
                 let local_y = y - viewport_bounds.y;
 
-                if let Some(entry) = projection.hit_test(local_x, local_y) {
-                    // Compute local pos within the item
-                    let content_x = local_x + projection.scroll_offset.0;
-                    let content_y = local_y + projection.scroll_offset.1;
-                    let item_local_x = content_x - entry.content_bounds.x;
-                    let item_local_y = content_y - entry.content_bounds.y;
+                // Transform to content coordinates by adding scroll offset.
+                let content_x = local_x + projection.scroll_offset.0;
+                let content_y = local_y + projection.scroll_offset.1;
 
-                    return Some(ProjectedHitResult {
-                        logical_item_id: Some(entry.logical_id),
-                        logical_index: Some(entry.logical_index),
-                        realized_widget_id: entry.realized_widget,
-                        container_id: projection.container_id.unwrap_or(hit.widget_id),
-                        local_pos: (item_local_x, item_local_y),
-                        item_bounds: entry.content_bounds,
-                    });
+                // Search entries in reverse order (front-to-back in paint order)
+                for entry in projection.entries().iter().rev() {
+                    if entry.content_bounds.contains_point(content_x, content_y) {
+                        // Compute local pos within the item
+                        let item_local_x = content_x - entry.content_bounds.x;
+                        let item_local_y = content_y - entry.content_bounds.y;
+
+                        return Some(ProjectedHitResult {
+                            logical_item_id: Some(entry.logical_id),
+                            logical_index: Some(entry.logical_index),
+                            realized_widget_id: entry.realized_widget,
+                            container_id: projection.container_id.unwrap_or(hit.widget_id),
+                            local_pos: (item_local_x, item_local_y),
+                            item_bounds: entry.content_bounds,
+                        });
+                    }
                 }
             }
 
@@ -1699,7 +1705,13 @@ impl WidgetTree {
         // - New fix: Only the immediate scroll content child has viewport-clamped height.
         //   For this specific node, skip Y check since abs_rect.height is artificially limited.
         //   All other nodes use strict containment - their abs_rect reflects actual bounds.
-        let uses_relaxed = parent_is_scroll_provider && inside_scroll && has_children;
+        //
+        // INV-HITTEST-VIRTUALIZING-LEAF: Virtualizing widgets (List2, etc.) have no tree
+        // children but DO have viewport-clamped height. Detect via content_size overflow:
+        // if content_size.height > cached_size.height, the widget has scrollable content.
+        let has_overflow_content = node.content_size.height > node.cached_size.height + 0.5;
+        let uses_relaxed =
+            parent_is_scroll_provider && inside_scroll && (has_children || has_overflow_content);
 
         // Containment check: relaxed for scroll content, strict for all others
         let passes_containment = if uses_relaxed {
