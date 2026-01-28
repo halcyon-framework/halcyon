@@ -14,8 +14,9 @@ use halcyon::widgets::scroll_area::ScrollArea;
 
 /// Number of items in the list.
 const ITEM_COUNT: usize = 100;
-/// Row height in pixels.
-const ROW_HEIGHT: f32 = 30.0;
+// RFC-HAL-094/096C: Row height is now theme-token-driven.
+// Do NOT hardcode row height — List2 reads from cx.theme.list_geom.row_height.
+// Compact density = 24px, Regular = 28px, Comfortable = 32px.
 
 fn main() {
     tracing_subscriber::fmt()
@@ -54,9 +55,10 @@ impl List2DemoScreen {
 impl Screen for List2DemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         // Build List2 with multi-selection mode.
+        // RFC-HAL-094/096C: Do NOT call set_item_height() — let List2 use theme tokens.
+        // Theme (Compact density) provides row_height=24.0.
         let mut list2 = List2::new(SelectionMode::Multi);
         list2.set_item_count(ITEM_COUNT);
-        list2.set_item_height(ROW_HEIGHT);
 
         list2.set_on_selection_changed(|selection| {
             println!(
@@ -80,7 +82,10 @@ impl Screen for List2DemoScreen {
             .add_child(tree_root, Box::new(Flex::column()), None, 0);
 
         // ScrollArea with deferred wiring
-        let content_height = ITEM_COUNT as f32 * ROW_HEIGHT;
+        // RFC-HAL-094: Use theme's Compact row_height (24.0) for content size estimate.
+        // List2's layout will provide the authoritative content_size.
+        let expected_row_height = 24.0; // theme.list_geom.row_height for Compact
+        let content_height = ITEM_COUNT as f32 * expected_row_height;
         let scroll_area = ScrollArea::new_unwired().with_content_size(380.0, content_height);
         let scroll_area_id = cx.tree.add_child(root, Box::new(scroll_area), None, 0);
         cx.tree.set_flex(scroll_area_id, FlexParams::flexible(1.0));
