@@ -17,8 +17,8 @@
 // =============================================================================
 
 use halcyon::widgets::tabular_view::{
-    Column, ColumnId, RowComparator, RowId, SortDirection, SortIntent, TabularIntent, TabularView,
-    TreeNodeMeta, TreeProjection,
+    Column, ColumnId, RowComparator, RowId, SortDirection, SortIntent, TabularIntent,
+    TabularSubstrate, TreeNodeMeta, TreeProjection,
 };
 use std::cmp::Ordering;
 
@@ -51,7 +51,7 @@ fn test_sort_preserves_tree_expansion_state() {
     // RFC-HAL-171 + RFC-HAL-172: Applying a sort intent must not change
     // any node's expanded/collapsed flag.
 
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -124,7 +124,7 @@ fn test_sort_does_not_reorder_hidden_rows() {
     // RFC-HAL-172 INVARIANT-TREE-4: Hidden rows should not appear in
     // sorted_indices when tree is active and parent is collapsed.
 
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -191,7 +191,7 @@ fn test_sort_intent_only_mutates_sort_state() {
     // RFC-HAL-171 INVARIANT-SORT-2: SortIntent must only mutate SortState.
     // Verify that RowModel, TreeProjection, ColumnModel are all unchanged.
 
-    let mut view = TabularView::new().with_comparator(ModuloComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ModuloComparator);
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(150.0));
     let col_id = view.column_model().columns()[0].id;
@@ -255,7 +255,7 @@ fn test_repeated_sort_toggles_with_tree() {
     // Stress test: many sort toggles while tree is active.
     // All invariants must hold across every toggle.
 
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -325,7 +325,7 @@ fn test_repeated_sort_toggles_with_tree() {
 fn test_header_hit_test_no_mutation() {
     // RFC-HAL-171: Header hit-test must not mutate geometry, sort, or paint state.
 
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(150.0));
 
@@ -360,7 +360,7 @@ fn test_header_request_sort_returns_intent_only() {
     // RFC-HAL-171 INVARIANT-SORT-2: request_sort returns an intent
     // without mutating any state.
 
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -437,7 +437,7 @@ fn test_sort_tree_visible_indices_composition() {
 
 #[test]
 fn test_sort_clear_preserves_tree_state() {
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -486,7 +486,7 @@ fn test_ordering_pipeline_exclusive() {
     // Verify: sorted_indices is empty before layout triggers computation.
     // After handle_intent, sort_state is dirty but indices not yet computed.
 
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -521,7 +521,7 @@ fn test_ordering_pipeline_exclusive() {
 fn test_tree_expand_preserves_sort_state() {
     // RFC-HAL-172: Expanding/collapsing a tree node must not alter sort state.
 
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -564,7 +564,7 @@ fn test_sort_state_mutation_exclusively_via_intent() {
     // RFC-HAL-171 INVARIANT-SORT-2: Sort changes happen ONLY via SortIntent.
     // No other public API on TabularView mutates SortState.
 
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 

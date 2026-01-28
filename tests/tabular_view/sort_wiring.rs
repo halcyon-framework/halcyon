@@ -8,7 +8,7 @@
 
 use halcyon::widgets::tabular_view::{
     Column, ColumnId, NullComparator, RowComparator, SortDirection, SortIntent, SortState,
-    TabularIntent, TabularView,
+    TabularIntent, TabularSubstrate,
 };
 use std::cmp::Ordering;
 
@@ -199,14 +199,14 @@ fn test_sorted_order_determinism() {
 
 #[test]
 fn test_tabular_view_sort_state_initial() {
-    let view = TabularView::new();
+    let view = TabularSubstrate::new();
     assert!(!view.sort_state().is_active());
     assert!(view.sort_state().active_column().is_none());
 }
 
 #[test]
 fn test_tabular_view_sort_toggle_direction_same_column() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -234,7 +234,7 @@ fn test_tabular_view_sort_toggle_direction_same_column() {
 
 #[test]
 fn test_tabular_view_sort_switch_column_resets_direction() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(150.0));
     let col1 = view.column_model().columns()[0].id;
@@ -264,7 +264,7 @@ fn test_tabular_view_sort_switch_column_resets_direction() {
 
 #[test]
 fn test_tabular_view_sort_clear() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 

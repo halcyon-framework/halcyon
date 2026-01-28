@@ -9,8 +9,8 @@
 // =============================================================================
 
 use halcyon::widgets::tabular_view::{
-    Column, ColumnId, RowComparator, RowId, SortDirection, SortIntent, TabularIntent, TabularView,
-    TreeNodeMeta, TreeProjection,
+    Column, ColumnId, RowComparator, RowId, SortDirection, SortIntent, TabularIntent,
+    TabularSubstrate, TreeNodeMeta, TreeProjection,
 };
 use std::cmp::Ordering;
 
@@ -48,7 +48,7 @@ fn build_test_tree() -> Vec<TreeNodeMeta> {
 fn test_rowmodel_unchanged_after_tree_operations() {
     // RFC-HAL-172 INVARIANT-TREE-5: RowModel is never mutated by tree operations.
 
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     // Add rows and capture IDs
@@ -283,7 +283,7 @@ fn test_clear_deactivates_projection() {
 fn test_tree_plus_sort_rowmodel_unchanged() {
     // Both tree and sort active: RowModel must remain unchanged.
 
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -324,7 +324,7 @@ fn test_tree_plus_sort_rowmodel_unchanged() {
 fn test_tree_collapse_marks_dirty() {
     // Verify tree changes trigger recomputation
 
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     for _ in 0..6 {
@@ -338,7 +338,7 @@ fn test_tree_collapse_marks_dirty() {
 
 #[test]
 fn test_tree_depth_and_has_children() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     for _ in 0..6 {
@@ -368,7 +368,7 @@ fn test_tree_depth_and_has_children() {
 fn test_tree_clear_then_sort_uses_all_rows() {
     // After clearing tree, sort should operate on all rows again.
 
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     for _ in 0..6 {
@@ -390,7 +390,7 @@ fn test_tree_clear_then_sort_uses_all_rows() {
 #[test]
 fn test_tree_metadata_outside_sort_processing_succeeds() {
     // Setting tree metadata outside sort processing should succeed.
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     for _ in 0..3 {
@@ -412,7 +412,7 @@ fn test_tree_metadata_outside_sort_processing_succeeds() {
 #[test]
 fn test_add_row_outside_sort_processing_succeeds() {
     // Adding rows outside sort processing should succeed.
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_row(RowId::new()); // Should not panic
 }

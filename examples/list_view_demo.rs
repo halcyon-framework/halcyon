@@ -30,7 +30,9 @@ use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
 use halcyon::widgets::list_view::{ListView, RowActivateIntent};
 use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::tabular_view::{Column, RowId, SelectionIntent, TabularIntent, TabularView};
+use halcyon::widgets::tabular_view::{
+    Column, RowId, SelectionIntent, TabularIntent, TabularSubstrate,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -87,7 +89,7 @@ impl ListViewDemoScreen {
 impl Screen for ListViewDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         // Build TabularView with one column and rows.
-        let mut tv = TabularView::new();
+        let mut tv = TabularSubstrate::new();
         tv.add_column(Column::new(380.0));
         for &id in &self.row_ids {
             tv.add_row_with_height(id, ROW_HEIGHT);

@@ -13,7 +13,7 @@
 // - No geometry, body, or realization helper access
 // =============================================================================
 
-use halcyon::widgets::tabular_view::TabularView;
+use halcyon::widgets::tabular_view::TabularSubstrate;
 use halcyon::widgets::tabular_view::column::Column;
 use halcyon::widgets::tabular_view::intents::{
     FocusIntent, NavigationDirection, SelectionIntent, TabularIntent,
@@ -24,8 +24,8 @@ const ROW_COUNT: usize = 100;
 const COLUMN_WIDTH: f32 = 200.0;
 
 /// Create a TabularView with 100 rows, single column.
-fn create_view() -> (TabularView, Vec<RowId>) {
-    let mut view = TabularView::new();
+fn create_view() -> (TabularSubstrate, Vec<RowId>) {
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(COLUMN_WIDTH));
 
     let row_ids: Vec<RowId> = (0..ROW_COUNT).map(|_| RowId::new()).collect();

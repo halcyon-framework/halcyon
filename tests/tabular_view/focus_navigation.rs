@@ -16,7 +16,7 @@
 
 use halcyon::widgets::tabular_view::{
     Column, ColumnId, EditIntent, FocusIntent, FocusState, NavigationDirection, RowComparator,
-    RowId, SortDirection, SortIntent, TabularIntent, TabularView, TreeIntent, TreeNodeMeta,
+    RowId, SortDirection, SortIntent, TabularIntent, TabularSubstrate, TreeIntent, TreeNodeMeta,
 };
 use std::cmp::Ordering;
 
@@ -51,7 +51,7 @@ fn test_focus_state_initial() {
 
 #[test]
 fn test_focus_set_via_intent() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -79,7 +79,7 @@ fn test_focus_set_via_intent() {
 
 #[test]
 fn test_focus_clear_via_intent() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -104,7 +104,7 @@ fn test_focus_clear_via_intent() {
 
 #[test]
 fn test_clear_focus_when_unfocused_is_noop() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_row(RowId::new());
 
@@ -119,7 +119,7 @@ fn test_clear_focus_when_unfocused_is_noop() {
 
 #[test]
 fn test_navigate_down() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -154,7 +154,7 @@ fn test_navigate_down() {
 
 #[test]
 fn test_navigate_up() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -188,7 +188,7 @@ fn test_navigate_up() {
 
 #[test]
 fn test_navigate_left_right() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(150.0));
     view.add_column(Column::new(200.0));
@@ -231,7 +231,7 @@ fn test_navigate_left_right() {
 
 #[test]
 fn test_navigation_clamps_at_bounds() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -279,7 +279,7 @@ fn test_navigation_clamps_at_bounds() {
 
 #[test]
 fn test_navigate_home_end() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(150.0));
     view.add_column(Column::new(200.0));
@@ -315,7 +315,7 @@ fn test_navigate_home_end() {
 
 #[test]
 fn test_navigate_no_focus_defaults_top_left() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(150.0));
     let col_ids: Vec<ColumnId> = view.column_model().columns().iter().map(|c| c.id).collect();
@@ -348,7 +348,7 @@ fn test_navigate_no_focus_defaults_top_left() {
 
 #[test]
 fn test_navigate_skips_hidden_tree_rows() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -408,7 +408,7 @@ fn test_navigate_skips_hidden_tree_rows() {
 
 #[test]
 fn test_navigate_uses_sorted_order() {
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -461,7 +461,7 @@ fn test_navigate_uses_sorted_order() {
 
 #[test]
 fn test_sort_intent_does_not_mutate_focus() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -493,7 +493,7 @@ fn test_sort_intent_does_not_mutate_focus() {
 
 #[test]
 fn test_tree_intent_does_not_mutate_focus() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -535,7 +535,7 @@ fn test_tree_intent_does_not_mutate_focus() {
 
 #[test]
 fn test_hit_test_does_not_mutate_focus() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -564,7 +564,7 @@ fn test_hit_test_does_not_mutate_focus() {
 
 #[test]
 fn test_navigate_empty_rows_no_panic() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     // No rows — navigation should not panic, focus stays None
@@ -581,7 +581,7 @@ fn test_navigate_empty_rows_no_panic() {
 
 #[test]
 fn test_navigate_no_columns_no_panic() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_row(RowId::new());
 
     // No columns — navigation should not panic
@@ -598,7 +598,7 @@ fn test_navigate_no_columns_no_panic() {
 
 #[test]
 fn test_focus_invalid_row_navigation_defaults() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -644,7 +644,7 @@ fn test_focus_invalid_row_navigation_defaults() {
 
 #[test]
 fn test_navigate_sort_plus_tree() {
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -711,7 +711,7 @@ fn test_navigate_sort_plus_tree() {
 
 #[test]
 fn test_navigate_page_down() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -748,7 +748,7 @@ fn test_navigate_page_down() {
 
 #[test]
 fn test_navigate_page_up_clamps() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -783,7 +783,7 @@ fn test_navigate_page_up_clamps() {
 
 #[test]
 fn test_version_increments_on_change() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -814,7 +814,7 @@ fn test_version_increments_on_change() {
 
 #[test]
 fn test_navigate_skips_hidden_column() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(100.0));
@@ -863,7 +863,7 @@ fn test_navigate_skips_hidden_column() {
 
 #[test]
 fn test_home_end_respect_hidden_columns() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(100.0));
@@ -912,7 +912,7 @@ fn test_home_end_respect_hidden_columns() {
 
 #[test]
 fn test_focus_independent_of_realization() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -954,7 +954,7 @@ fn test_focus_independent_of_realization() {
 
 #[test]
 fn test_focus_sticky_across_sort() {
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -1005,7 +1005,7 @@ fn test_focus_sticky_across_sort() {
 
 #[test]
 fn test_navigate_during_edit_cancels_then_navigates() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -1048,7 +1048,7 @@ fn test_navigate_during_edit_cancels_then_navigates() {
 
 #[test]
 fn test_request_focus_during_edit_cancels_edit() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -1087,7 +1087,7 @@ fn test_request_focus_during_edit_cancels_edit() {
 
 #[test]
 fn test_all_directions_multi_column_multi_row() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(100.0));
@@ -1171,7 +1171,7 @@ fn test_all_directions_multi_column_multi_row() {
 
 #[test]
 fn test_focus_sticky_across_tree_collapse() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -1226,7 +1226,7 @@ fn test_focus_sticky_across_tree_collapse() {
 
 #[test]
 fn test_version_strictly_monotonic() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -1270,7 +1270,7 @@ fn test_version_strictly_monotonic() {
 
 #[test]
 fn test_focus_sticky_across_column_hide() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(100.0));

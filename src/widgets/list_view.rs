@@ -17,7 +17,7 @@ use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::row::RowId;
 use crate::widgets::tabular_view::{
-    FocusIntent, NavigationDirection, SelectionIntent, TabularIntent, TabularView,
+    FocusIntent, NavigationDirection, SelectionIntent, TabularIntent, TabularSubstrate,
 };
 
 /// Row activation intent emitted by ListView.
@@ -89,7 +89,8 @@ pub struct RowActivateIntent {
 /// # Invariants
 /// See INVARIANTS block above. This is paint-only, RFC-HAL-173 scoped.
 /// Mutation, caching, and side effects are prohibited.
-pub type ContentPaintFn = Box<dyn Fn(&mut PaintContext<'_>, RectF, &TabularView) + Send + Sync>;
+pub type ContentPaintFn =
+    Box<dyn Fn(&mut PaintContext<'_>, RectF, &TabularSubstrate) + Send + Sync>;
 
 /// ListView — semantic wrapper over TabularView.
 ///
@@ -99,7 +100,7 @@ pub type ContentPaintFn = Box<dyn Fn(&mut PaintContext<'_>, RectF, &TabularView)
 /// Composition: exactly one TabularView child (RFC-HAL-182).
 pub struct ListView {
     id: WidgetInternalId,
-    inner: TabularView,
+    inner: TabularSubstrate,
     hovered_row: Option<RowId>,
     on_activate: Option<Box<dyn Fn(RowActivateIntent) + Send + Sync>>,
     on_paint_content: Option<ContentPaintFn>,
@@ -120,7 +121,7 @@ pub struct ListView {
 }
 
 impl ListView {
-    pub fn new(inner: TabularView) -> Self {
+    pub fn new(inner: TabularSubstrate) -> Self {
         Self {
             id: WidgetInternalId::new(),
             inner,
@@ -167,17 +168,17 @@ impl ListView {
     /// Behavior expansion requires a new RFC.
     pub fn with_on_paint_content(
         mut self,
-        f: impl Fn(&mut PaintContext<'_>, RectF, &TabularView) + Send + Sync + 'static,
+        f: impl Fn(&mut PaintContext<'_>, RectF, &TabularSubstrate) + Send + Sync + 'static,
     ) -> Self {
         self.on_paint_content = Some(Box::new(f));
         self
     }
 
-    pub fn tabular_view(&self) -> &TabularView {
+    pub fn tabular_view(&self) -> &TabularSubstrate {
         &self.inner
     }
 
-    pub fn tabular_view_mut(&mut self) -> &mut TabularView {
+    pub fn tabular_view_mut(&mut self) -> &mut TabularSubstrate {
         &mut self.inner
     }
 
@@ -652,8 +653,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    fn make_test_tabular_view() -> TabularView {
-        let mut tv = TabularView::new();
+    fn make_test_tabular_view() -> TabularSubstrate {
+        let mut tv = TabularSubstrate::new();
         tv.add_column(Column::new(100.0));
         for _ in 0..10 {
             tv.add_row_with_height(RowId::new(), 30.0);

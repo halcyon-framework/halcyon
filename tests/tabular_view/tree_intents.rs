@@ -11,7 +11,7 @@ use halcyon::core::math::RectF;
 use halcyon::widgets::tabular_view::{
     BodyDomain, BodyHitResult, Column, ColumnGeometryTable, ColumnId, ColumnModel, GeometryView,
     RowComparator, RowId, RowModel, SortDirection, SortIntent, TREE_CONTROL_WIDTH,
-    TREE_INDENT_STEP, TabularIntent, TabularView, TreeIntent, TreeNodeMeta, TreeProjection,
+    TREE_INDENT_STEP, TabularIntent, TabularSubstrate, TreeIntent, TreeNodeMeta, TreeProjection,
 };
 use std::cmp::Ordering;
 
@@ -69,7 +69,7 @@ fn setup_geometry_two_col() -> (ColumnGeometryTable, ColumnId, ColumnId) {
 
 #[test]
 fn test_tree_intent_toggle_via_handle_intent() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     for _ in 0..6 {
@@ -94,7 +94,7 @@ fn test_tree_intent_toggle_via_handle_intent() {
 
 #[test]
 fn test_tree_intent_expand_collapse_via_handle_intent() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     for _ in 0..6 {
@@ -114,7 +114,7 @@ fn test_tree_intent_expand_collapse_via_handle_intent() {
 
 #[test]
 fn test_tree_intent_does_not_mutate_rowmodel() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let row_ids: Vec<RowId> = (0..6)
@@ -483,7 +483,7 @@ fn test_hit_test_inactive_tree_no_control_zone() {
 #[test]
 fn test_tree_sort_composition_indentation_follows_depth() {
     // Tree filter first, then sort order. Indentation uses the row's tree depth.
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -518,7 +518,7 @@ fn test_tree_sort_composition_indentation_follows_depth() {
 
 #[test]
 fn test_tree_intent_marks_dirty_for_recomputation() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     for _ in 0..6 {
@@ -544,7 +544,7 @@ fn test_tree_intent_marks_dirty_for_recomputation() {
 #[test]
 fn test_body_hit_test_at_tabular_view_level() {
     // Verify body_hit_test is accessible on TabularView
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     for _ in 0..6 {

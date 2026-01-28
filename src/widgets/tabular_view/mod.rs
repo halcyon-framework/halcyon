@@ -232,7 +232,7 @@ impl SelectionState {
 /// - own arbitrary child widgets
 /// - perform rendering directly
 /// - implement interaction semantics directly
-pub struct TabularView {
+pub struct TabularSubstrate {
     /// Widget internal ID.
     id: WidgetInternalId,
 
@@ -311,7 +311,7 @@ pub struct TabularView {
     on_intent: Option<Box<dyn Fn(&TabularIntent) + Send + Sync>>,
 }
 
-impl TabularView {
+impl TabularSubstrate {
     /// Create a new TabularView with default configuration.
     pub fn new() -> Self {
         Self {
@@ -1539,7 +1539,7 @@ impl TabularView {
     }
 }
 
-impl Default for TabularView {
+impl Default for TabularSubstrate {
     fn default() -> Self {
         Self::new()
     }
@@ -1549,7 +1549,7 @@ impl Default for TabularView {
 // Test-only accessors for internal verification
 // =============================================================================
 #[cfg(test)]
-impl TabularView {
+impl TabularSubstrate {
     /// Test accessor: mutable body domain access.
     pub(crate) fn body_mut(&mut self) -> &mut BodyDomain {
         &mut self.body
@@ -1591,7 +1591,7 @@ impl TabularView {
     }
 }
 
-impl WidgetDowncast for TabularView {
+impl WidgetDowncast for TabularSubstrate {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1601,7 +1601,7 @@ impl WidgetDowncast for TabularView {
     }
 }
 
-impl Widget for TabularView {
+impl Widget for TabularSubstrate {
     fn layout(
         &mut self,
         _cx: &mut LayoutContext,
@@ -1823,8 +1823,8 @@ pub const TREE_GUIDE_LINE_WIDTH: f32 = 1.0;
 mod tests {
     use super::*;
 
-    fn setup_view() -> (TabularView, Vec<column::ColumnId>, Vec<row::RowId>) {
-        let mut view = TabularView::new();
+    fn setup_view() -> (TabularSubstrate, Vec<column::ColumnId>, Vec<row::RowId>) {
+        let mut view = TabularSubstrate::new();
         view.add_column(Column::new(100.0));
         view.add_column(Column::new(100.0));
         let col_a = view.column_model().columns()[0].id;
@@ -2147,7 +2147,7 @@ mod tests {
     #[test]
     fn test_update_visible_range_from_scroll_returns_changed() {
         // Setup: Create view with many rows
-        let mut view = TabularView::new();
+        let mut view = TabularSubstrate::new();
         view.add_column(Column::new(100.0));
 
         let row_ids: Vec<row::RowId> = (0..100).map(|_| row::RowId::new()).collect();
@@ -2187,7 +2187,7 @@ mod tests {
     #[test]
     fn test_hit_test_after_scroll_targets_correct_row() {
         // Setup: Create view with 100 rows of 30px height
-        let mut view = TabularView::new();
+        let mut view = TabularSubstrate::new();
         view.add_column(Column::new(100.0));
 
         let row_ids: Vec<row::RowId> = (0..100).map(|_| row::RowId::new()).collect();
@@ -2247,7 +2247,7 @@ mod tests {
         // This test would have caught the bug where hit_test_with_tree() compared
         // viewport-space y against content-space row positions.
 
-        let mut view = TabularView::new();
+        let mut view = TabularSubstrate::new();
         view.add_column(Column::new(100.0));
         let col_id = view.column_model().columns()[0].id;
 
@@ -2368,7 +2368,7 @@ mod tests {
         // This test verifies TabularView visible range follows the List pattern:
         // visible_range = pure function of (scroll_y, viewport_height, row_heights)
 
-        let mut view = TabularView::new();
+        let mut view = TabularSubstrate::new();
         view.add_column(Column::new(100.0));
 
         // 50 rows of 20px each = 1000px total content

@@ -30,7 +30,7 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::list_state::{SelectionInteractionModel, SelectionMode};
-use crate::widgets::tabular_view::TabularView;
+use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::Column;
 use crate::widgets::tabular_view::intents::{FocusIntent, SelectionIntent, TabularIntent};
 use crate::widgets::tabular_view::row::RowId;
@@ -44,7 +44,7 @@ pub struct List2 {
     id: WidgetInternalId,
 
     /// Embedded TabularView (selection/focus authority).
-    tabular: TabularView,
+    tabular: TabularSubstrate,
 
     /// Row IDs for index-to-RowId mapping.
     row_ids: Vec<RowId>,
@@ -145,7 +145,7 @@ impl List2 {
 
     /// Create with configuration.
     fn new_with_config(selection_mode: SelectionMode, item_count: usize, item_height: f32) -> Self {
-        let mut tabular = TabularView::new();
+        let mut tabular = TabularSubstrate::new();
 
         // Single column for list.
         tabular.add_column(Column::new(200.0));
@@ -342,12 +342,12 @@ impl List2 {
     // =========================================================================
 
     /// Get read-only access to TabularView.
-    pub fn tabular_view(&self) -> &TabularView {
+    pub fn tabular_view(&self) -> &TabularSubstrate {
         &self.tabular
     }
 
     /// Get mutable access to TabularView.
-    pub fn tabular_view_mut(&mut self) -> &mut TabularView {
+    pub fn tabular_view_mut(&mut self) -> &mut TabularSubstrate {
         &mut self.tabular
     }
 

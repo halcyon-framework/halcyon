@@ -9,7 +9,7 @@
 use halcyon::core::math::RectF;
 use halcyon::widgets::tabular_view::{
     BodyDomain, Column, ColumnGeometryTable, ColumnId, ColumnModel, GeometryView, RowComparator,
-    RowId, RowModel, SortDirection, SortIntent, TabularIntent, TabularView,
+    RowId, RowModel, SortDirection, SortIntent, TabularIntent, TabularSubstrate,
 };
 use std::cmp::Ordering;
 
@@ -32,7 +32,7 @@ impl RowComparator for DeterministicComparator {
 
 #[test]
 fn test_sort_realization_order_changes() {
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -59,7 +59,7 @@ fn test_sort_realization_order_changes() {
 
 #[test]
 fn test_row_id_stability_after_sort() {
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -92,7 +92,7 @@ fn test_row_id_stability_after_sort() {
 
 #[test]
 fn test_sort_with_explicit_direction() {
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -115,7 +115,7 @@ fn test_sort_with_explicit_direction() {
 
 #[test]
 fn test_sort_determinism_via_tabular_view() {
-    let mut view = TabularView::new().with_comparator(DeterministicComparator);
+    let mut view = TabularSubstrate::new().with_comparator(DeterministicComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -140,7 +140,7 @@ fn test_sort_determinism_via_tabular_view() {
 
 #[test]
 fn test_sort_with_multiple_columns() {
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(150.0));
     view.add_column(Column::new(200.0));
@@ -174,7 +174,7 @@ fn test_sort_with_multiple_columns() {
 
 #[test]
 fn test_sort_version_increments() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -199,7 +199,7 @@ fn test_sort_version_increments() {
 
 #[test]
 fn test_clear_sort_for_different_column_is_noop() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(150.0));
 
@@ -239,7 +239,7 @@ fn test_sort_never_mutates_rowmodel_order() {
     // RFC-HAL-171 INVARIANT-SORT-4: RowId identity mapping is stable.
     // Sorting must not reorder, copy, or reshuffle rows in RowModel.
 
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -290,7 +290,7 @@ fn test_sort_indices_differs_from_physical_order_with_comparator() {
     // Verify that sorted_indices (when computed) differs from physical order
     // while RowModel remains unchanged.
 
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -326,7 +326,7 @@ fn test_sort_indices_differs_from_physical_order_with_comparator() {
 fn test_multiple_sort_column_switches_preserve_identity() {
     // Switching between columns repeatedly must never affect RowModel.
 
-    let mut view = TabularView::new().with_comparator(DeterministicComparator);
+    let mut view = TabularSubstrate::new().with_comparator(DeterministicComparator);
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(150.0));
     view.add_column(Column::new(200.0));
@@ -367,7 +367,7 @@ fn test_multiple_sort_column_switches_preserve_identity() {
 fn test_sort_clear_preserves_rowmodel() {
     // Clearing sort must not affect RowModel.
 
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 

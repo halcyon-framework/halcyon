@@ -6,7 +6,7 @@
 // All tests use only public APIs.
 // =============================================================================
 
-use halcyon::widgets::tabular_view::{Column, ColumnId, ColumnModel, TabularView};
+use halcyon::widgets::tabular_view::{Column, ColumnId, ColumnModel, TabularSubstrate};
 
 #[test]
 fn test_column_id_uniqueness() {
@@ -185,7 +185,7 @@ fn test_column_model_with_columns() {
 
 #[test]
 fn test_tabular_view_creation() {
-    let view = TabularView::new();
+    let view = TabularSubstrate::new();
     assert!(view.column_model().is_empty());
     assert_eq!(view.header().height(), 24.0); // Default
 }
@@ -193,13 +193,13 @@ fn test_tabular_view_creation() {
 #[test]
 fn test_tabular_view_with_columns() {
     let columns = vec![Column::new(100.0), Column::new(150.0), Column::new(200.0)];
-    let view = TabularView::with_columns(columns);
+    let view = TabularSubstrate::with_columns(columns);
     assert_eq!(view.column_model().len(), 3);
 }
 
 #[test]
 fn test_tabular_view_column_operations() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
 
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(150.0));
@@ -216,7 +216,7 @@ fn test_tabular_view_column_operations() {
 
 #[test]
 fn test_tabular_view_column_visibility() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(150.0));
 

@@ -13,7 +13,7 @@
 // =============================================================================
 
 use halcyon::widgets::list_view::ListView;
-use halcyon::widgets::tabular_view::TabularView;
+use halcyon::widgets::tabular_view::TabularSubstrate;
 use halcyon::widgets::tabular_view::column::Column;
 use halcyon::widgets::tabular_view::intents::{
     FocusIntent, NavigationDirection, SelectionIntent, TabularIntent,
@@ -25,7 +25,7 @@ const COLUMN_WIDTH: f32 = 200.0;
 
 /// Create a ListView with 1000 rows, single column.
 fn create_list_view() -> (ListView, Vec<RowId>) {
-    let mut tabular = TabularView::new();
+    let mut tabular = TabularSubstrate::new();
     tabular.add_column(Column::new(COLUMN_WIDTH));
 
     let row_ids: Vec<RowId> = (0..ROW_COUNT).map(|_| RowId::new()).collect();

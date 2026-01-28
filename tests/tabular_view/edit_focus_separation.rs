@@ -20,13 +20,13 @@
 #[allow(unused_imports)]
 use halcyon::widgets::tabular_view::{
     Column, ColumnId, EditIntent, EditPayload, EditState, FocusIntent, NavigationDirection,
-    RowComparator, RowId, SortDirection, SortIntent, TabularIntent, TabularView, TreeIntent,
+    RowComparator, RowId, SortDirection, SortIntent, TabularIntent, TabularSubstrate, TreeIntent,
     TreeNodeMeta,
 };
 use std::cmp::Ordering;
 
-fn setup_view() -> (TabularView, Vec<ColumnId>, Vec<RowId>) {
-    let mut view = TabularView::new();
+fn setup_view() -> (TabularSubstrate, Vec<ColumnId>, Vec<RowId>) {
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_column(Column::new(100.0));
     let col_a = view.column_model().columns()[0].id;

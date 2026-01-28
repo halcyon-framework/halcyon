@@ -15,7 +15,7 @@
 // =============================================================================
 
 use crate::core::math::RectF;
-use crate::widgets::tabular_view::TabularView;
+use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::body::BodyHitResult;
 use crate::widgets::tabular_view::column::Column;
 use crate::widgets::tabular_view::intents::{
@@ -30,8 +30,8 @@ const HEADER_HEIGHT: f32 = 30.0;
 const COLUMN_WIDTH: f32 = 200.0;
 
 /// Create a TabularView with 10,000 rows, single column, fixed height.
-fn create_substrate() -> (TabularView, Vec<RowId>) {
-    let mut view = TabularView::new();
+fn create_substrate() -> (TabularSubstrate, Vec<RowId>) {
+    let mut view = TabularSubstrate::new();
 
     // Single column
     view.add_column(Column::new(COLUMN_WIDTH));
@@ -57,7 +57,7 @@ fn create_substrate() -> (TabularView, Vec<RowId>) {
 }
 
 /// Realize the viewport for the current scroll position.
-fn realize(view: &mut TabularView) {
+fn realize(view: &mut TabularSubstrate) {
     view.test_begin_frame();
     view.test_resolve_geometry(COLUMN_WIDTH);
     view.test_mark_geometry_resolved();

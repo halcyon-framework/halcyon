@@ -19,7 +19,7 @@
 
 use halcyon::widgets::tabular_view::{
     Column, ColumnId, EditIntent, FocusIntent, NavigationDirection, RowComparator, RowId,
-    SelectionIntent, SelectionState, SortDirection, SortIntent, TabularIntent, TabularView,
+    SelectionIntent, SelectionState, SortDirection, SortIntent, TabularIntent, TabularSubstrate,
     TreeIntent, TreeNodeMeta,
 };
 use std::cmp::Ordering;
@@ -56,7 +56,7 @@ fn test_selection_state_initial() {
 
 #[test]
 fn test_select_row() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..5)
@@ -85,7 +85,7 @@ fn test_select_row() {
 
 #[test]
 fn test_select_row_clears_previous() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..5)
@@ -117,7 +117,7 @@ fn test_select_row_clears_previous() {
 
 #[test]
 fn test_selection_does_not_mutate_focus() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -159,7 +159,7 @@ fn test_selection_does_not_mutate_focus() {
 
 #[test]
 fn test_extend_no_anchor() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..5)
@@ -184,7 +184,7 @@ fn test_extend_no_anchor() {
 
 #[test]
 fn test_extend_range() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..5)
@@ -220,7 +220,7 @@ fn test_extend_range() {
 
 #[test]
 fn test_extend_range_reverse() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..5)
@@ -253,7 +253,7 @@ fn test_extend_range_reverse() {
 
 #[test]
 fn test_toggle_row() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..5)
@@ -294,7 +294,7 @@ fn test_toggle_row() {
 
 #[test]
 fn test_clear_selection() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..3)
@@ -327,7 +327,7 @@ fn test_clear_selection() {
 
 #[test]
 fn test_clear_selection_noop_when_empty() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     view.add_row(RowId::new());
 
@@ -342,7 +342,7 @@ fn test_clear_selection_noop_when_empty() {
 
 #[test]
 fn test_edit_begin_clears_selection() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -384,7 +384,7 @@ fn test_edit_begin_clears_selection() {
 
 #[test]
 fn test_version_monotonic() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..3)
@@ -422,7 +422,7 @@ fn test_version_monotonic() {
 
 #[test]
 fn test_selection_sticky_across_sort() {
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -462,7 +462,7 @@ fn test_selection_sticky_across_sort() {
 
 #[test]
 fn test_selection_sticky_across_tree_collapse() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..5)
@@ -505,7 +505,7 @@ fn test_selection_sticky_across_tree_collapse() {
 
 #[test]
 fn test_selection_sticky_across_scroll() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..20)
@@ -536,7 +536,7 @@ fn test_selection_sticky_across_scroll() {
 
 #[test]
 fn test_extend_uses_sorted_order() {
-    let mut view = TabularView::new().with_comparator(ReverseComparator);
+    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -579,7 +579,7 @@ fn test_extend_uses_sorted_order() {
 
 #[test]
 fn test_extend_uses_tree_visible_order() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..6)
@@ -626,7 +626,7 @@ fn test_extend_uses_tree_visible_order() {
 
 #[test]
 fn test_focus_selection_independent() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -667,7 +667,7 @@ fn test_focus_selection_independent() {
 
 #[test]
 fn test_anchor_cleared_when_toggle_removes_anchor_row() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..3)
@@ -703,7 +703,7 @@ fn test_anchor_cleared_when_toggle_removes_anchor_row() {
 
 #[test]
 fn test_selection_during_edit_cancels_edit() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -741,7 +741,7 @@ fn test_selection_during_edit_cancels_edit() {
 
 #[test]
 fn test_extend_replaces_selection() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..5)
@@ -778,7 +778,7 @@ fn test_extend_replaces_selection() {
 
 #[test]
 fn test_sort_does_not_clear_selection() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
@@ -808,7 +808,7 @@ fn test_sort_does_not_clear_selection() {
 
 #[test]
 fn test_tree_does_not_clear_selection() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..3)
@@ -840,7 +840,7 @@ fn test_tree_does_not_clear_selection() {
 
 #[test]
 fn test_no_row_model_mutation() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..5)
@@ -878,7 +878,7 @@ fn test_no_row_model_mutation() {
 
 #[test]
 fn test_extend_anchor_not_in_visible_set() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 
     let ids: Vec<RowId> = (0..5)
@@ -921,7 +921,7 @@ fn test_extend_anchor_not_in_visible_set() {
 
 #[test]
 fn test_edit_begin_no_selection_noop() {
-    let mut view = TabularView::new();
+    let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
     let col_id = view.column_model().columns()[0].id;
 
