@@ -62,6 +62,12 @@ pub struct List2 {
     /// Uniform item height.
     item_height: f32,
 
+    /// Use theme row height token.
+    /// When true, item_height is resolved from cx.theme.list_geom.row_height at layout.
+    /// Set to false when set_item_height() is called (explicit user override).
+    /// RFC-HAL-094/RFC-HAL-096C: Row height must be token-driven, not hardcoded.
+    use_theme_row_height: bool,
+
     /// Visible range (for virtualization).
     visible_range: Range<usize>,
 
@@ -182,6 +188,7 @@ impl List2 {
             interaction_model: SelectionInteractionModel::Immediate,
             item_count,
             item_height,
+            use_theme_row_height: true,
             visible_range: 0..item_count,
             layout_bounds: Size::zero(),
             viewport_height: 0.0,
@@ -244,7 +251,12 @@ impl List2 {
     ///
     /// **INV-TV-ROW-HEIGHT-CONSISTENCY**: Updates both List2's cached item_height
     /// and TabularView's RowModel to ensure paint and hit-test use the same geometry.
+    ///
+    /// **RFC-HAL-094/096C**: Explicit call disables theme-driven row height.
+    /// After calling this, List2 uses the specified height instead of theme token.
     pub fn set_item_height(&mut self, height: f32) {
+        // Explicit override disables theme-driven row height.
+        self.use_theme_row_height = false;
         self.item_height = height;
         // INV-TV-ROW-HEIGHT-CONSISTENCY: Set fixed row height BEFORE rebuilding rows.
         // This ensures RowModel uses the correct height for all rows.
@@ -1078,10 +1090,30 @@ impl WidgetDowncast for List2 {
 impl Widget for List2 {
     fn layout(
         &mut self,
-        _cx: &mut LayoutContext,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        // =====================================================================
+        // RFC-HAL-094/096C: Theme-driven row height synchronization.
+        // Row height comes from geometry token, not hardcoded constants.
+        // =====================================================================
+        if self.use_theme_row_height {
+            let theme_row_height = cx.theme.list_geom.row_height;
+            if (self.item_height - theme_row_height).abs() > 0.001 {
+                // Sync internal state to theme token.
+                self.item_height = theme_row_height;
+                self.tabular.set_fixed_row_height(theme_row_height);
+                // Rebuild TabularView rows with theme height.
+                self.tabular.clear_rows();
+                for &id in &self.row_ids {
+                    self.tabular.add_row_with_height(id, theme_row_height);
+                }
+                self.tabular
+                    .set_sorted_indices((0..self.item_count).collect());
+            }
+        }
+
         // INV-LIST2-VIEWPORT-SIZED-WIDGET: Cache viewport height from constraints.
         // This is the authoritative viewport size for realization.
         if constraints.max_height.is_finite() && constraints.max_height > 0.0 {
