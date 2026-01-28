@@ -25,6 +25,7 @@ use crate::core::event::{Event, EventPhase, KeyEvent, PointerButton, PointerEven
 use crate::core::input_projection::{InputProjectionProvider, LogicalItemId, ProjectedAction};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
+use crate::core::paint::Color;
 use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -82,6 +83,10 @@ pub struct List2 {
 
     /// Disabled state.
     disabled: bool,
+
+    /// Zebra striping enabled (alternating row colors).
+    /// Default: true (matches List v1 default).
+    zebra_enabled: bool,
 
     // =========================================================================
     // Transient Interaction State (List2-owned, NOT authoritative)
@@ -184,6 +189,7 @@ impl List2 {
             requested_scroll_y: None,
             focused: false,
             disabled: false,
+            zebra_enabled: true,
             hovered_index: None,
             pressed_index: None,
             drag_active: false,
@@ -1119,36 +1125,73 @@ impl Widget for List2 {
         let focus_state = self.tabular.focus_state();
         let list_colors = &cx.theme.colors.list;
 
+        // Pressed state darken factor (matches List v1 VirtualizedSlot).
+        const PRESSED_DARKEN: f32 = 0.70;
+        // Selection indicator stripe width (matches List v1).
+        const SELECTION_INDICATOR_WIDTH: f32 = 2.0;
+
         for row_proj in self.tabular.body().realized_rows() {
             let row_y = rect.y + row_proj.y_offset;
             let row_rect = RectF::new(rect.x, row_y, rect.width, row_proj.height);
 
             // Determine row state for styling.
             let is_selected = selection_state.is_selected(row_proj.row_id);
+            let is_hovered = Some(row_proj.row_index) == self.hovered_index;
+            let is_pressed = Some(row_proj.row_index) == self.pressed_index;
             let is_focused = focus_state
                 .focused()
                 .map(|c| c.row_id == row_proj.row_id)
                 .unwrap_or(false);
 
-            // Paint row background based on state.
-            let row_bg = if is_selected {
-                list_colors.row_selected
-            } else if Some(row_proj.row_index) == self.hovered_index {
+            // ===================================================================
+            // Background color priority (matches List v1 VirtualizedSlot):
+            //   1. selected+active → row_selected
+            //   2. selected+inactive → row_selected_inactive
+            //   3. hovered → row_hover
+            //   4. zebra alt (odd index) → row_background_alt
+            //   5. default → row_background
+            //   6. pressed → darken modifier on top
+            // ===================================================================
+            let base_color = if is_selected {
+                if self.focused {
+                    list_colors.row_selected
+                } else {
+                    list_colors.row_selected_inactive
+                }
+            } else if is_hovered {
                 list_colors.row_hover
+            } else if self.zebra_enabled && row_proj.row_index % 2 == 1 {
+                list_colors.row_background_alt
             } else {
                 list_colors.row_background
             };
+
+            // Apply pressed modifier (darken, multiplicative).
+            let row_bg = if is_pressed {
+                Color::from_linear(
+                    base_color.r * PRESSED_DARKEN,
+                    base_color.g * PRESSED_DARKEN,
+                    base_color.b * PRESSED_DARKEN,
+                    base_color.a,
+                )
+            } else {
+                base_color
+            };
+
             cx.scene.push_rect(row_rect, row_bg, 0, None);
 
-            // Paint focus indicator.
-            if is_focused && self.focused {
+            // Paint focus outline (always visible if item is focused, regardless of list focus).
+            // Matches List v1: "Always show focused item outline, even when List doesn't have keyboard focus."
+            if is_focused {
                 cx.scene
                     .push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 1, None);
             }
 
-            // Paint selection indicator stripe (left edge).
-            if is_selected {
-                let stripe_rect = RectF::new(rect.x, row_y, 3.0, row_proj.height);
+            // Paint selection indicator stripe (left edge, active selection only).
+            // Active selection = selected AND list has keyboard focus.
+            if is_selected && self.focused {
+                let stripe_rect =
+                    RectF::new(rect.x, row_y, SELECTION_INDICATOR_WIDTH, row_proj.height);
                 cx.scene
                     .push_rect(stripe_rect, list_colors.selection_indicator, 1, None);
             }
@@ -1160,9 +1203,10 @@ impl Widget for List2 {
             } else {
                 list_colors.text
             };
-            let text_x = rect.x + 8.0; // Left padding
+            let padding_x = cx.theme.list_geom.padding_x;
+            let text_x = rect.x + padding_x;
             let item_text = format!("Item {}", row_proj.row_index);
-            let font_size = 14.0;
+            let font_size = cx.theme.typography.font_size;
             let run = cx.text_engine.shape(&item_text, font_size);
             // Vertically center the text in the row using the run's height.
             let text_y = row_y + (row_proj.height - run.height) / 2.0;
