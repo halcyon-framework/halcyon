@@ -122,27 +122,6 @@ pub struct List2 {
     ctrl_click_handled_index: Option<usize>,
 
     // =========================================================================
-    // Range Session State (for base ∪ range computation)
-    // =========================================================================
-    /// Range session active.
-    range_session_active: bool,
-
-    /// Snapshot of selection at range session start.
-    range_base_snapshot: Vec<RowId>,
-
-    /// Range anchor RowId.
-    range_anchor: Option<RowId>,
-
-    // =========================================================================
-    // Transactional Mode State
-    // =========================================================================
-    /// Transaction active.
-    transaction_active: bool,
-
-    /// Committed selection snapshot.
-    committed_selection: Vec<RowId>,
-
-    // =========================================================================
     // Callbacks
     // =========================================================================
     /// Selection changed callback.
@@ -207,11 +186,6 @@ impl List2 {
             drag_last_index: None,
             drag_did_extend: false,
             ctrl_click_handled_index: None,
-            range_session_active: false,
-            range_base_snapshot: Vec::new(),
-            range_anchor: None,
-            transaction_active: false,
-            committed_selection: Vec::new(),
             on_selection_changed: None,
             on_activate: None,
         }
@@ -482,62 +456,31 @@ impl List2 {
     }
 
     // =========================================================================
-    // Transactional API
+    // Transactional API (delegates to TabularSubstrate)
     // =========================================================================
 
     /// Begin transaction.
     pub fn begin_transaction(&mut self) -> bool {
-        if self.transaction_active {
-            return false;
-        }
-        self.transaction_active = true;
-        self.committed_selection = self.tabular.selection_state().selected_rows().to_vec();
-        true
+        self.tabular.begin_transaction()
     }
 
     /// Check if transaction active.
     pub fn is_transaction_active(&self) -> bool {
-        self.transaction_active
+        self.tabular.is_transaction_active()
     }
 
     /// Commit transaction.
     pub fn commit_transaction(&mut self) -> Option<HashSet<usize>> {
-        if !self.transaction_active {
-            return None;
+        if self.tabular.commit_transaction() {
+            Some(self.selection())
+        } else {
+            None
         }
-        self.transaction_active = false;
-        self.committed_selection = self.tabular.selection_state().selected_rows().to_vec();
-        Some(self.selection())
     }
 
     /// Cancel transaction.
     pub fn cancel_transaction(&mut self) -> bool {
-        if !self.transaction_active {
-            return false;
-        }
-        self.transaction_active = false;
-        // Restore committed selection.
-        let rows = self.committed_selection.clone();
-        let anchor = rows.first().copied();
-        self.tabular
-            .handle_intent(&TabularIntent::Selection(SelectionIntent::SetSelection {
-                rows,
-                anchor,
-            }));
-        true
-    }
-
-    /// Get working selection.
-    pub fn working_selection(&self) -> HashSet<usize> {
-        self.selection()
-    }
-
-    /// Get committed selection.
-    pub fn committed_selection(&self) -> HashSet<usize> {
-        self.committed_selection
-            .iter()
-            .filter_map(|&id| self.row_id_to_index(id))
-            .collect()
+        self.tabular.cancel_transaction()
     }
 
     // =========================================================================
@@ -557,17 +500,19 @@ impl List2 {
     // =========================================================================
     // Selection Operations (via TabularView intents)
     // =========================================================================
+    //
+    // All selection outcomes are produced by reduce_ordered_selection via
+    // TabularSubstrate. List2 only interprets input and emits intents.
+    // =========================================================================
 
     /// Clear all selection.
     fn clear_selection(&mut self) {
         self.tabular
             .handle_intent(&TabularIntent::Selection(SelectionIntent::ClearSelection));
-        self.end_range_session();
     }
 
     /// Select a single row (List v1: Click action).
     fn action_click(&mut self, index: usize) {
-        self.end_range_session();
         if let Some(row_id) = self.index_to_row_id(index) {
             self.tabular
                 .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
@@ -580,7 +525,6 @@ impl List2 {
 
     /// Toggle selection (List v1: CtrlClick action).
     fn action_ctrl_click(&mut self, index: usize) {
-        self.end_range_session();
         if let Some(row_id) = self.index_to_row_id(index) {
             self.tabular
                 .handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
@@ -592,65 +536,54 @@ impl List2 {
     }
 
     /// Shift+click range (List v1: ShiftClick action).
+    ///
+    /// Emits ExtendToRow intent. TabularSubstrate/ordered_selection handles
+    /// anchor fallback and range computation.
     fn action_shift_click(&mut self, index: usize) {
         if self.selection_mode() == SelectionMode::Single {
             self.action_click(index);
             return;
         }
 
-        // Determine anchor.
-        let anchor = self
-            .persistent_anchor()
-            .or_else(|| self.focused_index())
-            .or_else(|| self.first_selected_index())
-            .unwrap_or(index);
-
-        // End existing session, start fresh.
-        self.end_range_session();
-        self.begin_range_session(anchor);
-
-        // Apply range session.
-        self.apply_range_session(index);
-        self.set_focus(index);
-        self.fire_selection_changed();
+        if let Some(row_id) = self.index_to_row_id(index) {
+            self.tabular
+                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
+                    row_id,
+                }));
+            self.set_focus(index);
+            self.fire_selection_changed();
+        }
     }
 
     /// Drag selection (List v1: DragSelect action).
-    fn action_drag_select(&mut self, anchor: usize, index: usize) {
+    ///
+    /// Emits ExtendToRow intent for each drag move. TabularSubstrate/ordered_selection
+    /// handles range session management and base ∪ range computation.
+    fn action_drag_select(&mut self, _anchor: usize, index: usize) {
         if self.selection_mode() != SelectionMode::Multi {
             return;
         }
 
-        // Start session if not active or anchor changed.
-        let anchor_id = self.index_to_row_id(anchor);
-        let is_new_drag = !self.range_session_active || self.range_anchor != anchor_id;
-        if is_new_drag {
-            self.begin_range_session(anchor);
+        if let Some(row_id) = self.index_to_row_id(index) {
+            self.tabular
+                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
+                    row_id,
+                }));
+            self.set_focus(index);
+            self.fire_selection_changed();
         }
-
-        self.apply_range_session(index);
-        self.set_focus(index);
-        self.fire_selection_changed();
     }
 
     /// End drag (List v1: DragEnd action).
+    ///
+    /// No selection intent needed - TabularSubstrate handles range finalization.
     fn action_drag_end(&mut self) {
-        self.end_range_session();
-        // In transactional mode, clear anchor.
-        if self.is_transactional() && self.transaction_active {
-            // Clear anchor via SetSelection with same rows but no anchor.
-            let rows = self.tabular.selection_state().selected_rows().to_vec();
-            self.tabular
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::SetSelection {
-                    rows,
-                    anchor: None,
-                }));
-        }
+        // Drag state cleanup is handled by finalize_range_selection.
+        // Selection state is already committed by ExtendToRow intents.
     }
 
     /// Focus to index (List v1: FocusTo action).
     fn action_focus_to(&mut self, index: usize) {
-        self.end_range_session();
         self.set_focus(index);
     }
 
@@ -719,85 +652,12 @@ impl List2 {
     }
 
     // =========================================================================
-    // Range Session Management
+    // Drag State Cleanup
     // =========================================================================
 
-    fn begin_range_session(&mut self, anchor_index: usize) {
-        if let Some(anchor_id) = self.index_to_row_id(anchor_index) {
-            self.range_session_active = true;
-            self.range_base_snapshot = self.tabular.selection_state().selected_rows().to_vec();
-            self.range_anchor = Some(anchor_id);
-        }
-    }
-
-    fn end_range_session(&mut self) {
-        self.range_session_active = false;
-        self.range_base_snapshot.clear();
-        self.range_anchor = None;
-    }
-
-    /// Apply range session: compute base ∪ range and set selection via SetSelection.
-    fn apply_range_session(&mut self, end_index: usize) {
-        let anchor_id = match self.range_anchor {
-            Some(id) => id,
-            None => return,
-        };
-
-        let end_id = match self.index_to_row_id(end_index) {
-            Some(id) => id,
-            None => return,
-        };
-
-        // Compute range [anchor..end].
-        let range_rows = self.compute_row_range(anchor_id, end_id);
-
-        // Compute union: base ∪ range using HashSet for O(n) instead of O(n²).
-        let mut union_set: HashSet<RowId> = self.range_base_snapshot.iter().copied().collect();
-        for row_id in &range_rows {
-            union_set.insert(*row_id);
-        }
-        let union: Vec<RowId> = union_set.into_iter().collect();
-
-        // Set selection via single SetSelection intent.
-        self.tabular
-            .handle_intent(&TabularIntent::Selection(SelectionIntent::SetSelection {
-                rows: union,
-                anchor: self.range_anchor,
-            }));
-    }
-
-    fn compute_row_range(&self, anchor: RowId, target: RowId) -> Vec<RowId> {
-        let anchor_idx = self.row_id_to_index(anchor);
-        let target_idx = self.row_id_to_index(target);
-
-        match (anchor_idx, target_idx) {
-            (Some(a), Some(t)) => {
-                let (start, end) = if a <= t { (a, t) } else { (t, a) };
-                (start..=end)
-                    .filter_map(|i| self.index_to_row_id(i))
-                    .collect()
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    fn first_selected_index(&self) -> Option<usize> {
-        self.tabular
-            .selection_state()
-            .selected_rows()
-            .iter()
-            .filter_map(|&id| self.row_id_to_index(id))
-            .min()
-    }
-
-    // =========================================================================
-    // Range Selection Teardown
-    // =========================================================================
-
-    /// Finalize range selection and clean up drag state.
-    /// INV-RANGE-TEARDOWN-1: Single-authority teardown.
+    /// Finalize drag and clean up transient drag state.
     fn finalize_range_selection(&mut self) {
-        if !self.drag_active && !self.range_session_active {
+        if !self.drag_active {
             return;
         }
 
@@ -896,7 +756,7 @@ impl List2 {
                 true
             }
             KeyCode::Escape => {
-                if is_transactional && self.transaction_active {
+                if is_transactional && self.is_transaction_active() {
                     self.cancel_transaction();
                     return true;
                 }
@@ -991,7 +851,6 @@ impl List2 {
     }
 
     fn handle_focus_direction(&mut self, delta: isize) {
-        self.end_range_session();
         let new_focus = self.compute_new_focus(delta);
         self.set_focus(new_focus);
         // Immediate mode: update selection.
@@ -1007,13 +866,11 @@ impl List2 {
     }
 
     fn handle_move_focus_direction(&mut self, delta: isize) {
-        self.end_range_session();
         let new_focus = self.compute_new_focus(delta);
         self.set_focus(new_focus);
     }
 
     fn handle_focus_to(&mut self, target: usize) {
-        self.end_range_session();
         let target = target.min(self.item_count.saturating_sub(1));
         self.set_focus(target);
         if !self.is_transactional() && self.selection_mode() != SelectionMode::None {
@@ -1028,49 +885,50 @@ impl List2 {
     }
 
     fn handle_move_focus_to(&mut self, target: usize) {
-        self.end_range_session();
         let target = target.min(self.item_count.saturating_sub(1));
         self.set_focus(target);
     }
 
+    /// Extend selection in direction (Shift+Arrow).
+    ///
+    /// Emits ExtendToRow intent. TabularSubstrate/ordered_selection handles
+    /// anchor fallback and range computation.
     fn handle_extend_direction(&mut self, delta: isize) {
         if self.selection_mode() != SelectionMode::Multi || self.item_count == 0 {
             self.handle_focus_direction(delta);
             return;
         }
 
-        let anchor = self
-            .persistent_anchor()
-            .or_else(|| self.focused_index())
-            .unwrap_or(0);
-        if !self.range_session_active {
-            self.begin_range_session(anchor);
-        }
-
         let new_focus = self.compute_new_focus(delta);
-        self.set_focus(new_focus);
-        self.apply_range_session(new_focus);
-        self.fire_selection_changed();
+        if let Some(row_id) = self.index_to_row_id(new_focus) {
+            self.tabular
+                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
+                    row_id,
+                }));
+            self.set_focus(new_focus);
+            self.fire_selection_changed();
+        }
     }
 
+    /// Extend selection to target (Shift+Home/End/PageUp/PageDown).
+    ///
+    /// Emits ExtendToRow intent. TabularSubstrate/ordered_selection handles
+    /// anchor fallback and range computation.
     fn handle_extend_to(&mut self, target: usize) {
         if self.selection_mode() != SelectionMode::Multi || self.item_count == 0 {
             self.handle_focus_to(target);
             return;
         }
 
-        let anchor = self
-            .persistent_anchor()
-            .or_else(|| self.focused_index())
-            .unwrap_or(0);
-        if !self.range_session_active {
-            self.begin_range_session(anchor);
-        }
-
         let target = target.min(self.item_count.saturating_sub(1));
-        self.set_focus(target);
-        self.apply_range_session(target);
-        self.fire_selection_changed();
+        if let Some(row_id) = self.index_to_row_id(target) {
+            self.tabular
+                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
+                    row_id,
+                }));
+            self.set_focus(target);
+            self.fire_selection_changed();
+        }
     }
 
     fn compute_new_focus(&self, delta: isize) -> usize {

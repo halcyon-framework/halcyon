@@ -938,6 +938,44 @@ impl TabularSubstrate {
     }
 
     // =========================================================================
+    // Transaction State (ordered_selection passthrough)
+    // =========================================================================
+
+    /// Begin a transactional selection session.
+    ///
+    /// Returns true if transaction was started, false if:
+    /// - Already in a transaction (nested transactions forbidden)
+    /// - Not in transactional mode
+    pub fn begin_transaction(&mut self) -> bool {
+        self.ordered_selection_state.begin_transaction()
+    }
+
+    /// Check if a transaction is currently active.
+    pub fn is_transaction_active(&self) -> bool {
+        self.ordered_selection_state.is_transaction_active()
+    }
+
+    /// Commit the transactional selection session.
+    ///
+    /// Returns the committed selection snapshot, or None if no transaction was active.
+    pub fn commit_transaction(&mut self) -> bool {
+        self.ordered_selection_state.commit_transaction().is_some()
+    }
+
+    /// Cancel the transactional selection session.
+    ///
+    /// Restores working selection to committed selection.
+    /// Returns true if a transaction was cancelled.
+    pub fn cancel_transaction(&mut self) -> bool {
+        let cancelled = self.ordered_selection_state.cancel_transaction();
+        if cancelled {
+            // Sync back to legacy selection_state
+            self.sync_ordered_to_legacy_selection();
+        }
+        cancelled
+    }
+
+    // =========================================================================
     // Edit State (RFC-HAL-174)
     // =========================================================================
 
