@@ -3,7 +3,7 @@
 // Demonstrates List2 widget as a TabularView-backed list with List v1 interaction semantics.
 // Shows: selection, Shift+drag range selection, focus tracking, activation callback.
 
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::FlexParams;
 use halcyon::core::ordered_selection::SelectionMode;
 use halcyon::prelude::*;
@@ -31,7 +31,7 @@ fn main() {
     println!("  - Arrow keys for navigation");
     println!("  - Space to toggle focused item");
     println!("  - Enter to activate focused item");
-    println!("  - Escape to clear selection or exit");
+    println!("  - Escape to clear selection");
     println!("==================\n");
 
     let app = App::new(AppConfig::new("List2 Demo").with_size(400.0, 600.0));
@@ -103,13 +103,8 @@ impl Screen for List2DemoScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        if let FusedInputEvent::KeyDown { key_code, .. } = event {
-            if matches!(key_code, KeyCode::Escape) {
-                cx.request_exit();
-                return true;
-            }
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        // Let all input pass through to the List2 widget
         false
     }
 

@@ -897,6 +897,82 @@ impl TabularSubstrate {
     }
 
     // =========================================================================
+    // Ordered Selection Read API
+    // =========================================================================
+    //
+    // This is the authoritative read surface for selection state.
+    // When legacy selection_state is removed, this becomes the ONLY read path.
+    //
+    // Invariants:
+    //
+    // 1. ORDERING GUARANTEE:
+    //    - Selection is by RowId, not by visual index
+    //    - selected_keys_iter() returns keys in arbitrary HashSet order
+    //    - For ordered iteration, consumer must resolve keys through sorted_indices
+    //
+    // 2. VIRTUALIZATION INDEPENDENCE:
+    //    - Selection survives scroll (rows not realized remain selected)
+    //    - Selection survives sort (RowId is identity-stable)
+    //    - Selection survives filter (hidden rows may remain selected)
+    //
+    // 3. TRANSACTIONAL VISIBILITY:
+    //    - In Immediate mode: selected_keys == visible selection
+    //    - In Transactional mode during transaction: selected_keys == working set
+    //    - Use committed_selection() for last-committed state
+    //
+    // 4. FOCUS/SELECTION INDEPENDENCE:
+    //    - Focus can be on an unselected row
+    //    - Selection can exist without focus
+    //    - Navigation does not implicitly mutate selection
+    //
+    // 5. WHAT IS NOT GUARANTEED:
+    //    - No iteration order guarantee for selected_keys_iter()
+    //    - No guarantee that selected RowIds still exist in row model
+    //      (stale selections are silently tolerated until next mutation)
+    //    - No derived "first selected" / "last selected" accessors
+    //      (consumer must compute via sorted_indices if needed)
+    //
+    // =========================================================================
+
+    /// Get the ordered selection state (read-only).
+    ///
+    /// This is the authoritative selection state. The legacy `selection_state()`
+    /// method is deprecated and will be removed once all consumers migrate.
+    ///
+    /// # Available Queries
+    ///
+    /// **Selection:**
+    /// - `is_selected(row_id)` — Check if a specific row is selected
+    /// - `is_selection_empty()` — Check if no rows are selected
+    /// - `selection_count()` — Get the number of selected rows
+    /// - `selected_keys_iter()` — Iterate over selected RowIds (unordered)
+    ///
+    /// **Anchor:**
+    /// - `anchor_key()` — Persistent anchor for range operations
+    /// - `range_anchor_key()` — Dedicated range anchor for Shift+* operations
+    ///
+    /// **Transaction:**
+    /// - `is_transactional()` — Check if transactional mode is configured
+    /// - `is_transaction_active()` — Check if a transaction is in progress
+    /// - `working_selection()` — Current working selection (during transaction)
+    /// - `committed_selection()` — Last committed selection
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let sel = substrate.ordered_selection();
+    /// if sel.is_selected(some_row_id) {
+    ///     // Row is selected
+    /// }
+    /// for &row_id in sel.selected_keys_iter() {
+    ///     // Process each selected row (order not guaranteed)
+    /// }
+    /// ```
+    pub fn ordered_selection(&self) -> &OrderedSelectionState<row::RowId> {
+        &self.ordered_selection_state
+    }
+
+    // =========================================================================
     // Selection Policy Configuration (ordered_selection)
     // =========================================================================
 
