@@ -60,6 +60,9 @@ use sort::compute_sorted_order;
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::ordered_selection::{
+    OrderedSelectionAction, OrderedSelectionState, SelectionMode, reduce_ordered_selection,
+};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -289,6 +292,13 @@ pub struct TabularSubstrate {
     /// Independent of FocusState. Cleared on edit begin.
     selection_state: SelectionState,
 
+    /// Ordered selection state (ordered_selection core).
+    ///
+    /// This is the new reducer-driven selection state. Currently used in
+    /// parallel with selection_state for incremental migration. Once migration
+    /// is complete, selection_state will be removed.
+    ordered_selection_state: OrderedSelectionState<row::RowId>,
+
     /// Cached sorted row indices (recomputed when sort_state.is_dirty()).
     sorted_indices: Vec<usize>,
 
@@ -327,6 +337,7 @@ impl TabularSubstrate {
             focus_state: FocusState::new(),
             edit_state: EditState::Idle,
             selection_state: SelectionState::new(),
+            ordered_selection_state: OrderedSelectionState::new(SelectionMode::Multi),
             sorted_indices: Vec::new(),
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
@@ -352,6 +363,7 @@ impl TabularSubstrate {
             focus_state: FocusState::new(),
             edit_state: EditState::Idle,
             selection_state: SelectionState::new(),
+            ordered_selection_state: OrderedSelectionState::new(SelectionMode::Multi),
             sorted_indices: Vec::new(),
             frame_guard: FramePhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
@@ -1153,6 +1165,9 @@ impl TabularSubstrate {
     /// RFC-HAL-178: SelectionState is only mutated here.
     /// Focus, sort, tree intents never call this path.
     /// INV-178-2: FocusState is never mutated here.
+    ///
+    /// Implementation routes through ordered_selection reducer, then syncs
+    /// back to legacy selection_state for backward compatibility.
     fn handle_selection_intent(&mut self, intent: &intents::SelectionIntent) {
         // TRACE-LISTVIEW: Log selection state before/after
         #[cfg(feature = "trace-listview")]
@@ -1160,77 +1175,58 @@ impl TabularSubstrate {
         #[cfg(feature = "trace-listview")]
         let before_anchor = self.selection_state.anchor;
 
-        match intent {
+        // =====================================================================
+        // Route through ordered_selection reducer
+        // =====================================================================
+        // Map SelectionIntent → OrderedSelectionAction, apply reducer, sync back.
+        // SetSelection is a direct state replacement and bypasses the reducer.
+        // =====================================================================
+
+        let action = match intent {
             intents::SelectionIntent::SelectRow { row_id } => {
-                let new_anchor = Some(*row_id);
-                if self.selection_state.anchor != new_anchor
-                    || self.selection_state.selected_rows.len() != 1
-                    || self.selection_state.selected_rows[0] != *row_id
-                {
-                    self.selection_state.anchor = new_anchor;
-                    self.selection_state.selected_rows.clear();
-                    self.selection_state.selected_rows.push(*row_id);
-                    self.selection_state.version += 1;
-                }
+                Some(OrderedSelectionAction::Select { key: *row_id })
             }
             intents::SelectionIntent::ExtendToRow { row_id } => {
-                if self.selection_state.anchor.is_none() {
-                    let new_anchor = Some(*row_id);
-                    if self.selection_state.anchor != new_anchor
-                        || self.selection_state.selected_rows.len() != 1
-                        || self.selection_state.selected_rows[0] != *row_id
-                    {
-                        self.selection_state.anchor = new_anchor;
-                        self.selection_state.selected_rows.clear();
-                        self.selection_state.selected_rows.push(*row_id);
-                        self.selection_state.version += 1;
-                    }
-                } else {
-                    let anchor = self.selection_state.anchor.unwrap();
-                    let new_rows = self.compute_row_range(anchor, *row_id);
-                    if self.selection_state.selected_rows != new_rows {
-                        self.selection_state.selected_rows = new_rows;
-                        self.selection_state.version += 1;
-                    }
-                }
+                Some(OrderedSelectionAction::ExtendTo { key: *row_id })
             }
             intents::SelectionIntent::ToggleRow { row_id } => {
-                if let Some(pos) = self
-                    .selection_state
-                    .selected_rows
-                    .iter()
-                    .position(|&r| r == *row_id)
-                {
-                    self.selection_state.selected_rows.remove(pos);
-                    if self.selection_state.anchor == Some(*row_id) {
-                        self.selection_state.anchor =
-                            self.selection_state.selected_rows.first().copied();
-                    }
-                } else {
-                    self.selection_state.selected_rows.push(*row_id);
-                    if self.selection_state.anchor.is_none() {
-                        self.selection_state.anchor = Some(*row_id);
-                    }
-                }
-                self.selection_state.version += 1;
+                Some(OrderedSelectionAction::Toggle { key: *row_id })
             }
             intents::SelectionIntent::ClearSelection => {
-                if self.selection_state.has_selection() || self.selection_state.anchor.is_some() {
-                    self.selection_state.anchor = None;
-                    self.selection_state.selected_rows.clear();
-                    self.selection_state.version += 1;
-                }
+                Some(OrderedSelectionAction::ClearSelection)
             }
-            intents::SelectionIntent::SetSelection { rows, anchor } => {
-                // Generic batch-set: replaces selection with exact set, sets anchor.
-                // Deterministic, order-independent, updates version exactly once.
-                let rows_changed = self.selection_state.selected_rows != *rows;
-                let anchor_changed = self.selection_state.anchor != *anchor;
-                if rows_changed || anchor_changed {
-                    self.selection_state.selected_rows = rows.clone();
-                    self.selection_state.anchor = *anchor;
-                    self.selection_state.version += 1;
+            intents::SelectionIntent::SetSelection { .. } => {
+                // SetSelection is a direct state replacement, handled below
+                None
+            }
+        };
+
+        if let Some(action) = action {
+            // Apply reducer with RowModel as oracle
+            let _result = reduce_ordered_selection(
+                &mut self.ordered_selection_state,
+                action,
+                self.body.row_model(),
+            );
+
+            // Sync ordered_selection_state → selection_state (legacy)
+            self.sync_ordered_to_legacy_selection();
+        } else if let intents::SelectionIntent::SetSelection { rows, anchor } = intent {
+            // Direct state replacement for SetSelection
+            // Update both states in parallel
+            let rows_changed = self.selection_state.selected_rows != *rows;
+            let anchor_changed = self.selection_state.anchor != *anchor;
+            if rows_changed || anchor_changed {
+                self.selection_state.selected_rows = rows.clone();
+                self.selection_state.anchor = *anchor;
+                self.selection_state.version += 1;
+
+                // Also update ordered_selection_state directly
+                self.ordered_selection_state.selected_keys.clear();
+                for row_id in rows {
+                    self.ordered_selection_state.selected_keys.insert(*row_id);
                 }
+                self.ordered_selection_state.anchor_key = *anchor;
             }
         }
 
@@ -1244,6 +1240,31 @@ impl TabularSubstrate {
             self.selection_state.anchor,
             self.selection_state.selected_rows.len()
         );
+    }
+
+    /// Sync ordered_selection_state to legacy selection_state.
+    ///
+    /// This is a temporary bridge during migration. Once List2's parallel
+    /// logic is removed, selection_state can be removed entirely.
+    fn sync_ordered_to_legacy_selection(&mut self) {
+        // Convert HashSet to Vec (order is not preserved, but selection_state
+        // doesn't guarantee order either)
+        let new_rows: Vec<row::RowId> = self
+            .ordered_selection_state
+            .selected_keys
+            .iter()
+            .copied()
+            .collect();
+        let new_anchor = self.ordered_selection_state.anchor_key;
+
+        let rows_changed = self.selection_state.selected_rows != new_rows;
+        let anchor_changed = self.selection_state.anchor != new_anchor;
+
+        if rows_changed || anchor_changed {
+            self.selection_state.selected_rows = new_rows;
+            self.selection_state.anchor = new_anchor;
+            self.selection_state.version += 1;
+        }
     }
 
     /// Compute all rows between anchor and target in effective order.

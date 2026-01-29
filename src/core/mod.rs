@@ -16,6 +16,7 @@ pub mod layout;
 pub mod layout_transition;
 pub mod lifecycle;
 pub mod math;
+pub mod ordered_selection;
 pub mod overlay_root;
 pub mod paint;
 pub mod paragraph;

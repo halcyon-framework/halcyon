@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::column::ColumnId;
 use crate::core::math::RectF;
+use crate::core::ordered_selection::OrderedIndex;
 
 /// Stable, opaque row identifier.
 ///
@@ -320,5 +321,23 @@ impl RowModel {
 impl Default for RowModel {
     fn default() -> Self {
         Self::with_fixed_height(24.0)
+    }
+}
+
+// =============================================================================
+// OrderedIndex Implementation for ordered_selection Integration
+// =============================================================================
+
+impl OrderedIndex<RowId> for RowModel {
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn key_at(&self, index: usize) -> RowId {
+        self.rows[index]
+    }
+
+    fn index_of(&self, key: RowId) -> Option<usize> {
+        self.rows.iter().position(|&r| r == key)
     }
 }
