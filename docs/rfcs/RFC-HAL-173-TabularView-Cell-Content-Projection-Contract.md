@@ -1,4 +1,4 @@
-# RFC-HAL-173: TabularView — Cell Content Projection Contract
+# RFC-HAL-173: TabularSubstrate — Cell Content Projection Contract
 
 **Status:** Implemented / Closed
 **Layer:** Content Projection / Virtualization-Safe Embedding  
@@ -12,7 +12,7 @@ RFC-HAL-024, RFC-HAL-037, RFC-HAL-086, RFC-HAL-131A/B/C, RFC-HAL-141, RFC-HAL-15
 
 ## 1. Purpose
 
-This RFC defines **what may be projected inside a TabularView cell** and the strict limits under which such content may
+This RFC defines **what may be projected inside a TabularSubstrate cell** and the strict limits under which such content may
 exist.
 
 It exists to prevent:
@@ -39,7 +39,7 @@ Examples:
 - inline editor
 - composite widget
 
-TabularView treats all of them as opaque.
+TabularSubstrate treats all of them as opaque.
 
 ---
 
@@ -103,7 +103,7 @@ Focus ownership is external.
 **INVARIANT-5:**  
 Cell content must not claim global focus ownership.
 
-Focus is projected into the cell by TabularView.
+Focus is projected into the cell by TabularSubstrate.
 
 ---
 

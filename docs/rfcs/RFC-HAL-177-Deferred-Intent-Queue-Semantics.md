@@ -1,14 +1,14 @@
-# RFC-HAL-177: Deferred Intent Queue Semantics for TabularView
+# RFC-HAL-177: Deferred Intent Queue Semantics for TabularSubstrate
 
 **Status:** Implemented / Closed
-**Scope:** TabularView intent infrastructure
+**Scope:** TabularSubstrate intent infrastructure
 **Depends on:** RFC-HAL-174 (Edit Authority)
 
 ---
 
 ## Summary
 
-`TabularView` contains an internal intent queue (`pending_intents`) with a private entry point (`emit_intent`).
+`TabularSubstrate` contains an internal intent queue (`pending_intents`) with a private entry point (`emit_intent`).
 This queue is **intentional infrastructure**, not dead code. It exists to support deferred, phase-bound, and batch-safe
 intent processing. Its presence, shape, and guards are governed by this RFC.
 
@@ -97,7 +97,7 @@ No commitment is made to when or if these uses will be activated.
 
 The following are **binding architectural invariants**:
 
-1. **INVARIANT-QUEUE-1:** `pending_intents` must exist as a field on `TabularView`.
+1. **INVARIANT-QUEUE-1:** `pending_intents` must exist as a field on `TabularSubstrate`.
 2. **INVARIANT-QUEUE-2:** `emit_intent` is the **sole** method allowed to push into `pending_intents`.
 3. **INVARIANT-QUEUE-3:** `emit_intent` must remain **private**.
 4. **INVARIANT-QUEUE-4:** `emit_intent` must enforce RFC-HAL-174 edit authority at queue entry.

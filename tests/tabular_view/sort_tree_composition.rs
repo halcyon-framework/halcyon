@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Sort + Tree Composition Integration Tests
+// TabularSubstrate Sort + Tree Composition Integration Tests
 // =============================================================================
 //
 // RFC-HAL-171 enforcement completeness audit:
@@ -562,7 +562,7 @@ fn test_tree_expand_preserves_sort_state() {
 #[test]
 fn test_sort_state_mutation_exclusively_via_intent() {
     // RFC-HAL-171 INVARIANT-SORT-2: Sort changes happen ONLY via SortIntent.
-    // No other public API on TabularView mutates SortState.
+    // No other public API on TabularSubstrate mutates SortState.
 
     let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));

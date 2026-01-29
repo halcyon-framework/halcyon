@@ -1,13 +1,13 @@
-# RFC-HAL-179: ListView — Semantic Profile over TabularView
+# RFC-HAL-179: ListView — Semantic Profile over TabularSubstrate
 
 **Status:** Active / Canonical
 **Layer:** Semantic Specialization
 **Scope:** ListView meaning only
 **Depends on:**
 
-* RFC-HAL-164 (TabularView Root Abstraction)
+* RFC-HAL-164 (TabularSubstrate Root Abstraction)
 * RFC-HAL-167 (Body & Row Projection)
-* RFC-HAL-172 (Tree Projection over TabularView)
+* RFC-HAL-172 (Tree Projection over TabularSubstrate)
 * RFC-HAL-175 (Cell Focus and Navigation Semantics)
 * RFC-HAL-176 (Explicit Keyboard Authority Modes)
 * RFC-HAL-178 (Selection Semantics)
@@ -53,7 +53,7 @@ ListView and List2 are unrelated:
 
 ### ListView Role
 
-ListView is the **canonical semantic interpretation** of TabularView for list-style UX.
+ListView is the **canonical semantic interpretation** of TabularSubstrate for list-style UX.
 
 It introduces no mechanics. It expresses meaning.
 
@@ -61,10 +61,10 @@ It introduces no mechanics. It expresses meaning.
 
 ## 1. Purpose
 
-This RFC defines **ListView** as a **semantic profile over TabularView**.
+This RFC defines **ListView** as a **semantic profile over TabularSubstrate**.
 
 ListView introduces **no new mechanics**.
-It constrains and interprets existing TabularView behavior to express *list semantics*.
+It constrains and interprets existing TabularSubstrate behavior to express *list semantics*.
 
 ---
 
@@ -74,13 +74,13 @@ It constrains and interprets existing TabularView behavior to express *list sema
 **ListView is not a layout system.**
 **ListView is not a data model.**
 
-**ListView = TabularView + list-oriented meaning.**
+**ListView = TabularSubstrate + list-oriented meaning.**
 
 ---
 
 ## 3. Semantic Constraints
 
-When operating in ListView mode, TabularView is constrained as follows.
+When operating in ListView mode, TabularSubstrate is constrained as follows.
 
 ### 3.1 Row Semantics
 
@@ -108,7 +108,7 @@ ListView MUST NOT:
 
 ### 3.3 Identity
 
-* Row identity is **RowId**, as defined by TabularView.
+* Row identity is **RowId**, as defined by TabularSubstrate.
 * ListView MUST NOT introduce:
 
     * alternate row identifiers,
@@ -122,7 +122,7 @@ ListView MUST NOT:
 ## 4. Interaction Meaning
 
 ListView does not invent interaction mechanics.
-It **maps user intent onto existing TabularView intents**.
+It **maps user intent onto existing TabularSubstrate intents**.
 
 Examples (non-exhaustive):
 
@@ -151,7 +151,7 @@ ListView:
 
 If Tree projection is active, ListView semantics apply to the **effective row order** only.
 
-TreeView wraps TabularView directly. It does not reference or layer on ListView.
+TreeView wraps TabularSubstrate directly. It does not reference or layer on ListView.
 
 ---
 
@@ -200,8 +200,8 @@ Any attempt to do so is an architectural violation.
 
 | Concern            | Owner                 |
 |--------------------|-----------------------|
-| Geometry           | TabularView           |
-| Virtualization     | TabularView           |
+| Geometry           | TabularSubstrate           |
+| Virtualization     | TabularSubstrate           |
 | Selection          | RFC-HAL-178           |
 | Focus / Navigation | RFC-HAL-175 / 176     |
 | Editing            | RFC-HAL-174           |
@@ -241,7 +241,7 @@ All interaction meaning is row-oriented.
 ListView owns no persistent state.
 
 **INV-LV-179-SEM-4**
-ListView never mutates TabularView behavior.
+ListView never mutates TabularSubstrate behavior.
 
 **INV-LV-179-SEM-5**
 Any required behavior not expressible here requires a new RFC.
@@ -255,17 +255,17 @@ RFC-PM-001 identity law is binding. Violations are bugs.
 
 This RFC is satisfied if:
 
-* Removing ListView leaves TabularView behavior unchanged.
+* Removing ListView leaves TabularSubstrate behavior unchanged.
 * Selection, focus, navigation, and editing behave identically.
 * ListView code can be deleted without breaking invariants.
 * No legacy ListView concepts are required to explain behavior.
-* TreeView and Grid can wrap TabularView without referencing ListView.
+* TreeView and Grid can wrap TabularSubstrate without referencing ListView.
 
 ---
 
 ## 12. Final Law
 
-> **TabularView is the machine.
+> **TabularSubstrate is the machine.
 > ListView is the meaning.**
 
 Nothing else.

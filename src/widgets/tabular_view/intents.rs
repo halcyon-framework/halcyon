@@ -1,8 +1,8 @@
 // =============================================================================
-// RFC-HAL-169, 171, 174, 175: TabularView Intent Directives
+// RFC-HAL-169, 171, 174, 175: TabularSubstrate Intent Directives
 // =============================================================================
 //
-// All interactions in TabularView are expressed as intent directives.
+// All interactions in TabularSubstrate are expressed as intent directives.
 // No geometry mutation occurs inside interaction handlers.
 // Upstream resolution decides actual mutations.
 // =============================================================================
@@ -147,7 +147,7 @@ impl SortIntent {
 /// Edit intent directive.
 ///
 /// RFC-HAL-174: All edit actions are expressed as intent directives.
-/// TabularView does not own edit state. Editing is a mode, not a structure.
+/// TabularSubstrate does not own edit state. Editing is a mode, not a structure.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditIntent {
     /// Request to begin editing a cell.
@@ -157,7 +157,7 @@ pub enum EditIntent {
 
     /// Request to commit edit with payload.
     ///
-    /// RFC-HAL-174: TabularView does not interpret payloads.
+    /// RFC-HAL-174: TabularSubstrate does not interpret payloads.
     /// Upstream state decides validation, data mutation, persistence.
     RequestCommitEdit {
         row_id: RowId,
@@ -192,7 +192,7 @@ impl EditIntent {
 
 /// Edit payload - opaque value container.
 ///
-/// RFC-HAL-174: TabularView does not interpret payloads.
+/// RFC-HAL-174: TabularSubstrate does not interpret payloads.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditPayload {
     /// String value.
@@ -331,7 +331,7 @@ pub enum SelectionIntent {
 // Unified Intent Enum
 // =============================================================================
 
-/// All TabularView intent types.
+/// All TabularSubstrate intent types.
 ///
 /// This unified enum allows routing all intents through a single channel.
 #[derive(Debug, Clone, PartialEq)]

@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Selection Integration Tests
+// TabularSubstrate Selection Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-178: Selection Semantics (Single + Range).

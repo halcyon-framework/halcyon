@@ -5,7 +5,7 @@
 **Scope:** Paint-only affordances for ListView
 **Depends on:**
 
-* RFC-HAL-164 (TabularView Root Abstraction)
+* RFC-HAL-164 (TabularSubstrate Root Abstraction)
 * RFC-HAL-178 (Selection Semantics)
 * RFC-HAL-179 (ListView Semantic Profile)
 * **RFC-PM-001 (Virtualization Identity Law) — BINDING**
@@ -42,13 +42,13 @@ ListView MAY render the following, based solely on existing state:
 ### 3.1 Row Backgrounds
 
 * Selection highlight
-* Focus indication (if exposed by TabularView state)
+* Focus indication (if exposed by TabularSubstrate state)
 * Hover highlight (visual-only)
 
 All row backgrounds:
 
 * are rectangular,
-* align to row geometry provided by TabularView,
+* align to row geometry provided by TabularSubstrate,
 * do not alter row bounds.
 
 ---
@@ -103,7 +103,7 @@ ListView MUST NOT:
 * alter scroll behavior
 * create visual elements that imply interaction not backed by intent
 * introduce column visuals (headers, separators, resize guides)
-* encode state not present in TabularView or Selection state
+* encode state not present in TabularSubstrate or Selection state
 
 If a visual suggests interaction, that interaction must already exist elsewhere.
 
@@ -114,7 +114,7 @@ If a visual suggests interaction, that interaction must already exist elsewhere.
 ListView visuals MAY depend on:
 
 * Selection state (RFC-HAL-178 via ordered_selection())
-* Focus state (via TabularView)
+* Focus state (via TabularSubstrate)
 * Hover state (ephemeral, local)
 * Activation intent emission (momentary)
 
@@ -131,9 +131,9 @@ ListView MUST NOT:
 
 | Concern           | Authority Owner  |
 |-------------------|------------------|
-| Geometry          | TabularView      |
+| Geometry          | TabularSubstrate      |
 | Selection State   | RFC-HAL-178      |
-| Focus State       | TabularView      |
+| Focus State       | TabularSubstrate      |
 | Identity Law      | RFC-PM-001       |
 | Visual Rendering  | ListView (paint) |
 | Interaction Logic | External         |

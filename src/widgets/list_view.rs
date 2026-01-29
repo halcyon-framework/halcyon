@@ -1,9 +1,9 @@
 // =============================================================================
-// RFC-HAL-179 through RFC-HAL-182: ListView — Semantic Profile over TabularView
+// RFC-HAL-179 through RFC-HAL-182: ListView — Semantic Profile over TabularSubstrate
 // RFC-PM-001: Virtualization Identity Law (BINDING)
 // =============================================================================
 //
-// ListView is a SEMANTIC WRAPPER over TabularView.
+// ListView is a SEMANTIC WRAPPER over TabularSubstrate.
 //
 // It introduces NO NEW MECHANICS.
 // It interprets interaction into intents.
@@ -13,19 +13,19 @@
 //   INV-LV-179-SEM-1: ListView introduces no new mechanics.
 //   INV-LV-179-SEM-2: All interaction meaning is row-oriented.
 //   INV-LV-179-SEM-3: ListView owns no persistent state.
-//   INV-LV-179-SEM-4: ListView never mutates TabularView behavior.
+//   INV-LV-179-SEM-4: ListView never mutates TabularSubstrate behavior.
 //   INV-LV-180-INT-1: ListView emits intents only; it never executes behavior.
 //   INV-LV-180-INT-2: All pointer and keyboard semantics reuse existing RFC logic.
 //   INV-LV-181-VIS-1: All ListView visuals are paint-only.
 //   INV-LV-181-VIS-2: Visuals do not alter geometry, layout, or hit-testing.
-//   INV-LV-182-COMP-1: ListView wraps exactly one TabularView.
+//   INV-LV-182-COMP-1: ListView wraps exactly one TabularSubstrate.
 //   INV-LV-182-COMP-2: ListView never owns scrolling.
 //   PM-001-R1: Selection keyed by RowId only, never by index.
 //   PM-001-R2: Visibility is a read-only concern (selection logic never iterates realized rows).
 //   PM-001-R5: Selection never derived from projection.
 //
 // REMOVAL INVARIANT:
-//   Removing ListView leaves TabularView behavior unchanged.
+//   Removing ListView leaves TabularSubstrate behavior unchanged.
 //   Selection, focus, navigation, and editing behave identically.
 //
 // =============================================================================
@@ -66,7 +66,7 @@ pub struct RowActivateIntent {
 // 1. PAINT-ONLY: Callback performs rendering operations exclusively.
 //    No side effects. No state mutation. No event dispatch.
 //
-// 2. NO MUTATION: Callback must NOT mutate ListView, TabularView, or engine state.
+// 2. NO MUTATION: Callback must NOT mutate ListView, TabularSubstrate, or engine state.
 //
 // 3. NO CACHING: Callback must NOT cache geometry or references across frames.
 //    Projections are recomputed each frame; cached values will be stale.
@@ -81,13 +81,13 @@ pub struct RowActivateIntent {
 /// Content paint callback signature for ListView.
 ///
 /// Called after ListView paints row backgrounds (selection/hover/focus)
-/// but before TabularView structural painting. Use this to render cell content
+/// but before TabularSubstrate structural painting. Use this to render cell content
 /// (text, icons, etc.) based on `content_projections`.
 ///
 /// # Arguments
 /// - `cx`: Paint context with scene, theme, text engine (append-only rendering)
 /// - `rect`: Widget rect in parent coordinates
-/// - `tabular`: Immutable reference to inner TabularView for reading projections
+/// - `tabular`: Immutable reference to inner TabularSubstrate for reading projections
 ///
 /// # Invariants
 /// See INVARIANTS block above. This is paint-only, RFC-HAL-173 scoped.
@@ -95,15 +95,15 @@ pub type ContentPaintFn =
     Box<dyn Fn(&mut PaintContext<'_>, RectF, &TabularSubstrate) + Send + Sync>;
 
 // =============================================================================
-// ListView — Semantic Wrapper over TabularView
+// ListView — Semantic Wrapper over TabularSubstrate
 // =============================================================================
 
-/// ListView — semantic wrapper over TabularView for list-style UX.
+/// ListView — semantic wrapper over TabularSubstrate for list-style UX.
 ///
-/// RFC-HAL-179: ListView = TabularView + list-oriented meaning.
-/// No new mechanics. No persistent state beyond the wrapped TabularView.
+/// RFC-HAL-179: ListView = TabularSubstrate + list-oriented meaning.
+/// No new mechanics. No persistent state beyond the wrapped TabularSubstrate.
 /// Visual affordances are paint-only (RFC-HAL-181).
-/// Composition: exactly one TabularView child (RFC-HAL-182).
+/// Composition: exactly one TabularSubstrate child (RFC-HAL-182).
 ///
 /// # Identity Law (PM-001 BINDING)
 ///
@@ -113,8 +113,8 @@ pub struct ListView {
     /// Widget identity.
     id: WidgetInternalId,
 
-    /// The wrapped TabularView — single child, authoritative for all mechanics.
-    /// INV-LV-182-COMP-1: ListView wraps exactly one TabularView.
+    /// The wrapped TabularSubstrate — single child, authoritative for all mechanics.
+    /// INV-LV-182-COMP-1: ListView wraps exactly one TabularSubstrate.
     inner: TabularSubstrate,
 
     /// Ephemeral hover state for paint-only visual affordance.
@@ -133,7 +133,7 @@ pub struct ListView {
 impl ListView {
     /// Create a new ListView wrapping the given TabularSubstrate.
     ///
-    /// INV-LV-182-COMP-1: ListView wraps exactly one TabularView.
+    /// INV-LV-182-COMP-1: ListView wraps exactly one TabularSubstrate.
     pub fn new(inner: TabularSubstrate) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -159,8 +159,8 @@ impl ListView {
     /// Set a callback for painting cell content (RFC-HAL-173).
     ///
     /// The callback is invoked during `paint()` after row backgrounds are drawn
-    /// but before TabularView structural elements. Use this to render text,
-    /// icons, or other content based on `TabularView::body().content_projections()`.
+    /// but before TabularSubstrate structural elements. Use this to render text,
+    /// icons, or other content based on `TabularSubstrate::body().content_projections()`.
     ///
     /// # Invariants (BINDING)
     ///
@@ -176,12 +176,12 @@ impl ListView {
         self
     }
 
-    /// Access the wrapped TabularView (immutable).
+    /// Access the wrapped TabularSubstrate (immutable).
     pub fn tabular_view(&self) -> &TabularSubstrate {
         &self.inner
     }
 
-    /// Access the wrapped TabularView (mutable).
+    /// Access the wrapped TabularSubstrate (mutable).
     pub fn tabular_view_mut(&mut self) -> &mut TabularSubstrate {
         &mut self.inner
     }
@@ -208,7 +208,7 @@ impl WidgetDowncast for ListView {
 
 impl Widget for ListView {
     // =========================================================================
-    // Layout — Delegated to TabularView (INV-LV-179-SEM-4)
+    // Layout — Delegated to TabularSubstrate (INV-LV-179-SEM-4)
     // =========================================================================
 
     fn layout(
@@ -218,12 +218,12 @@ impl Widget for ListView {
         children: &[NodeId],
     ) -> LayoutResult {
         // INV-LV-182-COMP-3: ListView never acts as a layout container.
-        // All layout is delegated to the wrapped TabularView.
+        // All layout is delegated to the wrapped TabularSubstrate.
         self.inner.layout(cx, constraints, children)
     }
 
     // =========================================================================
-    // Paint — Row Backgrounds + Content + TabularView Structure
+    // Paint — Row Backgrounds + Content + TabularSubstrate Structure
     // =========================================================================
     //
     // INV-LV-181-VIS-1: All visuals are paint-only.
@@ -231,7 +231,7 @@ impl Widget for ListView {
     //
     // Visual state sources (INV-LV-181-VIS read invariants):
     // - Selection: ordered_selection() (authoritative)
-    // - Focus: focus_state() (via TabularView)
+    // - Focus: focus_state() (via TabularSubstrate)
     // - Hover: hovered_row (ephemeral, local)
     //
     // PM-001-R1: All visual state lookup by RowId, never index.
@@ -274,7 +274,7 @@ impl Widget for ListView {
             paint_content(cx, rect, &self.inner);
         }
 
-        // Delegate structural painting to TabularView.
+        // Delegate structural painting to TabularSubstrate.
         self.inner.paint(cx, rect, children);
     }
 
@@ -714,7 +714,7 @@ mod tests {
     }
 
     // =========================================================================
-    // INV-LV-182-COMP-1: ListView wraps exactly one TabularView
+    // INV-LV-182-COMP-1: ListView wraps exactly one TabularSubstrate
     // =========================================================================
 
     #[test]
@@ -730,7 +730,7 @@ mod tests {
     }
 
     // =========================================================================
-    // Removal Invariant: TabularView behavior identical with/without ListView
+    // Removal Invariant: TabularSubstrate behavior identical with/without ListView
     // =========================================================================
 
     #[test]

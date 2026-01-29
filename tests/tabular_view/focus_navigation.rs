@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Focus + Navigation Integration Tests
+// TabularSubstrate Focus + Navigation Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-175: Cell focus and keyboard navigation as intents.

@@ -1,4 +1,4 @@
-# RFC-HAL-168: TabularView — Horizontal Geometry Resolution
+# RFC-HAL-168: TabularSubstrate — Horizontal Geometry Resolution
 
 **Status:** Implemented / Closed
 **Layer:** Layout Authority / Geometry Resolution  
@@ -12,7 +12,7 @@ RFC-HAL-008, RFC-HAL-024, RFC-HAL-086, RFC-HAL-131A/B/C, RFC-HAL-141, RFC-HAL-14
 
 ## 1. Purpose
 
-This RFC defines how **horizontal geometry** for TabularView is resolved, owned, and exposed.
+This RFC defines how **horizontal geometry** for TabularSubstrate is resolved, owned, and exposed.
 
 It exists to eliminate:
 
@@ -28,7 +28,7 @@ Horizontal geometry is **resolved once**, then consumed everywhere.
 ## 2. Resolution Authority
 
 **INVARIANT-1:**  
-Horizontal geometry resolution is owned exclusively by the **TabularView layout phase**.
+Horizontal geometry resolution is owned exclusively by the **TabularSubstrate layout phase**.
 
 **INVARIANT-2:**  
 No domain (Header, Body, Footer) may resolve or adjust horizontal geometry.

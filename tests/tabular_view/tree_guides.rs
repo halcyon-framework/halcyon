@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Tree Guide Lines Integration Tests
+// TabularSubstrate Tree Guide Lines Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-172: Tree connector/guide line data model.

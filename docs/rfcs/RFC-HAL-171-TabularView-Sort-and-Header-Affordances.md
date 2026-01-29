@@ -1,4 +1,4 @@
-# RFC-HAL-171: TabularView — Sort and Header Affordances
+# RFC-HAL-171: TabularSubstrate — Sort and Header Affordances
 
 **Status:** Implemented / Closed
 **Layer:** Interaction Affordance / Intent Emission (Non-Mutating)  
@@ -180,7 +180,7 @@ No behavior is inherited.
 
 RFC-HAL-172 will define:
 
-**Tree Projection over TabularView**
+**Tree Projection over TabularSubstrate**
 
 ---
 

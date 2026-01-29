@@ -1,8 +1,8 @@
 // =============================================================================
-// RFC-HAL-168: TabularView Horizontal Geometry Resolution
+// RFC-HAL-168: TabularSubstrate Horizontal Geometry Resolution
 // =============================================================================
 //
-// INVARIANT-1: Horizontal geometry resolution is owned exclusively by TabularView layout phase.
+// INVARIANT-1: Horizontal geometry resolution is owned exclusively by TabularSubstrate layout phase.
 // INVARIANT-2: No domain (Header, Body, Footer) may resolve or adjust horizontal geometry.
 // INVARIANT-3: Scroll state must not influence geometry resolution.
 // INVARIANT-4: Horizontal geometry is resolved exactly once per layout pass.
@@ -23,7 +23,7 @@ use super::column::{ColumnId, ColumnModel};
 pub struct ResolvedColumnGeometry {
     /// Column identifier (for cross-referencing).
     pub column_id: ColumnId,
-    /// Horizontal offset from TabularView origin.
+    /// Horizontal offset from TabularSubstrate origin.
     pub x_offset: f32,
     /// Resolved width after constraint application.
     pub width: f32,
@@ -163,7 +163,7 @@ impl ColumnGeometryTable {
     /// Resolve column geometry from the model.
     ///
     /// RFC-HAL-168: This is the SINGLE resolution point.
-    /// Called exactly once per layout pass by TabularView.
+    /// Called exactly once per layout pass by TabularSubstrate.
     ///
     /// RFC-HAL-168 INVARIANT-5: Panics if already resolved for this frame.
     pub fn resolve(&mut self, model: &ColumnModel, available_width: f32, frame_epoch: u64) {

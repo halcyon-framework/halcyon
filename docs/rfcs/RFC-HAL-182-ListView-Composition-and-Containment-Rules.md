@@ -6,7 +6,7 @@
 **Depends on:**
 
 * RFC-HAL-001 (Core Architecture)
-* RFC-HAL-164 (TabularView Root Abstraction)
+* RFC-HAL-164 (TabularSubstrate Root Abstraction)
 * RFC-HAL-179 (ListView Semantic Profile)
 * **RFC-PM-001 (Virtualization Identity Law) — BINDING**
 
@@ -35,7 +35,7 @@ It exists solely to prevent ListView from re-emerging as a root substrate, layou
 
 **ListView is a semantic wrapper, not a container hierarchy.**
 
-It may decorate and interpret an existing TabularView, but it must never become a structural root.
+It may decorate and interpret an existing TabularSubstrate, but it must never become a structural root.
 
 ---
 
@@ -45,15 +45,15 @@ It may decorate and interpret an existing TabularView, but it must never become 
 
 A ListView instance MUST wrap:
 
-* **exactly one TabularView instance**
+* **exactly one TabularSubstrate instance**
 
-The TabularView is the authoritative child.
+The TabularSubstrate is the authoritative child.
 
 ListView MUST NOT:
 
-* substitute for TabularView,
-* proxy TabularView ownership,
-* hide TabularView identity.
+* substitute for TabularSubstrate,
+* proxy TabularSubstrate ownership,
+* hide TabularSubstrate identity.
 
 ---
 
@@ -67,7 +67,7 @@ Valid example:
 ```
 ScrollArea
   └─ ListView
-       └─ TabularView
+       └─ TabularSubstrate
 ```
 
 Invalid example:
@@ -75,7 +75,7 @@ Invalid example:
 ```
 ListView
   └─ ScrollArea
-       └─ TabularView
+       └─ TabularSubstrate
 ```
 
 ---
@@ -100,10 +100,10 @@ ListView MUST NOT:
 
 ListView MUST NOT:
 
-* contain multiple TabularViews
+* contain multiple TabularSubstrates
 * nest inside another ListView
 * be nested by another ListView
-* wrap non-TabularView content
+* wrap non-TabularSubstrate content
 * serve as a layout container
 * act as an interaction boundary
 
@@ -123,7 +123,7 @@ ListView:
 * does not expose Tree-specific containment,
 * does not alter Tree projection structure.
 
-TreeView wraps TabularView directly. It does not reference ListView.
+TreeView wraps TabularSubstrate directly. It does not reference ListView.
 
 ---
 
@@ -131,7 +131,7 @@ TreeView wraps TabularView directly. It does not reference ListView.
 
 Other semantic views (e.g., Table, Grid, PropertyEditor) MUST NOT be layered on top of ListView.
 
-Each semantic specialization wraps TabularView directly.
+Each semantic specialization wraps TabularSubstrate directly.
 
 This ensures:
 
@@ -146,7 +146,7 @@ This ensures:
 | Concern     | Authority Owner |
 |-------------|-----------------|
 | Structure   | Host / Layout   |
-| Geometry    | TabularView     |
+| Geometry    | TabularSubstrate     |
 | Semantics   | ListView        |
 | Interaction | Intent System   |
 | Scrolling   | ScrollArea      |
@@ -173,7 +173,7 @@ ListView decorates structure. It does not own or define structure.
 ## 8. Invariants (Binding)
 
 **INV-LV-182-COMP-1**
-ListView wraps exactly one TabularView.
+ListView wraps exactly one TabularSubstrate.
 
 **INV-LV-182-COMP-2**
 ListView never owns scrolling.
@@ -188,7 +188,7 @@ ListView is never nested.
 Removing ListView preserves structure.
 
 **INV-LV-182-COMP-6**
-TreeView and Grid wrap TabularView directly, not ListView.
+TreeView and Grid wrap TabularSubstrate directly, not ListView.
 
 ---
 

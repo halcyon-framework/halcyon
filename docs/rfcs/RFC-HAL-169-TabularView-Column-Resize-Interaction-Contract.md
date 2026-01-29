@@ -1,4 +1,4 @@
-# RFC-HAL-169: TabularView — Column Resize Interaction Contract
+# RFC-HAL-169: TabularSubstrate — Column Resize Interaction Contract
 
 **Status:** Implemented / Closed
 **Layer:** Interaction / Intent Routing (Non-Mutating)  

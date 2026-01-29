@@ -1,4 +1,4 @@
-# RFC-HAL-174: TabularView — Inline Editing Lifecycle and Intent Model
+# RFC-HAL-174: TabularSubstrate — Inline Editing Lifecycle and Intent Model
 
 **Status:** Implemented / Closed
 **Layer:** Interaction Semantics / Intent Routing (Non-Mutating)
@@ -13,7 +13,7 @@ RFC-HAL-009, RFC-HAL-037, RFC-HAL-079, RFC-HAL-140, RFC-HAL-144, RFC-HAL-158
 
 ## 1. Purpose
 
-This RFC defines the **inline editing model** for TabularView as a strictly **intent-driven, projection-only**
+This RFC defines the **inline editing model** for TabularSubstrate as a strictly **intent-driven, projection-only**
 mechanism.
 
 It exists to prevent:
@@ -33,7 +33,7 @@ Editing is a **mode**, not a structure.
 
 **INV-174-2:** Edit lifecycle is explicit: Idle → Armed → Editing → Commit|Cancel → Idle. No implicit transitions.
 
-**INV-174-3:** Edit state is owned by TabularView, not by embedded widgets.
+**INV-174-3:** Edit state is owned by TabularSubstrate, not by embedded widgets.
 
 **INV-174-4:** CellContentProjection is the only geometry source for editor placement. No direct use of CellProjection, ColumnSlot, or geometry tables.
 
@@ -102,7 +102,7 @@ Armed → Editing is immediate (synchronous). Armed exists as a state for future
 - Edit session ends
 - Focus remains on the edited cell
 - Pending comparator applied (RFC-HAL-174A)
-- TabularView does not interpret payload
+- TabularSubstrate does not interpret payload
 
 **Cancel:**
 - Edit session ends
@@ -189,7 +189,7 @@ Enforcement:
 
 - **INV-174-1:** `EditState::Editing` carries exactly one CellId. Nested BeginEdit rejected.
 - **INV-174-2:** Explicit `EditState` enum with Idle/Armed/Editing variants. All transitions via `handle_edit_intent` or `cancel_edit_for_destabilization`.
-- **INV-174-3:** `edit_state: EditState` field on TabularView. No embedded widget state.
+- **INV-174-3:** `edit_state: EditState` field on TabularSubstrate. No embedded widget state.
 - **INV-174-4:** `editing_content_projection()` returns CellContentProjection for the editing cell.
 - **INV-174-5:** `handle_intent` cancels edit before applying sort/tree/focus. `set_scroll_y` and `set_column_visible` cancel edit on destabilization.
 - **INV-174-6:** No RowModel mutation in any edit lifecycle path.

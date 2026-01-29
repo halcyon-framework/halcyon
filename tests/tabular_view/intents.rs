@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Intents Integration Tests
+// TabularSubstrate Intents Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-169, 171, 174, 175: Intent directives.

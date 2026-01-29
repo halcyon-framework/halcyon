@@ -1,9 +1,9 @@
 // =============================================================================
-// TabularView Sort Virtualization Integration Tests
+// TabularSubstrate Sort Virtualization Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-171: Sort order affecting row realization.
-// All tests use only public APIs via TabularView.
+// All tests use only public APIs via TabularSubstrate.
 // =============================================================================
 
 use halcyon::core::math::RectF;

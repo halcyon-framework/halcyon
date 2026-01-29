@@ -1,9 +1,9 @@
 // =============================================================================
-// TabularView Geometry Resolution Integration Tests
+// TabularSubstrate Geometry Resolution Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-168: Horizontal geometry resolution.
-// All tests use only public APIs via TabularView.
+// All tests use only public APIs via TabularSubstrate.
 // =============================================================================
 
 use halcyon::widgets::tabular_view::{Column, ColumnGeometryTable, ColumnModel, GeometryView};

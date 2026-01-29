@@ -1,8 +1,8 @@
 // =============================================================================
-// RFC-HAL-172: Tree Projection over TabularView
+// RFC-HAL-172: Tree Projection over TabularSubstrate
 // =============================================================================
 //
-// Tree behavior is a ROW-LEVEL PROJECTION layered on top of TabularView.
+// Tree behavior is a ROW-LEVEL PROJECTION layered on top of TabularSubstrate.
 // It produces an index mapping (visible_indices) consumed by realization,
 // following the same pattern as RFC-HAL-171 sort (index indirection, zero mutation).
 //
@@ -31,7 +31,7 @@
 
 /// Per-row tree metadata.
 ///
-/// RFC-HAL-172: Tree metadata is external state, not owned by TabularView.
+/// RFC-HAL-172: Tree metadata is external state, not owned by TabularSubstrate.
 /// Each row may optionally carry this metadata for tree projection.
 #[derive(Debug, Clone, Copy)]
 pub struct TreeNodeMeta {

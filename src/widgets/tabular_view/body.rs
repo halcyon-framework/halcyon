@@ -1,8 +1,8 @@
 // =============================================================================
-// RFC-HAL-167: TabularView Body Domain
+// RFC-HAL-167: TabularSubstrate Body Domain
 // =============================================================================
 //
-// INVARIANT-1: Body Domain is a sibling of Header Domain under TabularView.
+// INVARIANT-1: Body Domain is a sibling of Header Domain under TabularSubstrate.
 // INVARIANT-2: Body Domain consumes resolved column geometry unchanged.
 // INVARIANT-3: Row and cell identity are stable across scrolling, virtualization,
 //              and column visibility changes.
@@ -62,7 +62,7 @@ pub struct BodyDomain {
     realized_cells: Vec<CellProjection>,
     /// RFC-HAL-173: Content projections — 1:1 with realized_cells, same ordering.
     content_projections: Vec<CellContentProjection>,
-    /// Viewport rect (relative to TabularView origin).
+    /// Viewport rect (relative to TabularSubstrate origin).
     viewport: RectF,
     /// Vertical scroll offset (received from ScrollArea, not owned).
     scroll_y: f32,
@@ -152,7 +152,7 @@ impl BodyDomain {
     ///
     /// Returns true if the visible range changed (caller should mark layout dirty).
     ///
-    /// INV-SCROLL-SYNC: TabularView receives scroll from ScrollArea via this method,
+    /// INV-SCROLL-SYNC: TabularSubstrate receives scroll from ScrollArea via this method,
     /// matching the List widget's update_visible_range_from_scroll pattern.
     pub fn update_visible_range_from_scroll(
         &mut self,
@@ -374,7 +374,7 @@ impl BodyDomain {
 
     /// Hit-test a point against body cells.
     ///
-    /// Point should be in TabularView coordinates.
+    /// Point should be in TabularSubstrate coordinates.
     /// Returns cell ID if hit, None otherwise.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<CellId> {
         // TRACE-LISTVIEW: Log hit_test entry point
@@ -538,7 +538,7 @@ impl BodyDomain {
 
     /// Request to commit an edit.
     ///
-    /// RFC-HAL-174: TabularView does not interpret payloads.
+    /// RFC-HAL-174: TabularSubstrate does not interpret payloads.
     pub fn request_commit_edit(
         &self,
         row_id: RowId,

@@ -1,9 +1,9 @@
 // =============================================================================
-// TabularView Sort Wiring Integration Tests
+// TabularSubstrate Sort Wiring Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-171: Sort state management and intent handling.
-// All tests use only public APIs via TabularView.
+// All tests use only public APIs via TabularSubstrate.
 // =============================================================================
 
 use halcyon::widgets::tabular_view::{
@@ -194,7 +194,7 @@ fn test_sorted_order_determinism() {
 }
 
 // =============================================================================
-// TabularView Sort Integration Tests
+// TabularSubstrate Sort Integration Tests
 // =============================================================================
 
 #[test]

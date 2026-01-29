@@ -1,4 +1,4 @@
-# RFC-HAL-170: TabularView — Column Separators and Visual Guides
+# RFC-HAL-170: TabularSubstrate — Column Separators and Visual Guides
 
 **Status:** Implemented / Closed
 **Layer:** Structural Visualization (Non-Authoritative)  
@@ -12,7 +12,7 @@ RFC-HAL-024, RFC-HAL-141, RFC-HAL-142, RFC-HAL-158
 
 ## 1. Purpose
 
-This RFC defines **column separators and visual guides** for TabularView.
+This RFC defines **column separators and visual guides** for TabularSubstrate.
 
 It exists to ensure separators are:
 
@@ -60,7 +60,7 @@ Separators must not compute or adjust column offsets or widths.
 
 ## 4. Rendering Rules
 
-Separators are rendered as part of the TabularView visual pass.
+Separators are rendered as part of the TabularSubstrate visual pass.
 
 Allowed:
 
@@ -175,6 +175,6 @@ Enforcement:
 - **INVARIANT-4:** Separator positions are in content space (same coordinate frame as header cells and body cells). No compensating transforms.
 - **Hard guard:** Paint calls `geometry_table.columns()` which panics unconditionally (all builds) if geometry is unresolved.
 - **Count invariant:** `debug_assert` verifies exactly `visible_columns - 1` separators emitted.
-- **No persistent state:** No fields added to TabularView. Style constants are module-local.
+- **No persistent state:** No fields added to TabularSubstrate. Style constants are module-local.
 
 Future changes to separator semantics, separator interaction, or separator-driven layout require a new RFC.

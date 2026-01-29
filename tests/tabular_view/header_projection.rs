@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Header Projection Integration Tests
+// TabularSubstrate Header Projection Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-166: Header domain projection and interactions.

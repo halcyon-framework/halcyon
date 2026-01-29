@@ -34,7 +34,7 @@ pub const SEPARATOR_HOVER_COLOR: Color = Color::from_linear(0.5, 0.5, 0.5, 0.9);
 /// Each segment is a vertical rect at a column boundary.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SeparatorSegment {
-    /// Bounding rect for this separator (in TabularView content coordinates).
+    /// Bounding rect for this separator (in TabularSubstrate content coordinates).
     pub rect: RectF,
 }
 

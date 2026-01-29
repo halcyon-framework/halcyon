@@ -180,7 +180,7 @@ fn test_separator_hover_color() {
 #[should_panic(expected = "INVARIANT-6")]
 fn test_separator_unresolved_panics() {
     // INV-170-3: Hard guard — calling columns() before resolution panics.
-    // This is the same code path as TabularView::paint() calling
+    // This is the same code path as TabularSubstrate::paint() calling
     // self.geometry_table.columns() on unresolved geometry.
     let table = ColumnGeometryTable::new();
     let _ = table.columns(); // Panics with INVARIANT-6

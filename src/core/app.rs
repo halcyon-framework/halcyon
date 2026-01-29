@@ -1092,13 +1092,13 @@ pub fn pre_layout_resolve_scroll_intents(tree: &mut WidgetTree) {
 
 /// PRE-LAYOUT scroll→virtualizing widget sync.
 ///
-/// Called BEFORE layout_tree() to ensure List.visible_range and TabularView visible range
+/// Called BEFORE layout_tree() to ensure List.visible_range and TabularSubstrate visible range
 /// match current scroll_y. This prevents the "1-frame lag" where children are positioned
 /// at old visible_range, then scroll transform (-scroll_y) moves them off-screen, causing black gaps.
 ///
 /// INV-PRE-SYNC-1: Uses current scroll_y from ScrollArea state (from input events).
 /// INV-PRE-SYNC-2: Lists must be in ScrollCompute phase (default state between frames).
-/// INV-PRE-SYNC-3: TabularView follows same sync pattern as List.
+/// INV-PRE-SYNC-3: TabularSubstrate follows same sync pattern as List.
 pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     use crate::widgets::list::List;
     use crate::widgets::list_view::ListView;
@@ -1120,7 +1120,7 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         }
     }
 
-    // Phase 2: For each ScrollArea, traverse descendants and sync Lists, ListViews, TabularViews, and List2s
+    // Phase 2: For each ScrollArea, traverse descendants and sync Lists, ListViews, TabularSubstrates, and List2s
     for (_scroll_id, scroll_y, content_id) in work {
         let mut to_visit = vec![content_id];
         let mut list_nodes = Vec::new();
@@ -1133,11 +1133,11 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
                 if node.widget.as_any().downcast_ref::<List>().is_some() {
                     list_nodes.push(current_id);
                 }
-                // List2 wraps TabularView internally - detect it separately
+                // List2 wraps TabularSubstrate internally - detect it separately
                 if node.widget.as_any().downcast_ref::<List2>().is_some() {
                     list2_nodes.push(current_id);
                 }
-                // ListView wraps TabularView - detect it separately
+                // ListView wraps TabularSubstrate - detect it separately
                 if node.widget.as_any().downcast_ref::<ListView>().is_some() {
                     list_view_nodes.push(current_id);
                 } else if node
@@ -1146,7 +1146,7 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
                     .downcast_ref::<TabularSubstrate>()
                     .is_some()
                 {
-                    // Only add as bare TabularView if NOT wrapped in ListView
+                    // Only add as bare TabularSubstrate if NOT wrapped in ListView
                     tabular_nodes.push(current_id);
                 }
                 // Don't descend into nested ScrollAreas
@@ -1194,8 +1194,8 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
             }
         }
 
-        // Phase 4: Update each ListView's inner TabularView visible range
-        // INV-SCROLL-SYNC-LISTVIEW: ListView wraps TabularView; sync through to inner
+        // Phase 4: Update each ListView's inner TabularSubstrate visible range
+        // INV-SCROLL-SYNC-LISTVIEW: ListView wraps TabularSubstrate; sync through to inner
         for lv_id in list_view_nodes {
             // TRACE-LISTVIEW: Log scroll sync to ListView
             #[cfg(feature = "trace-listview")]
@@ -1221,7 +1221,7 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
             }
         }
 
-        // Phase 5: Update each bare TabularView's visible range from scroll offset
+        // Phase 5: Update each bare TabularSubstrate's visible range from scroll offset
         for tabular_id in tabular_nodes {
             let changed = if let Some(node) = tree.node_mut(tabular_id) {
                 if let Some(tv) = node.widget.as_any_mut().downcast_mut::<TabularSubstrate>() {
@@ -1233,7 +1233,7 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
                 false
             };
 
-            // Mark TabularView dirty so layout() runs with new visible_range
+            // Mark TabularSubstrate dirty so layout() runs with new visible_range
             if changed {
                 tree.mark_layout_dirty(tabular_id);
             }
@@ -1263,7 +1263,7 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         }
     }
 
-    // Phase 2: For each ScrollArea, traverse descendants and sync Lists, ListViews, TabularViews, and List2s
+    // Phase 2: For each ScrollArea, traverse descendants and sync Lists, ListViews, TabularSubstrates, and List2s
     // We need to find all virtualizing widgets under each ScrollArea's content subtree
     // INV-SCROLL-SYNC-5: Do NOT descend into nested ScrollAreas (they own their own sync)
     for (_scroll_id, scroll_y, content_id) in work {
@@ -1280,11 +1280,11 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
                 if node.widget.as_any().downcast_ref::<List>().is_some() {
                     list_nodes.push(current_id);
                 }
-                // List2 wraps TabularView internally - detect it separately
+                // List2 wraps TabularSubstrate internally - detect it separately
                 if node.widget.as_any().downcast_ref::<List2>().is_some() {
                     list2_nodes.push(current_id);
                 }
-                // ListView wraps TabularView - detect it separately
+                // ListView wraps TabularSubstrate - detect it separately
                 if node.widget.as_any().downcast_ref::<ListView>().is_some() {
                     list_view_nodes.push(current_id);
                 } else if node
@@ -1293,12 +1293,12 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
                     .downcast_ref::<TabularSubstrate>()
                     .is_some()
                 {
-                    // Only add as bare TabularView if NOT wrapped in ListView
+                    // Only add as bare TabularSubstrate if NOT wrapped in ListView
                     tabular_nodes.push(current_id);
                 }
 
                 // INV-SCROLL-SYNC-5: If this is a ScrollArea, do not descend into it.
-                // Each ScrollArea owns its own List/TabularView sync; nested ScrollAreas process independently.
+                // Each ScrollArea owns its own List/TabularSubstrate sync; nested ScrollAreas process independently.
                 if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
                     continue; // Don't add children of any ScrollArea
                 }
@@ -1327,8 +1327,8 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
             }
         }
 
-        // Phase 4: Update each ListView's inner TabularView visible range
-        // INV-SCROLL-SYNC-LISTVIEW: ListView wraps TabularView; sync through to inner
+        // Phase 4: Update each ListView's inner TabularSubstrate visible range
+        // INV-SCROLL-SYNC-LISTVIEW: ListView wraps TabularSubstrate; sync through to inner
         for lv_id in list_view_nodes {
             // TRACE-LISTVIEW: Log scroll sync to ListView (post-layout)
             #[cfg(feature = "trace-listview")]
@@ -1354,8 +1354,8 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
             }
         }
 
-        // Phase 5: Update each bare TabularView's visible range from scroll offset
-        // INV-SCROLL-SYNC-TABULAR: TabularView follows same pattern as List
+        // Phase 5: Update each bare TabularSubstrate's visible range from scroll offset
+        // INV-SCROLL-SYNC-TABULAR: TabularSubstrate follows same pattern as List
         for tabular_id in tabular_nodes {
             let changed = if let Some(node) = tree.node_mut(tabular_id) {
                 if let Some(tv) = node.widget.as_any_mut().downcast_mut::<TabularSubstrate>() {
@@ -1367,7 +1367,7 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
                 false
             };
 
-            // Mark TabularView dirty so layout() runs with new visible_range
+            // Mark TabularSubstrate dirty so layout() runs with new visible_range
             if changed {
                 tree.mark_layout_dirty(tabular_id);
             }

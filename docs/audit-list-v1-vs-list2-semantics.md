@@ -39,16 +39,16 @@
 
 1. **Visible range computation:**
    - NOT computed internally — List2 stores `visible_range` but it defaults to `0..item_count` (line 65, 172)
-   - Delegates realization to TabularView's body domain via `prepare_frame()` (line 1066)
+   - Delegates realization to TabularSubstrate's body domain via `prepare_frame()` (line 1066)
 
 2. **Realized range computation:**
    - No direct prefetch logic
-   - TabularView's `BodyDomain.realize_viewport_sorted()` handles row realization
+   - TabularSubstrate's `BodyDomain.realize_viewport_sorted()` handles row realization
 
 3. **Scroll position authority:**
-   - `scroll_y` stored in both List2 (line 74) AND TabularView (via `set_scroll_y`)
-   - `set_scroll_y()` forwards to TabularView (line 249-253)
-   - `scroll_y()` returns TabularView's value as authoritative (line 256-259)
+   - `scroll_y` stored in both List2 (line 74) AND TabularSubstrate (via `set_scroll_y`)
+   - `set_scroll_y()` forwards to TabularSubstrate (line 249-253)
+   - `scroll_y()` returns TabularSubstrate's value as authoritative (line 256-259)
 
 4. **Content size:**
    - `content_height = item_count * item_height` (line 1049)
@@ -64,15 +64,15 @@
 | Aspect | List v1 | List2 |
 |--------|---------|-------|
 | Visible range source | Computed from `scroll_y + viewport_height` | Stored, defaults to `0..item_count` |
-| Prefetch policy | Symmetric ±2 items via pure helper | None (delegates to TabularView) |
-| Scroll authority | Single authority (List-owned) | Dual storage (List2 + TabularView forwarding) |
-| Realization trigger | Layout computes `realized_range` from `visible_range` | `prepare_frame()` delegates to TabularView |
+| Prefetch policy | Symmetric ±2 items via pure helper | None (delegates to TabularSubstrate) |
+| Scroll authority | Single authority (List-owned) | Dual storage (List2 + TabularSubstrate forwarding) |
+| Realization trigger | Layout computes `realized_range` from `visible_range` | `prepare_frame()` delegates to TabularSubstrate |
 | Phase guards | Explicit `ListPhase` enum (ScrollCompute/LayoutApply) | None |
 
 ### RFC Alignment
 
 - **RFC-HAL-131A (Scroll Substrate):** List v1 compliant. List2 partially compliant — scroll forwarding is correct but `visible_range` is not dynamically computed.
-- **RFC-HAL-131B (Realization):** List v1 has explicit prefetch per RFC. List2 delegates to TabularView which has its own realization model (RFC-HAL-167).
+- **RFC-HAL-131B (Realization):** List v1 has explicit prefetch per RFC. List2 delegates to TabularSubstrate which has its own realization model (RFC-HAL-167).
 
 ### Classification
 
@@ -114,8 +114,8 @@
 1. **Hit-test computation:**
    ```rust
    fn hit_test_item(&self, viewport_y: f32) -> Option<usize> {
-       // INV-ROW-GEOM-SINGLE-SOURCE: Delegate to TabularView.
-       // TabularView.hit_test_row_id_viewport_y adds scroll_y to convert to content space.
+       // INV-ROW-GEOM-SINGLE-SOURCE: Delegate to TabularSubstrate.
+       // TabularSubstrate.hit_test_row_id_viewport_y adds scroll_y to convert to content space.
        let row_id = self.tabular.hit_test_row_id_viewport_y(viewport_y)?;
        // Convert RowId back to index via our row_ids mapping
        self.row_id_to_index(row_id)
@@ -127,25 +127,25 @@
    - Same authoritative source as List v1
 
 3. **Scroll compensation:**
-   - Delegated to TabularView's `hit_test_row_id_viewport_y()` — scroll added internally
+   - Delegated to TabularSubstrate's `hit_test_row_id_viewport_y()` — scroll added internally
 
 ### Delta
 
 | Aspect | List v1 | List2 |
 |--------|---------|-------|
-| Hit-test implementation | Direct calculation in List | Delegation to TabularView |
-| Scroll compensation | List adds `scroll_y + local_y` | TabularView adds scroll internally |
+| Hit-test implementation | Direct calculation in List | Delegation to TabularSubstrate |
+| Scroll compensation | List adds `scroll_y + local_y` | TabularSubstrate adds scroll internally |
 | Return type | `Option<usize>` (index) | `Option<usize>` (via RowId→index lookup) |
 | Identity mapping | Index-based | RowId-based with index lookup |
 
 ### RFC Alignment
 
 - **RFC-HAL-131C (Input Projection):** Both implementations provide `InputProjectionProvider`. List v1 uses index-based bounds, List2 uses RowId with index conversion.
-- **RFC-HAL-164 (TabularView):** List2 correctly delegates to TabularView per INVARIANT-3 (no geometry mutation during input).
+- **RFC-HAL-164 (TabularSubstrate):** List2 correctly delegates to TabularSubstrate per INVARIANT-3 (no geometry mutation during input).
 
 ### Classification
 
-**RFC-Compliant Difference** — Both achieve the same semantic result (viewport Y → logical index) but List2 correctly uses TabularView as the geometry authority per RFC-HAL-164/167.
+**RFC-Compliant Difference** — Both achieve the same semantic result (viewport Y → logical index) but List2 correctly uses TabularSubstrate as the geometry authority per RFC-HAL-164/167.
 
 ---
 
@@ -204,7 +204,7 @@
    - `action_drag_end()` → ends range session
 
 5. **Anchor semantics:**
-   - Persistent anchor: `TabularView.SelectionState.anchor: Option<RowId>`
+   - Persistent anchor: `TabularSubstrate.SelectionState.anchor: Option<RowId>`
    - Range anchor: `List2.range_anchor: Option<RowId>` (for range session)
    - Drag anchor: `List2.drag_anchor: Option<usize>` (transient index)
 
@@ -212,7 +212,7 @@
 
 | Aspect | List v1 | List2 |
 |--------|---------|-------|
-| Selection dispatch | `ListAction` enum → `reduce_list()` | `TabularIntent` → `TabularView.handle_intent()` |
+| Selection dispatch | `ListAction` enum → `reduce_list()` | `TabularIntent` → `TabularSubstrate.handle_intent()` |
 | Identity type | `LogicalItemId` (u64) | `RowId` (custom struct) |
 | Range computation | `ListState.compute_range_selection()` | `List2.apply_range_session()` with base ∪ range union |
 | Anchor fallback chain | anchor → focused → first selected | anchor → focused → first selected (same) |
@@ -222,11 +222,11 @@
 
 - **RFC-HAL-135 (Selection Gestures):** Both implement D.1-D.6 with correct anchor separation.
 - **RFC-HAL-135A (Selection Policy):** Both implement correct anchor stability rules.
-- **RFC-HAL-178 (TabularView Selection):** List2 correctly uses `SelectionIntent` intents per RFC.
+- **RFC-HAL-178 (TabularSubstrate Selection):** List2 correctly uses `SelectionIntent` intents per RFC.
 
 ### Classification
 
-**RFC-Compliant Difference** — Both implement the same selection semantics but via different dispatch mechanisms. The key difference is List2 uses TabularView's identity-sticky selection (RFC-HAL-178) while List v1 uses index-based LogicalItemId.
+**RFC-Compliant Difference** — Both implement the same selection semantics but via different dispatch mechanisms. The key difference is List2 uses TabularSubstrate's identity-sticky selection (RFC-HAL-178) while List v1 uses index-based LogicalItemId.
 
 ---
 
@@ -262,7 +262,7 @@
 **Code location:** `src/widgets/list2.rs:392-411` (focus accessors), `src/widgets/list2.rs:638-646` (set_focus)
 
 1. **Focus storage:**
-   - `TabularView.FocusState.focused: Option<CellId>`
+   - `TabularSubstrate.FocusState.focused: Option<CellId>`
    - `CellId = { row_id: RowId, column_id: ColumnId }` (cell-level)
    - List2 uses single column, so effectively row-level
 
@@ -293,11 +293,11 @@
 ### RFC Alignment
 
 - **RFC-HAL-131D (Selection/Focus Projection):** List v1 compliant with LogicalItemId. List2 uses RFC-HAL-175 cell focus model.
-- **RFC-HAL-175 (TabularView Focus):** List2 correctly uses CellId for focus.
+- **RFC-HAL-175 (TabularSubstrate Focus):** List2 correctly uses CellId for focus.
 
 ### Classification
 
-**RFC-Compliant Difference** — List2 uses TabularView's cell-level focus model (RFC-HAL-175), while List v1 uses row-level focus (RFC-HAL-131D). Both are RFC-compliant within their respective architectures.
+**RFC-Compliant Difference** — List2 uses TabularSubstrate's cell-level focus model (RFC-HAL-175), while List v1 uses row-level focus (RFC-HAL-131D). Both are RFC-compliant within their respective architectures.
 
 **Potential Regression** — List2 does not appear to implement auto-scroll on keyboard navigation (`pending_scroll_intent` missing). This may be a functional gap.
 
@@ -384,13 +384,13 @@
 **Code location:** `src/widgets/list2.rs:354-377` (selection accessors)
 
 1. **State authority:**
-   - `TabularView.SelectionState` is authoritative (RFC-HAL-178)
-   - `TabularView.FocusState` is authoritative (RFC-HAL-175)
+   - `TabularSubstrate.SelectionState` is authoritative (RFC-HAL-178)
+   - `TabularSubstrate.FocusState` is authoritative (RFC-HAL-175)
 
 2. **Widget storage:**
    - List2 does NOT compose child widgets (no ListItem)
    - Paints rows directly from `tabular.body().realized_rows()`
-   - State derived from TabularView at paint time
+   - State derived from TabularSubstrate at paint time
 
 3. **Unrealized item state:**
    - Selection is identity-sticky (INV-178-3)
@@ -404,20 +404,20 @@
 
 | Aspect | List v1 | List2 |
 |--------|---------|-------|
-| Selection owner | ListState | TabularView.SelectionState |
-| Focus owner | ListState | TabularView.FocusState |
+| Selection owner | ListState | TabularSubstrate.SelectionState |
+| Focus owner | ListState | TabularSubstrate.FocusState |
 | Child widgets | ListItem (via slot factory) | None (direct painting) |
-| Visual derivation | Callback to ListVisualSnapshot | Direct query to TabularView state |
-| Realization model | visible_range → realized_range → slots | TabularView.body().realize_viewport_sorted() |
+| Visual derivation | Callback to ListVisualSnapshot | Direct query to TabularSubstrate state |
+| Realization model | visible_range → realized_range → slots | TabularSubstrate.body().realize_viewport_sorted() |
 
 ### RFC Alignment
 
-- **RFC-HAL-131D (State Projection):** List v1 uses LogicalItemId per RFC. List2 uses TabularView's RowId/CellId model.
-- **RFC-HAL-178 (TabularView Selection):** List2 correctly delegates selection authority to TabularView.
+- **RFC-HAL-131D (State Projection):** List v1 uses LogicalItemId per RFC. List2 uses TabularSubstrate's RowId/CellId model.
+- **RFC-HAL-178 (TabularSubstrate Selection):** List2 correctly delegates selection authority to TabularSubstrate.
 
 ### Classification
 
-**RFC-Compliant Difference** — Different state ownership models, both RFC-compliant within their respective architectures. List2's approach aligns with RFC-HAL-164's intent that TabularView is a "structural coordinator" owning state.
+**RFC-Compliant Difference** — Different state ownership models, both RFC-compliant within their respective architectures. List2's approach aligns with RFC-HAL-164's intent that TabularSubstrate is a "structural coordinator" owning state.
 
 ---
 
@@ -425,8 +425,8 @@
 
 ### RFC-Compliant Differences
 
-1. **State authority model:** List v1 owns state in ListState; List2 delegates to TabularView. Both comply with their governing RFCs.
-2. **Hit-test delegation:** List2 correctly delegates to TabularView per RFC-HAL-164.
+1. **State authority model:** List v1 owns state in ListState; List2 delegates to TabularSubstrate. Both comply with their governing RFCs.
+2. **Hit-test delegation:** List2 correctly delegates to TabularSubstrate per RFC-HAL-164.
 3. **Focus granularity:** List2 uses cell-level focus (RFC-HAL-175); List v1 uses row-level focus (RFC-HAL-131D).
 4. **Intent dispatch:** List2 uses TabularIntent system (RFC-HAL-177); List v1 uses ListAction reducer pattern.
 
@@ -440,7 +440,7 @@
 
 ### Unspecified by RFC
 
-1. **Prefetch policy:** List2's prefetch behavior is delegated to TabularView's realization pipeline, which is not explicitly specified in RFC-HAL-167. The prefetch quantum may differ from List v1's fixed ±2 items.
+1. **Prefetch policy:** List2's prefetch behavior is delegated to TabularSubstrate's realization pipeline, which is not explicitly specified in RFC-HAL-167. The prefetch quantum may differ from List v1's fixed ±2 items.
 
 2. **Phase guards:** List v1 has explicit `ListPhase` enum (ScrollCompute/LayoutApply) with invariant checks. List2 has no equivalent phase separation. This is not prohibited by RFC but reduces invariant enforcement.
 
@@ -455,7 +455,7 @@
 
 ## Conclusion
 
-List2 is a structurally different implementation that delegates to TabularView for state authority and geometry. The semantic behaviors for selection, activation, and focus are functionally equivalent to List v1 when operating through the TabularView intent system.
+List2 is a structurally different implementation that delegates to TabularSubstrate for state authority and geometry. The semantic behaviors for selection, activation, and focus are functionally equivalent to List v1 when operating through the TabularSubstrate intent system.
 
 The primary areas of concern are:
 1. Visible range computation (potential virtualization regression)
@@ -478,21 +478,21 @@ These differences require investigation to determine if they are intentional arc
    - The `visible_range` field in List2 (line 65) defaults to `0..item_count` and is only used for `InputProjectionProvider::realized_range()` (line 1422-1425).
    - This field is **vestigial** — it does not drive realization and is not updated by scroll changes.
 
-2. **Does TabularView's realization pipeline fully subsume List v1's contract?**
-   - **Yes.** TabularView.BodyDomain has:
+2. **Does TabularSubstrate's realization pipeline fully subsume List v1's contract?**
+   - **Yes.** TabularSubstrate.BodyDomain has:
      - `compute_visible_range()` (body.rs:173-211) — computes visible range from scroll_y and viewport height
      - `update_visible_range_from_scroll()` (body.rs:157-171) — updates cached visible range and returns true if changed
      - `realize_viewport_sorted()` (body.rs:261-347) — realizes only rows within [viewport_top, viewport_bottom]
-   - List2's `update_visible_range_from_scroll()` (list2.rs:267-270) correctly forwards to TabularView.
+   - List2's `update_visible_range_from_scroll()` (list2.rs:267-270) correctly forwards to TabularSubstrate.
    - The realization pipeline computes visibility from scroll offset identically to List v1 (body.rs:287-308).
 
 3. **Observable scenario where List2 realizes differently?**
    - **None.** The realization decision is made in `realize_viewport_sorted()` using the same scroll_y + viewport_height logic as List v1.
-   - TabularView does not realize rows outside the visible viewport (plus no prefetch — see U1).
+   - TabularSubstrate does not realize rows outside the visible viewport (plus no prefetch — see U1).
 
 **Evidence:**
-- TabularView.BodyDomain.compute_visible_range() at body.rs:173-211 matches List v1's scroll→visible computation.
-- TabularView.prepare_frame() at mod.rs:550-563 triggers realization with natural order.
+- TabularSubstrate.BodyDomain.compute_visible_range() at body.rs:173-211 matches List v1's scroll→visible computation.
+- TabularSubstrate.prepare_frame() at mod.rs:550-563 triggers realization with natural order.
 - Realization bounds check at body.rs:287-314 uses `scroll_y` and `viewport.height`.
 
 ---
@@ -504,13 +504,13 @@ These differences require investigation to determine if they are intentional arc
 **Justification:**
 
 1. **When keyboard focus moves outside viewport in List2:**
-   - TabularView does **not** scroll automatically.
+   - TabularSubstrate does **not** scroll automatically.
    - List2 does **not** have `pending_scroll_intent` or equivalent.
    - Focus changes via `FocusIntent::RequestFocus` do not trigger scroll.
 
 2. **Where is scroll authority?**
    - List v1: List widget sets `pending_scroll_intent` (list.rs:674), consumed by scroll sync.
-   - List2/TabularView: No equivalent mechanism exists. TabularView's `set_scroll_y()` is passive.
+   - List2/TabularSubstrate: No equivalent mechanism exists. TabularSubstrate's `set_scroll_y()` is passive.
 
 3. **RFC coverage:**
    - RFC-HAL-131D specifies focus survival across realization but does not mandate auto-scroll.
@@ -519,7 +519,7 @@ These differences require investigation to determine if they are intentional arc
 **Evidence:**
 - List v1 sets `pending_scroll_intent` at list.rs:1884 for keyboard nav actions only (INV-CLICK-NO-FOCUS-REPOSITION).
 - List2 has no `pending_scroll_intent` field or equivalent.
-- TabularView has no `scroll_to_reveal` or focus-based scroll mechanism.
+- TabularSubstrate has no `scroll_to_reveal` or focus-based scroll mechanism.
 
 **Observable Impact:**
 - User presses Down arrow repeatedly → focus moves beyond viewport → list does not scroll → focused item invisible.
@@ -580,13 +580,13 @@ These differences require investigation to determine if they are intentional arc
    - **No.** RFC-HAL-131B Section F describes prefetch as an implementation detail.
    - Prefetch quantum is not specified — implementations may vary.
 
-3. **Does TabularView violate realization invariants under fast scroll?**
-   - **No.** TabularView.BodyDomain.realize_viewport_sorted() correctly realizes rows within viewport bounds.
+3. **Does TabularSubstrate violate realization invariants under fast scroll?**
+   - **No.** TabularSubstrate.BodyDomain.realize_viewport_sorted() correctly realizes rows within viewport bounds.
    - Selection/focus remain stable per RFC-HAL-178 INV-178-3 and RFC-HAL-175 INV-175-5.
 
 **Evidence:**
 - List v1: `PREFETCH_ITEMS = 2` (list.rs:156), applied in `compute_realized_range_from_visible()` (list.rs:378-425).
-- TabularView: No prefetch — realizes exactly [viewport_top, viewport_bottom] (body.rs:287-314).
+- TabularSubstrate: No prefetch — realizes exactly [viewport_top, viewport_bottom] (body.rs:287-314).
 - Selection state is identity-based (RowId), not index-based — survives realization churn.
 
 **Performance Note:** Lack of prefetch may cause visual "pop-in" during fast scroll, but this is UX polish, not semantic regression.
@@ -604,21 +604,21 @@ These differences require investigation to determine if they are intentional arc
    - Semantic correctness (selection, focus, realization) is enforced by other mechanisms.
 
 2. **Are RFC-HAL-002 or RFC-HAL-131 invariants now unenforced?**
-   - **No.** TabularView has its own guard system (mod.rs:296-305):
+   - **No.** TabularSubstrate has its own guard system (mod.rs:296-305):
      - `FramePhaseGuard` — enforces geometry resolution timing (RFC-HAL-168)
      - `ColumnModelGuard` — prevents column mutation during input (RFC-HAL-164 INVARIANT-3)
      - `RowModelGuard` — prevents row mutation during sort (RFC-HAL-171 INVARIANT-SORT-4)
      - `SortProcessingGuard` — prevents identity instability during sort
-   - These guards are more granular and specific to TabularView's invariants.
+   - These guards are more granular and specific to TabularSubstrate's invariants.
 
 3. **Evidence of misuse?**
-   - **None observed.** TabularView's guards enforce the relevant constraints.
+   - **None observed.** TabularSubstrate's guards enforce the relevant constraints.
    - Layout-time mutation: prevented by `ColumnModelGuard` and `RowModelGuard`.
    - Scroll-time realization: handled by `prepare_frame()` sequencing.
    - `prepare_frame()` guards geometry resolution (mod.rs:552) before realization (mod.rs:557-562).
 
 **Evidence:**
-- TabularView guards declared at mod.rs:296-305.
+- TabularSubstrate guards declared at mod.rs:296-305.
 - `ColumnModelGuard.assert_mutation_allowed()` called in `add_column()`, `set_column_visible()`, etc.
 - `SortProcessingGuard.assert_row_mutation_allowed()` called in `add_row()`, `clear_rows()`, tree operations.
 
@@ -628,11 +628,11 @@ These differences require investigation to determine if they are intentional arc
 
 | Item | Classification | Justification |
 |------|---------------|---------------|
-| P1 — Visible Range | C (Intentional) | TabularView's realization pipeline subsumes List v1's scroll→visible→realized contract |
-| P2 — Keyboard Auto-Scroll | **B (Regression)** | List2/TabularView lacks `pending_scroll_intent` — keyboard nav may leave focus outside viewport |
+| P1 — Visible Range | C (Intentional) | TabularSubstrate's realization pipeline subsumes List v1's scroll→visible→realized contract |
+| P2 — Keyboard Auto-Scroll | **B (Regression)** | List2/TabularSubstrate lacks `pending_scroll_intent` — keyboard nav may leave focus outside viewport |
 | P3 — Ctrl+Click Guard | D (No Difference) | **Audit error** — List2 has `ctrl_click_handled_index` identical to List v1 |
 | U1 — Prefetch Policy | D (Benign) | Prefetch is performance-only; selection/focus are identity-sticky and survive |
-| U2 — Phase Guards | C (Intentional) | TabularView has equivalent guards (FramePhaseGuard, ColumnModelGuard, RowModelGuard, SortProcessingGuard) |
+| U2 — Phase Guards | C (Intentional) | TabularSubstrate has equivalent guards (FramePhaseGuard, ColumnModelGuard, RowModelGuard, SortProcessingGuard) |
 
 **Actionable Finding:**
 - **P2 is a behavioral regression** requiring implementation work.

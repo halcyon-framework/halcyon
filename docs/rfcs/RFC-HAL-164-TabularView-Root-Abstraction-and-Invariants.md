@@ -1,4 +1,4 @@
-# RFC-HAL-164: TabularView — Root Abstraction and Invariants
+# RFC-HAL-164: TabularSubstrate — Root Abstraction and Invariants
 
 **Status:** Implemented / Closed
 **Layer:** Widget / Structural Composition  
@@ -12,12 +12,12 @@ RFC-HAL-146, RFC-HAL-158, RFC-HAL-159
 
 ## 1. Purpose
 
-This RFC introduces **TabularView** as a **root structural abstraction** for all column-based views.
+This RFC introduces **TabularSubstrate** as a **root structural abstraction** for all column-based views.
 
-TabularView is **not** a List with columns.  
+TabularSubstrate is **not** a List with columns.  
 It is a **first-class columnar structure** with explicit geometry domains.
 
-ListView, TableView, and TreeView are **projections over TabularView**, not extensions of List.
+ListView, TableView, and TreeView are **projections over TabularSubstrate**, not extensions of List.
 
 ---
 
@@ -37,13 +37,13 @@ This violated:
 * Stable Widget Identity
 * Explicit domain separation
 
-TabularView fixes this by making **columns structural**, not decorative.
+TabularSubstrate fixes this by making **columns structural**, not decorative.
 
 ---
 
 ## 3. Root Structural Model
 
-TabularView is composed of **three immutable geometry domains**:
+TabularSubstrate is composed of **three immutable geometry domains**:
 
 1. **Header Domain**
 2. **Body Domain**
@@ -55,13 +55,13 @@ These domains:
 * participate in layout independently
 * share column geometry via a single authority
 
-There is **exactly one column model** per TabularView instance.
+There is **exactly one column model** per TabularSubstrate instance.
 
 ---
 
-## 4. TabularView Is Not a Widget Tree
+## 4. TabularSubstrate Is Not a Widget Tree
 
-TabularView is a **structural coordinator**, not a content container.
+TabularSubstrate is a **structural coordinator**, not a content container.
 
 It does **not**:
 
@@ -81,7 +81,7 @@ It **does**:
 ## 5. Column Geometry Authority (Binding Law)
 
 **INVARIANT-1:**  
-Column geometry is resolved **once per frame** by TabularView.
+Column geometry is resolved **once per frame** by TabularSubstrate.
 
 **INVARIANT-2:**  
 Header, Body, Footer **must not compute column widths independently**.
@@ -95,7 +95,7 @@ Violations are fatal.
 
 ## 6. Projection Model
 
-TabularView exposes **projection slots**, not children:
+TabularSubstrate exposes **projection slots**, not children:
 
 * Header Projection
 * Row Projection
@@ -113,7 +113,7 @@ Tree indentation, row expansion, inline editors, etc. live **entirely inside pro
 
 ## 7. Virtualization Boundary
 
-TabularView defines **horizontal structure** only.
+TabularSubstrate defines **horizontal structure** only.
 
 Vertical concerns are delegated:
 
@@ -123,7 +123,7 @@ Vertical concerns are delegated:
 
 Virtualization is layered **on top**, not baked in.
 
-TabularView must remain functional with:
+TabularSubstrate must remain functional with:
 
 * zero virtualization
 * full virtualization
@@ -133,7 +133,7 @@ TabularView must remain functional with:
 
 ## 8. Interaction Neutrality
 
-TabularView itself:
+TabularSubstrate itself:
 
 * does not handle pointer events
 * does not own focus
@@ -147,7 +147,7 @@ All interaction contracts are defined in later RFCs.
 
 ## 9. Explicit Non-Goals
 
-TabularView does **not**:
+TabularSubstrate does **not**:
 
 * implement selection
 * implement sorting
@@ -199,4 +199,4 @@ No implementation work is permitted until **RFC-HAL-165** is written and accepte
 
 ## 12. Closure
 
-**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/mod.rs` (TabularView struct, domain coordination), with Header, Body, and Column domains as sibling modules. All invariants enforced by structural separation and geometry authority wiring. No further work permitted under this RFC.
+**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/mod.rs` (TabularSubstrate struct, domain coordination), with Header, Body, and Column domains as sibling modules. All invariants enforced by structural separation and geometry authority wiring. No further work permitted under this RFC.

@@ -1,8 +1,8 @@
 // =============================================================================
-// RFC-HAL-171: TabularView Sort State
+// RFC-HAL-171: TabularSubstrate Sort State
 // =============================================================================
 //
-// INVARIANT-SORT-1 (Authority): Sort state is owned exclusively by TabularView.
+// INVARIANT-SORT-1 (Authority): Sort state is owned exclusively by TabularSubstrate.
 //                               Header and Body may only emit intents.
 // INVARIANT-SORT-2 (Intent-only): A sort change happens only via
 //                                 TabularIntent::Sort(SortIntent).
@@ -13,7 +13,7 @@
 //                               for a given underlying data row; it only
 //                               changes realization order.
 // INVARIANT-SORT-5 (No mutation outside layout/update): Sort state may not be
-//                   mutated during paint/input phases; only in TabularView's
+//                   mutated during paint/input phases; only in TabularSubstrate's
 //                   update/handle_intent path.
 // INVARIANT-SORT-6 (Fallback): If comparator/data access is unavailable,
 //                              sorting is a no-op while still updating sort
@@ -25,7 +25,7 @@ use std::cmp::Ordering;
 use super::column::ColumnId;
 use super::intents::{SortDirection, SortIntent};
 
-/// Sort state owned exclusively by TabularView.
+/// Sort state owned exclusively by TabularSubstrate.
 ///
 /// RFC-HAL-171: Single-column sort only. Multi-sort is explicitly excluded.
 #[derive(Debug, Clone)]
@@ -132,7 +132,7 @@ impl Default for SortState {
 
 /// Trait for providing row comparison during sort.
 ///
-/// RFC-HAL-171: TabularView does not own data. The comparator is provided
+/// RFC-HAL-171: TabularSubstrate does not own data. The comparator is provided
 /// externally and called during sort order computation.
 ///
 /// INVARIANT-SORT-6: If compare_rows returns None, sorting falls back to

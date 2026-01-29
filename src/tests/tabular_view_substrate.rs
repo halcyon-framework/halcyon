@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Substrate Invariant Tests (White-Box)
+// TabularSubstrate Substrate Invariant Tests (White-Box)
 // =============================================================================
 //
 // RFC-HAL-164 substrate verification: 10k-row scroll/hit-test/navigation/selection.
@@ -32,7 +32,7 @@ const VIEWPORT_HEIGHT: f32 = 480.0; // 20 rows visible
 const HEADER_HEIGHT: f32 = 30.0;
 const COLUMN_WIDTH: f32 = 200.0;
 
-/// Create a TabularView with 10,000 rows, single column, fixed height.
+/// Create a TabularSubstrate with 10,000 rows, single column, fixed height.
 fn create_substrate() -> (TabularSubstrate, Vec<RowId>) {
     let mut view = TabularSubstrate::new();
 

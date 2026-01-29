@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Substrate Invariant Tests (Black-Box)
+// TabularSubstrate Substrate Invariant Tests (Black-Box)
 // =============================================================================
 //
 // RFC-HAL-164 substrate verification via PUBLIC API only.
@@ -26,7 +26,7 @@ use halcyon::widgets::tabular_view::row::RowId;
 const ROW_COUNT: usize = 100;
 const COLUMN_WIDTH: f32 = 200.0;
 
-/// Create a TabularView with 100 rows, single column.
+/// Create a TabularSubstrate with 100 rows, single column.
 fn create_view() -> (TabularSubstrate, Vec<RowId>) {
     let mut view = TabularSubstrate::new();
     view.add_column(Column::new(COLUMN_WIDTH));

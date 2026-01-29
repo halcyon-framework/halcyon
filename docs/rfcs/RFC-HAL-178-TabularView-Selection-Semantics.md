@@ -1,19 +1,19 @@
-# RFC-HAL-178: TabularView — Row Selection Semantics
+# RFC-HAL-178: TabularSubstrate — Row Selection Semantics
 
 **Status:** Implemented / Closed
 **Layer:** Engine / Interaction Semantics
 **Owner:** Core Architecture
 **Audience:** Engine, Interaction, Widget Composition
-**Parent:** RFC-HAL-164 (TabularView Core)
+**Parent:** RFC-HAL-164 (TabularSubstrate Core)
 **Depends on:** RFC-HAL-174 (Edit Authority), RFC-HAL-175 (Focus Semantics)
 
 ---
 
 ## 0. Scope and Intent
 
-This RFC defines **row selection semantics at the TabularView engine layer**.
+This RFC defines **row selection semantics at the TabularSubstrate engine layer**.
 
-TabularView is an **abstraction substrate**, not a widget:
+TabularSubstrate is an **abstraction substrate**, not a widget:
 it exists to support ListView, TreeView, PropertyView, and future tabular constructs.
 
 Selection defined here is therefore:
@@ -329,7 +329,7 @@ Those belong **upstream** in widget adapters.
 
 ## 7. Intent-Driven Model
 
-TabularView does **not** interpret input.
+TabularSubstrate does **not** interpret input.
 
 It consumes **already-decoded intents**.
 

@@ -1,10 +1,10 @@
 // =============================================================================
-// RFC-HAL-164: TabularView — Root Abstraction
+// RFC-HAL-164: TabularSubstrate — Root Abstraction
 // =============================================================================
 //
-// TabularView is a FIRST-CLASS columnar structure with explicit geometry domains.
+// TabularSubstrate is a FIRST-CLASS columnar structure with explicit geometry domains.
 // It is NOT a List with columns. ListView, TableView, and TreeView are projections
-// over TabularView, not extensions of List.
+// over TabularSubstrate, not extensions of List.
 //
 // RFC-HAL-164 INVARIANT-1: Column geometry resolved once per frame.
 // RFC-HAL-164 INVARIANT-2: Header/Body/Footer must not compute column widths independently.
@@ -18,7 +18,7 @@
 // SEALED BASE: RFC-HAL-164 through RFC-HAL-178
 // =============================================================================
 //
-// The following RFCs form the sealed TabularView base layer:
+// The following RFCs form the sealed TabularSubstrate base layer:
 //
 //   164 — Root Abstraction and Invariants
 //   165 — Column Model and Geometry Resolution
@@ -97,7 +97,7 @@ impl EditSession {
 /// No implicit transitions.
 ///
 /// INV-174-1: Exactly one CellId at a time. No multi-edit.
-/// INV-174-3: Owned by TabularView, not by embedded widgets.
+/// INV-174-3: Owned by TabularSubstrate, not by embedded widgets.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditState {
     /// No active edit.
@@ -174,7 +174,7 @@ impl FocusState {
     }
 }
 
-/// Selection state for TabularView.
+/// Selection state for TabularSubstrate.
 ///
 /// RFC-HAL-178: Selection is a set of RowId identities.
 /// Independent of FocusState (INV-178-2). Never mutates focus.
@@ -226,9 +226,9 @@ impl SelectionState {
     }
 }
 
-/// TabularView widget — root abstraction for columnar views.
+/// TabularSubstrate widget — root abstraction for columnar views.
 ///
-/// RFC-HAL-164: TabularView is a structural coordinator, not a content container.
+/// RFC-HAL-164: TabularSubstrate is a structural coordinator, not a content container.
 /// It defines column geometry, resolves horizontal extents, coordinates vertical
 /// projection, and exposes stable identity hooks for projections.
 ///
@@ -240,7 +240,7 @@ pub struct TabularSubstrate {
     /// Widget internal ID.
     id: WidgetInternalId,
 
-    /// Column model (owned exclusively by TabularView).
+    /// Column model (owned exclusively by TabularSubstrate).
     column_model: ColumnModel,
 
     /// Resolved column geometry (frame-local, immutable after resolution).
@@ -252,7 +252,7 @@ pub struct TabularSubstrate {
     /// Body domain (scrollable region containing row projections).
     body: BodyDomain,
 
-    /// Sort state (owned exclusively by TabularView).
+    /// Sort state (owned exclusively by TabularSubstrate).
     ///
     /// RFC-HAL-171 INVARIANT-SORT-1: Sort state owned exclusively here.
     sort_state: SortState,
@@ -283,7 +283,7 @@ pub struct TabularSubstrate {
 
     /// Edit lifecycle state (RFC-HAL-174).
     ///
-    /// RFC-HAL-174 INV-174-3: Owned by TabularView, not embedded widgets.
+    /// RFC-HAL-174 INV-174-3: Owned by TabularSubstrate, not embedded widgets.
     /// INV-174-5: Sort/tree/scroll/column-hide during edit → Cancel.
     edit_state: EditState,
 
@@ -342,7 +342,7 @@ pub struct TabularSubstrate {
 }
 
 impl TabularSubstrate {
-    /// Create a new TabularView with default configuration.
+    /// Create a new TabularSubstrate with default configuration.
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -368,7 +368,7 @@ impl TabularSubstrate {
         }
     }
 
-    /// Create a TabularView with explicit columns.
+    /// Create a TabularSubstrate with explicit columns.
     pub fn with_columns(columns: Vec<Column>) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -438,7 +438,7 @@ impl TabularSubstrate {
 
     /// Add a column.
     ///
-    /// RFC-HAL-165 INVARIANT-1: Column Model owned exclusively by TabularView.
+    /// RFC-HAL-165 INVARIANT-1: Column Model owned exclusively by TabularSubstrate.
     /// RFC-HAL-165: Structural mutation, increments version.
     pub fn add_column(&mut self, column: Column) {
         self.column_guard.assert_mutation_allowed();
@@ -569,7 +569,7 @@ impl TabularSubstrate {
         self.body.set_viewport(viewport);
     }
 
-    /// Prepare TabularView for a new frame: resolve geometry and realize visible rows.
+    /// Prepare TabularSubstrate for a new frame: resolve geometry and realize visible rows.
     ///
     /// **INV-LIST2-REALIZATION-NONEMPTY**: This must be called during layout to ensure
     /// rows are realized before paint. Without this call, realized_rows() will be empty.
@@ -638,7 +638,7 @@ impl TabularSubstrate {
     ///
     /// Returns true if the visible range changed (caller should mark layout dirty).
     ///
-    /// INV-SCROLL-SYNC: TabularView receives scroll from ScrollArea via this method,
+    /// INV-SCROLL-SYNC: TabularSubstrate receives scroll from ScrollArea via this method,
     /// matching the List widget's update_visible_range_from_scroll pattern.
     ///
     /// RFC-HAL-174 INV-174-5: Scroll during editing → Cancel.
@@ -657,7 +657,7 @@ impl TabularSubstrate {
 
     /// Get sort state (read-only).
     ///
-    /// RFC-HAL-171 INVARIANT-SORT-1: Sort state is owned by TabularView.
+    /// RFC-HAL-171 INVARIANT-SORT-1: Sort state is owned by TabularSubstrate.
     /// Header and Body may observe but not mutate.
     pub fn sort_state(&self) -> &SortState {
         &self.sort_state
@@ -1193,7 +1193,7 @@ impl TabularSubstrate {
 
     /// Hit-test to find the row at a given viewport-local Y coordinate.
     ///
-    /// **INV-ROW-GEOM-SINGLE-SOURCE**: This method uses TabularView's internal
+    /// **INV-ROW-GEOM-SINGLE-SOURCE**: This method uses TabularSubstrate's internal
     /// geometry (row heights, offsets, scroll state) exclusively. No external
     /// row height or scroll state should be used for hit-testing.
     ///
@@ -2146,7 +2146,7 @@ impl Widget for TabularSubstrate {
     }
 
     fn debug_type_name(&self) -> &'static str {
-        "TabularView"
+        "TabularSubstrate"
     }
 }
 
@@ -2584,7 +2584,7 @@ mod tests {
         );
 
         // Hit test at y=15 (middle of first row) should hit row 0
-        // Note: hit_test expects TabularView-local coords, so y=15 means y=15 in body space
+        // Note: hit_test expects TabularSubstrate-local coords, so y=15 means y=15 in body space
         let hit_at_scroll_0 = view.body.hit_test(50.0, 15.0);
         if let Some(cell_id) = hit_at_scroll_0 {
             assert_eq!(
@@ -2739,7 +2739,7 @@ mod tests {
 
     #[test]
     fn test_visible_range_computation_matches_list_pattern() {
-        // This test verifies TabularView visible range follows the List pattern:
+        // This test verifies TabularSubstrate visible range follows the List pattern:
         // visible_range = pure function of (scroll_y, viewport_height, row_heights)
 
         let mut view = TabularSubstrate::new();

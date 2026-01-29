@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Tree Guide Paint Integration Tests
+// TabularSubstrate Tree Guide Paint Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-172: Tree guide rendering (mask → segments mapping).

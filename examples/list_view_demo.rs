@@ -1,25 +1,25 @@
 // RFC-HAL-179–182: ListView Demo
 //
-// Demonstrates ListView as a semantic wrapper over TabularView with scrolling.
+// Demonstrates ListView as a semantic wrapper over TabularSubstrate with scrolling.
 // Shows: row hover highlight, selection highlight, activation callback, virtualization.
-// Removing ListView leaves TabularView behavior identical (minus overlay visuals).
+// Removing ListView leaves TabularSubstrate behavior identical (minus overlay visuals).
 //
 // =============================================================================
 // CONTENT RENDERING PATTERN (RFC-HAL-173)
 // =============================================================================
-// TabularView   = geometry (columns, rows, content_projections)
+// TabularSubstrate   = geometry (columns, rows, content_projections)
 // External code = content (reads projections, renders text/widgets)
 // ListView      = interaction + overlays (selection/hover/focus backgrounds)
 //
-// TabularView computes WHERE content goes (content_projections).
+// TabularSubstrate computes WHERE content goes (content_projections).
 // External code decides WHAT content is and how to render it.
 // ListView adds VISUAL AFFORDANCES on top (paint-only overlays).
 // =============================================================================
 //
 // SCROLL + VIRTUALIZATION PATTERN (matches List widget):
 // - ScrollArea owns scroll state (scroll_y offset)
-// - ListView/TabularView receives scroll_y from app.rs sync mechanism
-// - TabularView virtualizes: only realizes visible rows
+// - ListView/TabularSubstrate receives scroll_y from app.rs sync mechanism
+// - TabularSubstrate virtualizes: only realizes visible rows
 // - Hit-testing uses same scroll offset as paint transform
 // =============================================================================
 
@@ -50,7 +50,7 @@ fn main() {
     println!("  - {} items with virtualization", ITEM_COUNT);
     println!("  - Scroll with mouse wheel");
     println!("  - Hover rows for highlight");
-    println!("  - Click rows for selection (TabularView-owned)");
+    println!("  - Click rows for selection (TabularSubstrate-owned)");
     println!("  - Double-click or Enter for activation callback");
     println!("  - Escape to exit");
     println!("========================================\n");
@@ -88,7 +88,7 @@ impl ListViewDemoScreen {
 
 impl Screen for ListViewDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        // Build TabularView with one column and rows.
+        // Build TabularSubstrate with one column and rows.
         let mut tv = TabularSubstrate::new();
         tv.add_column(Column::new(380.0));
         for &id in &self.row_ids {

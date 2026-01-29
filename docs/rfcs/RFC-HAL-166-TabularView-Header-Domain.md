@@ -1,4 +1,4 @@
-# RFC-HAL-166: TabularView — Header Domain
+# RFC-HAL-166: TabularSubstrate — Header Domain
 
 **Status:** Implemented / Closed
 **Layer:** Structural Domains / Interaction Routing

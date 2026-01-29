@@ -1,8 +1,8 @@
 // =============================================================================
-// TabularView Tree Projection Integration Tests
+// TabularSubstrate Tree Projection Integration Tests
 // =============================================================================
 //
-// Tests for RFC-HAL-172: Tree projection over TabularView.
+// Tests for RFC-HAL-172: Tree projection over TabularSubstrate.
 // Verifies that tree expansion/collapse affects only realization indices,
 // never RowModel identity or physical order.
 // All tests use only public APIs.

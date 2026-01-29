@@ -1,4 +1,4 @@
-# RFC-HAL-175: TabularView — Cell Focus and Navigation Semantics
+# RFC-HAL-175: TabularSubstrate — Cell Focus and Navigation Semantics
 
 **Status:** Implemented / Closed
 **Layer:** Focus Projection / Navigation Semantics
@@ -34,7 +34,7 @@ RFC-HAL-009, RFC-HAL-037, RFC-HAL-038, RFC-HAL-079, RFC-HAL-140, RFC-HAL-158
 
 ## 2. Purpose
 
-This RFC defines **focus projection and navigation semantics within TabularView**.
+This RFC defines **focus projection and navigation semantics within TabularSubstrate**.
 
 It exists to prevent:
 

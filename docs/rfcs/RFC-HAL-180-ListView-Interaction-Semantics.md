@@ -5,7 +5,7 @@
 **Scope:** Meaning of user interaction in ListView
 **Depends on:**
 
-* RFC-HAL-164 (TabularView Root Abstraction)
+* RFC-HAL-164 (TabularSubstrate Root Abstraction)
 * RFC-HAL-175 (Cell Focus and Navigation Semantics)
 * RFC-HAL-176 (Explicit Keyboard Authority Modes)
 * RFC-HAL-178 (Selection Semantics)
@@ -116,7 +116,7 @@ ListView does not define new key bindings.
 
 ## 5. Focus Semantics
 
-* Focus ownership is unchanged from TabularView.
+* Focus ownership is unchanged from TabularSubstrate.
 * ListView does not introduce:
 
     * row-level focus models,
@@ -136,7 +136,7 @@ ListView MUST NOT:
 * introduce custom gesture recognition
 * introduce long-press behavior
 * capture pointer outside existing mechanisms
-* consume events that TabularView would handle
+* consume events that TabularSubstrate would handle
 * interpret keyboard meaning (delegate to RFC-HAL-176)
 
 ---
@@ -147,7 +147,7 @@ ListView MUST NOT:
 |----------------------|----------------------|
 | Selection            | RFC-HAL-178          |
 | Navigation           | RFC-HAL-175 / 176    |
-| Focus                | TabularView          |
+| Focus                | TabularSubstrate          |
 | Identity Law         | RFC-PM-001           |
 | Activation Intent    | ListView (emit only) |
 | Execution of Actions | External / Host      |
@@ -191,7 +191,7 @@ RFC-PM-001 identity law applies to all interaction. Index-based targeting is for
 
 This RFC is satisfied if:
 
-* Pointer and keyboard behavior match TabularView semantics.
+* Pointer and keyboard behavior match TabularSubstrate semantics.
 * Activation produces intents without side effects.
 * No new interaction code paths exist outside intent emission.
 * Legacy ListView interaction logic is unnecessary.

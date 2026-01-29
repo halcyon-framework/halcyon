@@ -2,16 +2,16 @@
 // ListView Adapter Integration Tests (Black-Box)
 // =============================================================================
 //
-// RFC-HAL-179–182: Proves ListView as pure adapter over TabularView.
+// RFC-HAL-179–182: Proves ListView as pure adapter over TabularSubstrate.
 // RFC-PM-001: Virtualization Identity Law (BINDING)
 //
 // These tests verify:
-// - ListView wraps TabularView without owning data/selection/focus
+// - ListView wraps TabularSubstrate without owning data/selection/focus
 // - Interaction delegation via TabularIntent
-// - State access through public TabularView API
+// - State access through public TabularSubstrate API
 // - Selection survives scroll (PM-001)
 //
-// HARD CONSTRAINT: Zero substrate diffs. TabularView tests unchanged.
+// HARD CONSTRAINT: Zero substrate diffs. TabularSubstrate tests unchanged.
 //
 // Selection assertions use ordered_selection() (authoritative).
 // =============================================================================
@@ -46,20 +46,20 @@ fn create_list_view() -> (ListView, Vec<RowId>) {
 }
 
 // =============================================================================
-// ADAPTER-1: ListView wraps TabularView (RFC-HAL-182)
+// ADAPTER-1: ListView wraps TabularSubstrate (RFC-HAL-182)
 // =============================================================================
 
 #[test]
 fn adapter_wraps_tabular_view() {
     let (list_view, row_ids) = create_list_view();
 
-    // ListView provides access to inner TabularView
+    // ListView provides access to inner TabularSubstrate
     let tabular = list_view.tabular_view();
 
-    // Row model accessible through TabularView
+    // Row model accessible through TabularSubstrate
     assert_eq!(tabular.row_model().len(), ROW_COUNT);
 
-    // Column model accessible through TabularView
+    // Column model accessible through TabularSubstrate
     assert_eq!(tabular.column_model().columns().len(), 1);
 
     // Rows are the same
@@ -84,7 +84,7 @@ fn adapter_selection_via_intent() {
             .is_selection_empty()
     );
 
-    // Select row through TabularView (as adapter would after translating click)
+    // Select row through TabularSubstrate (as adapter would after translating click)
     list_view
         .tabular_view_mut()
         .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
@@ -354,18 +354,18 @@ fn adapter_focus_selection_independence() {
 fn adapter_owns_no_selection_state() {
     let (mut list_view, row_ids) = create_list_view();
 
-    // Select through TabularView
+    // Select through TabularSubstrate
     list_view
         .tabular_view_mut()
         .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
             row_id: row_ids[10],
         }));
 
-    // Get reference to TabularView, check selection
+    // Get reference to TabularSubstrate, check selection
     let tabular_ref = list_view.tabular_view();
     assert!(tabular_ref.ordered_selection().is_selected(row_ids[10]));
 
-    // Clear selection through TabularView
+    // Clear selection through TabularSubstrate
     list_view
         .tabular_view_mut()
         .handle_intent(&TabularIntent::Selection(SelectionIntent::ClearSelection));

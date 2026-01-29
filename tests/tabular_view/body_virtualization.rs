@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Body Virtualization Integration Tests
+// TabularSubstrate Body Virtualization Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-167: Body domain and row virtualization.

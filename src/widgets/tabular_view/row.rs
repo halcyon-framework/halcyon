@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-167: TabularView Row Projection
+// RFC-HAL-167: TabularSubstrate Row Projection
 // =============================================================================
 //
 // INVARIANT-3: Row and cell identity are stable across scrolling, virtualization,
@@ -25,7 +25,7 @@ use crate::core::ordered_selection::OrderedIndex;
 
 /// Stable, opaque row identifier.
 ///
-/// RFC-HAL-167: Row identity derives from (TabularViewId, RowId).
+/// RFC-HAL-167: Row identity derives from (TabularSubstrateId, RowId).
 /// Identity is stable across scrolling, virtualization, and column visibility changes.
 /// Index-based identity is forbidden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -90,7 +90,7 @@ impl RowProjection {
 
 /// Cell identity.
 ///
-/// RFC-HAL-167: Cell identity derives from (TabularViewId, RowId, ColumnId).
+/// RFC-HAL-167: Cell identity derives from (TabularSubstrateId, RowId, ColumnId).
 ///
 /// INVARIANT-6: This identity is stable ONLY while the column is visible AND
 /// the row is realized. Any state attached to a cell (editors, focus, selection)
@@ -116,7 +116,7 @@ impl CellId {
 pub struct CellProjection {
     /// Cell identity.
     pub cell_id: CellId,
-    /// Cell rect (in TabularView coordinates).
+    /// Cell rect (in TabularSubstrate coordinates).
     pub rect: RectF,
 }
 

@@ -1,4 +1,4 @@
-# RFC-HAL-172: Tree Projection over TabularView
+# RFC-HAL-172: Tree Projection over TabularSubstrate
 
 **Status:** Implemented / Closed
 **Layer:** Structural Projection / Indentation Semantics  
@@ -12,7 +12,7 @@ RFC-HAL-008, RFC-HAL-024, RFC-HAL-037, RFC-HAL-131A/B/C, RFC-HAL-141, RFC-HAL-14
 
 ## 1. Purpose
 
-This RFC defines how **tree semantics are projected over TabularView** without modifying its core abstractions.
+This RFC defines how **tree semantics are projected over TabularSubstrate** without modifying its core abstractions.
 
 It exists to ensure:
 
@@ -21,14 +21,14 @@ It exists to ensure:
 - indentation does not affect geometry resolution
 - expansion state does not leak into layout authority
 
-TabularView remains unchanged.
+TabularSubstrate remains unchanged.
 
 ---
 
 ## 2. Projection Principle
 
 **INVARIANT-1:**  
-Tree behavior is a **row-level projection** layered on top of TabularView.
+Tree behavior is a **row-level projection** layered on top of TabularSubstrate.
 
 **INVARIANT-2:**  
 No tree logic may mutate:
@@ -49,7 +49,7 @@ Each row may optionally carry tree metadata:
 - `depth` (non-negative integer)
 - `expanded` (boolean)
 
-Tree metadata is **external state**, not owned by TabularView.
+Tree metadata is **external state**, not owned by TabularSubstrate.
 
 ---
 
@@ -111,7 +111,7 @@ Explicitly illegal:
 - resolving indentation during layout
 - header-level tree logic
 - column width adjustment based on depth
-- storing tree state in TabularView
+- storing tree state in TabularSubstrate
 
 ---
 
@@ -142,7 +142,7 @@ No substrate assumptions are inherited.
 
 ## 11. Completion
 
-This RFC completes the **TabularView base series (164–172)**.
+This RFC completes the **TabularSubstrate base series (164–172)**.
 
 Further extensions must not modify RFC-HAL-164 invariants.
 

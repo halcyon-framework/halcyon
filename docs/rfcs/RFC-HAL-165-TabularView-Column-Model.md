@@ -1,4 +1,4 @@
-# RFC-HAL-165: TabularView — Column Model and Geometry Resolution
+# RFC-HAL-165: TabularSubstrate — Column Model and Geometry Resolution
 
 **Status:** Implemented / Closed
 **Layer:** Structural Geometry / Layout Authority  
@@ -11,7 +11,7 @@ RFC-HAL-008, RFC-HAL-024, RFC-HAL-141, RFC-HAL-145, RFC-HAL-146, RFC-HAL-158
 
 ## 1. Purpose
 
-This RFC defines the **Column Model** for TabularView and establishes the **single authoritative mechanism** for column
+This RFC defines the **Column Model** for TabularSubstrate and establishes the **single authoritative mechanism** for column
 geometry resolution.
 
 It exists to permanently prevent the previous failure mode where:
@@ -45,7 +45,7 @@ No column may exist without being registered in the Column Model.
 ## 3. Column Model Ownership
 
 **INVARIANT-1:**  
-The Column Model is **owned exclusively by TabularView**.
+The Column Model is **owned exclusively by TabularSubstrate**.
 
 **INVARIANT-2:**  
 Projections may observe column state but must not mutate it.

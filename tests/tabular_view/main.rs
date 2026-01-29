@@ -1,8 +1,8 @@
 // =============================================================================
-// TabularView Integration Tests
+// TabularSubstrate Integration Tests
 // =============================================================================
 //
-// All TabularView tests are integration tests exercising only public APIs.
+// All TabularSubstrate tests are integration tests exercising only public APIs.
 // No internal state, guards, or private fields are accessed.
 // =============================================================================
 

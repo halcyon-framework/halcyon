@@ -1,8 +1,8 @@
 // =============================================================================
-// RFC-HAL-165: TabularView Column Model
+// RFC-HAL-165: TabularSubstrate Column Model
 // =============================================================================
 //
-// INVARIANT-1: Column Model is owned exclusively by TabularView.
+// INVARIANT-1: Column Model is owned exclusively by TabularSubstrate.
 // INVARIANT-2: Projections may observe column state but must not mutate it.
 // INVARIANT-3: No other widget may create, destroy, or reorder columns.
 // INVARIANT-7: Column identity is stable across frames, scrolling, and virtualization.
@@ -106,9 +106,9 @@ impl Column {
     }
 }
 
-/// Column model owned by TabularView.
+/// Column model owned by TabularSubstrate.
 ///
-/// RFC-HAL-165 INVARIANT-1: Owned exclusively by TabularView.
+/// RFC-HAL-165 INVARIANT-1: Owned exclusively by TabularSubstrate.
 /// RFC-HAL-165 INVARIANT-2: Projections may observe but not mutate.
 /// RFC-HAL-165 INVARIANT-3: No other widget may create, destroy, or reorder columns.
 #[derive(Debug)]

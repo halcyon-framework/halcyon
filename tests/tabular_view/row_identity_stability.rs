@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Row Identity Stability Integration Tests
+// TabularSubstrate Row Identity Stability Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-167: Row and cell identity stability.

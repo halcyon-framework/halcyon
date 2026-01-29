@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-166: TabularView Header Domain
+// RFC-HAL-166: TabularSubstrate Header Domain
 // =============================================================================
 //
 // INVARIANT-1: Header domain is a read-only consumer of column geometry.
@@ -98,7 +98,7 @@ impl HeaderDomain {
         self.scroll_x = offset;
     }
 
-    /// Get the header bounds (relative to TabularView origin).
+    /// Get the header bounds (relative to TabularSubstrate origin).
     pub fn bounds(&self, total_width: f32) -> RectF {
         RectF::new(0.0, 0.0, total_width, self.height)
     }
@@ -124,7 +124,7 @@ impl HeaderDomain {
     /// Hit-test a point against header cells.
     ///
     /// RFC-HAL-166: Hit-testing is performed against header-local geometry only.
-    /// Point should be in TabularView coordinates.
+    /// Point should be in TabularSubstrate coordinates.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HeaderHitResult> {
         // Check if in header bounds (y)
         if y < 0.0 || y > self.height {

@@ -5,7 +5,7 @@
 // Verifies:
 // - INV-174-1: Exactly one CellId at a time (no multi-edit, nested begin rejected).
 // - INV-174-2: Explicit lifecycle Idle → Editing → Idle (commit/cancel).
-// - INV-174-3: EditState owned by TabularView.
+// - INV-174-3: EditState owned by TabularSubstrate.
 // - INV-174-5: Sort/Tree/Focus during edit → Cancel, then apply.
 //              Scroll/column-hide → Cancel (destabilization).
 // - INV-174-6: RowModel identity never mutated by edit lifecycle.

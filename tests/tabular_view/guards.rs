@@ -1,12 +1,12 @@
 // =============================================================================
-// TabularView Guards Integration Tests
+// TabularSubstrate Guards Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-164/165/168: Invariant enforcement.
 //
 // Note: Guard internals (FramePhaseGuard, ColumnModelGuard, RowModelGuard)
 // are implementation details not exposed via public API. These tests verify
-// observable invariant enforcement behavior through TabularView's public API.
+// observable invariant enforcement behavior through TabularSubstrate's public API.
 //
 // The internal guard unit tests that cannot be replicated via public API:
 // - test_frame_phase_transitions (internal state machine)
@@ -14,7 +14,7 @@
 // - test_column_model_guard (internal lock mechanism)
 //
 // These behaviors are implicitly tested through geometry resolution tests
-// and TabularView layout/paint/event phase tests.
+// and TabularSubstrate layout/paint/event phase tests.
 // =============================================================================
 
 use halcyon::widgets::tabular_view::{Column, ColumnGeometryTable, ColumnModel};
@@ -80,7 +80,7 @@ fn test_staleness_detection() {
 }
 
 // Note: The internal phase transition tests (enter_layout, enter_paint, etc.)
-// are enforced by TabularView's Widget implementation. The Widget trait
+// are enforced by TabularSubstrate's Widget implementation. The Widget trait
 // methods (layout, paint, handle_event) internally use the guards, but
 // the guard state itself is not directly testable through public APIs.
 //
@@ -90,4 +90,4 @@ fn test_staleness_detection() {
 // 3. Geometry is read-only during event handling (enforced internally)
 //
 // These behaviors are tested implicitly through the full widget lifecycle
-// in integration tests that exercise TabularView.
+// in integration tests that exercise TabularSubstrate.

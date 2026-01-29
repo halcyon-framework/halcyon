@@ -1,6 +1,6 @@
 // List2 Demo
 //
-// Demonstrates List2 widget as a TabularView-backed list with List v1 interaction semantics.
+// Demonstrates List2 widget as a TabularSubstrate-backed list with List v1 interaction semantics.
 // Shows: selection, Shift+drag range selection, focus tracking, activation callback.
 
 use halcyon::core::event::FusedInputEvent;

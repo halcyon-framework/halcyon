@@ -1,7 +1,7 @@
 # RFC-HAL-174A: Deferred Comparator Application During Edit
 
 **Status:** Binding Addendum  
-**Scope:** TabularView sort + edit interaction  
+**Scope:** TabularSubstrate sort + edit interaction  
 **Extends:** RFC-HAL-174 (Edit Authority), RFC-HAL-171 (Sort Semantics)
 
 ---
@@ -9,7 +9,7 @@
 ## Purpose
 
 This addendum formalizes the behavior of row comparator changes that occur during an active edit session in
-`TabularView`.
+`TabularSubstrate`.
 
 Comparator changes are **sort-affecting configuration operations**. Applying them during edit would violate edit
 authority guarantees by mutating row order while a cell owns exclusive interaction authority.
@@ -96,9 +96,9 @@ This mirrors existing edit authority enforcement patterns.
 ## References
 
 - RFC-HAL-174: Edit Authority
-- RFC-HAL-171: TabularView Sort Semantics
-- `TabularView::set_comparator`
-- `TabularView::handle_edit_intent`
+- RFC-HAL-171: TabularSubstrate Sort Semantics
+- `TabularSubstrate::set_comparator`
+- `TabularSubstrate::handle_edit_intent`
 
 ---
 

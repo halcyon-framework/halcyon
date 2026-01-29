@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Column Model Integration Tests
+// TabularSubstrate Column Model Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-165: Column model ownership and versioning.
@@ -180,7 +180,7 @@ fn test_column_model_with_columns() {
 }
 
 // =============================================================================
-// TabularView Column Operations Integration Tests
+// TabularSubstrate Column Operations Integration Tests
 // =============================================================================
 
 #[test]

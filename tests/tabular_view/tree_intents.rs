@@ -1,5 +1,5 @@
 // =============================================================================
-// TabularView Tree Intent + Indentation Integration Tests
+// TabularSubstrate Tree Intent + Indentation Integration Tests
 // =============================================================================
 //
 // Tests for RFC-HAL-172: Tree intents, hit-test tree control zone,
@@ -543,7 +543,7 @@ fn test_tree_intent_marks_dirty_for_recomputation() {
 
 #[test]
 fn test_body_hit_test_at_tabular_view_level() {
-    // Verify body_hit_test is accessible on TabularView
+    // Verify body_hit_test is accessible on TabularSubstrate
     let mut view = TabularSubstrate::new();
     view.add_column(Column::new(100.0));
 

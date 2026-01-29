@@ -1,4 +1,4 @@
-# RFC-HAL-167: TabularView — Body Domain and Row Projection
+# RFC-HAL-167: TabularSubstrate — Body Domain and Row Projection
 
 **Status:** Implemented / Closed
 **Layer:** Structural Domains / Virtualization Projection  
@@ -13,7 +13,7 @@ RFC-HAL-158
 
 ## 1. Purpose
 
-This RFC defines the **Body Domain** and the **Row Projection** mechanism for TabularView.
+This RFC defines the **Body Domain** and the **Row Projection** mechanism for TabularSubstrate.
 
 It exists to enforce:
 
@@ -45,7 +45,7 @@ It does **not** own:
 ## 3. Structural Placement
 
 **INVARIANT-1:**  
-The Body Domain is a sibling of the Header Domain under TabularView.
+The Body Domain is a sibling of the Header Domain under TabularSubstrate.
 
 **INVARIANT-2:**  
 The Body Domain consumes resolved column geometry unchanged.
@@ -88,7 +88,7 @@ Row identity derives from:
 
 ```
 
-(TabularViewId, RowId)
+(TabularSubstrateId, RowId)
 
 ```
 
@@ -96,7 +96,7 @@ Cell identity derives from:
 
 ```
 
-(TabularViewId, RowId, ColumnId)
+(TabularSubstrateId, RowId, ColumnId)
 
 ```
 

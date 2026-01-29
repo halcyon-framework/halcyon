@@ -1,8 +1,8 @@
 // =============================================================================
-// RFC-HAL-164/165/168: TabularView Invariant Enforcement Guards
+// RFC-HAL-164/165/168: TabularSubstrate Invariant Enforcement Guards
 // =============================================================================
 //
-// This module provides guards that enforce TabularView invariants:
+// This module provides guards that enforce TabularSubstrate invariants:
 //
 // RFC-HAL-164:
 // - INVARIANT-1: Column geometry resolved once per frame.
@@ -10,13 +10,13 @@
 // - INVARIANT-3: No projection may mutate column geometry during paint or input.
 //
 // RFC-HAL-165:
-// - INVARIANT-1: Column Model owned exclusively by TabularView.
+// - INVARIANT-1: Column Model owned exclusively by TabularSubstrate.
 // - INVARIANT-4: Column geometry resolved at most once per frame.
 // - INVARIANT-5: Cannot read geometry before resolution.
 // - INVARIANT-6: Cannot re-resolve geometry after resolution.
 //
 // RFC-HAL-168:
-// - INVARIANT-1: Horizontal geometry resolution owned by TabularView layout phase.
+// - INVARIANT-1: Horizontal geometry resolution owned by TabularSubstrate layout phase.
 // - INVARIANT-4: Horizontal geometry resolved exactly once per layout pass.
 // =============================================================================
 
@@ -84,7 +84,7 @@ impl FramePhaseGuard {
 
     /// Enter layout phase.
     ///
-    /// RFC-HAL-168 INVARIANT-1: Only TabularView layout phase may resolve geometry.
+    /// RFC-HAL-168 INVARIANT-1: Only TabularSubstrate layout phase may resolve geometry.
     pub fn enter_layout(&self) {
         debug_assert_eq!(
             self.phase.get(),
@@ -190,7 +190,7 @@ impl Default for FramePhaseGuard {
 
 /// Guard for ensuring column model ownership.
 ///
-/// RFC-HAL-165 INVARIANT-1: Column Model owned exclusively by TabularView.
+/// RFC-HAL-165 INVARIANT-1: Column Model owned exclusively by TabularSubstrate.
 /// RFC-HAL-165 INVARIANT-2: Projections may observe but not mutate.
 #[derive(Debug)]
 pub struct ColumnModelGuard {
