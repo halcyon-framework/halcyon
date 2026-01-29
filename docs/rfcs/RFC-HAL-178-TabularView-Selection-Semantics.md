@@ -73,7 +73,7 @@ Visibility != existence.
 
 Selection may have an **anchor** (`Option<RowId>`).
 
-* Anchor is owned by `SelectionState`
+* Anchor is owned by `OrderedSelectionState`
 * Anchor is set only by explicit selection intents
 * Anchor is cleared only by `ClearSelection` or edit begin (INV-178-5)
 
@@ -155,19 +155,164 @@ Selection is a **pure projection over identity**.
 
 ---
 
-## 2. What Selection *Is*
+### INV-178-9 — Single Write Authority
 
-Selection is:
+**All selection mutations flow through a single path:**
 
-* a **set of RowId** (ordered by insertion, not by model order)
-* plus an optional anchor
-* plus a version counter
+```
+SelectionIntent
+  → TabularSubstrate::handle_selection_intent
+  → reduce_ordered_selection (reducer)
+  → mirror_ordered_into_legacy_selection (temporary compatibility)
+```
 
-It is **not** a view, not a highlight, not a widget concern.
+**Forbidden mutation paths:**
+
+* No widget may mutate selection directly
+* No consumer may bypass the reducer
+* No code may mutate the legacy `SelectionState` except `mirror_ordered_into_legacy_selection`
+
+This invariant is enforced by architecture. Violations are bugs.
 
 ---
 
-## 3. What Selection Is *Not*
+## 2. Selection State Architecture
+
+### 2.1 Authoritative State
+
+Selection state is owned by `OrderedSelectionState<RowId>`:
+
+* `selected_keys: HashSet<RowId>` — currently selected rows
+* `anchor_key: Option<RowId>` — persistent anchor for range operations
+* `range_anchor_key: Option<RowId>` — dedicated anchor for Shift+* operations
+* `selection_mode: SelectionMode` — None / Single / Multi
+* `interaction_model: SelectionInteractionModel` — Immediate / Transactional
+
+This is the **single source of truth**. All selection logic flows through this structure via the reducer.
+
+### 2.2 Legacy Compatibility Mirror
+
+`SelectionState` exists solely for backward compatibility during migration:
+
+* It is a **write-only mirror** of `OrderedSelectionState`
+* It is updated **only** by `mirror_ordered_into_legacy_selection()`
+* It will be removed once all consumers migrate
+
+**Do not use `SelectionState` for new code.**
+
+---
+
+## 3. Read API
+
+### 3.1 Authoritative Read Surface
+
+```rust
+substrate.ordered_selection() -> &OrderedSelectionState<RowId>
+```
+
+Available queries:
+
+| Method | Description |
+|--------|-------------|
+| `is_selected(row_id)` | Check if a row is selected |
+| `is_selection_empty()` | Check if selection is empty |
+| `selection_count()` | Number of selected rows |
+| `selected_keys_iter()` | Iterator over selected RowIds (unordered) |
+| `anchor_key()` | Persistent anchor for range operations |
+| `range_anchor_key()` | Dedicated range anchor for Shift+* |
+| `is_transactional()` | Check if transactional mode |
+| `is_transaction_active()` | Check if transaction in progress |
+| `working_selection()` | Current working selection |
+| `committed_selection()` | Last committed selection |
+
+**All new code must use this API.**
+
+### 3.2 Deprecated Read Surface
+
+```rust
+#[deprecated]
+substrate.legacy_selection_state() -> &SelectionState
+```
+
+This accessor exists only for:
+
+* List v1 (legacy widget)
+* ListView (intentionally disposable)
+* Tests (marked for migration)
+
+**Migration path:**
+
+| Legacy | Authoritative |
+|--------|---------------|
+| `legacy_selection_state().is_selected(id)` | `ordered_selection().is_selected(id)` |
+| `legacy_selection_state().selected_rows().iter()` | `ordered_selection().selected_keys_iter()` |
+| `legacy_selection_state().has_selection()` | `!ordered_selection().is_selection_empty()` |
+| `legacy_selection_state().count()` | `ordered_selection().selection_count()` |
+| `legacy_selection_state().anchor()` | `ordered_selection().anchor_key()` |
+
+---
+
+## 4. Interaction Models
+
+### 4.1 Immediate Mode (Default)
+
+Selection mutates immediately on input.
+
+* `selected_keys` reflects visible selection at all times
+* No commit/cancel semantics
+* Standard for most list/table interactions
+
+### 4.2 Transactional Mode
+
+Selection is a working set with explicit commit/cancel.
+
+* `begin_transaction()` — snapshot current selection, start working set
+* `commit_transaction()` — make working set permanent
+* `cancel_transaction()` — revert to pre-transaction state
+
+**State visibility during transaction:**
+
+| Accessor | Returns |
+|----------|---------|
+| `ordered_selection().selected_keys` | Working selection |
+| `ordered_selection().committed_selection()` | Pre-transaction snapshot |
+
+Transactional mode is configured via `set_interaction_model()` and locked after first input event.
+
+---
+
+## 5. Explicit Non-Guarantees
+
+### 5.1 No Iteration Order
+
+`selected_keys_iter()` returns keys in arbitrary `HashSet` order.
+
+For ordered iteration, consumers must:
+
+1. Collect selected RowIds
+2. Resolve each to an index via `sorted_indices`
+3. Sort by index
+
+There are no "first selected" or "last selected" helpers.
+
+### 5.2 Stale Keys Tolerated
+
+Selected RowIds may reference rows no longer in the RowModel.
+
+* Stale selections are silently tolerated until next mutation
+* No automatic cleanup on row deletion
+* Consumer is responsible for validating RowIds if needed
+
+### 5.3 No Index-Based Reasoning
+
+Index-based selection is explicitly non-authoritative.
+
+* Selection is by RowId, not by visual position
+* Any index-based logic belongs to the consumer, not the engine
+
+---
+
+## 6. What Selection Is *Not*
 
 Explicitly forbidden at this layer:
 
@@ -175,15 +320,14 @@ Explicitly forbidden at this layer:
 * Visual styling rules
 * Hit-testing
 * Modifier interpretation (Shift/Ctrl/etc.)
-* Drag selection
+* Drag selection gesture handling
 * Clipboard semantics
-* Commit / accept / apply semantics
 
-Those belong **upstream**.
+Those belong **upstream** in widget adapters.
 
 ---
 
-## 4. Intent-Driven Model
+## 7. Intent-Driven Model
 
 TabularView does **not** interpret input.
 
@@ -196,15 +340,16 @@ SelectRow { row_id }
 ExtendToRow { row_id }
 ToggleRow { row_id }
 ClearSelection
+SetSelection { rows, anchor }
 ```
 
 Anything else is upstream policy.
 
 ---
 
-## 5. Range and Fallback Semantics
+## 8. Range and Fallback Semantics
 
-### 5.1 ExtendToRow — Normal Case
+### 8.1 ExtendToRow — Normal Case
 
 When anchor exists and **both** anchor and target are found in `effective_row_order()`:
 
@@ -212,39 +357,39 @@ When anchor exists and **both** anchor and target are found in `effective_row_or
 * Anchor is unchanged
 * Direction is irrelevant (min..=max)
 
-### 5.2 ExtendToRow — Anchor Missing (None)
+### 8.2 ExtendToRow — Anchor Missing (None)
 
 When anchor is `None`:
 
 * Anchor = target
 * Selection = `[target]`
 
-### 5.3 ExtendToRow — Anchor Not in Effective Order
+### 8.3 ExtendToRow — Anchor Not in Effective Order
 
 When anchor exists but is not found in `effective_row_order()` (tree-collapsed, etc.):
 
 * Selection = `[target]`
 * Anchor is unchanged (remains stale)
 
-### 5.4 ExtendToRow — Target Not in Effective Order
+### 8.4 ExtendToRow — Target Not in Effective Order
 
 When target is not found in `effective_row_order()`:
 
 * Selection = `[target]`
 * Anchor is unchanged
 
-### 5.5 ExtendToRow — Both Missing from Effective Order
+### 8.5 ExtendToRow — Both Missing from Effective Order
 
 * Selection = `[target]`
 * Anchor is unchanged
 
-### 5.6 Rationale
+### 8.6 Rationale
 
 In all fallback cases, the target row is selected unconditionally. This preserves INV-178-3 (identity stability): a row may be selected regardless of its visibility in the current effective order. No implicit resurrection of hidden rows into the range occurs — only the explicit target is selected.
 
 ---
 
-## 6. Interaction With Other Systems
+## 9. Interaction With Other Systems
 
 ### Focus
 
@@ -274,34 +419,61 @@ In all fallback cases, the target row is selected unconditionally. This preserve
 
 ---
 
-## 7. Implementation Notes (Non-Normative)
+## 10. Implementation Notes (Non-Normative)
 
-* `SelectionState` owns `anchor: Option<RowId>`, `selected_rows: Vec<RowId>`, `version: u64`
-* All mutation funnels through `handle_selection_intent`
-* Selection is read-only everywhere else
-* `compute_row_range` resolves effective order and performs fallback per Section 5
+### 10.1 State Ownership
 
-These are **constraints**, not suggestions.
+* `OrderedSelectionState<RowId>` — authoritative selection state
+* `SelectionState` — deprecated compatibility mirror (will be removed)
+
+### 10.2 Mutation Path
+
+All mutations flow through:
+
+```rust
+handle_selection_intent(&TabularIntent::Selection(...))
+  → reduce_ordered_selection(&mut ordered_selection_state, action, oracle)
+  → mirror_ordered_into_legacy_selection()  // temporary
+```
+
+### 10.3 Read Accessors
+
+* `ordered_selection()` — authoritative, use for all new code
+* `legacy_selection_state()` — deprecated, compatibility only
+
+### 10.4 Invariant Identifiers
+
+Code-level invariants are documented as:
+
+* `INV-SEL-1` through `INV-SEL-4` in `ordered_selection/mod.rs`
+* `INV-TAB-SEL-1` through `INV-TAB-SEL-3` in `tabular_view/mod.rs`
+
+These are constraints, not suggestions.
 
 ---
 
-## 8. Closure
+## 11. Closure
 
 **This RFC is fully implemented and closed.**
 
-Implementation: `src/widgets/tabular_view/mod.rs` (SelectionState, handle_selection_intent, compute_row_range), `intents.rs` (SelectionIntent enum).
+Implementation:
+
+* `src/core/ordered_selection/mod.rs` — OrderedSelectionState, reducer, actions
+* `src/widgets/tabular_view/mod.rs` — TabularSubstrate integration, mirror function
+* `src/widgets/tabular_view/intents.rs` — SelectionIntent enum
 
 Enforcement:
 
-- **INV-178-1:** `SelectionState.selected_rows: Vec<RowId>` — row identity only. No cell/column/index API.
-- **INV-178-2:** `handle_selection_intent` never reads or writes `FocusState`. Edit cancellation (focus restoration) is dispatched by `handle_intent` before selection handler, owned by RFC-HAL-174.
-- **INV-178-3:** No sort/tree/scroll/column operation touches `SelectionState`.
-- **INV-178-4:** Anchor assignment per intent follows the table in Section 1 exactly. ToggleRow removal reassigns anchor to `selected_rows.first().copied()`.
-- **INV-178-5:** `handle_edit_intent(RequestBeginEdit)` clears anchor and selected_rows unconditionally.
-- **INV-178-6:** Version incremented only when state actually changes. SelectRow/ExtendToRow compare new state vs current before incrementing. ClearSelection checks has_selection()/anchor before incrementing.
-- **INV-178-7:** `compute_row_range` calls `effective_row_order()` which ensures fresh tree indices. Fallback returns `vec![target]` for all cases where anchor or target is not in effective order.
-- **INV-178-8:** `handle_selection_intent` and `compute_row_range` do not mutate RowModel, ColumnModel, geometry, layout, scroll, or FocusState.
+- **INV-178-1:** `OrderedSelectionState.selected_keys: HashSet<RowId>` — row identity only.
+- **INV-178-2:** `handle_selection_intent` never reads or writes `FocusState`.
+- **INV-178-3:** No sort/tree/scroll/column operation touches selection state.
+- **INV-178-4:** Anchor assignment per intent follows the table exactly.
+- **INV-178-5:** `handle_edit_intent(RequestBeginEdit)` clears selection unconditionally.
+- **INV-178-6:** Version incremented only when state actually changes.
+- **INV-178-7:** Range computation via `effective_row_order()` with fallback semantics.
+- **INV-178-8:** Selection logic does not mutate RowModel, ColumnModel, geometry, layout, scroll, or FocusState.
+- **INV-178-9:** All mutations flow through the reducer. No other mutation path is permitted.
 
-26 integration tests in `selection.rs`.
+Integration tests in `tests/tabular_view/selection.rs`.
 
 Selection semantics are frozen. No further work permitted under this RFC. Any change to selection unit, anchor policy, range semantics, multi-anchor, column selection, or gesture interpretation requires a new RFC.
