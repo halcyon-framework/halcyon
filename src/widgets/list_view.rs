@@ -211,6 +211,7 @@ impl Widget for ListView {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
         // RFC-HAL-181: Paint row backgrounds (selection, focus, hover) before content.
         // Uses RowProjection geometry offset by rect (body region only).
+        // LEGACY READ — migrate to ordered_selection_state
         let selection = self.inner.selection_state();
         let focus = self.inner.focus_state();
         let viewport = self.inner.body().viewport();

@@ -10,6 +10,9 @@
 // - State access through public TabularView API
 //
 // HARD CONSTRAINT: Zero substrate diffs. TabularView tests unchanged.
+//
+// LEGACY READ — selection assertions use selection_state() (deprecated mirror).
+// Will migrate to ordered_selection_state accessors when available.
 // =============================================================================
 
 use halcyon::widgets::list_view::ListView;

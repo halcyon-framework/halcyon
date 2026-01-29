@@ -12,6 +12,9 @@
 // - [B] Virtualization: selection/focus on RowId, not realized index
 // - [C] Focus & Navigation: deterministic, no drift
 // - [D] Selection: independent of focus, survives scroll
+//
+// LEGACY READ — selection assertions use selection_state() (deprecated mirror).
+// Will migrate to ordered_selection_state accessors when available.
 // =============================================================================
 
 use crate::core::math::RectF;

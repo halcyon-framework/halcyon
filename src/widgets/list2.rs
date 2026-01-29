@@ -389,6 +389,10 @@ impl List2 {
     // =========================================================================
     // Selection State Accessors
     // =========================================================================
+    // LEGACY READ — migrate to ordered_selection_state
+    // These methods read from the deprecated selection_state mirror.
+    // Future migration: read directly from ordered_selection_state once
+    // TabularSubstrate exposes comparable accessors.
 
     /// Check if an item is selected.
     pub fn is_selected(&self, index: usize) -> bool {
@@ -1031,6 +1035,7 @@ impl Widget for List2 {
         // INV-SCROLL-SINGLE-SOURCE: Do NOT subtract scroll_y here.
         // ScrollArea's ScrollNode already applies -scroll_y to all primitives.
         // Subtracting here would double-apply scroll.
+        // LEGACY READ — migrate to ordered_selection_state
         let selection_state = self.tabular.selection_state();
         let focus_state = self.tabular.focus_state();
         let list_colors = &cx.theme.colors.list;

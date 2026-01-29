@@ -11,6 +11,9 @@
 // - Focus/Selection via intents work through public API
 // - State accessors report correct values
 // - No geometry, body, or realization helper access
+//
+// LEGACY READ — selection assertions use selection_state() (deprecated mirror).
+// Will migrate to ordered_selection_state accessors when available.
 // =============================================================================
 
 use halcyon::widgets::tabular_view::TabularSubstrate;
