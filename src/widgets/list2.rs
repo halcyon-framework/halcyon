@@ -389,43 +389,39 @@ impl List2 {
     // =========================================================================
     // Selection State Accessors
     // =========================================================================
-    // LEGACY READ — migrate to ordered_selection_state
-    // These methods read from the deprecated selection_state mirror.
-    // Future migration: read directly from ordered_selection_state once
-    // TabularSubstrate exposes comparable accessors.
+    // Reads from ordered_selection (authoritative).
 
     /// Check if an item is selected.
     pub fn is_selected(&self, index: usize) -> bool {
         self.index_to_row_id(index)
-            .map(|id| self.tabular.selection_state().is_selected(id))
+            .map(|id| self.tabular.ordered_selection().is_selected(id))
             .unwrap_or(false)
     }
 
     /// Get current selection as indices.
     pub fn selection(&self) -> HashSet<usize> {
         self.tabular
-            .selection_state()
-            .selected_rows()
-            .iter()
+            .ordered_selection()
+            .selected_keys_iter()
             .filter_map(|&id| self.row_id_to_index(id))
             .collect()
     }
 
     /// Check if any selection exists.
     pub fn has_selection(&self) -> bool {
-        self.tabular.selection_state().has_selection()
+        !self.tabular.ordered_selection().is_selection_empty()
     }
 
     /// Get selection count.
     pub fn selection_count(&self) -> usize {
-        self.tabular.selection_state().count()
+        self.tabular.ordered_selection().selection_count()
     }
 
     /// Get persistent anchor index.
     pub fn persistent_anchor(&self) -> Option<usize> {
         self.tabular
-            .selection_state()
-            .anchor()
+            .ordered_selection()
+            .anchor_key()
             .and_then(|id| self.row_id_to_index(id))
     }
 
@@ -1035,8 +1031,7 @@ impl Widget for List2 {
         // INV-SCROLL-SINGLE-SOURCE: Do NOT subtract scroll_y here.
         // ScrollArea's ScrollNode already applies -scroll_y to all primitives.
         // Subtracting here would double-apply scroll.
-        // LEGACY READ — migrate to ordered_selection_state
-        let selection_state = self.tabular.selection_state();
+        let selection_state = self.tabular.ordered_selection();
         let focus_state = self.tabular.focus_state();
         let list_colors = &cx.theme.colors.list;
 
