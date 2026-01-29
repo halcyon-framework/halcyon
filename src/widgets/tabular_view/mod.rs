@@ -289,6 +289,11 @@ pub struct TabularSubstrate {
 
     /// Selection state (RFC-HAL-178).
     ///
+    /// DEPRECATED: This is a legacy compatibility mirror. All selection logic
+    /// is now handled by `ordered_selection_state`. This field is write-only
+    /// via `mirror_ordered_into_legacy_selection()` and will be removed once
+    /// all consumers migrate to reading from `ordered_selection_state`.
+    ///
     /// RFC-HAL-178: Row-level selection, identity-sticky.
     /// Independent of FocusState. Cleared on edit begin.
     selection_state: SelectionState,
@@ -969,8 +974,8 @@ impl TabularSubstrate {
     pub fn cancel_transaction(&mut self) -> bool {
         let cancelled = self.ordered_selection_state.cancel_transaction();
         if cancelled {
-            // Sync back to legacy selection_state
-            self.sync_ordered_to_legacy_selection();
+            // Mirror reverted state to legacy selection_state
+            self.mirror_ordered_into_legacy_selection();
         }
         cancelled
     }
@@ -1294,24 +1299,30 @@ impl TabularSubstrate {
                 self.body.row_model(),
             );
 
-            // Sync ordered_selection_state → selection_state (legacy)
-            self.sync_ordered_to_legacy_selection();
+            // Mirror reducer output to legacy selection_state
+            self.mirror_ordered_into_legacy_selection();
         } else if let intents::SelectionIntent::SetSelection { rows, anchor } = intent {
             // Direct state replacement for SetSelection
-            // Update both states in parallel
-            let rows_changed = self.selection_state.selected_rows != *rows;
-            let anchor_changed = self.selection_state.anchor != *anchor;
-            if rows_changed || anchor_changed {
-                self.selection_state.selected_rows = rows.clone();
-                self.selection_state.anchor = *anchor;
-                self.selection_state.version += 1;
+            // Update ordered_selection_state (authoritative), then mirror to legacy
+            let current_keys: std::collections::HashSet<_> = self
+                .ordered_selection_state
+                .selected_keys
+                .iter()
+                .copied()
+                .collect();
+            let new_keys: std::collections::HashSet<_> = rows.iter().copied().collect();
+            let keys_changed = current_keys != new_keys;
+            let anchor_changed = self.ordered_selection_state.anchor_key != *anchor;
 
-                // Also update ordered_selection_state directly
+            if keys_changed || anchor_changed {
                 self.ordered_selection_state.selected_keys.clear();
                 for row_id in rows {
                     self.ordered_selection_state.selected_keys.insert(*row_id);
                 }
                 self.ordered_selection_state.anchor_key = *anchor;
+
+                // Mirror to legacy selection_state
+                self.mirror_ordered_into_legacy_selection();
             }
         }
 
@@ -1327,11 +1338,16 @@ impl TabularSubstrate {
         );
     }
 
-    /// Sync ordered_selection_state to legacy selection_state.
+    /// Mirror ordered_selection_state into legacy selection_state.
     ///
-    /// This is a temporary bridge during migration. Once List2's parallel
-    /// logic is removed, selection_state can be removed entirely.
-    fn sync_ordered_to_legacy_selection(&mut self) {
+    /// INVARIANT: This is the ONLY function that may mutate selection_state.
+    /// selection_state is deprecated and exists solely for backward compatibility
+    /// during migration. All selection logic flows through ordered_selection_state;
+    /// this function mirrors that state into the legacy container.
+    ///
+    /// Once all consumers migrate to reading from ordered_selection_state,
+    /// both this function and selection_state will be removed.
+    fn mirror_ordered_into_legacy_selection(&mut self) {
         // Convert HashSet to Vec (order is not preserved, but selection_state
         // doesn't guarantee order either)
         let new_rows: Vec<row::RowId> = self
@@ -1585,10 +1601,13 @@ impl TabularSubstrate {
                 self.focus_state.focused = Some(cell);
                 self.focus_state.version += 1;
                 // RFC-HAL-178 INV-178-5: Beginning edit clears selection
-                if self.selection_state.has_selection() || self.selection_state.anchor.is_some() {
-                    self.selection_state.anchor = None;
-                    self.selection_state.selected_rows.clear();
-                    self.selection_state.version += 1;
+                // Clear ordered_selection_state (authoritative), then mirror to legacy
+                if !self.ordered_selection_state.selected_keys.is_empty()
+                    || self.ordered_selection_state.anchor_key.is_some()
+                {
+                    self.ordered_selection_state.selected_keys.clear();
+                    self.ordered_selection_state.anchor_key = None;
+                    self.mirror_ordered_into_legacy_selection();
                 }
             }
             intents::EditIntent::RequestCommitEdit {
