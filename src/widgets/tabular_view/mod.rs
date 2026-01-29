@@ -289,10 +289,17 @@ pub struct TabularSubstrate {
 
     /// Selection state (RFC-HAL-178).
     ///
-    /// DEPRECATED: This is a legacy compatibility mirror. All selection logic
-    /// is now handled by `ordered_selection_state`. This field is write-only
-    /// via `mirror_ordered_into_legacy_selection()` and will be removed once
-    /// all consumers migrate to reading from `ordered_selection_state`.
+    /// # DEPRECATED — DO NOT USE FOR NEW CODE
+    ///
+    /// This is a legacy compatibility mirror. The authoritative selection state
+    /// is `ordered_selection_state`. This field exists solely for backward
+    /// compatibility during migration.
+    ///
+    /// **Invariant:** This field may ONLY be mutated by `mirror_ordered_into_legacy_selection()`.
+    /// Any other mutation is a bug.
+    ///
+    /// **Reads:** Use `ordered_selection()` for new code. This field will be removed
+    /// once all consumers migrate.
     ///
     /// RFC-HAL-178: Row-level selection, identity-sticky.
     /// Independent of FocusState. Cleared on edit begin.
@@ -300,9 +307,16 @@ pub struct TabularSubstrate {
 
     /// Ordered selection state (ordered_selection core).
     ///
-    /// This is the new reducer-driven selection state. Currently used in
-    /// parallel with selection_state for incremental migration. Once migration
-    /// is complete, selection_state will be removed.
+    /// # AUTHORITATIVE SELECTION STATE
+    ///
+    /// This is the single source of truth for selection. All selection logic
+    /// flows through the reducer (`reduce_ordered_selection`).
+    ///
+    /// **Invariant (INV-TAB-SEL-1):** This is the ONLY authoritative selection state.
+    /// The legacy `selection_state` is a mirror that will be removed.
+    ///
+    /// **Writes:** Via `handle_selection_intent()` → reducer → mirror
+    /// **Reads:** Via `ordered_selection()` accessor
     ordered_selection_state: OrderedSelectionState<row::RowId>,
 
     /// Cached sorted row indices (recomputed when sort_state.is_dirty()).
@@ -891,6 +905,20 @@ impl TabularSubstrate {
 
     /// Get the selection state (read-only).
     ///
+    /// # DEPRECATED
+    ///
+    /// This accessor returns the legacy `SelectionState` which is a compatibility
+    /// mirror only. Use `ordered_selection()` instead for all new code.
+    ///
+    /// **Migration path:**
+    /// - `selection_state().is_selected(id)` → `ordered_selection().is_selected(id)`
+    /// - `selection_state().selected_rows().iter()` → `ordered_selection().selected_keys_iter()`
+    /// - `selection_state().has_selection()` → `!ordered_selection().is_selection_empty()`
+    /// - `selection_state().count()` → `ordered_selection().selection_count()`
+    /// - `selection_state().anchor()` → `ordered_selection().anchor_key()`
+    ///
+    /// This method will be removed once all consumers migrate.
+    ///
     /// RFC-HAL-178: Selection is independent of focus.
     pub fn selection_state(&self) -> &SelectionState {
         &self.selection_state
@@ -903,7 +931,31 @@ impl TabularSubstrate {
     // This is the authoritative read surface for selection state.
     // When legacy selection_state is removed, this becomes the ONLY read path.
     //
-    // Invariants:
+    // =========================================================================
+    // ARCHITECTURE INVARIANTS — READ BEFORE MODIFYING
+    // =========================================================================
+    //
+    // INV-TAB-SEL-1: SINGLE WRITE AUTHORITY
+    //   - ordered_selection_state is the ONLY authoritative selection truth
+    //   - selection_state is a DEPRECATED MIRROR (write-only via mirror function)
+    //   - All selection mutations flow through handle_selection_intent()
+    //     → reducer → mirror_ordered_into_legacy_selection()
+    //
+    // INV-TAB-SEL-2: READ SURFACE SPLIT
+    //   - ordered_selection() = AUTHORITATIVE (use for all new code)
+    //   - selection_state()   = DEPRECATED MIRROR (legacy consumers only)
+    //   - New consumers MUST use ordered_selection()
+    //   - Existing consumers should migrate to ordered_selection()
+    //
+    // INV-TAB-SEL-3: FORBIDDEN ACTIONS
+    //   - Widgets MUST NOT mutate selection directly (use SelectionIntent)
+    //   - Widgets MUST NOT cache selection state (read from source each frame)
+    //   - Consumers MUST NOT rely on selection iteration order (HashSet)
+    //   - No code may mutate selection_state except mirror_ordered_into_legacy_selection()
+    //
+    // =========================================================================
+    // Read Invariants (behavior guarantees)
+    // =========================================================================
     //
     // 1. ORDERING GUARANTEE:
     //    - Selection is by RowId, not by visual index

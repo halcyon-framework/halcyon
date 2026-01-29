@@ -10,6 +10,36 @@
 // - Pure reducer pattern: action + state -> (state', result)
 //
 // RFC lineage: RFC-HAL-114, RFC-HAL-135, RFC-HAL-136, RFC-HAL-142
+//
+// =============================================================================
+// ARCHITECTURE INVARIANTS — READ BEFORE MODIFYING
+// =============================================================================
+//
+// This module defines the SINGLE AUTHORITATIVE SOURCE for selection state.
+// These invariants are PERMANENT and must not be violated.
+//
+// INV-SEL-1: SINGLE WRITE AUTHORITY
+//   - OrderedSelectionState is the ONLY selection truth
+//   - All writes go through reduce_ordered_selection() or direct field access
+//   - No widget may maintain shadow selection state
+//   - No consumer may bypass the reducer for selection mutations
+//
+// INV-SEL-2: REDUCER-DRIVEN MUTATIONS
+//   - OrderedSelectionAction is the closed set of selection operations
+//   - Reducer is pure: (state, action, oracle) → (state', result)
+//   - Side effects (callbacks, UI updates) are external to the reducer
+//
+// INV-SEL-3: FORBIDDEN WIDGET ACTIONS
+//   - Widgets MUST NOT mutate selection directly (use intents → reducer)
+//   - Widgets MUST NOT cache selection (read from authoritative source)
+//   - Widgets MUST NOT assume iteration order (HashSet is unordered)
+//
+// INV-SEL-4: IDENTITY-BASED SELECTION
+//   - Selection is by ItemKey, not by index
+//   - Selection survives sort/filter/scroll (identity-stable)
+//   - Stale keys (deleted items) are tolerated until next mutation
+//
+// =============================================================================
 
 use std::collections::HashSet;
 use std::hash::Hash;
