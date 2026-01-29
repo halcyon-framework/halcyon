@@ -3,16 +3,17 @@
 // =============================================================================
 //
 // RFC-HAL-179–182: Proves ListView as pure adapter over TabularView.
+// RFC-PM-001: Virtualization Identity Law (BINDING)
 //
 // These tests verify:
 // - ListView wraps TabularView without owning data/selection/focus
 // - Interaction delegation via TabularIntent
 // - State access through public TabularView API
+// - Selection survives scroll (PM-001)
 //
 // HARD CONSTRAINT: Zero substrate diffs. TabularView tests unchanged.
 //
-// LEGACY READ — selection assertions use selection_state() (deprecated mirror).
-// Will migrate to ordered_selection_state accessors when available.
+// Selection assertions use ordered_selection() (authoritative).
 // =============================================================================
 
 use halcyon::widgets::list_view::ListView;
@@ -35,6 +36,10 @@ fn create_list_view() -> (ListView, Vec<RowId>) {
     for &id in &row_ids {
         tabular.add_row(id);
     }
+
+    // Initialize sorted_indices for navigation support.
+    // TabularSubstrate requires sorted_indices to be set before navigation can work.
+    tabular.set_sorted_indices((0..ROW_COUNT).collect());
 
     let list_view = ListView::new(tabular);
     (list_view, row_ids)
@@ -71,12 +76,12 @@ fn adapter_wraps_tabular_view() {
 fn adapter_selection_via_intent() {
     let (mut list_view, row_ids) = create_list_view();
 
-    // Initially no selection
+    // Initially no selection (PM-001-R1: Use RowId-based API)
     assert!(
-        !list_view
+        list_view
             .tabular_view()
-            .legacy_selection_state()
-            .has_selection()
+            .ordered_selection()
+            .is_selection_empty()
     );
 
     // Select row through TabularView (as adapter would after translating click)
@@ -86,14 +91,20 @@ fn adapter_selection_via_intent() {
             row_id: row_ids[50],
         }));
 
-    // Selection visible through public API
+    // Selection visible through authoritative API (PM-001-R1: RowId-based)
     assert!(
         list_view
             .tabular_view()
-            .legacy_selection_state()
+            .ordered_selection()
             .is_selected(row_ids[50])
     );
-    assert_eq!(list_view.tabular_view().legacy_selection_state().count(), 1);
+    assert_eq!(
+        list_view
+            .tabular_view()
+            .ordered_selection()
+            .selection_count(),
+        1
+    );
 }
 
 #[test]
@@ -116,14 +127,17 @@ fn adapter_range_selection_via_intent() {
 
     // 11 rows selected (100-110 inclusive)
     assert_eq!(
-        list_view.tabular_view().legacy_selection_state().count(),
+        list_view
+            .tabular_view()
+            .ordered_selection()
+            .selection_count(),
         11
     );
     for i in 100..=110 {
         assert!(
             list_view
                 .tabular_view()
-                .legacy_selection_state()
+                .ordered_selection()
                 .is_selected(row_ids[i]),
             "Row {} should be selected",
             i
@@ -202,7 +216,12 @@ fn adapter_focus_navigation_via_intent() {
 }
 
 // =============================================================================
-// ADAPTER-4: Selection Survives Scroll (Virtualization Independence)
+// ADAPTER-4: Selection Survives Scroll (PM-001: Virtualization Independence)
+// =============================================================================
+//
+// PM-001-R4: Selection survives invisibility (scroll/collapse/filter/sort).
+// This test verifies that selection is keyed by RowId (PM-001-R1) and is not
+// affected by visibility changes (PM-001-R2).
 // =============================================================================
 
 #[test]
@@ -219,13 +238,13 @@ fn adapter_selection_survives_scroll() {
     // Scroll to top (row 500 not visible)
     list_view.tabular_view_mut().set_scroll_y(0.0);
 
-    // Selection still intact
+    // PM-001: Selection survives scroll (invisibility ≠ deletion)
     assert!(
         list_view
             .tabular_view()
-            .legacy_selection_state()
+            .ordered_selection()
             .is_selected(row_ids[500]),
-        "Selection should survive scroll to top"
+        "Selection should survive scroll to top (PM-001-R4)"
     );
 
     // Scroll to bottom
@@ -234,13 +253,13 @@ fn adapter_selection_survives_scroll() {
         .tabular_view_mut()
         .set_scroll_y(content_height - 100.0);
 
-    // Selection still intact
+    // PM-001: Selection still intact after scroll
     assert!(
         list_view
             .tabular_view()
-            .legacy_selection_state()
+            .ordered_selection()
             .is_selected(row_ids[500]),
-        "Selection should survive scroll to bottom"
+        "Selection should survive scroll to bottom (PM-001-R4)"
     );
 }
 
@@ -272,7 +291,7 @@ fn adapter_focus_selection_independence() {
     assert!(
         list_view
             .tabular_view()
-            .legacy_selection_state()
+            .ordered_selection()
             .is_selected(row_ids[100]),
         "Selection should remain at row 100"
     );
@@ -306,11 +325,17 @@ fn adapter_focus_selection_independence() {
     assert!(
         list_view
             .tabular_view()
-            .legacy_selection_state()
+            .ordered_selection()
             .is_selected(row_ids[100]),
         "Selection should not change with focus navigation"
     );
-    assert_eq!(list_view.tabular_view().legacy_selection_state().count(), 1);
+    assert_eq!(
+        list_view
+            .tabular_view()
+            .ordered_selection()
+            .selection_count(),
+        1
+    );
 
     // Focus moved
     let focused = list_view.tabular_view().focus_state().focused().unwrap();
@@ -338,11 +363,7 @@ fn adapter_owns_no_selection_state() {
 
     // Get reference to TabularView, check selection
     let tabular_ref = list_view.tabular_view();
-    assert!(
-        tabular_ref
-            .legacy_selection_state()
-            .is_selected(row_ids[10])
-    );
+    assert!(tabular_ref.ordered_selection().is_selected(row_ids[10]));
 
     // Clear selection through TabularView
     list_view
@@ -351,10 +372,16 @@ fn adapter_owns_no_selection_state() {
 
     // Selection cleared - ListView has no shadow state
     assert!(
-        !list_view
+        list_view
             .tabular_view()
-            .legacy_selection_state()
-            .has_selection()
+            .ordered_selection()
+            .is_selection_empty()
     );
-    assert_eq!(list_view.tabular_view().legacy_selection_state().count(), 0);
+    assert_eq!(
+        list_view
+            .tabular_view()
+            .ordered_selection()
+            .selection_count(),
+        0
+    );
 }

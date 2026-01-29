@@ -1,11 +1,33 @@
 // =============================================================================
-// RFC-HAL-179 through RFC-HAL-182: ListView
+// RFC-HAL-179 through RFC-HAL-182: ListView — Semantic Profile over TabularView
+// RFC-PM-001: Virtualization Identity Law (BINDING)
 // =============================================================================
 //
-// ListView is a semantic wrapper over TabularView.
-// It introduces no new mechanics. It interprets interaction and paints visuals.
+// ListView is a SEMANTIC WRAPPER over TabularView.
 //
-// Removing ListView leaves TabularView behavior identical.
+// It introduces NO NEW MECHANICS.
+// It interprets interaction into intents.
+// It paints visual affordances only.
+//
+// BINDING INVARIANTS:
+//   INV-LV-179-SEM-1: ListView introduces no new mechanics.
+//   INV-LV-179-SEM-2: All interaction meaning is row-oriented.
+//   INV-LV-179-SEM-3: ListView owns no persistent state.
+//   INV-LV-179-SEM-4: ListView never mutates TabularView behavior.
+//   INV-LV-180-INT-1: ListView emits intents only; it never executes behavior.
+//   INV-LV-180-INT-2: All pointer and keyboard semantics reuse existing RFC logic.
+//   INV-LV-181-VIS-1: All ListView visuals are paint-only.
+//   INV-LV-181-VIS-2: Visuals do not alter geometry, layout, or hit-testing.
+//   INV-LV-182-COMP-1: ListView wraps exactly one TabularView.
+//   INV-LV-182-COMP-2: ListView never owns scrolling.
+//   PM-001-R1: Selection keyed by RowId only, never by index.
+//   PM-001-R2: Visibility is a read-only concern (selection logic never iterates realized rows).
+//   PM-001-R5: Selection never derived from projection.
+//
+// REMOVAL INVARIANT:
+//   Removing ListView leaves TabularView behavior unchanged.
+//   Selection, focus, navigation, and editing behave identically.
+//
 // =============================================================================
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
@@ -20,58 +42,39 @@ use crate::widgets::tabular_view::{
     FocusIntent, NavigationDirection, SelectionIntent, TabularIntent, TabularSubstrate,
 };
 
+// =============================================================================
+// RowActivateIntent — Declarative Activation (RFC-HAL-180)
+// =============================================================================
+
 /// Row activation intent emitted by ListView.
 ///
 /// RFC-HAL-180: Purely declarative. ListView emits this; it never performs the action.
+/// Double-click or Enter emits this intent. Execution is external/host responsibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowActivateIntent {
+    /// The activated row, identified by RowId (never index).
+    /// PM-001-R1: Identity-based selection only.
     pub row_id: RowId,
 }
 
 // =============================================================================
-// INVARIANTS: ContentPaintFn (RFC-HAL-173 Content Rendering Extension Point)
+// ContentPaintFn — RFC-HAL-173 Extension Point
 // =============================================================================
-//
-// This callback is a NARROWLY-SCOPED extension point for RFC-HAL-173 content
-// rendering ONLY. It is NOT a general-purpose render hook.
 //
 // HARD INVARIANTS (violations are architectural bugs):
 //
-// 1. PAINT-ONLY: Callback must perform rendering operations exclusively.
+// 1. PAINT-ONLY: Callback performs rendering operations exclusively.
 //    No side effects. No state mutation. No event dispatch.
 //
-// 2. NO MUTATION: Callback must NOT mutate:
-//    - ListView state
-//    - TabularView state (received as &TabularView, immutable by construction)
-//    - Any engine state (LayoutContext, EventContext are not exposed)
-//    - PaintContext.scene is append-only for rendering; no widget state access
+// 2. NO MUTATION: Callback must NOT mutate ListView, TabularView, or engine state.
 //
-// 3. NO CACHING: Callback must NOT cache or retain:
-//    - Geometry values (projections, rects, offsets)
-//    - References to TabularView or its internals
-//    - Any data across frames
+// 3. NO CACHING: Callback must NOT cache geometry or references across frames.
 //    Projections are recomputed each frame; cached values will be stale.
 //
-// 4. NO ORDERING ASSUMPTIONS: Callback must NOT depend on:
-//    - Projection iteration order
-//    - Projection stability across frames
-//    - Specific projection count (virtualization changes visible set)
+// 4. NO ORDERING ASSUMPTIONS: Callback must NOT depend on projection order/stability.
 //
-// 5. NO LAYOUT/EVENT INTERFERENCE: Callback must NOT:
-//    - Trigger layout invalidation
-//    - Dispatch or consume events
-//    - Modify hit-test behavior
-//    - Affect scroll state
-//
-// 6. SCOPE: This extension point exists SOLELY to implement RFC-HAL-173
-//    content rendering (text, icons, images in cells). Any behavior expansion
-//    REQUIRES A NEW RFC.
-//
-// WHY THESE INVARIANTS EXIST:
-// - ListView must remain a pure semantic wrapper over TabularView
-// - Geometry/content separation (RFC-HAL-173) must be preserved
-// - Scroll sync and virtualization depend on predictable state
-// - Future maintainers must not abuse this as a general hook
+// 5. SCOPE: This exists SOLELY for RFC-HAL-173 content rendering.
+//    Behavior expansion REQUIRES A NEW RFC.
 //
 // =============================================================================
 
@@ -88,39 +91,49 @@ pub struct RowActivateIntent {
 ///
 /// # Invariants
 /// See INVARIANTS block above. This is paint-only, RFC-HAL-173 scoped.
-/// Mutation, caching, and side effects are prohibited.
 pub type ContentPaintFn =
     Box<dyn Fn(&mut PaintContext<'_>, RectF, &TabularSubstrate) + Send + Sync>;
 
-/// ListView — semantic wrapper over TabularView.
+// =============================================================================
+// ListView — Semantic Wrapper over TabularView
+// =============================================================================
+
+/// ListView — semantic wrapper over TabularView for list-style UX.
 ///
 /// RFC-HAL-179: ListView = TabularView + list-oriented meaning.
 /// No new mechanics. No persistent state beyond the wrapped TabularView.
 /// Visual affordances are paint-only (RFC-HAL-181).
 /// Composition: exactly one TabularView child (RFC-HAL-182).
+///
+/// # Identity Law (PM-001 BINDING)
+///
+/// All row targeting uses RowId exclusively. Index-based identity is forbidden.
+/// Selection survives scroll/collapse/filter/sort (invisibility ≠ deletion).
 pub struct ListView {
+    /// Widget identity.
     id: WidgetInternalId,
+
+    /// The wrapped TabularView — single child, authoritative for all mechanics.
+    /// INV-LV-182-COMP-1: ListView wraps exactly one TabularView.
     inner: TabularSubstrate,
+
+    /// Ephemeral hover state for paint-only visual affordance.
+    /// INV-LV-181-VIS-1: This is paint-only; it does not affect interaction.
+    /// PM-001-R1: Keyed by RowId, not index.
     hovered_row: Option<RowId>,
+
+    /// Activation callback (double-click / Enter).
+    /// INV-LV-180-INT-1: ListView emits intent only; callback performs action.
     on_activate: Option<Box<dyn Fn(RowActivateIntent) + Send + Sync>>,
+
+    /// Content paint callback (RFC-HAL-173).
     on_paint_content: Option<ContentPaintFn>,
-    // =========================================================================
-    // RFC-HAL-135: Drag Selection State (mirrors List widget, list.rs:712-728)
-    // =========================================================================
-    // Selection state is owned by TabularView. These are interaction state ONLY.
-    // INV-LISTVIEW-DRAG-SHIFT-ONLY: drag_active ONLY when Shift + primary button.
-    // INV-LISTVIEW-DRAG-ANCHOR: drag_anchor set on Shift+Down, NOT plain click.
-    // INV-LISTVIEW-DRAG-MOVE: Drag selection on Move uses drag_anchor.
-    // INV-LISTVIEW-DRAG-EXTEND: drag_did_extend tracks actual movement.
-    // INV-LISTVIEW-ACTIVATE: Activation suppressed if drag_did_extend == true.
-    // =========================================================================
-    drag_active: bool,
-    drag_anchor: Option<RowId>,
-    drag_last_row: Option<RowId>,
-    drag_did_extend: bool,
 }
 
 impl ListView {
+    /// Create a new ListView wrapping the given TabularSubstrate.
+    ///
+    /// INV-LV-182-COMP-1: ListView wraps exactly one TabularView.
     pub fn new(inner: TabularSubstrate) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -128,14 +141,13 @@ impl ListView {
             hovered_row: None,
             on_activate: None,
             on_paint_content: None,
-            // RFC-HAL-135: Drag state mirrors List (list.rs:812-815)
-            drag_active: false,
-            drag_anchor: None,
-            drag_last_row: None,
-            drag_did_extend: false,
         }
     }
 
+    /// Set the activation callback (double-click / Enter).
+    ///
+    /// INV-LV-180-INT-1: ListView emits intent only; it never executes behavior.
+    /// The callback receives RowActivateIntent with RowId (PM-001-R1).
     pub fn with_on_activate(
         mut self,
         f: impl Fn(RowActivateIntent) + Send + Sync + 'static,
@@ -150,22 +162,12 @@ impl ListView {
     /// but before TabularView structural elements. Use this to render text,
     /// icons, or other content based on `TabularView::body().content_projections()`.
     ///
-    /// This allows ListView to be used directly in the widget tree while
-    /// external code controls content rendering.
-    ///
     /// # Invariants (BINDING)
     ///
-    /// This is a **narrowly-scoped RFC-HAL-173 extension point**, not a general
-    /// render hook. The callback:
-    ///
+    /// This is a **narrowly-scoped RFC-HAL-173 extension point**:
     /// - **Must be paint-only** — no side effects, no state mutation
-    /// - **Must not mutate** ListView, TabularView, or engine state
     /// - **Must not cache** geometry or references across frames
-    /// - **Must not depend** on projection ordering or stability
     /// - **Must not trigger** layout invalidation or event dispatch
-    ///
-    /// See `ContentPaintFn` invariants block for full rationale.
-    /// Behavior expansion requires a new RFC.
     pub fn with_on_paint_content(
         mut self,
         f: impl Fn(&mut PaintContext<'_>, RectF, &TabularSubstrate) + Send + Sync + 'static,
@@ -174,14 +176,20 @@ impl ListView {
         self
     }
 
+    /// Access the wrapped TabularView (immutable).
     pub fn tabular_view(&self) -> &TabularSubstrate {
         &self.inner
     }
 
+    /// Access the wrapped TabularView (mutable).
     pub fn tabular_view_mut(&mut self) -> &mut TabularSubstrate {
         &mut self.inner
     }
 
+    /// Emit activation intent for a row.
+    ///
+    /// INV-LV-180-INT-1: This emits intent only; it never performs action.
+    /// PM-001-R1: Takes RowId, not index.
     fn emit_activate(&self, row_id: RowId) {
         if let Some(ref cb) = self.on_activate {
             cb(RowActivateIntent { row_id });
@@ -199,23 +207,46 @@ impl WidgetDowncast for ListView {
 }
 
 impl Widget for ListView {
+    // =========================================================================
+    // Layout — Delegated to TabularView (INV-LV-179-SEM-4)
+    // =========================================================================
+
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
+        // INV-LV-182-COMP-3: ListView never acts as a layout container.
+        // All layout is delegated to the wrapped TabularView.
         self.inner.layout(cx, constraints, children)
     }
 
+    // =========================================================================
+    // Paint — Row Backgrounds + Content + TabularView Structure
+    // =========================================================================
+    //
+    // INV-LV-181-VIS-1: All visuals are paint-only.
+    // INV-LV-181-VIS-2: Visuals do not alter geometry, layout, or hit-testing.
+    //
+    // Visual state sources (INV-LV-181-VIS read invariants):
+    // - Selection: ordered_selection() (authoritative)
+    // - Focus: focus_state() (via TabularView)
+    // - Hover: hovered_row (ephemeral, local)
+    //
+    // PM-001-R1: All visual state lookup by RowId, never index.
+    // PM-001-R2: Iterates realized_rows() for painting only, not for selection logic.
+    // =========================================================================
+
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
-        // RFC-HAL-181: Paint row backgrounds (selection, focus, hover) before content.
-        // Uses RowProjection geometry offset by rect (body region only).
-        // LEGACY READ — migrate to ordered_selection_state
-        let selection = self.inner.legacy_selection_state();
+        // Read authoritative selection state (not deprecated legacy_selection_state).
+        let selection = self.inner.ordered_selection();
         let focus = self.inner.focus_state();
         let viewport = self.inner.body().viewport();
 
+        // Paint row backgrounds for realized rows only.
+        // PM-001-R2: This iterates realized rows for PAINTING only.
+        // Selection lookup is by RowId (PM-001-R1), not by position in iteration.
         for row_proj in self.inner.body().realized_rows() {
             let row_rect = RectF::new(
                 rect.x + viewport.x,
@@ -224,6 +255,7 @@ impl Widget for ListView {
                 row_proj.height,
             );
 
+            // PM-001-R1: Selection check by RowId, not index.
             if selection.is_selected(row_proj.row_id) {
                 let color = Color::from_linear(0.2, 0.4, 0.8, 0.3);
                 cx.scene.push_rect(row_rect, color, LAYER_CONTENT - 1, None);
@@ -231,25 +263,14 @@ impl Widget for ListView {
                 let color = Color::from_linear(0.3, 0.3, 0.3, 0.15);
                 cx.scene.push_rect(row_rect, color, LAYER_CONTENT - 1, None);
             } else if self.hovered_row == Some(row_proj.row_id) {
+                // INV-LV-181: Hover is paint-only visual affordance.
                 let color = Color::from_linear(0.5, 0.5, 0.5, 0.1);
                 cx.scene.push_rect(row_rect, color, LAYER_CONTENT - 1, None);
             }
         }
 
-        // =========================================================================
-        // PAINT-ONLY ZONE: Content callback invocation (RFC-HAL-173)
-        // =========================================================================
-        // INVARIANT: Callback must NOT mutate state, cache geometry, or dispatch
-        // events. TabularView is passed as &immutable. PaintContext.scene is
-        // append-only for rendering. Any violation breaks scroll sync and
-        // virtualization guarantees. See ContentPaintFn invariants.
-        // =========================================================================
+        // Content paint callback (RFC-HAL-173).
         if let Some(ref paint_content) = self.on_paint_content {
-            #[cfg(debug_assertions)]
-            {
-                // Debug marker: entering paint-only callback zone.
-                // If you're debugging state corruption, check callback implementation.
-            }
             paint_content(cx, rect, &self.inner);
         }
 
@@ -257,140 +278,97 @@ impl Widget for ListView {
         self.inner.paint(cx, rect, children);
     }
 
-    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // =========================================================================
-        // RFC-HAL-180: ListView Interaction → Intent Adapter
-        // =========================================================================
-        // This implementation mirrors List widget (list.rs:2784-2986) exactly.
-        // ListView translates pointer/keyboard events into TabularIntents.
-        // Drag state is interaction-only; selection state owned by TabularView.
-        //
-        // KEY DIFFERENCES from previous implementation (fixing bugs A/B/C):
-        // - PointerDown in Capture phase only (not Target)
-        // - Plain click selects immediately, no drag/capture
-        // - Shift+Down starts drag (sets drag_active, captures pointer)
-        // - Move extends selection only if drag_active
-        // - Up completes drag OR resolves shift+click (if no movement)
-        // - Returns false for Down/Move (never consume), true for Up during drag
-        // =========================================================================
+    // =========================================================================
+    // Event Handling — Intent Interpretation (RFC-HAL-180)
+    // =========================================================================
+    //
+    // INV-LV-180-INT-1: ListView emits intents only; it never executes behavior.
+    // INV-LV-180-INT-2: All semantics reuse existing RFC-defined logic.
+    // INV-LV-180-INT-3: No interaction meaning is cell-specific (row-oriented).
+    //
+    // Interaction mapping:
+    // - Primary click → SelectRow intent (RFC-HAL-178)
+    // - Shift+click → ExtendToRow intent (RFC-HAL-178)
+    // - Ctrl/Cmd+click → ToggleRow intent (RFC-HAL-178)
+    // - Double-click → RowActivateIntent (declarative only)
+    // - Hover → Paint-only (INV-LV-181)
+    // - Arrow keys → Navigation (RFC-HAL-175/176) + Selection (RFC-HAL-178)
+    // - Enter → RowActivateIntent (declarative only)
+    //
+    // PM-001-R1: All row targeting by RowId, never index.
+    // =========================================================================
 
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         match event {
             Event::Pointer(pe) => {
-                // =====================================================================
-                // COORDINATE CONTRACT (mirrors List, list.rs:2787-2792)
-                // =====================================================================
-                // Use global_pos - widget_rect to get widget-local visual coords.
-                // Do NOT use pe.local_pos (includes scroll offset, would double-count).
-                // body.hit_test adds scroll_y internally.
-                // =====================================================================
+                // Compute widget-local coordinates.
+                // Use global_pos - widget_rect (not pe.local_pos which includes scroll offset).
                 let Some(rect) = cx.widget_global_rect() else {
                     return false;
                 };
                 let local_x = pe.global_pos.0 - rect.x;
                 let local_y = pe.global_pos.1 - rect.y;
 
-                // TRACE-LISTVIEW: Log event entry
-                #[cfg(feature = "trace-listview")]
-                if matches!(pe.kind, PointerEventKind::Down | PointerEventKind::Up) {
-                    tracing::info!(
-                        "[LISTVIEW.handle_event] phase={:?} kind={:?} global_pos=({:.1},{:.1}) rect=({:.1},{:.1},{:.1},{:.1}) local=({:.1},{:.1}) mods={:?}",
-                        phase,
-                        pe.kind,
-                        pe.global_pos.0,
-                        pe.global_pos.1,
-                        rect.x,
-                        rect.y,
-                        rect.width,
-                        rect.height,
-                        local_x,
-                        local_y,
-                        pe.modifiers
-                    );
-                }
-
                 match pe.kind {
-                    // =================================================================
-                    // PointerMove: Hover + Drag Selection (list.rs:2805-2838)
-                    // Handle in Capture OR Target (captured events route to Target)
-                    // =================================================================
+                    // =============================================================
+                    // Hover: Paint-only (INV-LV-181-VIS, RFC-HAL-180 §3.4)
+                    // =============================================================
+                    // Hover MAY be used for visual affordance only.
+                    // Hover MUST NOT change selection/focus or emit intents.
+                    // =============================================================
                     PointerEventKind::Move => {
                         if phase == EventPhase::Capture || phase == EventPhase::Target {
                             let hit_cell = self.inner.body().hit_test(local_x, local_y);
-
-                            // RFC-HAL-135: Drag selection (list.rs:2809-2828)
-                            if self.drag_active {
-                                if let (Some(anchor), Some(cell_id)) = (self.drag_anchor, hit_cell)
-                                {
-                                    let current_row = cell_id.row_id;
-                                    // Only update if moved to different row
-                                    if self.drag_last_row != Some(current_row) {
-                                        self.inner.handle_intent(&TabularIntent::Selection(
-                                            SelectionIntent::ExtendToRow {
-                                                row_id: current_row,
-                                            },
-                                        ));
-                                        // Track extension for activation suppression
-                                        if anchor != current_row {
-                                            self.drag_did_extend = true;
-                                        }
-                                        self.drag_last_row = Some(current_row);
-                                    }
-                                }
-                            }
-
-                            // Hover tracking (paint-only, list.rs:2831-2834)
-                            let new_hover = hit_cell.map(|c| c.row_id);
+                            let new_hover = hit_cell.map(|c| c.row_id); // PM-001-R1: RowId
                             if self.hovered_row != new_hover {
                                 self.hovered_row = new_hover;
                             }
                         }
-                        // Never consume Move (list.rs:2837)
+                        // INV-LV-180-INT: Never consume Move.
                         false
                     }
 
-                    // =================================================================
-                    // PointerDown: Selection + Drag Start (list.rs:2851-2920)
-                    // Capture phase ONLY - matches List behavior
-                    // =================================================================
+                    // =============================================================
+                    // Primary Click: Selection Intent (RFC-HAL-180 §3.1, §3.2)
+                    // =============================================================
+                    // - Plain click: SelectRow (RFC-HAL-178)
+                    // - Shift+click: ExtendToRow (RFC-HAL-178)
+                    // - Ctrl/Cmd+click: ToggleRow (RFC-HAL-178)
+                    //
+                    // RFC-HAL-180: "Modifier keys are passed through unchanged.
+                    // Interpretation is delegated entirely to RFC-HAL-178."
+                    // =============================================================
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                         if phase == EventPhase::Capture {
                             let hit_cell = self.inner.body().hit_test(local_x, local_y);
 
                             if let Some(cell_id) = hit_cell {
-                                let row_id = cell_id.row_id;
+                                let row_id = cell_id.row_id; // PM-001-R1: RowId
                                 let column_id = cell_id.column_id;
                                 let is_ctrl_or_cmd = pe.modifiers.ctrl || pe.modifiers.meta;
                                 let is_shift = pe.modifiers.shift;
 
                                 if is_ctrl_or_cmd {
-                                    // Ctrl+Click: toggle selection (list.rs:2872-2888)
+                                    // Ctrl/Cmd+Click: Toggle selection (RFC-HAL-178)
                                     self.inner.handle_intent(&TabularIntent::Selection(
                                         SelectionIntent::ToggleRow { row_id },
                                     ));
-                                    self.inner.handle_intent(&TabularIntent::Focus(
-                                        FocusIntent::RequestFocus { row_id, column_id },
-                                    ));
                                 } else if is_shift {
-                                    // Shift+Down: Start drag session (list.rs:2890-2898)
-                                    // NO selection mutation yet - selection on Move or Up
-                                    self.drag_active = true;
-                                    self.drag_anchor = Some(row_id);
-                                    self.drag_last_row = Some(row_id);
-                                    self.drag_did_extend = false;
-                                    cx.capture_pointer(PointerButton::Primary);
-                                    // Set focus but don't change selection yet
-                                    self.inner.handle_intent(&TabularIntent::Focus(
-                                        FocusIntent::RequestFocus { row_id, column_id },
+                                    // Shift+Click: Extend selection to row (RFC-HAL-178)
+                                    self.inner.handle_intent(&TabularIntent::Selection(
+                                        SelectionIntent::ExtendToRow { row_id },
                                     ));
                                 } else {
-                                    // Plain Click: select single, set focus (list.rs:2904-2907)
+                                    // Plain Click: Select single row (RFC-HAL-178)
                                     self.inner.handle_intent(&TabularIntent::Selection(
                                         SelectionIntent::SelectRow { row_id },
                                     ));
-                                    self.inner.handle_intent(&TabularIntent::Focus(
-                                        FocusIntent::RequestFocus { row_id, column_id },
-                                    ));
                                 }
+
+                                // Set focus (RFC-HAL-175)
+                                self.inner.handle_intent(&TabularIntent::Focus(
+                                    FocusIntent::RequestFocus { row_id, column_id },
+                                ));
                             }
 
                             // Update hover
@@ -399,52 +377,21 @@ impl Widget for ListView {
                                 self.hovered_row = new_hover;
                             }
                         }
-                        // Never consume Down (list.rs:2918-2919)
+                        // INV-LV-180-INT: Never consume Down.
                         false
                     }
 
-                    // =================================================================
-                    // PointerUp: Drag End / Shift+Click Resolution (list.rs:2922-2975)
-                    // Handle in Capture OR Target
-                    // =================================================================
-                    PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
-                        if phase == EventPhase::Capture || phase == EventPhase::Target {
-                            if self.drag_active {
-                                // Capture state before clearing (list.rs:2936-2938)
-                                let did_extend = self.drag_did_extend;
-                                let anchor_row = self.drag_anchor;
-
-                                // Clear all drag state (list.rs:2940-2946)
-                                self.drag_active = false;
-                                self.drag_anchor = None;
-                                self.drag_last_row = None;
-                                self.drag_did_extend = false;
-
-                                // Shift+Click (no drag): extend from anchor (list.rs:2948-2954)
-                                // If did_extend is false, user clicked without moving
-                                if !did_extend {
-                                    if let Some(row_id) = anchor_row {
-                                        // Extend selection to clicked row
-                                        self.inner.handle_intent(&TabularIntent::Selection(
-                                            SelectionIntent::ExtendToRow { row_id },
-                                        ));
-                                    }
-                                }
-
-                                // Consume Up when drag was active (list.rs:2963)
-                                return true;
-                            }
-                        }
-                        false
-                    }
-
-                    // =================================================================
-                    // DoubleClick: Activation (ListView-specific, not in List)
-                    // =================================================================
+                    // =============================================================
+                    // Double-Click: Activation (RFC-HAL-180 §3.3)
+                    // =============================================================
+                    // Emits RowActivateIntent (purely declarative).
+                    // ListView MUST NOT perform activation or mutate state.
+                    // =============================================================
                     PointerEventKind::DoubleClick if pe.button == Some(PointerButton::Primary) => {
                         if phase == EventPhase::Target {
                             let hit_cell = self.inner.body().hit_test(local_x, local_y);
                             if let Some(cell_id) = hit_cell {
+                                // PM-001-R1: Activation by RowId
                                 self.emit_activate(cell_id.row_id);
                                 return true;
                             }
@@ -456,34 +403,33 @@ impl Widget for ListView {
                 }
             }
 
-            // =====================================================================
-            // Keyboard: Navigation + Selection (mirrors List, list.rs:1906-2031)
-            // Target phase only
-            // =====================================================================
+            // =================================================================
+            // Keyboard: Navigation + Selection + Activation (RFC-HAL-180 §4)
+            // =================================================================
+            // - Arrow keys: RFC-HAL-175 navigation + RFC-HAL-178 selection
+            // - Enter: RowActivateIntent (declarative only)
+            // - Space: ToggleRow (RFC-HAL-178)
+            // - Escape: ClearSelection (RFC-HAL-178)
+            //
+            // RFC-HAL-180: "ListView does not define new key bindings."
+            // All keyboard semantics reuse RFC-HAL-175/176/178.
+            // =================================================================
             Event::Key(ke) if phase == EventPhase::Target && ke.is_down => {
-                // TRACE-LISTVIEW: Log keyboard event
-                #[cfg(feature = "trace-listview")]
-                tracing::info!(
-                    "[LISTVIEW.handle_event] KEY phase={:?} key={:?} mods={:?}",
-                    phase,
-                    ke.key_code,
-                    ke.modifiers
-                );
-
                 let shift = ke.modifiers.shift;
                 let ctrl_or_cmd = ke.modifiers.ctrl || ke.modifiers.meta;
 
                 match ke.key_code {
-                    // Enter: Activate focused row (list.rs:2004)
+                    // Enter: Activate focused row (RFC-HAL-180 §4.3)
                     KeyCode::Enter => {
                         if let Some(cell_id) = self.inner.focus_state().focused() {
+                            // PM-001-R1: Activation by RowId
                             self.emit_activate(cell_id.row_id);
                             return true;
                         }
                         false
                     }
 
-                    // Up/Down navigation (list.rs:1916-1940)
+                    // Arrow navigation (RFC-HAL-175) + selection (RFC-HAL-178)
                     KeyCode::Up | KeyCode::Down => {
                         let direction = if ke.key_code == KeyCode::Up {
                             NavigationDirection::Up
@@ -497,36 +443,34 @@ impl Widget for ListView {
                             .focused()
                             .map(|c| (c.row_id, c.column_id));
 
-                        // Navigate focus
+                        // Navigate focus (RFC-HAL-175)
                         self.inner.handle_intent(&TabularIntent::Focus(
                             FocusIntent::RequestNavigate { from, direction },
                         ));
 
-                        // Update selection based on modifiers (list.rs behavior)
+                        // Update selection based on modifiers (RFC-HAL-178)
                         if let Some(cell_id) = self.inner.focus_state().focused() {
                             if shift {
-                                // Shift+Arrow: extend selection (list.rs:1917-1919)
+                                // Shift+Arrow: Extend selection
                                 self.inner.handle_intent(&TabularIntent::Selection(
                                     SelectionIntent::ExtendToRow {
                                         row_id: cell_id.row_id,
                                     },
                                 ));
-                            } else if ctrl_or_cmd {
-                                // Ctrl+Arrow: move focus only, no selection change
-                                // (list.rs:1920-1922) - already moved focus above
-                            } else {
-                                // Plain arrow: move focus and select (list.rs:1927)
+                            } else if !ctrl_or_cmd {
+                                // Plain arrow: Move focus and select
                                 self.inner.handle_intent(&TabularIntent::Selection(
                                     SelectionIntent::SelectRow {
                                         row_id: cell_id.row_id,
                                     },
                                 ));
                             }
+                            // Ctrl+Arrow: Move focus only, no selection change
                         }
                         true
                     }
 
-                    // Home/End navigation (list.rs:1942-1965)
+                    // Home/End navigation
                     KeyCode::Home | KeyCode::End => {
                         let direction = if ke.key_code == KeyCode::Home {
                             NavigationDirection::Home
@@ -562,7 +506,7 @@ impl Widget for ListView {
                         true
                     }
 
-                    // PageUp/PageDown (list.rs:1966-1998)
+                    // PageUp/PageDown navigation
                     KeyCode::PageUp | KeyCode::PageDown => {
                         let direction = if ke.key_code == KeyCode::PageUp {
                             NavigationDirection::PageUp
@@ -598,7 +542,7 @@ impl Widget for ListView {
                         true
                     }
 
-                    // Space: toggle focused row (list.rs:2001)
+                    // Space: Toggle focused row (RFC-HAL-178)
                     KeyCode::Space => {
                         if let Some(cell_id) = self.inner.focus_state().focused() {
                             self.inner.handle_intent(&TabularIntent::Selection(
@@ -611,7 +555,7 @@ impl Widget for ListView {
                         false
                     }
 
-                    // Escape: clear selection (list.rs:2005-2020)
+                    // Escape: Clear selection (RFC-HAL-178)
                     KeyCode::Escape => {
                         self.inner.handle_intent(&TabularIntent::Selection(
                             SelectionIntent::ClearSelection,
@@ -641,10 +585,7 @@ impl Widget for ListView {
 }
 
 // =============================================================================
-// TESTS: RFC-HAL-179/180/181/182 Compliance
-// =============================================================================
-//
-// Run with: cargo test --lib --features list-view-tests list_view::tests
+// Tests: RFC Compliance (run with cargo test --lib --features list-view-tests)
 // =============================================================================
 #[cfg(all(test, feature = "list-view-tests"))]
 mod tests {
@@ -664,26 +605,16 @@ mod tests {
     }
 
     // =========================================================================
-    // CRITICAL: Guard-based mutation detection (RFC-HAL-178/179)
-    // =========================================================================
-    //
-    // This test FAILS if ListView mutates selection/focus state.
-    // It exercises ListView's own code paths (emit_activate, hover update)
-    // and asserts state is unchanged.
+    // INV-LV-179-SEM-3: ListView owns no persistent state
     // =========================================================================
 
-    /// ListView's own methods must not mutate selection/focus.
-    /// RFC-HAL-178/179: Selection/focus owned by TabularView only.
-    ///
-    /// This test would FAIL if someone added `self.inner.handle_intent(...)`
-    /// inside ListView's emit_activate or hover tracking.
     #[test]
     fn listview_own_paths_do_not_mutate_state() {
         let mut tv = make_test_tabular_view();
         let rows: Vec<RowId> = tv.body().row_model().rows().to_vec();
         let col_id = tv.column_model().columns()[0].id;
 
-        // Set up known initial state via TabularView
+        // Set up known initial state
         tv.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
             row_id: rows[0],
         }));
@@ -692,55 +623,44 @@ mod tests {
             column_id: col_id,
         }));
 
-        // Snapshot state before ListView operations
+        // Snapshot before
         let selection_before: Vec<RowId> = tv
-            .legacy_selection_state()
-            .selected_rows()
-            .iter()
+            .ordered_selection()
+            .selected_keys_iter()
             .copied()
             .collect();
         let focus_before = tv.focus_state().focused();
 
-        // Wrap in ListView
         let mut lv = ListView::new(tv);
 
-        // Exercise ListView's OWN code paths (not TabularView delegation):
-        // 1. emit_activate (should only call callback, not mutate state)
+        // Exercise ListView's own code paths (emit_activate, hover)
         lv.emit_activate(rows[2]);
         lv.emit_activate(rows[3]);
-
-        // 2. hover update (should only set hovered_row, not mutate selection/focus)
         lv.hovered_row = Some(rows[4]);
         lv.hovered_row = Some(rows[5]);
         lv.hovered_row = None;
 
-        // Snapshot state after ListView operations
+        // Snapshot after
         let selection_after: Vec<RowId> = lv
             .tabular_view()
-            .legacy_selection_state()
-            .selected_rows()
-            .iter()
+            .ordered_selection()
+            .selected_keys_iter()
             .copied()
             .collect();
         let focus_after = lv.tabular_view().focus_state().focused();
 
-        // CRITICAL ASSERTION: State must be identical
+        // State must be identical
         assert_eq!(
             selection_before, selection_after,
-            "ListView mutated selection state! This violates RFC-HAL-178/179."
+            "ListView mutated selection state!"
         );
-        assert_eq!(
-            focus_before, focus_after,
-            "ListView mutated focus state! This violates RFC-HAL-178/179."
-        );
+        assert_eq!(focus_before, focus_after, "ListView mutated focus state!");
     }
 
     // =========================================================================
-    // RFC-HAL-180: ListView emits only row-targeted intents
+    // INV-LV-180-INT-1: ListView emits intents only
     // =========================================================================
 
-    /// ListView activation callback receives RowActivateIntent with correct RowId.
-    /// RFC-HAL-180: Activation emits row-targeted intent.
     #[test]
     fn activation_callback_receives_row_id() {
         let tv = make_test_tabular_view();
@@ -754,12 +674,9 @@ mod tests {
         });
 
         lv.emit_activate(first_row);
-
         assert_eq!(*received_row.lock().unwrap(), Some(first_row));
     }
 
-    /// Activation counter tracks emit_activate calls.
-    /// RFC-HAL-180: ListView emits intents, never performs actions.
     #[test]
     fn activation_emits_intent_only() {
         let tv = make_test_tabular_view();
@@ -780,11 +697,9 @@ mod tests {
     }
 
     // =========================================================================
-    // RFC-HAL-181: Visual state is paint-only
+    // INV-LV-181-VIS: Hover is paint-only
     // =========================================================================
 
-    /// hovered_row is paint-only state; it does not influence event handling.
-    /// RFC-HAL-181: Hover highlight is visual affordance only.
     #[test]
     fn hover_state_is_paint_only() {
         let tv = make_test_tabular_view();
@@ -793,21 +708,15 @@ mod tests {
         let mut lv = ListView::new(tv);
         lv.hovered_row = Some(first_row);
 
-        // Hover state does not affect selection or focus
-        assert!(
-            !lv.tabular_view()
-                .legacy_selection_state()
-                .is_selected(first_row)
-        );
+        // Hover does not affect selection or focus
+        assert!(!lv.tabular_view().ordered_selection().is_selected(first_row));
         assert!(lv.tabular_view().focus_state().focused().is_none());
     }
 
     // =========================================================================
-    // RFC-HAL-182: Composition invariant
+    // INV-LV-182-COMP-1: ListView wraps exactly one TabularView
     // =========================================================================
 
-    /// ListView wraps exactly one TabularView.
-    /// RFC-HAL-182: Composition structure.
     #[test]
     fn wraps_exactly_one_tabular_view() {
         let tv = make_test_tabular_view();
@@ -821,17 +730,9 @@ mod tests {
     }
 
     // =========================================================================
-    // Removal invariant: Removing ListView changes visuals only (RFC-HAL-179)
-    // =========================================================================
-    //
-    // This test replays a SEQUENCE of intents on both bare TabularView and
-    // ListView-wrapped TabularView, then asserts identical resulting state.
+    // Removal Invariant: TabularView behavior identical with/without ListView
     // =========================================================================
 
-    /// TabularView behavior is identical with or without ListView wrapper.
-    /// RFC-HAL-179: ListView = TabularView + list-oriented meaning.
-    ///
-    /// Replays ≥2 intents (selection + focus + toggle) and asserts identical state.
     #[test]
     fn removal_invariant_intent_replay() {
         let mut tv1 = make_test_tabular_view();
@@ -842,13 +743,7 @@ mod tests {
         let col1 = tv1.column_model().columns()[0].id;
         let col2 = tv2.column_model().columns()[0].id;
 
-        // Intent sequence to replay on both:
-        // 1. Select row 0
-        // 2. Focus row 1, col 0
-        // 3. Toggle row 2 into selection
-        // 4. Clear focus
-
-        // Apply to tv1 (will be wrapped)
+        // Apply intents to tv1 (will be wrapped)
         tv1.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
             row_id: rows1[0],
         }));
@@ -861,7 +756,7 @@ mod tests {
         }));
         tv1.handle_intent(&TabularIntent::Focus(FocusIntent::RequestClearFocus));
 
-        // Apply to tv2 (bare)
+        // Apply intents to tv2 (bare)
         tv2.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
             row_id: rows2[0],
         }));
@@ -877,24 +772,22 @@ mod tests {
         // Wrap tv1 in ListView
         let lv = ListView::new(tv1);
 
-        // Compare selection state (by index, since RowIds differ)
+        // Compare selection state (by index)
         let sel1: Vec<usize> = lv
             .tabular_view()
-            .legacy_selection_state()
-            .selected_rows()
-            .iter()
+            .ordered_selection()
+            .selected_keys_iter()
             .filter_map(|r| rows1.iter().position(|&x| x == *r))
             .collect();
         let sel2: Vec<usize> = tv2
-            .legacy_selection_state()
-            .selected_rows()
-            .iter()
+            .ordered_selection()
+            .selected_keys_iter()
             .filter_map(|r| rows2.iter().position(|&x| x == *r))
             .collect();
 
         assert_eq!(sel1, sel2, "Selection state differs after intent replay");
 
-        // Compare focus state (by row index)
+        // Compare focus state
         let focus1 = lv
             .tabular_view()
             .focus_state()
