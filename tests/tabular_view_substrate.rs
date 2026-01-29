@@ -101,15 +101,15 @@ fn inv_api_select_row() {
     let (mut view, row_ids) = create_view();
 
     // Initially no selection
-    assert!(!view.selection_state().has_selection());
+    assert!(!view.legacy_selection_state().has_selection());
 
     // Select row 25
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
         row_id: row_ids[25],
     }));
 
-    assert!(view.selection_state().is_selected(row_ids[25]));
-    assert_eq!(view.selection_state().count(), 1);
+    assert!(view.legacy_selection_state().is_selected(row_ids[25]));
+    assert_eq!(view.legacy_selection_state().count(), 1);
 }
 
 #[test]
@@ -127,11 +127,11 @@ fn inv_api_range_selection() {
     }));
 
     // Should have 11 rows selected (20-30 inclusive)
-    assert_eq!(view.selection_state().count(), 11);
+    assert_eq!(view.legacy_selection_state().count(), 11);
 
     for i in 20..=30 {
         assert!(
-            view.selection_state().is_selected(row_ids[i]),
+            view.legacy_selection_state().is_selected(row_ids[i]),
             "Row {} should be selected",
             i
         );
@@ -149,12 +149,12 @@ fn inv_api_clear_selection() {
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
         row_id: row_ids[20],
     }));
-    assert!(view.selection_state().has_selection());
+    assert!(view.legacy_selection_state().has_selection());
 
     // Clear
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ClearSelection));
-    assert!(!view.selection_state().has_selection());
-    assert_eq!(view.selection_state().count(), 0);
+    assert!(!view.legacy_selection_state().has_selection());
+    assert_eq!(view.legacy_selection_state().count(), 0);
 }
 
 // =============================================================================
@@ -179,7 +179,7 @@ fn inv_api_focus_selection_independence() {
 
     // Both should be independent
     assert!(
-        view.selection_state().is_selected(row_ids[30]),
+        view.legacy_selection_state().is_selected(row_ids[30]),
         "Selection should remain"
     );
     assert_eq!(
@@ -201,8 +201,8 @@ fn inv_api_focus_selection_independence() {
 
     // Selection unchanged
     assert!(
-        view.selection_state().is_selected(row_ids[30]),
+        view.legacy_selection_state().is_selected(row_ids[30]),
         "Selection should not change with focus navigation"
     );
-    assert_eq!(view.selection_state().count(), 1);
+    assert_eq!(view.legacy_selection_state().count(), 1);
 }

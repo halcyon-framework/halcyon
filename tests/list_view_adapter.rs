@@ -72,7 +72,12 @@ fn adapter_selection_via_intent() {
     let (mut list_view, row_ids) = create_list_view();
 
     // Initially no selection
-    assert!(!list_view.tabular_view().selection_state().has_selection());
+    assert!(
+        !list_view
+            .tabular_view()
+            .legacy_selection_state()
+            .has_selection()
+    );
 
     // Select row through TabularView (as adapter would after translating click)
     list_view
@@ -85,10 +90,10 @@ fn adapter_selection_via_intent() {
     assert!(
         list_view
             .tabular_view()
-            .selection_state()
+            .legacy_selection_state()
             .is_selected(row_ids[50])
     );
-    assert_eq!(list_view.tabular_view().selection_state().count(), 1);
+    assert_eq!(list_view.tabular_view().legacy_selection_state().count(), 1);
 }
 
 #[test]
@@ -110,12 +115,15 @@ fn adapter_range_selection_via_intent() {
         }));
 
     // 11 rows selected (100-110 inclusive)
-    assert_eq!(list_view.tabular_view().selection_state().count(), 11);
+    assert_eq!(
+        list_view.tabular_view().legacy_selection_state().count(),
+        11
+    );
     for i in 100..=110 {
         assert!(
             list_view
                 .tabular_view()
-                .selection_state()
+                .legacy_selection_state()
                 .is_selected(row_ids[i]),
             "Row {} should be selected",
             i
@@ -215,7 +223,7 @@ fn adapter_selection_survives_scroll() {
     assert!(
         list_view
             .tabular_view()
-            .selection_state()
+            .legacy_selection_state()
             .is_selected(row_ids[500]),
         "Selection should survive scroll to top"
     );
@@ -230,7 +238,7 @@ fn adapter_selection_survives_scroll() {
     assert!(
         list_view
             .tabular_view()
-            .selection_state()
+            .legacy_selection_state()
             .is_selected(row_ids[500]),
         "Selection should survive scroll to bottom"
     );
@@ -264,7 +272,7 @@ fn adapter_focus_selection_independence() {
     assert!(
         list_view
             .tabular_view()
-            .selection_state()
+            .legacy_selection_state()
             .is_selected(row_ids[100]),
         "Selection should remain at row 100"
     );
@@ -298,11 +306,11 @@ fn adapter_focus_selection_independence() {
     assert!(
         list_view
             .tabular_view()
-            .selection_state()
+            .legacy_selection_state()
             .is_selected(row_ids[100]),
         "Selection should not change with focus navigation"
     );
-    assert_eq!(list_view.tabular_view().selection_state().count(), 1);
+    assert_eq!(list_view.tabular_view().legacy_selection_state().count(), 1);
 
     // Focus moved
     let focused = list_view.tabular_view().focus_state().focused().unwrap();
@@ -330,7 +338,11 @@ fn adapter_owns_no_selection_state() {
 
     // Get reference to TabularView, check selection
     let tabular_ref = list_view.tabular_view();
-    assert!(tabular_ref.selection_state().is_selected(row_ids[10]));
+    assert!(
+        tabular_ref
+            .legacy_selection_state()
+            .is_selected(row_ids[10])
+    );
 
     // Clear selection through TabularView
     list_view
@@ -338,6 +350,11 @@ fn adapter_owns_no_selection_state() {
         .handle_intent(&TabularIntent::Selection(SelectionIntent::ClearSelection));
 
     // Selection cleared - ListView has no shadow state
-    assert!(!list_view.tabular_view().selection_state().has_selection());
-    assert_eq!(list_view.tabular_view().selection_state().count(), 0);
+    assert!(
+        !list_view
+            .tabular_view()
+            .legacy_selection_state()
+            .has_selection()
+    );
+    assert_eq!(list_view.tabular_view().legacy_selection_state().count(), 0);
 }

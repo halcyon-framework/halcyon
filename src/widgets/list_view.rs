@@ -212,7 +212,7 @@ impl Widget for ListView {
         // RFC-HAL-181: Paint row backgrounds (selection, focus, hover) before content.
         // Uses RowProjection geometry offset by rect (body region only).
         // LEGACY READ — migrate to ordered_selection_state
-        let selection = self.inner.selection_state();
+        let selection = self.inner.legacy_selection_state();
         let focus = self.inner.focus_state();
         let viewport = self.inner.body().viewport();
 
@@ -694,7 +694,7 @@ mod tests {
 
         // Snapshot state before ListView operations
         let selection_before: Vec<RowId> = tv
-            .selection_state()
+            .legacy_selection_state()
             .selected_rows()
             .iter()
             .copied()
@@ -717,7 +717,7 @@ mod tests {
         // Snapshot state after ListView operations
         let selection_after: Vec<RowId> = lv
             .tabular_view()
-            .selection_state()
+            .legacy_selection_state()
             .selected_rows()
             .iter()
             .copied()
@@ -794,7 +794,11 @@ mod tests {
         lv.hovered_row = Some(first_row);
 
         // Hover state does not affect selection or focus
-        assert!(!lv.tabular_view().selection_state().is_selected(first_row));
+        assert!(
+            !lv.tabular_view()
+                .legacy_selection_state()
+                .is_selected(first_row)
+        );
         assert!(lv.tabular_view().focus_state().focused().is_none());
     }
 
@@ -876,13 +880,13 @@ mod tests {
         // Compare selection state (by index, since RowIds differ)
         let sel1: Vec<usize> = lv
             .tabular_view()
-            .selection_state()
+            .legacy_selection_state()
             .selected_rows()
             .iter()
             .filter_map(|r| rows1.iter().position(|&x| x == *r))
             .collect();
         let sel2: Vec<usize> = tv2
-            .selection_state()
+            .legacy_selection_state()
             .selected_rows()
             .iter()
             .filter_map(|r| rows2.iter().position(|&x| x == *r))

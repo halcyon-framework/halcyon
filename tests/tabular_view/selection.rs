@@ -74,12 +74,12 @@ fn test_select_row() {
         row_id: ids[2],
     }));
 
-    assert!(view.selection_state().has_selection());
-    assert_eq!(view.selection_state().anchor(), Some(ids[2]));
-    assert_eq!(view.selection_state().selected_rows(), &[ids[2]]);
-    assert_eq!(view.selection_state().count(), 1);
-    assert!(view.selection_state().is_selected(ids[2]));
-    assert!(!view.selection_state().is_selected(ids[0]));
+    assert!(view.legacy_selection_state().has_selection());
+    assert_eq!(view.legacy_selection_state().anchor(), Some(ids[2]));
+    assert_eq!(view.legacy_selection_state().selected_rows(), &[ids[2]]);
+    assert_eq!(view.legacy_selection_state().count(), 1);
+    assert!(view.legacy_selection_state().is_selected(ids[2]));
+    assert!(!view.legacy_selection_state().is_selected(ids[0]));
 }
 
 // =============================================================================
@@ -103,15 +103,15 @@ fn test_select_row_clears_previous() {
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
         row_id: ids[1],
     }));
-    assert_eq!(view.selection_state().count(), 1);
+    assert_eq!(view.legacy_selection_state().count(), 1);
 
     // Select row 3 — should clear previous
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
         row_id: ids[3],
     }));
-    assert_eq!(view.selection_state().count(), 1);
-    assert_eq!(view.selection_state().selected_rows(), &[ids[3]]);
-    assert!(!view.selection_state().is_selected(ids[1]));
+    assert_eq!(view.legacy_selection_state().count(), 1);
+    assert_eq!(view.legacy_selection_state().selected_rows(), &[ids[3]]);
+    assert!(!view.legacy_selection_state().is_selected(ids[1]));
 }
 
 // =============================================================================
@@ -177,8 +177,8 @@ fn test_extend_no_anchor() {
         row_id: ids[3],
     }));
 
-    assert_eq!(view.selection_state().anchor(), Some(ids[3]));
-    assert_eq!(view.selection_state().selected_rows(), &[ids[3]]);
+    assert_eq!(view.legacy_selection_state().anchor(), Some(ids[3]));
+    assert_eq!(view.legacy_selection_state().selected_rows(), &[ids[3]]);
 }
 
 // =============================================================================
@@ -208,13 +208,13 @@ fn test_extend_range() {
         row_id: ids[3],
     }));
 
-    assert_eq!(view.selection_state().anchor(), Some(ids[1]));
-    assert_eq!(view.selection_state().count(), 3);
-    assert!(view.selection_state().is_selected(ids[1]));
-    assert!(view.selection_state().is_selected(ids[2]));
-    assert!(view.selection_state().is_selected(ids[3]));
-    assert!(!view.selection_state().is_selected(ids[0]));
-    assert!(!view.selection_state().is_selected(ids[4]));
+    assert_eq!(view.legacy_selection_state().anchor(), Some(ids[1]));
+    assert_eq!(view.legacy_selection_state().count(), 3);
+    assert!(view.legacy_selection_state().is_selected(ids[1]));
+    assert!(view.legacy_selection_state().is_selected(ids[2]));
+    assert!(view.legacy_selection_state().is_selected(ids[3]));
+    assert!(!view.legacy_selection_state().is_selected(ids[0]));
+    assert!(!view.legacy_selection_state().is_selected(ids[4]));
 }
 
 // =============================================================================
@@ -244,10 +244,10 @@ fn test_extend_range_reverse() {
         row_id: ids[1],
     }));
 
-    assert_eq!(view.selection_state().count(), 3);
-    assert!(view.selection_state().is_selected(ids[1]));
-    assert!(view.selection_state().is_selected(ids[2]));
-    assert!(view.selection_state().is_selected(ids[3]));
+    assert_eq!(view.legacy_selection_state().count(), 3);
+    assert!(view.legacy_selection_state().is_selected(ids[1]));
+    assert!(view.legacy_selection_state().is_selected(ids[2]));
+    assert!(view.legacy_selection_state().is_selected(ids[3]));
 }
 
 // =============================================================================
@@ -271,24 +271,24 @@ fn test_toggle_row() {
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
         row_id: ids[1],
     }));
-    assert!(view.selection_state().is_selected(ids[1]));
-    assert_eq!(view.selection_state().anchor(), Some(ids[1]));
+    assert!(view.legacy_selection_state().is_selected(ids[1]));
+    assert_eq!(view.legacy_selection_state().anchor(), Some(ids[1]));
 
     // Toggle another on
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
         row_id: ids[3],
     }));
-    assert!(view.selection_state().is_selected(ids[1]));
-    assert!(view.selection_state().is_selected(ids[3]));
-    assert_eq!(view.selection_state().count(), 2);
+    assert!(view.legacy_selection_state().is_selected(ids[1]));
+    assert!(view.legacy_selection_state().is_selected(ids[3]));
+    assert_eq!(view.legacy_selection_state().count(), 2);
 
     // Toggle first off
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
         row_id: ids[1],
     }));
-    assert!(!view.selection_state().is_selected(ids[1]));
-    assert!(view.selection_state().is_selected(ids[3]));
-    assert_eq!(view.selection_state().count(), 1);
+    assert!(!view.legacy_selection_state().is_selected(ids[1]));
+    assert!(view.legacy_selection_state().is_selected(ids[3]));
+    assert_eq!(view.legacy_selection_state().count(), 1);
 }
 
 // =============================================================================
@@ -314,14 +314,14 @@ fn test_clear_selection() {
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
         row_id: ids[2],
     }));
-    assert_eq!(view.selection_state().count(), 3);
-    assert!(view.selection_state().anchor().is_some());
+    assert_eq!(view.legacy_selection_state().count(), 3);
+    assert!(view.legacy_selection_state().anchor().is_some());
 
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ClearSelection));
 
-    assert!(!view.selection_state().has_selection());
-    assert!(view.selection_state().anchor().is_none());
-    assert_eq!(view.selection_state().count(), 0);
+    assert!(!view.legacy_selection_state().has_selection());
+    assert!(view.legacy_selection_state().anchor().is_none());
+    assert_eq!(view.legacy_selection_state().count(), 0);
 }
 
 // =============================================================================
@@ -334,9 +334,9 @@ fn test_clear_selection_noop_when_empty() {
     view.add_column(Column::new(100.0));
     view.add_row(RowId::new());
 
-    let version_before = view.selection_state().version();
+    let version_before = view.legacy_selection_state().version();
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ClearSelection));
-    assert_eq!(view.selection_state().version(), version_before);
+    assert_eq!(view.legacy_selection_state().version(), version_before);
 }
 
 // =============================================================================
@@ -368,7 +368,7 @@ fn test_edit_begin_clears_selection() {
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
         row_id: ids[3],
     }));
-    assert_eq!(view.selection_state().count(), 4);
+    assert_eq!(view.legacy_selection_state().count(), 4);
 
     // Begin edit — selection must be cleared
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
@@ -376,8 +376,8 @@ fn test_edit_begin_clears_selection() {
         column_id: col_id,
     }));
 
-    assert!(!view.selection_state().has_selection());
-    assert!(view.selection_state().anchor().is_none());
+    assert!(!view.legacy_selection_state().has_selection());
+    assert!(view.legacy_selection_state().anchor().is_none());
     assert!(view.is_editing());
 }
 
@@ -398,25 +398,25 @@ fn test_version_monotonic() {
         })
         .collect();
 
-    assert_eq!(view.selection_state().version(), 0);
+    assert_eq!(view.legacy_selection_state().version(), 0);
 
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
         row_id: ids[0],
     }));
-    assert_eq!(view.selection_state().version(), 1);
+    assert_eq!(view.legacy_selection_state().version(), 1);
 
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
         row_id: ids[2],
     }));
-    assert_eq!(view.selection_state().version(), 2);
+    assert_eq!(view.legacy_selection_state().version(), 2);
 
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
         row_id: ids[1],
     }));
-    assert_eq!(view.selection_state().version(), 3);
+    assert_eq!(view.legacy_selection_state().version(), 3);
 
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ClearSelection));
-    assert_eq!(view.selection_state().version(), 4);
+    assert_eq!(view.legacy_selection_state().version(), 4);
 }
 
 // =============================================================================
@@ -444,7 +444,7 @@ fn test_selection_sticky_across_sort() {
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
         row_id: ids[3],
     }));
-    let sel_version = view.selection_state().version();
+    let sel_version = view.legacy_selection_state().version();
 
     // Apply sort
     view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
@@ -453,10 +453,10 @@ fn test_selection_sticky_across_sort() {
     }));
 
     // Selection unchanged (identity-sticky)
-    assert_eq!(view.selection_state().version(), sel_version);
-    assert!(view.selection_state().is_selected(ids[1]));
-    assert!(view.selection_state().is_selected(ids[3]));
-    assert_eq!(view.selection_state().count(), 2);
+    assert_eq!(view.legacy_selection_state().version(), sel_version);
+    assert!(view.legacy_selection_state().is_selected(ids[1]));
+    assert!(view.legacy_selection_state().is_selected(ids[3]));
+    assert_eq!(view.legacy_selection_state().count(), 2);
 }
 
 // =============================================================================
@@ -491,15 +491,15 @@ fn test_selection_sticky_across_tree_collapse() {
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
         row_id: ids[3],
     }));
-    let sel_version = view.selection_state().version();
+    let sel_version = view.legacy_selection_state().version();
 
     // Collapse parent (node 1) — rows 2, 3 become hidden
     view.handle_intent(&TabularIntent::Tree(TreeIntent::Collapse { row_index: 1 }));
 
     // Selection still contains ids[2] and ids[3] (identity-sticky)
-    assert_eq!(view.selection_state().version(), sel_version);
-    assert!(view.selection_state().is_selected(ids[2]));
-    assert!(view.selection_state().is_selected(ids[3]));
+    assert_eq!(view.legacy_selection_state().version(), sel_version);
+    assert!(view.legacy_selection_state().is_selected(ids[2]));
+    assert!(view.legacy_selection_state().is_selected(ids[3]));
 }
 
 // =============================================================================
@@ -523,14 +523,14 @@ fn test_selection_sticky_across_scroll() {
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
         row_id: ids[5],
     }));
-    let sel_version = view.selection_state().version();
+    let sel_version = view.legacy_selection_state().version();
 
     // Scroll far (simulated via set_scroll_y)
     view.set_scroll_y(500.0);
 
     // Selection unchanged
-    assert_eq!(view.selection_state().version(), sel_version);
-    assert!(view.selection_state().is_selected(ids[5]));
+    assert_eq!(view.legacy_selection_state().version(), sel_version);
+    assert!(view.legacy_selection_state().is_selected(ids[5]));
 }
 
 // =============================================================================
@@ -568,12 +568,12 @@ fn test_extend_uses_sorted_order() {
         row_id: ids[2],
     }));
 
-    assert_eq!(view.selection_state().count(), 3);
-    assert!(view.selection_state().is_selected(ids[4]));
-    assert!(view.selection_state().is_selected(ids[3]));
-    assert!(view.selection_state().is_selected(ids[2]));
-    assert!(!view.selection_state().is_selected(ids[1]));
-    assert!(!view.selection_state().is_selected(ids[0]));
+    assert_eq!(view.legacy_selection_state().count(), 3);
+    assert!(view.legacy_selection_state().is_selected(ids[4]));
+    assert!(view.legacy_selection_state().is_selected(ids[3]));
+    assert!(view.legacy_selection_state().is_selected(ids[2]));
+    assert!(!view.legacy_selection_state().is_selected(ids[1]));
+    assert!(!view.legacy_selection_state().is_selected(ids[0]));
 }
 
 // =============================================================================
@@ -614,13 +614,13 @@ fn test_extend_uses_tree_visible_order() {
         row_id: ids[4],
     }));
 
-    assert_eq!(view.selection_state().count(), 3);
-    assert!(view.selection_state().is_selected(ids[0]));
-    assert!(view.selection_state().is_selected(ids[1]));
-    assert!(view.selection_state().is_selected(ids[4]));
+    assert_eq!(view.legacy_selection_state().count(), 3);
+    assert!(view.legacy_selection_state().is_selected(ids[0]));
+    assert!(view.legacy_selection_state().is_selected(ids[1]));
+    assert!(view.legacy_selection_state().is_selected(ids[4]));
     // Hidden rows NOT selected
-    assert!(!view.selection_state().is_selected(ids[2]));
-    assert!(!view.selection_state().is_selected(ids[3]));
+    assert!(!view.legacy_selection_state().is_selected(ids[2]));
+    assert!(!view.legacy_selection_state().is_selected(ids[3]));
 }
 
 // =============================================================================
@@ -652,7 +652,7 @@ fn test_focus_selection_independent() {
         row_id: ids[3],
     }));
     assert_eq!(view.focus_state().focused().unwrap().row_id, ids[0]);
-    assert!(view.selection_state().is_selected(ids[3]));
+    assert!(view.legacy_selection_state().is_selected(ids[3]));
 
     // Navigate focus — selection unchanged
     view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
@@ -660,8 +660,8 @@ fn test_focus_selection_independent() {
         direction: NavigationDirection::Down,
     }));
     assert_eq!(view.focus_state().focused().unwrap().row_id, ids[1]);
-    assert!(view.selection_state().is_selected(ids[3]));
-    assert!(!view.selection_state().is_selected(ids[1]));
+    assert!(view.legacy_selection_state().is_selected(ids[3]));
+    assert!(!view.legacy_selection_state().is_selected(ids[1]));
 }
 
 // =============================================================================
@@ -685,19 +685,19 @@ fn test_anchor_cleared_when_toggle_removes_anchor_row() {
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
         row_id: ids[0],
     }));
-    assert_eq!(view.selection_state().anchor(), Some(ids[0]));
+    assert_eq!(view.legacy_selection_state().anchor(), Some(ids[0]));
 
     // Toggle on ids[2]
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
         row_id: ids[2],
     }));
-    assert_eq!(view.selection_state().anchor(), Some(ids[0]));
+    assert_eq!(view.legacy_selection_state().anchor(), Some(ids[0]));
 
     // Toggle off ids[0] — anchor moves to first remaining (ids[2])
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
         row_id: ids[0],
     }));
-    assert_eq!(view.selection_state().anchor(), Some(ids[2]));
+    assert_eq!(view.legacy_selection_state().anchor(), Some(ids[2]));
 }
 
 // =============================================================================
@@ -735,7 +735,7 @@ fn test_selection_during_edit_cancels_edit() {
     }));
 
     assert!(!view.is_editing());
-    assert!(view.selection_state().is_selected(ids[2]));
+    assert!(view.legacy_selection_state().is_selected(ids[2]));
 }
 
 // =============================================================================
@@ -762,17 +762,17 @@ fn test_extend_replaces_selection() {
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
         row_id: ids[3],
     }));
-    assert_eq!(view.selection_state().count(), 3);
+    assert_eq!(view.legacy_selection_state().count(), 3);
 
     // Extend to 0 → rows 0,1 (replaces previous range)
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
         row_id: ids[0],
     }));
-    assert_eq!(view.selection_state().count(), 2);
-    assert!(view.selection_state().is_selected(ids[0]));
-    assert!(view.selection_state().is_selected(ids[1]));
-    assert!(!view.selection_state().is_selected(ids[2]));
-    assert!(!view.selection_state().is_selected(ids[3]));
+    assert_eq!(view.legacy_selection_state().count(), 2);
+    assert!(view.legacy_selection_state().is_selected(ids[0]));
+    assert!(view.legacy_selection_state().is_selected(ids[1]));
+    assert!(!view.legacy_selection_state().is_selected(ids[2]));
+    assert!(!view.legacy_selection_state().is_selected(ids[3]));
 }
 
 // =============================================================================
@@ -802,7 +802,7 @@ fn test_sort_does_not_clear_selection() {
         direction: Some(SortDirection::Ascending),
     }));
 
-    assert!(view.selection_state().is_selected(ids[1]));
+    assert!(view.legacy_selection_state().is_selected(ids[1]));
 }
 
 // =============================================================================
@@ -834,7 +834,7 @@ fn test_tree_does_not_clear_selection() {
 
     view.handle_intent(&TabularIntent::Tree(TreeIntent::Collapse { row_index: 1 }));
 
-    assert!(view.selection_state().is_selected(ids[0]));
+    assert!(view.legacy_selection_state().is_selected(ids[0]));
 }
 
 // =============================================================================
@@ -915,7 +915,7 @@ fn test_extend_anchor_not_in_visible_set() {
     }));
 
     // Should have some selection including ids[4]
-    assert!(view.selection_state().is_selected(ids[4]));
+    assert!(view.legacy_selection_state().is_selected(ids[4]));
 }
 
 // =============================================================================
@@ -936,7 +936,7 @@ fn test_edit_begin_no_selection_noop() {
         column_id: col_id,
     }));
 
-    let sel_version = view.selection_state().version();
+    let sel_version = view.legacy_selection_state().version();
 
     view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
         row_id,
@@ -944,5 +944,5 @@ fn test_edit_begin_no_selection_noop() {
     }));
 
     // No selection existed, so version should not change
-    assert_eq!(view.selection_state().version(), sel_version);
+    assert_eq!(view.legacy_selection_state().version(), sel_version);
 }

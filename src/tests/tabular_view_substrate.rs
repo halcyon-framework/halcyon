@@ -349,11 +349,11 @@ fn inv_d1_click_to_select() {
     }));
 
     assert!(
-        view.selection_state().is_selected(hit_row_id),
+        view.legacy_selection_state().is_selected(hit_row_id),
         "Row not selected after SelectRow intent"
     );
     assert_eq!(
-        view.selection_state().selected_rows().len(),
+        view.legacy_selection_state().selected_rows().len(),
         1,
         "Expected 1 selected row"
     );
@@ -362,7 +362,7 @@ fn inv_d1_click_to_select() {
     view.body_mut().set_scroll_y(0.0);
     realize(&mut view);
     assert!(
-        view.selection_state().is_selected(hit_row_id),
+        view.legacy_selection_state().is_selected(hit_row_id),
         "Selection lost after scroll"
     );
 }
@@ -386,7 +386,7 @@ fn inv_d2_selection_focus_independence() {
     }));
 
     assert!(
-        view.selection_state().is_selected(row_ids[100]),
+        view.legacy_selection_state().is_selected(row_ids[100]),
         "Selection lost"
     );
     assert_eq!(
@@ -408,7 +408,7 @@ fn inv_d2_selection_focus_independence() {
 
     // Selection still at row 100
     assert!(
-        view.selection_state().is_selected(row_ids[100]),
+        view.legacy_selection_state().is_selected(row_ids[100]),
         "Selection changed after focus navigation"
     );
 
@@ -438,7 +438,7 @@ fn inv_d3_range_selection() {
     }));
 
     // Should have rows 50-60 selected (11 rows)
-    let selected = view.selection_state().selected_rows();
+    let selected = view.legacy_selection_state().selected_rows();
     assert_eq!(
         selected.len(),
         11,
@@ -448,7 +448,7 @@ fn inv_d3_range_selection() {
 
     for i in 50..=60 {
         assert!(
-            view.selection_state().is_selected(row_ids[i]),
+            view.legacy_selection_state().is_selected(row_ids[i]),
             "Row {} not selected in range",
             i
         );

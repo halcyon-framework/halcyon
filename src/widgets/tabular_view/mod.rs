@@ -903,7 +903,7 @@ impl TabularSubstrate {
         &self.focus_state
     }
 
-    /// Get the selection state (read-only).
+    /// Get the legacy selection state (read-only).
     ///
     /// # DEPRECATED
     ///
@@ -911,16 +911,17 @@ impl TabularSubstrate {
     /// mirror only. Use `ordered_selection()` instead for all new code.
     ///
     /// **Migration path:**
-    /// - `selection_state().is_selected(id)` → `ordered_selection().is_selected(id)`
-    /// - `selection_state().selected_rows().iter()` → `ordered_selection().selected_keys_iter()`
-    /// - `selection_state().has_selection()` → `!ordered_selection().is_selection_empty()`
-    /// - `selection_state().count()` → `ordered_selection().selection_count()`
-    /// - `selection_state().anchor()` → `ordered_selection().anchor_key()`
+    /// - `legacy_selection_state().is_selected(id)` → `ordered_selection().is_selected(id)`
+    /// - `legacy_selection_state().selected_rows().iter()` → `ordered_selection().selected_keys_iter()`
+    /// - `legacy_selection_state().has_selection()` → `!ordered_selection().is_selection_empty()`
+    /// - `legacy_selection_state().count()` → `ordered_selection().selection_count()`
+    /// - `legacy_selection_state().anchor()` → `ordered_selection().anchor_key()`
     ///
     /// This method will be removed once all consumers migrate.
     ///
     /// RFC-HAL-178: Selection is independent of focus.
-    pub fn selection_state(&self) -> &SelectionState {
+    #[deprecated(note = "Use ordered_selection() instead. This is a legacy compatibility mirror.")]
+    pub fn legacy_selection_state(&self) -> &SelectionState {
         &self.selection_state
     }
 
