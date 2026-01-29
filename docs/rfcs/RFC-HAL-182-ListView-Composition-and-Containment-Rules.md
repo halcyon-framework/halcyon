@@ -1,6 +1,6 @@
 # RFC-HAL-182: ListView — Composition and Containment Rules
 
-**Status:** Draft
+**Status:** Active / Canonical
 **Layer:** Composition / Containment
 **Scope:** Structural placement of ListView in the widget tree
 **Depends on:**
@@ -8,11 +8,18 @@
 * RFC-HAL-001 (Core Architecture)
 * RFC-HAL-164 (TabularView Root Abstraction)
 * RFC-HAL-179 (ListView Semantic Profile)
+* **RFC-PM-001 (Virtualization Identity Law) — BINDING**
 
 **Does NOT depend on:**
 
 * Interaction, geometry, or visualization RFCs
-* Legacy List / ListView RFCs (118*)
+* Legacy List / ListView RFCs (118*) — OBSOLETE
+
+**Obsoletes:**
+
+* RFC-HAL-114 (List and ListItem Selection Model)
+* RFC-HAL-117 (Columnar Views Headers and Resize Contract)
+* RFC-HAL-118 series (A through Q) — entire series
 
 ---
 
@@ -116,13 +123,21 @@ ListView:
 * does not expose Tree-specific containment,
 * does not alter Tree projection structure.
 
+TreeView wraps TabularView directly. It does not reference ListView.
+
 ---
 
-### 5.2 Other Semantic Views
+### 5.2 Grid and Other Semantic Views
 
-Other semantic views (e.g., Table, Grid) MUST NOT be layered on top of ListView.
+Other semantic views (e.g., Table, Grid, PropertyEditor) MUST NOT be layered on top of ListView.
 
 Each semantic specialization wraps TabularView directly.
+
+This ensures:
+
+* No semantic view depends on another semantic view
+* All semantic views can be developed independently
+* Removing one semantic view does not affect others
 
 ---
 
@@ -135,12 +150,27 @@ Each semantic specialization wraps TabularView directly.
 | Semantics   | ListView        |
 | Interaction | Intent System   |
 | Scrolling   | ScrollArea      |
+| Identity    | RFC-PM-001      |
 
 ListView owns **no structural authority**.
 
 ---
 
-## 7. Invariants (Binding)
+## 7. Escalation Rule (STOP Condition)
+
+**If ListView needs structural capability not expressible here:**
+
+```
+STOP.
+Do not extend ListView composition rules.
+Write a TabularSubstrate RFC instead.
+```
+
+ListView decorates structure. It does not own or define structure.
+
+---
+
+## 8. Invariants (Binding)
 
 **INV-LV-182-COMP-1**
 ListView wraps exactly one TabularView.
@@ -157,9 +187,12 @@ ListView is never nested.
 **INV-LV-182-COMP-5**
 Removing ListView preserves structure.
 
+**INV-LV-182-COMP-6**
+TreeView and Grid wrap TabularView directly, not ListView.
+
 ---
 
-## 8. Acceptance Criteria
+## 9. Acceptance Criteria
 
 This RFC is satisfied if:
 
@@ -167,10 +200,11 @@ This RFC is satisfied if:
 * Scroll behavior is unchanged.
 * No layout or geometry code references ListView.
 * ListView can be replaced with another semantic wrapper without side effects.
+* TreeView and Grid can be implemented without referencing ListView.
 
 ---
 
-## 9. Final Law
+## 10. Final Law
 
 > **ListView decorates structure.
 > It never defines it.**

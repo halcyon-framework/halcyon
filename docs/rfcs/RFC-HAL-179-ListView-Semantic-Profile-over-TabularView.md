@@ -1,6 +1,6 @@
 # RFC-HAL-179: ListView — Semantic Profile over TabularView
 
-**Status:** Draft
+**Status:** Active / Canonical
 **Layer:** Semantic Specialization
 **Scope:** ListView meaning only
 **Depends on:**
@@ -11,12 +11,51 @@
 * RFC-HAL-175 (Cell Focus and Navigation Semantics)
 * RFC-HAL-176 (Explicit Keyboard Authority Modes)
 * RFC-HAL-178 (Selection Semantics)
+* **RFC-PM-001 (Virtualization Identity Law) — BINDING**
 
 **Does NOT depend on:**
 
-* Legacy List / ListView RFCs (118*)
+* Legacy List / ListView RFCs (118*) — OBSOLETE
 * Column layout RFCs
 * Header / resize / sort RFCs
+
+**Obsoletes:**
+
+* RFC-HAL-114 (List and ListItem Selection Model)
+* RFC-HAL-117 (Columnar Views Headers and Resize Contract)
+* RFC-HAL-118 series (A through Q) — entire series
+
+---
+
+## 0. Canonical Positioning
+
+### ListView Is Not List v1
+
+`list.rs` (List v1) is **architecturally obsolete**. It exists solely for backward compatibility.
+
+ListView is a **new semantic view**, not a continuation of List v1. No List v1 concept, API, or behavior applies to ListView.
+
+### ListView Is Not List2
+
+`list2.rs` (List2) is a **mechanical substrate validator**. It exists to prove that TabularSubstrate works correctly.
+
+List2 is not a semantic view. It has no long-term design role beyond validation.
+
+ListView and List2 are unrelated:
+
+| Concern | List2 | ListView |
+|---------|-------|----------|
+| Purpose | Substrate validation | Semantic expression |
+| Owns state | No | No |
+| Owns behavior | No | No |
+| Design role | Temporary / mechanical | Canonical (but replaceable) |
+| Replaceable | Yes (disposable) | Yes (semantic layer only) |
+
+### ListView Role
+
+ListView is the **canonical semantic interpretation** of TabularView for list-style UX.
+
+It introduces no mechanics. It expresses meaning.
 
 ---
 
@@ -76,6 +115,8 @@ ListView MUST NOT:
     * wrapper identity layers,
     * positional identity.
 
+**RFC-PM-001 BINDING:** Selection and focus must use RowId exclusively. Index-based identity is forbidden.
+
 ---
 
 ## 4. Interaction Meaning
@@ -110,6 +151,8 @@ ListView:
 
 If Tree projection is active, ListView semantics apply to the **effective row order** only.
 
+TreeView wraps TabularView directly. It does not reference or layer on ListView.
+
 ---
 
 ## 6. Visual Responsibility
@@ -141,6 +184,8 @@ ListView MUST NOT:
 * own selection
 * own editing lifecycle
 * own column structure
+* own keyboard interpretation
+* own realization logic
 * introduce headers
 * introduce resize logic
 * introduce sorting
@@ -161,13 +206,30 @@ Any attempt to do so is an architectural violation.
 | Focus / Navigation | RFC-HAL-175 / 176     |
 | Editing            | RFC-HAL-174           |
 | Tree Structure     | RFC-HAL-172           |
+| Identity Law       | RFC-PM-001            |
 | Visual Styling     | ListView (paint-only) |
 
 ListView owns **no authority outside semantics and visuals**.
 
 ---
 
-## 9. Invariants (Binding)
+## 9. Escalation Rule (STOP Condition)
+
+**If ListView needs power not expressible here:**
+
+```
+STOP.
+Do not extend ListView.
+Write a TabularSubstrate RFC instead.
+```
+
+ListView is a semantic layer. It does not acquire mechanical capability.
+
+Any feature request that requires ListView to own state, behavior, or lifecycle is a substrate concern.
+
+---
+
+## 10. Invariants (Binding)
 
 **INV-LV-179-SEM-1**
 ListView introduces no new mechanics.
@@ -184,9 +246,12 @@ ListView never mutates TabularView behavior.
 **INV-LV-179-SEM-5**
 Any required behavior not expressible here requires a new RFC.
 
+**INV-LV-179-SEM-6**
+RFC-PM-001 identity law is binding. Violations are bugs.
+
 ---
 
-## 10. Acceptance Criteria
+## 11. Acceptance Criteria
 
 This RFC is satisfied if:
 
@@ -194,10 +259,11 @@ This RFC is satisfied if:
 * Selection, focus, navigation, and editing behave identically.
 * ListView code can be deleted without breaking invariants.
 * No legacy ListView concepts are required to explain behavior.
+* TreeView and Grid can wrap TabularView without referencing ListView.
 
 ---
 
-## 11. Final Law
+## 12. Final Law
 
 > **TabularView is the machine.
 > ListView is the meaning.**

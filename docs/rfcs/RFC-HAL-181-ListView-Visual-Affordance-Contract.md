@@ -1,6 +1,6 @@
 # RFC-HAL-181: ListView — Visual Affordance Contract
 
-**Status:** Draft
+**Status:** Active / Canonical
 **Layer:** Visual Presentation
 **Scope:** Paint-only affordances for ListView
 **Depends on:**
@@ -8,12 +8,13 @@
 * RFC-HAL-164 (TabularView Root Abstraction)
 * RFC-HAL-178 (Selection Semantics)
 * RFC-HAL-179 (ListView Semantic Profile)
+* **RFC-PM-001 (Virtualization Identity Law) — BINDING**
 
 **Does NOT depend on:**
 
 * Geometry, layout, or measurement RFCs
 * Interaction or intent RFCs
-* Legacy List / ListView RFCs (118*)
+* Legacy List / ListView RFCs (118*) — OBSOLETE
 
 ---
 
@@ -112,7 +113,7 @@ If a visual suggests interaction, that interaction must already exist elsewhere.
 
 ListView visuals MAY depend on:
 
-* Selection state (RFC-HAL-178)
+* Selection state (RFC-HAL-178 via ordered_selection())
 * Focus state (via TabularView)
 * Hover state (ephemeral, local)
 * Activation intent emission (momentary)
@@ -121,6 +122,8 @@ ListView MUST NOT:
 
 * store persistent visual state,
 * infer hidden interaction state.
+
+**RFC-PM-001 BINDING:** Visual state queries must use RowId, never index.
 
 ---
 
@@ -131,12 +134,27 @@ ListView MUST NOT:
 | Geometry          | TabularView      |
 | Selection State   | RFC-HAL-178      |
 | Focus State       | TabularView      |
+| Identity Law      | RFC-PM-001       |
 | Visual Rendering  | ListView (paint) |
 | Interaction Logic | External         |
 
 ---
 
-## 7. Invariants (Binding)
+## 7. Escalation Rule (STOP Condition)
+
+**If ListView needs visual capability that affects layout or hit-testing:**
+
+```
+STOP.
+Do not extend ListView visual logic.
+Write a TabularSubstrate RFC instead.
+```
+
+ListView draws state. It does not define geometry or interaction zones.
+
+---
+
+## 8. Invariants (Binding)
 
 **INV-LV-181-VIS-1**
 All ListView visuals are paint-only.
@@ -150,9 +168,12 @@ No visual affordance introduces new interaction meaning.
 **INV-LV-181-VIS-4**
 Removing ListView removes visuals only.
 
+**INV-LV-181-VIS-5**
+RFC-PM-001 identity law applies. Visual state lookup by index is forbidden.
+
 ---
 
-## 8. Acceptance Criteria
+## 9. Acceptance Criteria
 
 This RFC is satisfied if:
 
@@ -163,7 +184,7 @@ This RFC is satisfied if:
 
 ---
 
-## 9. Final Law
+## 10. Final Law
 
 > **ListView draws state.
 > It never defines it.**

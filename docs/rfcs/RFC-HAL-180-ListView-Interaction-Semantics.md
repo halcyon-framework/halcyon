@@ -1,6 +1,6 @@
 # RFC-HAL-180: ListView — Interaction Semantics
 
-**Status:** Draft
+**Status:** Active / Canonical
 **Layer:** Interaction Semantics
 **Scope:** Meaning of user interaction in ListView
 **Depends on:**
@@ -10,10 +10,11 @@
 * RFC-HAL-176 (Explicit Keyboard Authority Modes)
 * RFC-HAL-178 (Selection Semantics)
 * RFC-HAL-179 (ListView Semantic Profile)
+* **RFC-PM-001 (Virtualization Identity Law) — BINDING**
 
 **Does NOT depend on:**
 
-* Legacy List / ListView RFCs (118*)
+* Legacy List / ListView RFCs (118*) — OBSOLETE
 * Geometry, layout, or virtualization RFCs
 * Header / column interaction RFCs
 
@@ -136,6 +137,7 @@ ListView MUST NOT:
 * introduce long-press behavior
 * capture pointer outside existing mechanisms
 * consume events that TabularView would handle
+* interpret keyboard meaning (delegate to RFC-HAL-176)
 
 ---
 
@@ -146,12 +148,27 @@ ListView MUST NOT:
 | Selection            | RFC-HAL-178          |
 | Navigation           | RFC-HAL-175 / 176    |
 | Focus                | TabularView          |
+| Identity Law         | RFC-PM-001           |
 | Activation Intent    | ListView (emit only) |
 | Execution of Actions | External / Host      |
 
 ---
 
-## 8. Invariants (Binding)
+## 8. Escalation Rule (STOP Condition)
+
+**If ListView needs interaction power not expressible here:**
+
+```
+STOP.
+Do not extend ListView interaction handling.
+Write a TabularSubstrate RFC instead.
+```
+
+ListView interprets intent semantics, not raw input. It never owns interaction machinery.
+
+---
+
+## 9. Invariants (Binding)
 
 **INV-LV-180-INT-1**
 ListView emits intents only; it never executes behavior.
@@ -165,9 +182,12 @@ No interaction meaning is cell-specific.
 **INV-LV-180-INT-4**
 Removing ListView does not alter interaction behavior.
 
+**INV-LV-180-INT-5**
+RFC-PM-001 identity law applies to all interaction. Index-based targeting is forbidden.
+
 ---
 
-## 9. Acceptance Criteria
+## 10. Acceptance Criteria
 
 This RFC is satisfied if:
 
@@ -178,7 +198,7 @@ This RFC is satisfied if:
 
 ---
 
-## 10. Final Law
+## 11. Final Law
 
 > **ListView interprets intent.
 > It never performs action.**
