@@ -25,12 +25,12 @@ use crate::core::event::{Event, EventPhase, KeyEvent, PointerButton, PointerEven
 use crate::core::input_projection::{InputProjectionProvider, LogicalItemId, ProjectedAction};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
+use crate::core::ordered_selection::{SelectionInteractionModel, SelectionMode};
 use crate::core::paint::Color;
 use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::list_state::{SelectionInteractionModel, SelectionMode};
 use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::Column;
 use crate::widgets::tabular_view::intents::{FocusIntent, SelectionIntent, TabularIntent};
@@ -164,6 +164,9 @@ impl List2 {
 
         // Single column for list.
         tabular.add_column(Column::new(200.0));
+
+        // Forward selection mode to TabularSubstrate (authoritative).
+        tabular.set_selection_mode(selection_mode);
 
         // INV-TV-ROW-HEIGHT-CONSISTENCY: Set fixed row height BEFORE adding rows.
         // This ensures RowModel uses the correct height for all rows.
@@ -319,28 +322,42 @@ impl List2 {
     }
 
     /// Set selection mode.
+    ///
+    /// Forwards to TabularSubstrate (authoritative). Local field kept for
+    /// temporary compatibility during migration.
     pub fn set_selection_mode(&mut self, mode: SelectionMode) {
         self.selection_mode = mode;
+        self.tabular.set_selection_mode(mode);
     }
 
     /// Get selection mode.
+    ///
+    /// Reads from TabularSubstrate (authoritative).
     pub fn selection_mode(&self) -> SelectionMode {
-        self.selection_mode
+        self.tabular.selection_mode()
     }
 
     /// Set interaction model.
+    ///
+    /// Forwards to TabularSubstrate (authoritative). Local field kept for
+    /// temporary compatibility during migration.
     pub fn set_interaction_model(&mut self, model: SelectionInteractionModel) {
         self.interaction_model = model;
+        self.tabular.set_interaction_model(model);
     }
 
     /// Get interaction model.
+    ///
+    /// Reads from TabularSubstrate (authoritative).
     pub fn interaction_model(&self) -> SelectionInteractionModel {
-        self.interaction_model
+        self.tabular.interaction_model()
     }
 
     /// Check if transactional mode.
+    ///
+    /// Reads from TabularSubstrate (authoritative).
     pub fn is_transactional(&self) -> bool {
-        self.interaction_model == SelectionInteractionModel::Transactional
+        self.tabular.is_transactional()
     }
 
     /// Set disabled state.
@@ -576,7 +593,7 @@ impl List2 {
 
     /// Shift+click range (List v1: ShiftClick action).
     fn action_shift_click(&mut self, index: usize) {
-        if self.selection_mode == SelectionMode::Single {
+        if self.selection_mode() == SelectionMode::Single {
             self.action_click(index);
             return;
         }
@@ -600,7 +617,7 @@ impl List2 {
 
     /// Drag selection (List v1: DragSelect action).
     fn action_drag_select(&mut self, anchor: usize, index: usize) {
-        if self.selection_mode != SelectionMode::Multi {
+        if self.selection_mode() != SelectionMode::Multi {
             return;
         }
 
@@ -639,12 +656,12 @@ impl List2 {
 
     /// Toggle focused (List v1: ToggleFocused action).
     fn action_toggle_focused(&mut self) {
-        if self.selection_mode == SelectionMode::None {
+        if self.selection_mode() == SelectionMode::None {
             return;
         }
         if let Some(idx) = self.focused_index() {
             if let Some(row_id) = self.index_to_row_id(idx) {
-                if self.selection_mode == SelectionMode::Multi {
+                if self.selection_mode() == SelectionMode::Multi {
                     self.tabular.handle_intent(&TabularIntent::Selection(
                         SelectionIntent::ToggleRow { row_id },
                     ));
@@ -836,6 +853,9 @@ impl List2 {
             return false;
         }
 
+        // Lock interaction model on first user input affecting selection/focus.
+        self.tabular.lock_interaction_model();
+
         let shift = event.modifiers.shift;
         let ctrl_or_cmd = event.modifiers.ctrl || event.modifiers.meta;
         let is_transactional = self.is_transactional();
@@ -975,7 +995,7 @@ impl List2 {
         let new_focus = self.compute_new_focus(delta);
         self.set_focus(new_focus);
         // Immediate mode: update selection.
-        if !self.is_transactional() && self.selection_mode != SelectionMode::None {
+        if !self.is_transactional() && self.selection_mode() != SelectionMode::None {
             if let Some(row_id) = self.index_to_row_id(new_focus) {
                 self.tabular
                     .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
@@ -996,7 +1016,7 @@ impl List2 {
         self.end_range_session();
         let target = target.min(self.item_count.saturating_sub(1));
         self.set_focus(target);
-        if !self.is_transactional() && self.selection_mode != SelectionMode::None {
+        if !self.is_transactional() && self.selection_mode() != SelectionMode::None {
             if let Some(row_id) = self.index_to_row_id(target) {
                 self.tabular
                     .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
@@ -1014,7 +1034,7 @@ impl List2 {
     }
 
     fn handle_extend_direction(&mut self, delta: isize) {
-        if self.selection_mode != SelectionMode::Multi || self.item_count == 0 {
+        if self.selection_mode() != SelectionMode::Multi || self.item_count == 0 {
             self.handle_focus_direction(delta);
             return;
         }
@@ -1034,7 +1054,7 @@ impl List2 {
     }
 
     fn handle_extend_to(&mut self, target: usize) {
-        if self.selection_mode != SelectionMode::Multi || self.item_count == 0 {
+        if self.selection_mode() != SelectionMode::Multi || self.item_count == 0 {
             self.handle_focus_to(target);
             return;
         }
@@ -1305,6 +1325,9 @@ impl Widget for List2 {
                     // =========================================================
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                         if phase == EventPhase::Capture {
+                            // Lock interaction model on first user input affecting selection/focus.
+                            self.tabular.lock_interaction_model();
+
                             let hit_index = self.hit_test_item(viewport_local_y);
                             self.pressed_index = hit_index;
 
@@ -1420,6 +1443,9 @@ impl Widget for List2 {
         if self.disabled || logical_index >= self.item_count {
             return false;
         }
+
+        // Lock interaction model on first user input affecting selection/focus.
+        self.tabular.lock_interaction_model();
 
         match action {
             ProjectedAction::Select { shift, ctrl_or_cmd } => {

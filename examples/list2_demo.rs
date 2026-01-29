@@ -5,10 +5,10 @@
 
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::layout::FlexParams;
+use halcyon::core::ordered_selection::SelectionMode;
 use halcyon::prelude::*;
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
-use halcyon::widgets::list_state::SelectionMode;
 use halcyon::widgets::list2::List2;
 use halcyon::widgets::scroll_area::ScrollArea;
 

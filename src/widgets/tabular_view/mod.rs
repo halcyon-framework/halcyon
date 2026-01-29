@@ -61,7 +61,8 @@ use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::ordered_selection::{
-    OrderedSelectionAction, OrderedSelectionState, SelectionMode, reduce_ordered_selection,
+    OrderedSelectionAction, OrderedSelectionState, SelectionInteractionModel, SelectionMode,
+    reduce_ordered_selection,
 };
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -891,6 +892,52 @@ impl TabularSubstrate {
     }
 
     // =========================================================================
+    // Selection Policy Configuration (ordered_selection)
+    // =========================================================================
+
+    /// Set selection mode.
+    ///
+    /// Configures how many items can be selected (None/Single/Multi).
+    /// This is the authoritative configuration - List2 and other consumers
+    /// should forward their configuration here.
+    pub fn set_selection_mode(&mut self, mode: SelectionMode) {
+        self.ordered_selection_state.selection_mode = mode;
+    }
+
+    /// Get selection mode.
+    pub fn selection_mode(&self) -> SelectionMode {
+        self.ordered_selection_state.selection_mode
+    }
+
+    /// Set interaction model.
+    ///
+    /// Configures whether selection is immediate or transactional.
+    /// This is the authoritative configuration - List2 and other consumers
+    /// should forward their configuration here.
+    ///
+    /// Note: Cannot be changed after first input event (locked via lock_interaction_model).
+    pub fn set_interaction_model(&mut self, model: SelectionInteractionModel) {
+        self.ordered_selection_state.set_interaction_model(model);
+    }
+
+    /// Get interaction model.
+    pub fn interaction_model(&self) -> SelectionInteractionModel {
+        self.ordered_selection_state.interaction_model
+    }
+
+    /// Check if transactional mode is configured.
+    pub fn is_transactional(&self) -> bool {
+        self.ordered_selection_state.is_transactional()
+    }
+
+    /// Lock the interaction model (called on first input event).
+    ///
+    /// After this call, set_interaction_model() becomes a no-op.
+    pub fn lock_interaction_model(&mut self) {
+        self.ordered_selection_state.lock_interaction_model();
+    }
+
+    // =========================================================================
     // Edit State (RFC-HAL-174)
     // =========================================================================
 
@@ -1424,6 +1471,11 @@ impl TabularSubstrate {
     /// RFC-HAL-174 INV-174-5: Sort/Tree/Focus intents during edit → cancel edit,
     /// then apply the intent normally. Resize passes through.
     pub fn handle_intent(&mut self, intent: &TabularIntent) {
+        // NOTE: Interaction model locking is NOT done here.
+        // Locking happens at the input-driven entrypoints (List2::handle_event,
+        // handle_keyboard, handle_projected_action) so that programmatic
+        // selection/focus changes do not lock the model.
+
         match intent {
             TabularIntent::Resize(resize) => self.handle_resize_intent(resize),
             TabularIntent::Sort(sort) => {
