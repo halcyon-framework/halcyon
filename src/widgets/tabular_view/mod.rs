@@ -44,6 +44,7 @@
 pub mod body;
 pub mod cell_content;
 pub mod column;
+pub mod data_adapter;
 pub mod geometry;
 pub mod guards;
 pub mod header;
@@ -2257,6 +2258,12 @@ pub use separators::{
 pub use sort::{NullComparator, RowComparator, SortState};
 pub use tree::{TreeNodeMeta, TreeProjection};
 pub use tree_paint::{TreeGuideKind, TreeGuideSegment};
+
+// RFC-HAL-188 Data Adapter exports
+pub use data_adapter::{
+    AdapterInvalidationResult, CellCapabilities, CellValue, ColumnInvalidationScope, DataAdapter,
+    DataInvalidationEvent, DataSource, Extent, PolicyInvalidationScope, UniverseMode, ValueState,
+};
 
 /// Tree indentation step in pixels per depth level.
 ///
