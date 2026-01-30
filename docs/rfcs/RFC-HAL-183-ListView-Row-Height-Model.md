@@ -1,9 +1,10 @@
 # RFC-HAL-183: ListView Row Height Model
 
 **Status:** Draft (Binding upon adoption)
-**Layer:** Row System / Layout Consumer Law
+**Layer:** TabularSubstrate Row System / Layout Consumer Law
 **Scope:** ListView v2, TreeView projection over ListView, any virtualized row collection
-**Depends on:** RFC-HAL-179, RFC-HAL-167, RFC-HAL-158, RFC-HAL-141, RFC-PM-001
+**Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
+**Depends on:** RFC-HAL-164, RFC-HAL-179, RFC-HAL-167, RFC-HAL-158, RFC-HAL-141, RFC-PM-001
 **Non-Goals:** Text shaping, line breaking policy, per-cell auto-sizing, responsive typography
 
 ---
@@ -37,9 +38,13 @@ This RFC defines how height is determined and what is forbidden from influencing
 
 ## 3. Row Height Authority
 
-**INV-ROW-H-AUTH-1 — Row System Owns Height**
+**INV-ROW-H-AUTH-1 — TabularSubstrate Owns Row Y Geometry**
 
-Row height is owned by the Row System (ListView composition layer).
+Row height is owned by TabularSubstrate (RFC-HAL-164 semantic engine authority).
+
+The Row System is TabularSubstrate's vertical row geometry infrastructure — analogous to how the Column System (RFC-HAL-180) is TabularSubstrate's horizontal column geometry infrastructure. No parallel row authority exists.
+
+Embedding components (ListView, TreeView) provide row height configuration inputs; they do not own or directly mutate authoritative row Y geometry.
 
 * Widgets MAY NOT negotiate row height.
 * Cells MAY NOT negotiate row height.
