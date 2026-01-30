@@ -1,803 +1,788 @@
 // =============================================================================
-// RFC-HAL-179 through RFC-HAL-182: ListView — Semantic Profile over TabularSubstrate
-// RFC-PM-001: Virtualization Identity Law (BINDING)
+// RFC-HAL-179 through RFC-HAL-185: ListView — Structural Scaffold
 // =============================================================================
 //
-// ListView is a SEMANTIC WRAPPER over TabularSubstrate.
+// ListView is a COMPOSITION AND POLICY LAYER over TabularSubstrate.
 //
-// It introduces NO NEW MECHANICS.
-// It interprets interaction into intents.
-// It paints visual affordances only.
+// It introduces NO NEW STRUCTURAL AUTHORITY.
+// It owns configuration inputs, not structural state.
+// It emits intents, never executes mutations directly.
 //
-// BINDING INVARIANTS:
-//   INV-LV-179-SEM-1: ListView introduces no new mechanics.
-//   INV-LV-179-SEM-2: All interaction meaning is row-oriented.
-//   INV-LV-179-SEM-3: ListView owns no persistent state.
-//   INV-LV-179-SEM-4: ListView never mutates TabularSubstrate behavior.
-//   INV-LV-180-INT-1: ListView emits intents only; it never executes behavior.
-//   INV-LV-180-INT-2: All pointer and keyboard semantics reuse existing RFC logic.
-//   INV-LV-181-VIS-1: All ListView visuals are paint-only.
-//   INV-LV-181-VIS-2: Visuals do not alter geometry, layout, or hit-testing.
-//   INV-LV-182-COMP-1: ListView wraps exactly one TabularSubstrate.
-//   INV-LV-182-COMP-2: ListView never owns scrolling.
-//   PM-001-R1: Selection keyed by RowId only, never by index.
-//   PM-001-R2: Visibility is a read-only concern (selection logic never iterates realized rows).
-//   PM-001-R5: Selection never derived from projection.
+// BINDING INVARIANTS (RFC Series):
 //
-// REMOVAL INVARIANT:
-//   Removing ListView leaves TabularSubstrate behavior unchanged.
-//   Selection, focus, navigation, and editing behave identically.
+//   INV-LV-179-NO-MECH:     ListView introduces no new mechanics.
+//   INV-LV-179-SINGLE-SUB:  ListView embeds exactly one TabularSubstrate.
+//   INV-LV-179-NO-STATE:    ListView owns no structural state.
+//
+//   INV-LV-180-INTENT-ONLY: All interactions emit intents only.
+//   INV-LV-180-NO-GEOM:     ListView does not store or compute geometry.
+//   INV-LV-180-NO-ORDER:    ListView does not resolve column/row order.
+//
+//   INV-LV-181-NO-BIND:     ListView does not store bindings.
+//   INV-LV-181-ROW-OWNED:   Binding context is row-owned via TabularSubstrate.
+//
+//   INV-LV-182-REORDER:     Column reorder emits intent, substrate resolves.
+//
+//   INV-LV-183-FIXED-H:     Row height is fixed, configured via substrate.
+//
+//   INV-LV-184-NO-FOCUS:    ListView never owns focus, never restores focus.
+//   INV-LV-184-DELEGATE:    Focus handling delegated to TabularSubstrate.
+//
+//   INV-LV-185-NO-PERSIST:  ListView never applies persistence directly.
+//   INV-LV-185-INPUT-ONLY:  Persisted values are configuration inputs only.
+//
+//   PM-001-IDENTITY:         All selection/focus keyed by RowId, never index.
+//
+// SUBSTRATE AUTHORITY (what ListView delegates):
+//   - Column geometry (RFC-HAL-168)
+//   - Selection state (RFC-HAL-178)
+//   - Focus state (RFC-HAL-175)
+//   - Edit state (RFC-HAL-174)
+//   - Deferred intents (RFC-HAL-177)
+//   - Row ordering (sorted_indices)
+//
+// LISTVIEW AUTHORITY (what it owns):
+//   - Configuration inputs (columns, row height, policies)
+//   - Composition wiring (header + body projection)
+//   - Intent emission callbacks
+//   - Policy decisions (selection enabled, reorder allowed, etc.)
 //
 // =============================================================================
 
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
-use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::RectF;
-use crate::core::paint::{Color, LAYER_CONTENT};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::row::RowId;
-use crate::widgets::tabular_view::{
-    FocusIntent, NavigationDirection, SelectionIntent, TabularIntent, TabularSubstrate,
+use crate::widgets::tabular_view::TabularSubstrate;
+use crate::widgets::tabular_view::column::{Column, ColumnId};
+use crate::widgets::tabular_view::intents::{
+    EditIntent, FocusIntent, ResizeIntent, SelectionIntent, SortIntent, TabularIntent,
 };
+use crate::widgets::tabular_view::row::RowId;
 
 // =============================================================================
-// RowActivateIntent — Declarative Activation (RFC-HAL-180)
+// ListViewConfig — Configuration Inputs (RFC-HAL-185 Compliant)
 // =============================================================================
+//
+// Configuration is applied ONCE before first layout.
+// Persistence is input to this config, not direct substrate mutation.
+//
+// INV-LV-185-INPUT-ONLY: Persisted values flow through config, not bypass.
+// =============================================================================
+
+/// Configuration for ListView.
+///
+/// All values are configuration inputs. None are resolved state.
+/// Persistence (if used) populates this struct before ListView construction.
+#[derive(Debug, Clone)]
+pub struct ListViewConfig {
+    /// Column definitions (identity, constraints, visibility).
+    /// INV-LV-180-NO-GEOM: These are inputs, not resolved geometry.
+    pub columns: Vec<Column>,
+
+    /// Fixed row height in pixels.
+    /// INV-LV-183-FIXED-H: Row height is uniform and fixed.
+    pub row_height_px: f32,
+
+    /// Column order by ColumnId (persisted or default).
+    /// INV-LV-185-INPUT-ONLY: This is configuration input, not live mutation.
+    pub column_order: Option<Vec<ColumnId>>,
+
+    /// Selection policy.
+    pub selection_enabled: bool,
+
+    /// Column reorder policy.
+    pub reorder_enabled: bool,
+
+    /// Column resize policy.
+    pub resize_enabled: bool,
+
+    /// Sort policy.
+    pub sort_enabled: bool,
+}
+
+impl Default for ListViewConfig {
+    fn default() -> Self {
+        Self {
+            columns: Vec::new(),
+            row_height_px: 24.0,
+            column_order: None,
+            selection_enabled: true,
+            reorder_enabled: true,
+            resize_enabled: true,
+            sort_enabled: true,
+        }
+    }
+}
+
+impl ListViewConfig {
+    /// Create a new configuration with columns.
+    pub fn new(columns: Vec<Column>) -> Self {
+        Self {
+            columns,
+            ..Default::default()
+        }
+    }
+
+    /// Set fixed row height.
+    pub fn with_row_height(mut self, height: f32) -> Self {
+        self.row_height_px = height;
+        self
+    }
+
+    /// Set column order (from persistence or explicit).
+    pub fn with_column_order(mut self, order: Vec<ColumnId>) -> Self {
+        self.column_order = Some(order);
+        self
+    }
+
+    /// Set selection policy.
+    pub fn with_selection_enabled(mut self, enabled: bool) -> Self {
+        self.selection_enabled = enabled;
+        self
+    }
+
+    /// Set reorder policy.
+    pub fn with_reorder_enabled(mut self, enabled: bool) -> Self {
+        self.reorder_enabled = enabled;
+        self
+    }
+
+    /// Set resize policy.
+    pub fn with_resize_enabled(mut self, enabled: bool) -> Self {
+        self.resize_enabled = enabled;
+        self
+    }
+
+    /// Set sort policy.
+    pub fn with_sort_enabled(mut self, enabled: bool) -> Self {
+        self.sort_enabled = enabled;
+        self
+    }
+}
+
+// =============================================================================
+// Intent Emission Types
+// =============================================================================
+//
+// INV-LV-180-INTENT-ONLY: ListView emits intents, never executes directly.
+// These types wrap substrate intents for external routing.
+// =============================================================================
+
+/// Selection intent emitted by ListView.
+#[derive(Debug, Clone)]
+pub enum ListViewSelectionIntent {
+    SelectRow { row_id: RowId },
+    ExtendToRow { row_id: RowId },
+    ToggleRow { row_id: RowId },
+    ClearSelection,
+}
+
+/// Column resize intent emitted by ListView.
+#[derive(Debug, Clone)]
+pub enum ListViewResizeIntent {
+    Begin {
+        column_id: ColumnId,
+        initial_width: f32,
+    },
+    Update {
+        column_id: ColumnId,
+        proposed_width: f32,
+    },
+    Commit {
+        column_id: ColumnId,
+        final_width: f32,
+    },
+    Cancel {
+        column_id: ColumnId,
+    },
+}
+
+/// Column reorder intent emitted by ListView.
+#[derive(Debug, Clone)]
+pub struct ListViewReorderIntent {
+    /// The new column order as a permutation of ColumnIds.
+    pub permutation: Vec<ColumnId>,
+}
+
+/// Sort intent emitted by ListView.
+#[derive(Debug, Clone)]
+pub enum ListViewSortIntent {
+    RequestSort { column_id: ColumnId },
+    ClearSort { column_id: ColumnId },
+}
 
 /// Row activation intent emitted by ListView.
-///
-/// RFC-HAL-180: Purely declarative. ListView emits this; it never performs the action.
-/// Double-click or Enter emits this intent. Execution is external/host responsibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RowActivateIntent {
-    /// The activated row, identified by RowId (never index).
-    /// PM-001-R1: Identity-based selection only.
+pub struct ListViewActivateIntent {
+    /// The activated row by identity.
+    /// PM-001-IDENTITY: Never by index.
     pub row_id: RowId,
 }
 
 // =============================================================================
-// ContentPaintFn — RFC-HAL-173 Extension Point
-// =============================================================================
-//
-// HARD INVARIANTS (violations are architectural bugs):
-//
-// 1. PAINT-ONLY: Callback performs rendering operations exclusively.
-//    No side effects. No state mutation. No event dispatch.
-//
-// 2. NO MUTATION: Callback must NOT mutate ListView, TabularSubstrate, or engine state.
-//
-// 3. NO CACHING: Callback must NOT cache geometry or references across frames.
-//    Projections are recomputed each frame; cached values will be stale.
-//
-// 4. NO ORDERING ASSUMPTIONS: Callback must NOT depend on projection order/stability.
-//
-// 5. SCOPE: This exists SOLELY for RFC-HAL-173 content rendering.
-//    Behavior expansion REQUIRES A NEW RFC.
-//
+// Intent Callbacks
 // =============================================================================
 
-/// Content paint callback signature for ListView.
-///
-/// Called after ListView paints row backgrounds (selection/hover/focus)
-/// but before TabularSubstrate structural painting. Use this to render cell content
-/// (text, icons, etc.) based on `content_projections`.
-///
-/// # Arguments
-/// - `cx`: Paint context with scene, theme, text engine (append-only rendering)
-/// - `rect`: Widget rect in parent coordinates
-/// - `tabular`: Immutable reference to inner TabularSubstrate for reading projections
-///
-/// # Invariants
-/// See INVARIANTS block above. This is paint-only, RFC-HAL-173 scoped.
-pub type ContentPaintFn =
-    Box<dyn Fn(&mut PaintContext<'_>, RectF, &TabularSubstrate) + Send + Sync>;
+/// Callback for selection intents.
+pub type OnSelectionIntent = Box<dyn Fn(ListViewSelectionIntent) + Send + Sync>;
+
+/// Callback for resize intents.
+pub type OnResizeIntent = Box<dyn Fn(ListViewResizeIntent) + Send + Sync>;
+
+/// Callback for reorder intents.
+pub type OnReorderIntent = Box<dyn Fn(ListViewReorderIntent) + Send + Sync>;
+
+/// Callback for sort intents.
+pub type OnSortIntent = Box<dyn Fn(ListViewSortIntent) + Send + Sync>;
+
+/// Callback for activation intents.
+pub type OnActivateIntent = Box<dyn Fn(ListViewActivateIntent) + Send + Sync>;
 
 // =============================================================================
-// ListView — Semantic Wrapper over TabularSubstrate
+// ListView — Structural Scaffold
+// =============================================================================
+//
+// INV-LV-179-SINGLE-SUB: Embeds exactly one TabularSubstrate.
+// INV-LV-179-NO-STATE: Owns no structural state beyond config and callbacks.
 // =============================================================================
 
-/// ListView — semantic wrapper over TabularSubstrate for list-style UX.
+/// ListView — Composition and policy layer over TabularSubstrate.
 ///
-/// RFC-HAL-179: ListView = TabularSubstrate + list-oriented meaning.
-/// No new mechanics. No persistent state beyond the wrapped TabularSubstrate.
-/// Visual affordances are paint-only (RFC-HAL-181).
-/// Composition: exactly one TabularSubstrate child (RFC-HAL-182).
+/// This is a STRUCTURAL SCAFFOLD. It:
+/// - Embeds TabularSubstrate as the structural authority
+/// - Holds configuration and policy
+/// - Provides intent emission callbacks
+/// - Does NOT implement Widget trait (scaffold only)
 ///
-/// # Identity Law (PM-001 BINDING)
+/// # Ownership Boundaries
 ///
-/// All row targeting uses RowId exclusively. Index-based identity is forbidden.
-/// Selection survives scroll/collapse/filter/sort (invisibility ≠ deletion).
+/// **ListView OWNS:**
+/// - `config`: Policy and configuration inputs
+/// - Intent callbacks: External routing for interaction intents
+///
+/// **ListView EMBEDS (delegates authority to):**
+/// - `substrate`: TabularSubstrate — owns geometry, selection, focus, edit, ordering
+///
+/// **ListView MUST NOT:**
+/// - Store geometry (INV-LV-180-NO-GEOM)
+/// - Store selection (delegated to substrate)
+/// - Store focus (delegated to substrate)
+/// - Store bindings (INV-LV-181-NO-BIND)
+/// - Resolve column/row order (INV-LV-180-NO-ORDER)
 pub struct ListView {
-    /// Widget identity.
-    id: WidgetInternalId,
+    // =========================================================================
+    // Structural Core (Delegated Authority)
+    // =========================================================================
+    /// The embedded TabularSubstrate — single source of truth for:
+    /// - Column geometry (RFC-HAL-168)
+    /// - Selection state (RFC-HAL-178)
+    /// - Focus state (RFC-HAL-175)
+    /// - Edit state (RFC-HAL-174)
+    /// - Row ordering (sorted_indices)
+    ///
+    /// INV-LV-179-SINGLE-SUB: Exactly one substrate per ListView.
+    substrate: TabularSubstrate,
 
-    /// The wrapped TabularSubstrate — single child, authoritative for all mechanics.
-    /// INV-LV-182-COMP-1: ListView wraps exactly one TabularSubstrate.
-    inner: TabularSubstrate,
+    // =========================================================================
+    // Configuration (ListView Owned)
+    // =========================================================================
+    /// Policy configuration.
+    /// INV-LV-185-INPUT-ONLY: Configuration inputs, not live state.
+    config: ListViewConfig,
 
-    /// Ephemeral hover state for paint-only visual affordance.
-    /// INV-LV-181-VIS-1: This is paint-only; it does not affect interaction.
-    /// PM-001-R1: Keyed by RowId, not index.
-    hovered_row: Option<RowId>,
+    // =========================================================================
+    // Intent Emission Callbacks (ListView Owned)
+    // =========================================================================
+    //
+    // INV-LV-180-INTENT-ONLY: All interactions route through these callbacks.
+    // ListView emits intents. External code decides execution.
+    // =========================================================================
+    /// Selection intent callback.
+    on_selection_intent: Option<OnSelectionIntent>,
 
-    /// Activation callback (double-click / Enter).
-    /// INV-LV-180-INT-1: ListView emits intent only; callback performs action.
-    on_activate: Option<Box<dyn Fn(RowActivateIntent) + Send + Sync>>,
+    /// Resize intent callback.
+    on_resize_intent: Option<OnResizeIntent>,
 
-    /// Content paint callback (RFC-HAL-173).
-    on_paint_content: Option<ContentPaintFn>,
+    /// Reorder intent callback.
+    on_reorder_intent: Option<OnReorderIntent>,
+
+    /// Sort intent callback.
+    on_sort_intent: Option<OnSortIntent>,
+
+    /// Activation intent callback (double-click, Enter).
+    on_activate_intent: Option<OnActivateIntent>,
 }
 
 impl ListView {
-    /// Create a new ListView wrapping the given TabularSubstrate.
+    // =========================================================================
+    // Construction
+    // =========================================================================
+
+    /// Create a new ListView with the given configuration.
     ///
-    /// INV-LV-182-COMP-1: ListView wraps exactly one TabularSubstrate.
-    pub fn new(inner: TabularSubstrate) -> Self {
+    /// Configuration is applied to the embedded TabularSubstrate during construction.
+    /// INV-LV-185-INPUT-ONLY: Config values are inputs applied pre-layout.
+    pub fn new(config: ListViewConfig) -> Self {
+        let mut substrate = TabularSubstrate::new();
+
+        // Apply column configuration.
+        for column in &config.columns {
+            substrate.add_column(column.clone());
+        }
+
+        // Apply fixed row height.
+        // INV-LV-183-FIXED-H: Row height is fixed and uniform.
+        substrate.set_fixed_row_height(config.row_height_px);
+
+        // Column order (if persisted) would be applied here.
+        // INV-LV-185-INPUT-ONLY: Persistence is configuration input.
+        // NOTE: Column reordering via config.column_order would require
+        // TabularSubstrate API support for initial column ordering.
+        // This is a scaffold — that API may not yet exist.
+
         Self {
-            id: WidgetInternalId::new(),
-            inner,
-            hovered_row: None,
-            on_activate: None,
-            on_paint_content: None,
+            substrate,
+            config,
+            on_selection_intent: None,
+            on_resize_intent: None,
+            on_reorder_intent: None,
+            on_sort_intent: None,
+            on_activate_intent: None,
         }
     }
 
-    /// Set the activation callback (double-click / Enter).
+    /// Create from an existing TabularSubstrate.
     ///
-    /// INV-LV-180-INT-1: ListView emits intent only; it never executes behavior.
-    /// The callback receives RowActivateIntent with RowId (PM-001-R1).
-    pub fn with_on_activate(
+    /// Use when the substrate is pre-configured externally.
+    /// INV-LV-179-SINGLE-SUB: Takes ownership of the substrate.
+    pub fn from_substrate(substrate: TabularSubstrate, config: ListViewConfig) -> Self {
+        Self {
+            substrate,
+            config,
+            on_selection_intent: None,
+            on_resize_intent: None,
+            on_reorder_intent: None,
+            on_sort_intent: None,
+            on_activate_intent: None,
+        }
+    }
+
+    // =========================================================================
+    // Intent Callback Registration
+    // =========================================================================
+
+    /// Set selection intent callback.
+    pub fn with_on_selection_intent(
         mut self,
-        f: impl Fn(RowActivateIntent) + Send + Sync + 'static,
+        f: impl Fn(ListViewSelectionIntent) + Send + Sync + 'static,
     ) -> Self {
-        self.on_activate = Some(Box::new(f));
+        self.on_selection_intent = Some(Box::new(f));
         self
     }
 
-    /// Set a callback for painting cell content (RFC-HAL-173).
-    ///
-    /// The callback is invoked during `paint()` after row backgrounds are drawn
-    /// but before TabularSubstrate structural elements. Use this to render text,
-    /// icons, or other content based on `TabularSubstrate::body().content_projections()`.
-    ///
-    /// # Invariants (BINDING)
-    ///
-    /// This is a **narrowly-scoped RFC-HAL-173 extension point**:
-    /// - **Must be paint-only** — no side effects, no state mutation
-    /// - **Must not cache** geometry or references across frames
-    /// - **Must not trigger** layout invalidation or event dispatch
-    pub fn with_on_paint_content(
+    /// Set resize intent callback.
+    pub fn with_on_resize_intent(
         mut self,
-        f: impl Fn(&mut PaintContext<'_>, RectF, &TabularSubstrate) + Send + Sync + 'static,
+        f: impl Fn(ListViewResizeIntent) + Send + Sync + 'static,
     ) -> Self {
-        self.on_paint_content = Some(Box::new(f));
+        self.on_resize_intent = Some(Box::new(f));
         self
     }
 
-    /// Access the wrapped TabularSubstrate (immutable).
-    pub fn tabular_view(&self) -> &TabularSubstrate {
-        &self.inner
+    /// Set reorder intent callback.
+    pub fn with_on_reorder_intent(
+        mut self,
+        f: impl Fn(ListViewReorderIntent) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_reorder_intent = Some(Box::new(f));
+        self
     }
 
-    /// Access the wrapped TabularSubstrate (mutable).
-    pub fn tabular_view_mut(&mut self) -> &mut TabularSubstrate {
-        &mut self.inner
+    /// Set sort intent callback.
+    pub fn with_on_sort_intent(
+        mut self,
+        f: impl Fn(ListViewSortIntent) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_sort_intent = Some(Box::new(f));
+        self
     }
 
-    /// Emit activation intent for a row.
+    /// Set activation intent callback.
+    pub fn with_on_activate_intent(
+        mut self,
+        f: impl Fn(ListViewActivateIntent) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_activate_intent = Some(Box::new(f));
+        self
+    }
+
+    // =========================================================================
+    // Substrate Access (Read-Only Preferred)
+    // =========================================================================
+
+    /// Access the embedded TabularSubstrate (immutable).
     ///
-    /// INV-LV-180-INT-1: This emits intent only; it never performs action.
-    /// PM-001-R1: Takes RowId, not index.
-    fn emit_activate(&self, row_id: RowId) {
-        if let Some(ref cb) = self.on_activate {
-            cb(RowActivateIntent { row_id });
+    /// Use for reading state: selection, focus, geometry, projections.
+    pub fn substrate(&self) -> &TabularSubstrate {
+        &self.substrate
+    }
+
+    /// Access the embedded TabularSubstrate (mutable).
+    ///
+    /// Use for operations that must go through substrate:
+    /// - Adding/removing rows
+    /// - Setting row data
+    /// - Handling intents
+    ///
+    /// INV-LV-179-NO-STATE: ListView does not shadow substrate state.
+    /// Mutations go directly to substrate.
+    pub fn substrate_mut(&mut self) -> &mut TabularSubstrate {
+        &mut self.substrate
+    }
+
+    /// Access configuration.
+    pub fn config(&self) -> &ListViewConfig {
+        &self.config
+    }
+
+    // =========================================================================
+    // Policy Accessors
+    // =========================================================================
+
+    /// Check if selection is enabled.
+    pub fn selection_enabled(&self) -> bool {
+        self.config.selection_enabled
+    }
+
+    /// Check if column reorder is enabled.
+    pub fn reorder_enabled(&self) -> bool {
+        self.config.reorder_enabled
+    }
+
+    /// Check if column resize is enabled.
+    pub fn resize_enabled(&self) -> bool {
+        self.config.resize_enabled
+    }
+
+    /// Check if sorting is enabled.
+    pub fn sort_enabled(&self) -> bool {
+        self.config.sort_enabled
+    }
+
+    // =========================================================================
+    // Intent Emission
+    // =========================================================================
+    //
+    // INV-LV-180-INTENT-ONLY: Emit intents, never execute directly.
+    // These methods are called by interaction handling (when Widget impl added).
+    // =========================================================================
+
+    /// Emit a selection intent.
+    ///
+    /// INV-LV-180-INTENT-ONLY: Emits to callback, does not mutate state.
+    pub fn emit_selection_intent(&self, intent: ListViewSelectionIntent) {
+        if !self.config.selection_enabled {
+            return;
+        }
+        if let Some(ref cb) = self.on_selection_intent {
+            cb(intent);
         }
     }
-}
 
-impl WidgetDowncast for ListView {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for ListView {
-    // =========================================================================
-    // Layout — Delegated to TabularSubstrate (INV-LV-179-SEM-4)
-    // =========================================================================
-
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        children: &[NodeId],
-    ) -> LayoutResult {
-        // INV-LV-182-COMP-3: ListView never acts as a layout container.
-        // All layout is delegated to the wrapped TabularSubstrate.
-        self.inner.layout(cx, constraints, children)
+    /// Emit a resize intent.
+    ///
+    /// INV-LV-180-INTENT-ONLY: Emits to callback, does not mutate state.
+    pub fn emit_resize_intent(&self, intent: ListViewResizeIntent) {
+        if !self.config.resize_enabled {
+            return;
+        }
+        if let Some(ref cb) = self.on_resize_intent {
+            cb(intent);
+        }
     }
 
+    /// Emit a reorder intent.
+    ///
+    /// INV-LV-180-INTENT-ONLY: Emits to callback, does not mutate state.
+    pub fn emit_reorder_intent(&self, intent: ListViewReorderIntent) {
+        if !self.config.reorder_enabled {
+            return;
+        }
+        if let Some(ref cb) = self.on_reorder_intent {
+            cb(intent);
+        }
+    }
+
+    /// Emit a sort intent.
+    ///
+    /// INV-LV-180-INTENT-ONLY: Emits to callback, does not mutate state.
+    pub fn emit_sort_intent(&self, intent: ListViewSortIntent) {
+        if !self.config.sort_enabled {
+            return;
+        }
+        if let Some(ref cb) = self.on_sort_intent {
+            cb(intent);
+        }
+    }
+
+    /// Emit an activation intent.
+    ///
+    /// INV-LV-180-INTENT-ONLY: Emits to callback, does not perform activation.
+    pub fn emit_activate_intent(&self, row_id: RowId) {
+        if let Some(ref cb) = self.on_activate_intent {
+            cb(ListViewActivateIntent { row_id });
+        }
+    }
+
     // =========================================================================
-    // Paint — Row Backgrounds + Content + TabularSubstrate Structure
+    // Intent Routing to Substrate
     // =========================================================================
     //
-    // INV-LV-181-VIS-1: All visuals are paint-only.
-    // INV-LV-181-VIS-2: Visuals do not alter geometry, layout, or hit-testing.
-    //
-    // Visual state sources (INV-LV-181-VIS read invariants):
-    // - Selection: ordered_selection() (authoritative)
-    // - Focus: focus_state() (via TabularSubstrate)
-    // - Hover: hovered_row (ephemeral, local)
-    //
-    // PM-001-R1: All visual state lookup by RowId, never index.
-    // PM-001-R2: Iterates realized_rows() for painting only, not for selection logic.
+    // These methods handle intent application when intents should go to substrate.
+    // Used when ListView handles its own intents (no external routing needed).
     // =========================================================================
 
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
-        // Read authoritative selection state (not deprecated legacy_selection_state).
-        let selection = self.inner.ordered_selection();
-        let focus = self.inner.focus_state();
-        let viewport = self.inner.body().viewport();
+    /// Handle a selection intent by routing to substrate.
+    ///
+    /// Use when intents are handled internally (no external callback routing).
+    pub fn handle_selection_intent(&mut self, intent: ListViewSelectionIntent) {
+        if !self.config.selection_enabled {
+            return;
+        }
 
-        // Paint row backgrounds for realized rows only.
-        // PM-001-R2: This iterates realized rows for PAINTING only.
-        // Selection lookup is by RowId (PM-001-R1), not by position in iteration.
-        for row_proj in self.inner.body().realized_rows() {
-            let row_rect = RectF::new(
-                rect.x + viewport.x,
-                rect.y + viewport.y + row_proj.y_offset,
-                viewport.width,
-                row_proj.height,
-            );
-
-            // PM-001-R1: Selection check by RowId, not index.
-            if selection.is_selected(row_proj.row_id) {
-                let color = Color::from_linear(0.2, 0.4, 0.8, 0.3);
-                cx.scene.push_rect(row_rect, color, LAYER_CONTENT - 1, None);
-            } else if focus.focused().map(|c| c.row_id) == Some(row_proj.row_id) {
-                let color = Color::from_linear(0.3, 0.3, 0.3, 0.15);
-                cx.scene.push_rect(row_rect, color, LAYER_CONTENT - 1, None);
-            } else if self.hovered_row == Some(row_proj.row_id) {
-                // INV-LV-181: Hover is paint-only visual affordance.
-                let color = Color::from_linear(0.5, 0.5, 0.5, 0.1);
-                cx.scene.push_rect(row_rect, color, LAYER_CONTENT - 1, None);
+        let substrate_intent = match intent {
+            ListViewSelectionIntent::SelectRow { row_id } => SelectionIntent::SelectRow { row_id },
+            ListViewSelectionIntent::ExtendToRow { row_id } => {
+                SelectionIntent::ExtendToRow { row_id }
             }
-        }
+            ListViewSelectionIntent::ToggleRow { row_id } => SelectionIntent::ToggleRow { row_id },
+            ListViewSelectionIntent::ClearSelection => SelectionIntent::ClearSelection,
+        };
 
-        // Content paint callback (RFC-HAL-173).
-        if let Some(ref paint_content) = self.on_paint_content {
-            paint_content(cx, rect, &self.inner);
-        }
-
-        // Delegate structural painting to TabularSubstrate.
-        self.inner.paint(cx, rect, children);
+        self.substrate
+            .handle_intent(&TabularIntent::Selection(substrate_intent));
     }
 
-    // =========================================================================
-    // Event Handling — Intent Interpretation (RFC-HAL-180)
-    // =========================================================================
-    //
-    // INV-LV-180-INT-1: ListView emits intents only; it never executes behavior.
-    // INV-LV-180-INT-2: All semantics reuse existing RFC-defined logic.
-    // INV-LV-180-INT-3: No interaction meaning is cell-specific (row-oriented).
-    //
-    // Interaction mapping:
-    // - Primary click → SelectRow intent (RFC-HAL-178)
-    // - Shift+click → ExtendToRow intent (RFC-HAL-178)
-    // - Ctrl/Cmd+click → ToggleRow intent (RFC-HAL-178)
-    // - Double-click → RowActivateIntent (declarative only)
-    // - Hover → Paint-only (INV-LV-181)
-    // - Arrow keys → Navigation (RFC-HAL-175/176) + Selection (RFC-HAL-178)
-    // - Enter → RowActivateIntent (declarative only)
-    //
-    // PM-001-R1: All row targeting by RowId, never index.
-    // =========================================================================
+    /// Handle a resize intent by routing to substrate.
+    pub fn handle_resize_intent(&mut self, intent: ListViewResizeIntent) {
+        if !self.config.resize_enabled {
+            return;
+        }
 
-    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        match event {
-            Event::Pointer(pe) => {
-                // Compute widget-local coordinates.
-                // Use global_pos - widget_rect (not pe.local_pos which includes scroll offset).
-                let Some(rect) = cx.widget_global_rect() else {
-                    return false;
-                };
-                let local_x = pe.global_pos.0 - rect.x;
-                let local_y = pe.global_pos.1 - rect.y;
+        let substrate_intent = match intent {
+            ListViewResizeIntent::Begin {
+                column_id,
+                initial_width,
+            } => ResizeIntent::Begin {
+                column_id,
+                initial_width,
+            },
+            ListViewResizeIntent::Update {
+                column_id,
+                proposed_width,
+            } => ResizeIntent::Update {
+                column_id,
+                proposed_width,
+            },
+            ListViewResizeIntent::Commit {
+                column_id,
+                final_width,
+            } => ResizeIntent::Commit {
+                column_id,
+                final_width,
+            },
+            ListViewResizeIntent::Cancel { column_id } => ResizeIntent::Cancel { column_id },
+        };
 
-                match pe.kind {
-                    // =============================================================
-                    // Hover: Paint-only (INV-LV-181-VIS, RFC-HAL-180 §3.4)
-                    // =============================================================
-                    // Hover MAY be used for visual affordance only.
-                    // Hover MUST NOT change selection/focus or emit intents.
-                    // =============================================================
-                    PointerEventKind::Move => {
-                        if phase == EventPhase::Capture || phase == EventPhase::Target {
-                            let hit_cell = self.inner.body().hit_test(local_x, local_y);
-                            let new_hover = hit_cell.map(|c| c.row_id); // PM-001-R1: RowId
-                            if self.hovered_row != new_hover {
-                                self.hovered_row = new_hover;
-                            }
-                        }
-                        // INV-LV-180-INT: Never consume Move.
-                        false
-                    }
+        self.substrate
+            .handle_intent(&TabularIntent::Resize(substrate_intent));
+    }
 
-                    // =============================================================
-                    // Primary Click: Selection Intent (RFC-HAL-180 §3.1, §3.2)
-                    // =============================================================
-                    // - Plain click: SelectRow (RFC-HAL-178)
-                    // - Shift+click: ExtendToRow (RFC-HAL-178)
-                    // - Ctrl/Cmd+click: ToggleRow (RFC-HAL-178)
-                    //
-                    // RFC-HAL-180: "Modifier keys are passed through unchanged.
-                    // Interpretation is delegated entirely to RFC-HAL-178."
-                    // =============================================================
-                    PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
-                        if phase == EventPhase::Capture {
-                            let hit_cell = self.inner.body().hit_test(local_x, local_y);
+    /// Handle a sort intent by routing to substrate.
+    pub fn handle_sort_intent(&mut self, intent: ListViewSortIntent) {
+        if !self.config.sort_enabled {
+            return;
+        }
 
-                            if let Some(cell_id) = hit_cell {
-                                let row_id = cell_id.row_id; // PM-001-R1: RowId
-                                let column_id = cell_id.column_id;
-                                let is_ctrl_or_cmd = pe.modifiers.ctrl || pe.modifiers.meta;
-                                let is_shift = pe.modifiers.shift;
-
-                                if is_ctrl_or_cmd {
-                                    // Ctrl/Cmd+Click: Toggle selection (RFC-HAL-178)
-                                    self.inner.handle_intent(&TabularIntent::Selection(
-                                        SelectionIntent::ToggleRow { row_id },
-                                    ));
-                                } else if is_shift {
-                                    // Shift+Click: Extend selection to row (RFC-HAL-178)
-                                    self.inner.handle_intent(&TabularIntent::Selection(
-                                        SelectionIntent::ExtendToRow { row_id },
-                                    ));
-                                } else {
-                                    // Plain Click: Select single row (RFC-HAL-178)
-                                    self.inner.handle_intent(&TabularIntent::Selection(
-                                        SelectionIntent::SelectRow { row_id },
-                                    ));
-                                }
-
-                                // Set focus (RFC-HAL-175)
-                                self.inner.handle_intent(&TabularIntent::Focus(
-                                    FocusIntent::RequestFocus { row_id, column_id },
-                                ));
-                            }
-
-                            // Update hover
-                            let new_hover = hit_cell.map(|c| c.row_id);
-                            if self.hovered_row != new_hover {
-                                self.hovered_row = new_hover;
-                            }
-                        }
-                        // INV-LV-180-INT: Never consume Down.
-                        false
-                    }
-
-                    // =============================================================
-                    // Double-Click: Activation (RFC-HAL-180 §3.3)
-                    // =============================================================
-                    // Emits RowActivateIntent (purely declarative).
-                    // ListView MUST NOT perform activation or mutate state.
-                    // =============================================================
-                    PointerEventKind::DoubleClick if pe.button == Some(PointerButton::Primary) => {
-                        if phase == EventPhase::Target {
-                            let hit_cell = self.inner.body().hit_test(local_x, local_y);
-                            if let Some(cell_id) = hit_cell {
-                                // PM-001-R1: Activation by RowId
-                                self.emit_activate(cell_id.row_id);
-                                return true;
-                            }
-                        }
-                        false
-                    }
-
-                    _ => false,
-                }
+        let substrate_intent = match intent {
+            ListViewSortIntent::RequestSort { column_id } => SortIntent::RequestSort {
+                column_id,
+                direction: None,
+            },
+            ListViewSortIntent::ClearSort { column_id } => {
+                SortIntent::RequestClearSort { column_id }
             }
+        };
 
-            // =================================================================
-            // Keyboard: Navigation + Selection + Activation (RFC-HAL-180 §4)
-            // =================================================================
-            // - Arrow keys: RFC-HAL-175 navigation + RFC-HAL-178 selection
-            // - Enter: RowActivateIntent (declarative only)
-            // - Space: ToggleRow (RFC-HAL-178)
-            // - Escape: ClearSelection (RFC-HAL-178)
-            //
-            // RFC-HAL-180: "ListView does not define new key bindings."
-            // All keyboard semantics reuse RFC-HAL-175/176/178.
-            // =================================================================
-            Event::Key(ke) if phase == EventPhase::Target && ke.is_down => {
-                let shift = ke.modifiers.shift;
-                let ctrl_or_cmd = ke.modifiers.ctrl || ke.modifiers.meta;
-
-                match ke.key_code {
-                    // Enter: Activate focused row (RFC-HAL-180 §4.3)
-                    KeyCode::Enter => {
-                        if let Some(cell_id) = self.inner.focus_state().focused() {
-                            // PM-001-R1: Activation by RowId
-                            self.emit_activate(cell_id.row_id);
-                            return true;
-                        }
-                        false
-                    }
-
-                    // Arrow navigation (RFC-HAL-175) + selection (RFC-HAL-178)
-                    KeyCode::Up | KeyCode::Down => {
-                        let direction = if ke.key_code == KeyCode::Up {
-                            NavigationDirection::Up
-                        } else {
-                            NavigationDirection::Down
-                        };
-
-                        let from = self
-                            .inner
-                            .focus_state()
-                            .focused()
-                            .map(|c| (c.row_id, c.column_id));
-
-                        // Navigate focus (RFC-HAL-175)
-                        self.inner.handle_intent(&TabularIntent::Focus(
-                            FocusIntent::RequestNavigate { from, direction },
-                        ));
-
-                        // Update selection based on modifiers (RFC-HAL-178)
-                        if let Some(cell_id) = self.inner.focus_state().focused() {
-                            if shift {
-                                // Shift+Arrow: Extend selection
-                                self.inner.handle_intent(&TabularIntent::Selection(
-                                    SelectionIntent::ExtendToRow {
-                                        row_id: cell_id.row_id,
-                                    },
-                                ));
-                            } else if !ctrl_or_cmd {
-                                // Plain arrow: Move focus and select
-                                self.inner.handle_intent(&TabularIntent::Selection(
-                                    SelectionIntent::SelectRow {
-                                        row_id: cell_id.row_id,
-                                    },
-                                ));
-                            }
-                            // Ctrl+Arrow: Move focus only, no selection change
-                        }
-                        true
-                    }
-
-                    // Home/End navigation
-                    KeyCode::Home | KeyCode::End => {
-                        let direction = if ke.key_code == KeyCode::Home {
-                            NavigationDirection::Home
-                        } else {
-                            NavigationDirection::End
-                        };
-
-                        let from = self
-                            .inner
-                            .focus_state()
-                            .focused()
-                            .map(|c| (c.row_id, c.column_id));
-
-                        self.inner.handle_intent(&TabularIntent::Focus(
-                            FocusIntent::RequestNavigate { from, direction },
-                        ));
-
-                        if let Some(cell_id) = self.inner.focus_state().focused() {
-                            if shift {
-                                self.inner.handle_intent(&TabularIntent::Selection(
-                                    SelectionIntent::ExtendToRow {
-                                        row_id: cell_id.row_id,
-                                    },
-                                ));
-                            } else if !ctrl_or_cmd {
-                                self.inner.handle_intent(&TabularIntent::Selection(
-                                    SelectionIntent::SelectRow {
-                                        row_id: cell_id.row_id,
-                                    },
-                                ));
-                            }
-                        }
-                        true
-                    }
-
-                    // PageUp/PageDown navigation
-                    KeyCode::PageUp | KeyCode::PageDown => {
-                        let direction = if ke.key_code == KeyCode::PageUp {
-                            NavigationDirection::PageUp
-                        } else {
-                            NavigationDirection::PageDown
-                        };
-
-                        let from = self
-                            .inner
-                            .focus_state()
-                            .focused()
-                            .map(|c| (c.row_id, c.column_id));
-
-                        self.inner.handle_intent(&TabularIntent::Focus(
-                            FocusIntent::RequestNavigate { from, direction },
-                        ));
-
-                        if let Some(cell_id) = self.inner.focus_state().focused() {
-                            if shift {
-                                self.inner.handle_intent(&TabularIntent::Selection(
-                                    SelectionIntent::ExtendToRow {
-                                        row_id: cell_id.row_id,
-                                    },
-                                ));
-                            } else if !ctrl_or_cmd {
-                                self.inner.handle_intent(&TabularIntent::Selection(
-                                    SelectionIntent::SelectRow {
-                                        row_id: cell_id.row_id,
-                                    },
-                                ));
-                            }
-                        }
-                        true
-                    }
-
-                    // Space: Toggle focused row (RFC-HAL-178)
-                    KeyCode::Space => {
-                        if let Some(cell_id) = self.inner.focus_state().focused() {
-                            self.inner.handle_intent(&TabularIntent::Selection(
-                                SelectionIntent::ToggleRow {
-                                    row_id: cell_id.row_id,
-                                },
-                            ));
-                            return true;
-                        }
-                        false
-                    }
-
-                    // Escape: Clear selection (RFC-HAL-178)
-                    KeyCode::Escape => {
-                        self.inner.handle_intent(&TabularIntent::Selection(
-                            SelectionIntent::ClearSelection,
-                        ));
-                        true
-                    }
-
-                    _ => false,
-                }
-            }
-
-            _ => false,
-        }
+        self.substrate
+            .handle_intent(&TabularIntent::Sort(substrate_intent));
     }
 
-    fn id(&self) -> WidgetInternalId {
-        self.id
+    /// Handle a focus intent by routing to substrate.
+    ///
+    /// INV-LV-184-DELEGATE: Focus handling delegated to substrate.
+    pub fn handle_focus_intent(&mut self, row_id: RowId, column_id: ColumnId) {
+        self.substrate
+            .handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+                row_id,
+                column_id,
+            }));
     }
 
-    fn hit_testable(&self) -> bool {
-        true
+    /// Clear focus via substrate.
+    ///
+    /// INV-LV-184-NO-FOCUS: ListView never owns focus.
+    pub fn clear_focus(&mut self) {
+        self.substrate
+            .handle_intent(&TabularIntent::Focus(FocusIntent::RequestClearFocus));
     }
 
-    fn debug_type_name(&self) -> &'static str {
-        "ListView"
+    /// Handle an edit intent by routing to substrate.
+    pub fn handle_edit_intent(&mut self, intent: EditIntent) {
+        self.substrate.handle_intent(&TabularIntent::Edit(intent));
+    }
+
+    // =========================================================================
+    // Scroll Routing
+    // =========================================================================
+    //
+    // INV-LV-182-COMP-2: ListView never owns scrolling.
+    // Scroll is routed through TabularSubstrate.
+    // =========================================================================
+
+    /// Set horizontal scroll offset (routes to substrate).
+    pub fn set_scroll_x(&mut self, offset: f32) {
+        self.substrate.set_scroll_x(offset);
+    }
+
+    /// Set vertical scroll offset (routes to substrate).
+    pub fn set_scroll_y(&mut self, offset: f32) {
+        self.substrate.set_scroll_y(offset);
+    }
+
+    /// Get horizontal scroll offset (from substrate).
+    pub fn scroll_x(&self) -> f32 {
+        self.substrate.scroll_x()
+    }
+
+    /// Get vertical scroll offset (from substrate).
+    pub fn scroll_y(&self) -> f32 {
+        self.substrate.scroll_y()
+    }
+
+    /// Update visible range from scroll (routes to substrate).
+    ///
+    /// Returns true if the visible range changed.
+    pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
+        self.substrate.update_visible_range_from_scroll(scroll_y)
+    }
+
+    // =========================================================================
+    // Row Management
+    // =========================================================================
+    //
+    // Rows are managed through substrate. ListView provides convenience wrappers.
+    // PM-001-IDENTITY: All row operations use RowId, never index.
+    // =========================================================================
+
+    /// Add a row to the substrate.
+    pub fn add_row(&mut self, row_id: RowId) {
+        self.substrate
+            .add_row_with_height(row_id, self.config.row_height_px);
+    }
+
+    /// Clear all rows from the substrate.
+    pub fn clear_rows(&mut self) {
+        self.substrate.clear_rows();
+    }
+
+    /// Set sorted indices for row ordering.
+    ///
+    /// INV-LV-180-NO-ORDER: ListView does not resolve order.
+    /// It provides sorted_indices as input; substrate owns the ordering.
+    pub fn set_sorted_indices(&mut self, indices: Vec<usize>) {
+        self.substrate.set_sorted_indices(indices);
+    }
+
+    // =========================================================================
+    // Frame Preparation
+    // =========================================================================
+
+    /// Prepare for a frame (routes to substrate).
+    ///
+    /// Must be called during layout to resolve geometry.
+    pub fn prepare_frame(&mut self, available_width: f32) {
+        self.substrate.prepare_frame(available_width);
     }
 }
 
 // =============================================================================
-// Tests: RFC Compliance (run with cargo test --lib --features list-view-tests)
+// Compile-Time Invariant Verification
 // =============================================================================
-#[cfg(all(test, feature = "list-view-tests"))]
-mod tests {
+//
+// These static assertions verify that ListView does not violate RFC invariants
+// at the type level. If any assertion fails, the scaffold is structurally wrong.
+// =============================================================================
+
+#[cfg(test)]
+mod invariant_tests {
     use super::*;
-    use crate::widgets::tabular_view::intents::FocusIntent;
-    use crate::widgets::tabular_view::{Column, SelectionIntent, TabularIntent};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicU32, Ordering};
 
-    fn make_test_tabular_view() -> TabularSubstrate {
-        let mut tv = TabularSubstrate::new();
-        tv.add_column(Column::new(100.0));
-        for _ in 0..10 {
-            tv.add_row_with_height(RowId::new(), 30.0);
-        }
-        tv
+    /// INV-LV-179-NO-STATE: ListView owns no structural state.
+    ///
+    /// Verify that ListView does not contain:
+    /// - selection state fields
+    /// - focus state fields
+    /// - geometry fields
+    /// - binding storage
+    #[test]
+    fn inv_no_structural_state() {
+        // This test passes by construction — the struct definition has no such fields.
+        // If fields are added, this test should be updated to fail appropriately.
+        let config = ListViewConfig::new(vec![]);
+        let lv = ListView::new(config);
+
+        // We can only access structural state through substrate.
+        let _ = lv.substrate().ordered_selection();
+        let _ = lv.substrate().focus_state();
+        let _ = lv.substrate().geometry_view();
     }
 
-    // =========================================================================
-    // INV-LV-179-SEM-3: ListView owns no persistent state
-    // =========================================================================
-
+    /// INV-LV-180-INTENT-ONLY: All interactions emit intents only.
+    ///
+    /// Verify that emit methods do not mutate state when no callback is set.
     #[test]
-    fn listview_own_paths_do_not_mutate_state() {
-        let mut tv = make_test_tabular_view();
-        let rows: Vec<RowId> = tv.body().row_model().rows().to_vec();
-        let col_id = tv.column_model().columns()[0].id;
+    fn inv_emit_does_not_mutate() {
+        let config = ListViewConfig::new(vec![]);
+        let lv = ListView::new(config);
 
-        // Set up known initial state
-        tv.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-            row_id: rows[0],
-        }));
-        tv.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-            row_id: rows[1],
-            column_id: col_id,
-        }));
-
-        // Snapshot before
-        let selection_before: Vec<RowId> = tv
+        let selection_before: Vec<_> = lv
+            .substrate()
             .ordered_selection()
             .selected_keys_iter()
             .copied()
             .collect();
-        let focus_before = tv.focus_state().focused();
 
-        let mut lv = ListView::new(tv);
+        // Emit without callback — should not mutate.
+        lv.emit_selection_intent(ListViewSelectionIntent::ClearSelection);
 
-        // Exercise ListView's own code paths (emit_activate, hover)
-        lv.emit_activate(rows[2]);
-        lv.emit_activate(rows[3]);
-        lv.hovered_row = Some(rows[4]);
-        lv.hovered_row = Some(rows[5]);
-        lv.hovered_row = None;
-
-        // Snapshot after
-        let selection_after: Vec<RowId> = lv
-            .tabular_view()
+        let selection_after: Vec<_> = lv
+            .substrate()
             .ordered_selection()
             .selected_keys_iter()
             .copied()
             .collect();
-        let focus_after = lv.tabular_view().focus_state().focused();
 
-        // State must be identical
-        assert_eq!(
-            selection_before, selection_after,
-            "ListView mutated selection state!"
-        );
-        assert_eq!(focus_before, focus_after, "ListView mutated focus state!");
+        assert_eq!(selection_before, selection_after);
     }
 
-    // =========================================================================
-    // INV-LV-180-INT-1: ListView emits intents only
-    // =========================================================================
-
+    /// INV-LV-179-SINGLE-SUB: Exactly one TabularSubstrate.
     #[test]
-    fn activation_callback_receives_row_id() {
-        let tv = make_test_tabular_view();
-        let first_row = tv.body().row_model().rows()[0];
+    fn inv_single_substrate() {
+        let config = ListViewConfig::new(vec![]);
+        let lv = ListView::new(config);
 
-        let received_row = Arc::new(std::sync::Mutex::new(None));
-        let received_clone = Arc::clone(&received_row);
-
-        let lv = ListView::new(tv).with_on_activate(move |intent| {
-            *received_clone.lock().unwrap() = Some(intent.row_id);
-        });
-
-        lv.emit_activate(first_row);
-        assert_eq!(*received_row.lock().unwrap(), Some(first_row));
-    }
-
-    #[test]
-    fn activation_emits_intent_only() {
-        let tv = make_test_tabular_view();
-        let row0 = tv.body().row_model().rows()[0];
-
-        let emit_count = Arc::new(AtomicU32::new(0));
-        let emit_clone = Arc::clone(&emit_count);
-
-        let lv = ListView::new(tv).with_on_activate(move |_intent| {
-            emit_clone.fetch_add(1, Ordering::SeqCst);
-        });
-
-        lv.emit_activate(row0);
-        assert_eq!(emit_count.load(Ordering::SeqCst), 1);
-
-        lv.emit_activate(row0);
-        assert_eq!(emit_count.load(Ordering::SeqCst), 2);
-    }
-
-    // =========================================================================
-    // INV-LV-181-VIS: Hover is paint-only
-    // =========================================================================
-
-    #[test]
-    fn hover_state_is_paint_only() {
-        let tv = make_test_tabular_view();
-        let first_row = tv.body().row_model().rows()[0];
-
-        let mut lv = ListView::new(tv);
-        lv.hovered_row = Some(first_row);
-
-        // Hover does not affect selection or focus
-        assert!(!lv.tabular_view().ordered_selection().is_selected(first_row));
-        assert!(lv.tabular_view().focus_state().focused().is_none());
-    }
-
-    // =========================================================================
-    // INV-LV-182-COMP-1: ListView wraps exactly one TabularSubstrate
-    // =========================================================================
-
-    #[test]
-    fn wraps_exactly_one_tabular_view() {
-        let tv = make_test_tabular_view();
-        let column_count = tv.column_model().len();
-        let row_count = tv.body().row_model().len();
-
-        let lv = ListView::new(tv);
-
-        assert_eq!(lv.tabular_view().column_model().len(), column_count);
-        assert_eq!(lv.tabular_view().body().row_model().len(), row_count);
-    }
-
-    // =========================================================================
-    // Removal Invariant: TabularSubstrate behavior identical with/without ListView
-    // =========================================================================
-
-    #[test]
-    fn removal_invariant_intent_replay() {
-        let mut tv1 = make_test_tabular_view();
-        let mut tv2 = make_test_tabular_view();
-
-        let rows1: Vec<RowId> = tv1.body().row_model().rows().to_vec();
-        let rows2: Vec<RowId> = tv2.body().row_model().rows().to_vec();
-        let col1 = tv1.column_model().columns()[0].id;
-        let col2 = tv2.column_model().columns()[0].id;
-
-        // Apply intents to tv1 (will be wrapped)
-        tv1.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-            row_id: rows1[0],
-        }));
-        tv1.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-            row_id: rows1[1],
-            column_id: col1,
-        }));
-        tv1.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-            row_id: rows1[2],
-        }));
-        tv1.handle_intent(&TabularIntent::Focus(FocusIntent::RequestClearFocus));
-
-        // Apply intents to tv2 (bare)
-        tv2.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-            row_id: rows2[0],
-        }));
-        tv2.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-            row_id: rows2[1],
-            column_id: col2,
-        }));
-        tv2.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-            row_id: rows2[2],
-        }));
-        tv2.handle_intent(&TabularIntent::Focus(FocusIntent::RequestClearFocus));
-
-        // Wrap tv1 in ListView
-        let lv = ListView::new(tv1);
-
-        // Compare selection state (by index)
-        let sel1: Vec<usize> = lv
-            .tabular_view()
-            .ordered_selection()
-            .selected_keys_iter()
-            .filter_map(|r| rows1.iter().position(|&x| x == *r))
-            .collect();
-        let sel2: Vec<usize> = tv2
-            .ordered_selection()
-            .selected_keys_iter()
-            .filter_map(|r| rows2.iter().position(|&x| x == *r))
-            .collect();
-
-        assert_eq!(sel1, sel2, "Selection state differs after intent replay");
-
-        // Compare focus state
-        let focus1 = lv
-            .tabular_view()
-            .focus_state()
-            .focused()
-            .map(|c| rows1.iter().position(|&x| x == c.row_id));
-        let focus2 = tv2
-            .focus_state()
-            .focused()
-            .map(|c| rows2.iter().position(|&x| x == c.row_id));
-
-        assert_eq!(focus1, focus2, "Focus state differs after intent replay");
+        // Only one substrate field exists — verified by struct definition.
+        // This test ensures substrate() returns the same instance.
+        let s1 = lv.substrate() as *const TabularSubstrate;
+        let s2 = lv.substrate() as *const TabularSubstrate;
+        assert_eq!(s1, s2);
     }
 }

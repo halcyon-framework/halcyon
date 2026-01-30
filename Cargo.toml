@@ -6,7 +6,6 @@ edition = "2024"
 [features]
 default = []
 test-harness = []           # Enables test-only APIs for widget testing
-list-view-tests = []        # Enables ListView RFC compliance tests
 trace-listview = []         # Enables ListView/TabularSubstrate hit-test tracing
 
 [dependencies]
