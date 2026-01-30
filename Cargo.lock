@@ -867,6 +867,7 @@ dependencies = [
  "foreign-types",
  "freetype-rs",
  "glyphon",
+ "halcyon",
  "pollster",
  "rustybuzz 0.20.1",
  "sha2",

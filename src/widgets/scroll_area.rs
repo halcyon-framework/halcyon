@@ -311,7 +311,7 @@ impl ScrollArea {
     /// RFC-HAL-158B INV-DIRTY-SCROLL-1: This is a test-only API.
     /// Production code MUST NOT call this method.
     /// This method does NOT propagate dirty to the widget tree.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     pub fn set_viewport_size(&mut self, size: Size) {
         self.state.set_viewport_extent(size);
     }
@@ -323,7 +323,7 @@ impl ScrollArea {
     /// RFC-HAL-158B INV-DIRTY-SCROLL-1: This is a test-only API.
     /// Production code MUST NOT call this method.
     /// This method does NOT propagate dirty to the widget tree.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-harness"))]
     pub fn set_content_size(&mut self, size: Size) {
         self.state.set_content_extent(size);
     }

@@ -1632,7 +1632,7 @@ impl TabularSubstrate {
     /// Compute page size for PageUp/PageDown navigation.
     ///
     /// Uses viewport height and first row height as representative.
-    fn page_size(&self) -> usize {
+    pub(crate) fn page_size(&self) -> usize {
         let viewport_height = self.body.viewport().height;
         if viewport_height <= 0.0 {
             return 10; // Default when viewport not set
