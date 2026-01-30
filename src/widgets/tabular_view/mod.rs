@@ -322,6 +322,22 @@ pub struct TabularSubstrate {
     /// Cached sorted row indices (recomputed when sort_state.is_dirty()).
     sorted_indices: Vec<usize>,
 
+    /// Epoch at which sorted_indices was computed.
+    ///
+    /// INV-ROW-ORDER-EPOCH-2: Derived caches must be epoch-tagged.
+    /// sorted_indices is invalid if sorted_indices_epoch != base_row_order_epoch.
+    sorted_indices_epoch: u64,
+
+    /// Base row order epoch (increments on structural row mutations).
+    ///
+    /// INV-ROW-ORDER-EPOCH-1: Increments by exactly +1 whenever the base RowId
+    /// order is replaced or structurally re-authored (provider-driven reorder,
+    /// add_row, clear_rows, remove_row, etc.).
+    ///
+    /// INV-ROW-ORDER-EPOCH-4: Effective row order is a pure derivation of
+    /// (base order at epoch E) → (tree visible projection) → (sort projection).
+    base_row_order_epoch: u64,
+
     /// Frame phase guard for invariant enforcement.
     evaluation_guard: EvaluationPhaseGuard,
 
@@ -359,6 +375,8 @@ impl TabularSubstrate {
             selection_state: SelectionState::new(),
             ordered_selection_state: OrderedSelectionState::new(SelectionMode::Multi),
             sorted_indices: Vec::new(),
+            sorted_indices_epoch: 0,
+            base_row_order_epoch: 1, // Start at 1 so epoch 0 means "never computed"
             evaluation_guard: EvaluationPhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
             row_guard: RowModelGuard::new(),
@@ -385,6 +403,8 @@ impl TabularSubstrate {
             selection_state: SelectionState::new(),
             ordered_selection_state: OrderedSelectionState::new(SelectionMode::Multi),
             sorted_indices: Vec::new(),
+            sorted_indices_epoch: 0,
+            base_row_order_epoch: 1, // Start at 1 so epoch 0 means "never computed"
             evaluation_guard: EvaluationPhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
             row_guard: RowModelGuard::new(),
@@ -401,8 +421,11 @@ impl TabularSubstrate {
     }
 
     /// Set row model.
+    ///
+    /// INV-ROW-ORDER-EPOCH-1: Increments base_row_order_epoch (structural row mutation).
     pub fn with_row_model(mut self, row_model: RowModel) -> Self {
         self.body = BodyDomain::with_row_model(row_model);
+        self.base_row_order_epoch += 1;
         self
     }
 
@@ -514,25 +537,31 @@ impl TabularSubstrate {
     /// Add a row.
     ///
     /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    /// INV-ROW-ORDER-EPOCH-1: Increments base_row_order_epoch (structural row mutation).
     pub fn add_row(&mut self, id: RowId) {
         self.sort_guard.assert_row_mutation_allowed();
         self.body.row_model_mut().push(id);
+        self.base_row_order_epoch += 1;
     }
 
     /// Add a row with specific height.
     ///
     /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    /// INV-ROW-ORDER-EPOCH-1: Increments base_row_order_epoch (structural row mutation).
     pub fn add_row_with_height(&mut self, id: RowId, height: f32) {
         self.sort_guard.assert_row_mutation_allowed();
         self.body.row_model_mut().push_with_height(id, height);
+        self.base_row_order_epoch += 1;
     }
 
     /// Clear all rows.
     ///
     /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    /// INV-ROW-ORDER-EPOCH-1: Increments base_row_order_epoch (structural row mutation).
     pub fn clear_rows(&mut self) {
         self.sort_guard.assert_row_mutation_allowed();
         self.body.row_model_mut().clear();
+        self.base_row_order_epoch += 1;
     }
 
     /// Set the fixed row height for all rows.
@@ -680,6 +709,16 @@ impl TabularSubstrate {
     /// Returns the current realization order. Empty if no rows exist.
     pub fn sorted_indices(&self) -> &[usize] {
         &self.sorted_indices
+    }
+
+    /// Get the base row order epoch.
+    ///
+    /// INV-ROW-ORDER-EPOCH-1: Increments by exactly +1 whenever the base RowId
+    /// order is replaced or structurally re-authored (add_row, clear_rows, with_row_model).
+    ///
+    /// INV-ROW-ORDER-EPOCH-3: Consumers may compare cached epoch values to detect staleness.
+    pub fn base_row_order_epoch(&self) -> u64 {
+        self.base_row_order_epoch
     }
 
     /// Set the row ordering for virtualization.
@@ -1615,14 +1654,28 @@ impl TabularSubstrate {
     /// INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
     /// This method returns sorted_indices (or tree-derived order) — never generates implicit ordering.
     ///
+    /// INV-ROW-ORDER-EPOCH-3: Validates that sorted_indices is current (not stale).
+    /// In debug builds, panics if epoch mismatch detected at semantic consumption site.
+    ///
     /// Performance: When tree projection is NOT active, this clones sorted_indices (O(N)).
     /// For List2's common case (no tree), this is acceptable for typical list sizes.
     /// Tree projection case also allocates but must filter/reorder anyway.
-    fn effective_row_order(&mut self) -> Vec<usize> {
+    pub(crate) fn effective_row_order(&mut self) -> Vec<usize> {
         // INV-TS-ORDERING-NONEMPTY: Must have ordering to navigate.
         debug_assert!(
             !self.sorted_indices.is_empty(),
             "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before effective_row_order"
+        );
+
+        // INV-ROW-ORDER-EPOCH-3: Validate epoch before consuming derived artifact.
+        // In debug builds, panic if stale artifact is used for semantics.
+        debug_assert!(
+            self.sorted_indices_epoch == self.base_row_order_epoch,
+            "INV-ROW-ORDER-EPOCH-3 VIOLATION: stale sorted_indices consumed \
+             (sorted_indices_epoch={}, base_row_order_epoch={}). \
+             Call compute_sorted_indices() after row mutations.",
+            self.sorted_indices_epoch,
+            self.base_row_order_epoch
         );
 
         if self.tree_projection.is_active() {
@@ -1838,10 +1891,15 @@ impl TabularSubstrate {
     /// RFC-HAL-172 INVARIANT-TREE-4: Tree affects which rows are visible.
     /// RFC-HAL-171 INVARIANT-SORT-3: Sort affects order of visible rows.
     /// Neither mutates RowModel.
+    ///
+    /// INV-ROW-ORDER-EPOCH-2: Tags sorted_indices with current base_row_order_epoch.
     fn compute_sorted_indices(&mut self) {
         let row_count = self.body.row_model().len();
         let tree_active = self.tree_projection.is_active();
         let tree_dirty = self.tree_projection.is_dirty();
+
+        // INV-ROW-ORDER-EPOCH-2: Check if base order epoch changed (invalidates cache)
+        let epoch_stale = self.sorted_indices_epoch != self.base_row_order_epoch;
 
         // Phase 1: Compute visible indices from tree state
         if tree_active && tree_dirty {
@@ -1856,8 +1914,11 @@ impl TabularSubstrate {
         };
 
         // Phase 2: Apply sort ordering to visible set
-        let needs_recompute =
-            self.sort_state.is_dirty() || tree_dirty || self.sorted_indices.len() != base_count;
+        // INV-ROW-ORDER-EPOCH-2: Also recompute if epoch is stale
+        let needs_recompute = epoch_stale
+            || self.sort_state.is_dirty()
+            || tree_dirty
+            || self.sorted_indices.len() != base_count;
 
         if needs_recompute {
             if tree_active {
@@ -1876,6 +1937,10 @@ impl TabularSubstrate {
                         compute_sorted_order(row_count, &self.sort_state, &NullComparator);
                 }
             }
+
+            // INV-ROW-ORDER-EPOCH-2: Tag with current epoch
+            self.sorted_indices_epoch = self.base_row_order_epoch;
+
             // RFC-HAL-171: Guard — computed indices must reference valid RowModel positions.
             // Sorting is logically read-only; invalid indices indicate corruption.
             debug_assert!(

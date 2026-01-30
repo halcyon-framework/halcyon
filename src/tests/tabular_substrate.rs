@@ -454,3 +454,226 @@ fn inv_d3_range_selection() {
         );
     }
 }
+
+// =============================================================================
+// INV-E: BaseRowOrder Epoch Invariants (INV-ROW-ORDER-EPOCH-1 through EPOCH-4)
+// =============================================================================
+
+#[test]
+fn inv_e1_epoch_increments_on_add_row() {
+    let mut view = TabularSubstrate::new();
+    view.add_column(Column::new(COLUMN_WIDTH));
+
+    let initial_epoch = view.base_row_order_epoch();
+    assert!(initial_epoch > 0, "Epoch should start at 1, not 0");
+
+    // Add rows - each should increment epoch
+    for i in 0..5 {
+        let before = view.base_row_order_epoch();
+        view.add_row(RowId::new());
+        let after = view.base_row_order_epoch();
+        assert_eq!(
+            after,
+            before + 1,
+            "Epoch should increment by 1 on add_row (iteration {})",
+            i
+        );
+    }
+}
+
+#[test]
+fn inv_e2_epoch_increments_on_clear_rows() {
+    let (mut view, _row_ids) = create_substrate();
+    realize(&mut view);
+
+    let before = view.base_row_order_epoch();
+    view.clear_rows();
+    let after = view.base_row_order_epoch();
+
+    assert_eq!(
+        after,
+        before + 1,
+        "Epoch should increment by 1 on clear_rows"
+    );
+}
+
+#[test]
+fn inv_e3_sorted_indices_epoch_tagging() {
+    let mut view = TabularSubstrate::new();
+    view.add_column(Column::new(COLUMN_WIDTH));
+
+    // Add rows
+    let row_ids: Vec<RowId> = (0..100).map(|_| RowId::new()).collect();
+    for &id in &row_ids {
+        view.add_row(id);
+    }
+
+    // Set viewport
+    view.body_mut().set_viewport(RectF::new(
+        0.0,
+        HEADER_HEIGHT,
+        COLUMN_WIDTH,
+        VIEWPORT_HEIGHT,
+    ));
+
+    // Before setting sorted_indices, effective_row_order should handle the mismatch gracefully
+    // by recomputing (in debug mode, it would assert if we didn't call compute first)
+
+    // Set sorted indices (natural order)
+    view.set_sorted_indices((0..100).collect());
+
+    // Realize - this triggers epoch tagging
+    realize(&mut view);
+
+    // Get effective row order - should work without panic
+    let order = view.effective_row_order();
+    assert_eq!(order.len(), 100, "Effective order should have 100 rows");
+}
+
+#[test]
+fn inv_e4_selection_survives_epoch_change() {
+    let (mut view, row_ids) = create_substrate();
+    realize(&mut view);
+
+    // Select some rows
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
+        row_id: row_ids[500],
+    }));
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
+        row_id: row_ids[1000],
+    }));
+
+    assert!(view.legacy_selection_state().is_selected(row_ids[500]));
+    assert!(view.legacy_selection_state().is_selected(row_ids[1000]));
+
+    let epoch_before = view.base_row_order_epoch();
+
+    // Add more rows (increments epoch)
+    for _ in 0..10 {
+        view.add_row(RowId::new());
+    }
+
+    let epoch_after = view.base_row_order_epoch();
+    assert!(epoch_after > epoch_before, "Epoch should have increased");
+
+    // Update sorted_indices to include new rows
+    let new_count = view.body_ref().row_model().len();
+    view.set_sorted_indices((0..new_count).collect());
+    realize(&mut view);
+
+    // Selection should survive - it's identity-based (RowId), not index-based
+    assert!(
+        view.legacy_selection_state().is_selected(row_ids[500]),
+        "Selection lost after epoch change"
+    );
+    assert!(
+        view.legacy_selection_state().is_selected(row_ids[1000]),
+        "Selection lost after epoch change"
+    );
+}
+
+#[test]
+fn inv_e5_focus_survives_epoch_change() {
+    let (mut view, row_ids) = create_substrate();
+    let col_id = view.column_model().columns()[0].id;
+    realize(&mut view);
+
+    // Focus a row
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id: row_ids[750],
+        column_id: col_id,
+    }));
+
+    assert_eq!(
+        view.focus_state().focused().unwrap().row_id,
+        row_ids[750],
+        "Focus should be on row 750"
+    );
+
+    let epoch_before = view.base_row_order_epoch();
+
+    // Add more rows (increments epoch)
+    for _ in 0..10 {
+        view.add_row(RowId::new());
+    }
+
+    let epoch_after = view.base_row_order_epoch();
+    assert!(epoch_after > epoch_before, "Epoch should have increased");
+
+    // Update sorted_indices
+    let new_count = view.body_ref().row_model().len();
+    view.set_sorted_indices((0..new_count).collect());
+    realize(&mut view);
+
+    // Focus should survive - it's identity-based (RowId), not index-based
+    assert_eq!(
+        view.focus_state().focused().unwrap().row_id,
+        row_ids[750],
+        "Focus lost after epoch change"
+    );
+}
+
+#[test]
+fn inv_e6_navigation_uses_effective_order() {
+    let (mut view, row_ids) = create_substrate();
+    let col_id = view.column_model().columns()[0].id;
+    realize(&mut view);
+
+    // Focus row 100
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+        row_id: row_ids[100],
+        column_id: col_id,
+    }));
+
+    // Navigate down
+    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
+        from: view
+            .focus_state()
+            .focused()
+            .map(|c| (c.row_id, c.column_id)),
+        direction: NavigationDirection::Down,
+    }));
+
+    let after_nav = view.focus_state().focused().unwrap().row_id;
+    let after_nav_idx = row_ids.iter().position(|&r| r == after_nav).unwrap();
+
+    // In natural sorted order, down from 100 should go to 101
+    assert_eq!(
+        after_nav_idx, 101,
+        "Navigation should use effective_row_order (expected 101, got {})",
+        after_nav_idx
+    );
+}
+
+#[test]
+fn inv_e7_range_selection_uses_effective_order() {
+    let (mut view, row_ids) = create_substrate();
+    realize(&mut view);
+
+    // Select row 200 (sets anchor)
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
+        row_id: row_ids[200],
+    }));
+
+    // Extend to row 205 - should select 200-205 in effective order
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
+        row_id: row_ids[205],
+    }));
+
+    // Verify range 200-205 is selected (6 rows)
+    let selected = view.legacy_selection_state().selected_rows();
+    assert_eq!(
+        selected.len(),
+        6,
+        "Expected 6 rows selected in range, got {}",
+        selected.len()
+    );
+
+    for i in 200..=205 {
+        assert!(
+            view.legacy_selection_state().is_selected(row_ids[i]),
+            "Row {} should be selected in range",
+            i
+        );
+    }
+}
