@@ -1,9 +1,10 @@
 # RFC-HAL-182: Column Reorder Semantics
 
 **Status:** Draft (Binding upon adoption)
-**Layer:** Column System / Interaction Law
+**Layer:** TabularSubstrate Column System / Interaction Law
 **Scope:** ListView v2, TabularView, TreeView projections
-**Depends on:** RFC-HAL-180, RFC-HAL-181, RFC-HAL-165, RFC-HAL-168, RFC-HAL-169, RFC-HAL-177
+**Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
+**Depends on:** RFC-HAL-164, RFC-HAL-165, RFC-HAL-168, RFC-HAL-169, RFC-HAL-177, RFC-HAL-180, RFC-HAL-181
 **Non-Goals:** Persistence format, animation, UX polish, rendering effects
 
 ---
@@ -13,7 +14,7 @@
 This RFC defines the only lawful model for column reordering.
 
 Column reorder is not geometry manipulation.
-It is identity permutation under strict interaction arbitration rules.
+It is identity permutation under strict interaction arbitration rules, executed exclusively by TabularSubstrate via intent (RFC-HAL-177).
 
 This RFC exists because prior failures treated reorder as:
 
@@ -49,10 +50,11 @@ Reorder:
 
 **INV-COL-REORDER-AUTH-1 — Single Authority**
 
-* Column reorder is owned by TabularSubstrate.
-* ListView MAY emit reorder intent.
-* ListView MUST NOT mutate column order directly.
+* Column reorder is owned by TabularSubstrate (RFC-HAL-164 semantic engine authority).
+* Embedding components (ListView, TreeView) MAY emit reorder intent.
+* Embedding components MUST NOT mutate column order directly.
 * Geometry resolution remains governed by RFC-HAL-168.
+* Intent execution flows through RFC-HAL-177.
 
 There is exactly one authoritative column order at any time.
 
@@ -160,7 +162,7 @@ Reorder and edit are mutually exclusive structural operations.
     * alter comparator association
     * reorder rows
 
-Sorting semantics remain governed by RFC-HAL-179A §4.2.
+Sorting semantics are owned by TabularSubstrate (RFC-HAL-171); intent mapping is governed by RFC-HAL-179A §4.2.
 
 Column order and row order are orthogonal.
 
@@ -211,5 +213,7 @@ RFC-HAL-182 is satisfied when:
 ## 13. Strategic Note (Non-Normative)
 
 Column reorder is a structural mutation with UI affordance, not a UI effect.
+
+This RFC specializes the column reorder intent execution defined by TabularSubstrate. Embedding components emit intents; TabularSubstrate owns execution. This is not a parallel authority — it is a semantic specialization under RFC-HAL-164.
 
 If it feels "heavy", good — that means it's safe.

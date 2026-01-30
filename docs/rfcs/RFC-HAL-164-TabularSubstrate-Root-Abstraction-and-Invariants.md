@@ -41,7 +41,65 @@ TabularSubstrate fixes this by making **columns structural**, not decorative.
 
 ---
 
-## 3. Root Structural Model
+## 3. Semantic Engine Authority
+
+TabularSubstrate, as defined by the RFC series HAL-164 through HAL-178, is the **authoritative semantic engine** for row-based tabular interaction.
+
+**INVARIANT-A1:**
+TabularSubstrate owns the following semantic authorities, distributed across its component RFCs:
+
+* **Row identity and effective row order** — including tree-visible order, sort projection, and natural model order (RFC-HAL-172, RFC-HAL-171)
+* **Column identity and resolved horizontal geometry** — including header/body alignment, single-resolution-per-frame enforcement (RFC-HAL-165, RFC-HAL-168)
+* **Selection semantics** — row-based, reducer-driven, identity-stable selection with anchor and range computation (RFC-HAL-178)
+* **Cell focus and navigation semantics** — virtualization-safe, identity-based focus with navigation rules (RFC-HAL-175)
+* **Inline edit arbitration** — exclusive edit authority, destabilization rules, cancellation semantics (RFC-HAL-174, RFC-HAL-174A)
+* **Intent execution authority** — `handle_intent` entry point and internal deferral infrastructure (RFC-HAL-177)
+
+**INVARIANT-A2:**
+No embedding component (ListView, TreeView, PropertyView, or future tabular constructs) may redefine, shadow, or duplicate these authorities.
+
+Violations of semantic engine authority are architectural failures.
+
+---
+
+## 4. Embedding Component Responsibilities (Non-Authority)
+
+Embedding components (ListView, TreeView, PropertyView) integrate TabularSubstrate into concrete widgets. Their responsibilities are strictly bounded.
+
+**Permitted:**
+
+* **Intent mapping** — Translate raw gestures, keyboard input, and interaction events into TabularSubstrate intents. This is policy, not authority.
+* **Column configuration inputs** — Provide column definitions (min/max/preferred/flex/visibility) as inputs to the Column Model. Embedding components do not own or mutate the Column Model directly.
+* **Data/provider wiring** — Connect external data sources and providers to the substrate's row model. Data ownership and mutation authority remain external.
+* **Persistence** — Manage column width persistence, selection persistence, scroll restoration, etc. Persistence is external storage, not semantic authority.
+* **Visual presentation** — Define styling, theming, and rendering behavior. Presentation must not alter semantics.
+
+**Forbidden:**
+
+* Duplicating or shadowing selection, focus, edit, row-order, or column-geometry authority
+* Maintaining parallel state for any substrate-owned semantic
+* Applying sorting, resizing, or reorder mutations directly during input dispatch (intent-only mutation path required)
+* Defining navigation, selection mode, or edit arbitration rules that contradict substrate RFCs
+* Claiming ownership of "column interaction policy" or "row ordering contract" beyond intent mapping
+
+---
+
+## 5. Canonical Presentation Contract
+
+A TabularSubstrate instance defines a canonical tabular presentation consisting of:
+
+* A **non-scrolling header domain** (horizontal scroll coupled, vertical scroll independent)
+* A **vertically scrollable body domain** (receives virtualized row content)
+* A **shared horizontal coordinate space** (single Column Geometry Table)
+
+**INVARIANT-A3:**
+Any component embedding TabularSubstrate must respect this structure and may not rearrange, duplicate, or independently manage these domains.
+
+Header and body domains must not be independently managed as separate tabular authorities; both must consume the same authoritative column geometry and share the single horizontal coordinate space.
+
+---
+
+## 6. Root Structural Model
 
 TabularSubstrate is composed of **three immutable geometry domains**:
 
@@ -59,7 +117,7 @@ There is **exactly one column model** per TabularSubstrate instance.
 
 ---
 
-## 4. TabularSubstrate Is Not a Widget Tree
+## 7. TabularSubstrate Is Not a Widget Tree
 
 TabularSubstrate is a **structural coordinator**, not a content container.
 
@@ -78,7 +136,7 @@ It **does**:
 
 ---
 
-## 5. Column Geometry Authority (Binding Law)
+## 8. Column Geometry Authority (Binding Law)
 
 **INVARIANT-1:**  
 Column geometry is resolved **once per frame** by TabularSubstrate.
@@ -93,7 +151,7 @@ Violations are fatal.
 
 ---
 
-## 6. Projection Model
+## 9. Projection Model
 
 TabularSubstrate exposes **projection slots**, not children:
 
@@ -111,7 +169,7 @@ Tree indentation, row expansion, inline editors, etc. live **entirely inside pro
 
 ---
 
-## 7. Virtualization Boundary
+## 10. Virtualization Boundary
 
 TabularSubstrate defines **horizontal structure** only.
 
@@ -131,7 +189,7 @@ TabularSubstrate must remain functional with:
 
 ---
 
-## 8. Interaction Neutrality
+## 11. Interaction Neutrality (Root Abstraction Scope)
 
 TabularSubstrate itself:
 
@@ -141,26 +199,42 @@ TabularSubstrate itself:
 
 It exposes **geometry and hit regions** for projections to bind against.
 
-All interaction contracts are defined in later RFCs.
+**Note:** Interaction semantics (selection, focus, edit, navigation) are defined in child RFCs within the TabularSubstrate series (RFC-HAL-174 through RFC-HAL-178). Those RFCs are authoritative for their respective domains. This section describes only the scope of RFC-HAL-164 itself.
 
 ---
 
-## 9. Explicit Non-Goals
+## 12. Explicit Non-Goals (Root Abstraction Scope)
 
-TabularSubstrate does **not**:
+This RFC (HAL-164) does **not** define:
 
-* implement selection
-* implement sorting
-* implement resizing
-* assume scrolling
-* assume tree semantics
-* assume window or surface identity
+* selection semantics (see RFC-HAL-178)
+* sorting semantics (see RFC-HAL-171)
+* resize interaction (see RFC-HAL-169)
+* focus/navigation (see RFC-HAL-175)
+* edit arbitration (see RFC-HAL-174)
+* scrolling behavior
+* tree semantics (see RFC-HAL-172)
+* window or surface identity
 
-Those belong to downstream RFCs.
+Those belong to child RFCs within the TabularSubstrate series.
 
 ---
 
-## 10. Survivors This RFC Relies On
+## 13. Non-Responsibilities (Full Series Scope)
+
+The TabularSubstrate series (RFC-HAL-164 through RFC-HAL-178) explicitly excludes ownership of:
+
+* **Data fetching/mutation** — The substrate does not fetch, store, or mutate business data. Data ownership is external.
+* **Permission interpretation** — Access control, authorization, and permission checks are embedding component concerns.
+* **Persistence formats** — Storage formats, serialization, and external state management belong to embedding components.
+* **Gesture decoding** — Raw input interpretation (mouse vs touch, modifier keys, gesture recognition) belongs to embedding components. The substrate consumes already-decoded intents.
+* **Theming/styling** — Visual appearance, colors, fonts, and decorative elements are presentation concerns.
+
+These responsibilities belong to embedding components (ListView, TreeView, PropertyView), not the substrate engine.
+
+---
+
+## 14. Survivors This RFC Relies On
 
 This RFC explicitly relies on the continued validity of:
 
@@ -180,7 +254,7 @@ None of these are extended or modified here.
 
 ---
 
-## 11. What Comes Next
+## 15. What Comes Next
 
 This RFC defines **only the root abstraction**.
 
@@ -197,6 +271,6 @@ No implementation work is permitted until **RFC-HAL-165** is written and accepte
 
 ---
 
-## 12. Closure
+## 16. Closure
 
 **This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/mod.rs` (TabularSubstrate struct, domain coordination), with Header, Body, and Column domains as sibling modules. All invariants enforced by structural separation and geometry authority wiring. No further work permitted under this RFC.

@@ -4,7 +4,8 @@
 **Layer:** Core Widget / Interaction Component
 **Scope:** ListView identity, responsibility, and boundaries
 **Supersedes:** None (first lawful definition of ListView in Halcyon)
-**Related:** RFC-HAL-178 (TabularView Selection Semantics — structural reference only)
+**Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
+**Related:** RFC-HAL-164–178 (TabularSubstrate series — all semantic authorities)
 **Non-Goals:** Mechanics, APIs, rendering contracts, TreeView, Grid, editing lifecycle
 
 ---
@@ -43,15 +44,14 @@ ListView is a row-centric interaction surface that presents an ordered set of ro
 
 ListView:
 
-* owns row identity
-* owns the row ordering contract (provider-driven and/or comparator-driven), but does not mutate row order directly during interaction dispatch
-* owns selection policy/exposure at component boundary (selection semantics contract is defined by TabularSubstrate per RFC-HAL-178)
-* owns column interaction policy and column configuration inputs (TabularSubstrate owns the Column Model and resolved horizontal geometry per RFC-HAL-165/168)
-* owns header semantics
-* owns column resize and sort intent emission
+* provides row identity as a composition input to TabularSubstrate (substrate owns authoritative row identity and effective row order per RFC-HAL-164)
+* provides column configuration inputs (min/max/preferred/flex/visibility) to TabularSubstrate (substrate owns Column Model and resolved geometry per RFC-HAL-165/168)
+* exposes selection at component boundary (selection semantics are owned by TabularSubstrate per RFC-HAL-178)
+* maps gestures and input events to TabularSubstrate intents (selection, sort, resize, navigation)
 * coordinates horizontal and vertical scrolling
+* defines visual presentation and styling
 
-ListView is the unit of composition, not its internal parts.
+ListView is the unit of composition over TabularSubstrate, not a parallel authority.
 
 ---
 
@@ -66,7 +66,7 @@ ListView does not:
 * infer or derive domain meaning
 * mutate external state directly
 
-ListView does not delegate its core identity to a substrate.
+ListView is a composition layer over TabularSubstrate, not a parallel semantic authority.
 
 ---
 
@@ -100,21 +100,22 @@ There is no cell-centric ListView variant.
 * Header does not scroll vertically with the body.
 * Header participates in horizontal scrolling alignment.
 
-Header behavior (sorting, resizing, affordances) is ListView behavior, not substrate behavior.
+Header interaction (sorting, resizing, affordances) is implemented via intent mapping in ListView; semantic authority for these operations belongs to TabularSubstrate (RFC-HAL-164–178).
 
 ---
 
 ## 4. Ownership Boundaries
 
-### 4.1 ListView Owns
+### 4.1 ListView Responsibilities (Non-Authority)
 
-* Structural composition (header + body [+ footer])
-* Row identity
-* Row ordering contract (provider-driven and/or comparator-driven)
-* Column interaction policy and column configuration inputs
-* Selection policy/exposure at component boundary
+ListView is responsible for:
+
+* Structural composition (header + body [+ footer]) over TabularSubstrate
+* Providing row identity and column configuration as inputs to the substrate
+* Mapping raw input (gestures, keyboard) to TabularSubstrate intents
+* Exposing selection state at component boundary (substrate-owned, ListView-exposed)
 * Scroll coordination (horizontal + vertical)
-* Emission of intent (selection, activation, sort, resize)
+* Visual presentation and styling
 
 ---
 
@@ -131,19 +132,22 @@ Those are provided externally via a presentation / provider layer.
 
 ---
 
-### 4.3 Authority Delegation Boundary
+### 4.3 Semantic Authority Boundary
 
-ListView MUST NOT duplicate or shadow TabularSubstrate structural state.
+ListView MUST NOT duplicate or shadow TabularSubstrate semantic authority.
 
-ListView MUST NOT maintain a second authoritative column geometry or selection store.
+ListView MUST NOT maintain parallel state for any substrate-owned semantic.
 
-TabularSubstrate owns:
+TabularSubstrate (RFC-HAL-164–178) is the authoritative semantic engine. It owns:
 
-* Column Model (RFC-HAL-165)
-* Resolved horizontal geometry (RFC-HAL-168)
-* Selection semantics contract (RFC-HAL-178)
+* Row identity and effective row order (RFC-HAL-164, RFC-HAL-171, RFC-HAL-172)
+* Column Model and resolved horizontal geometry (RFC-HAL-165, RFC-HAL-168)
+* Selection semantics (RFC-HAL-178)
+* Focus and navigation semantics (RFC-HAL-175)
+* Edit arbitration (RFC-HAL-174)
+* Intent execution (RFC-HAL-177)
 
-ListView owns policy and composition above the substrate.
+ListView provides policy, intent mapping, and composition above the substrate. These are responsibilities, not authorities.
 
 ---
 

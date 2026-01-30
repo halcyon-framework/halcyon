@@ -2,8 +2,9 @@
 
 **Status:** Draft (Amendment)
 **Layer:** Core Widget / Interaction Component
-**Scope:** Column interaction semantics and demo constraints
+**Scope:** Column interaction intent mapping and demo constraints
 **Amends:** RFC-HAL-179 (Canonical ListView Component)
+**Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
 **Non-Goals:** TreeView, editing lifecycle, column grouping, permission/provider
 
 ---
@@ -12,38 +13,35 @@
 
 RFC-HAL-179 deliberately established identity and boundaries but left two risks unresolved:
 
-1. Column interactions (resize, sort) could be incorrectly delegated downward (substrate leakage).
+1. Column interactions (resize, sort) could bypass intent mapping and mutate state directly.
 2. Demo implementations could drift into partial, misleading, or non-representative behavior.
 
-This amendment locks column interaction semantics and demo constraints to prevent repeat failure.
+This amendment locks column interaction intent mapping and demo constraints to prevent repeat failure.
 
 ---
 
-## 2. Column Interaction Authority (Hard Law)
+## 2. Column Interaction Intent Mapping
 
-### 2.1 Authority Ownership
+### 2.1 Intent Mapping Responsibility
 
-ListView is the sole authority for column interaction semantics.
+ListView is responsible for mapping raw gestures and input events to column interaction intents.
 
-This includes:
+ListView maps input to:
 
 * column resize intent
 * column sort intent
 * column reorder intent (future)
 * column visibility intent (future)
 
-No substrate, helper, or internal domain may:
+This is policy and gesture decoding, not semantic authority.
 
-* decide interaction meaning
-* mutate column definitions
-* apply sorting
-* apply resizing
+TabularSubstrate (RFC-HAL-164–178) owns:
 
-Substrates may only:
+* Column Model and resolved horizontal geometry (RFC-HAL-165, RFC-HAL-168)
+* Sort projection and effective row order (RFC-HAL-171)
+* Intent execution and deferral (RFC-HAL-177)
 
-* report geometry
-* provide hit regions
-* forward raw interaction signals
+ListView emits intents; TabularSubstrate owns semantic meaning, validation, and execution.
 
 ---
 
@@ -166,14 +164,17 @@ The following are explicitly forbidden and constitute regression:
 
 * Treating columns as independent lists
 * Treating cells as identity carriers
-* Allowing substrate to apply sorting
-* Allowing substrate to store column width
-* Header implemented as a separate widget tree
+* ListView applying sorting directly (must emit intent to TabularSubstrate)
+* ListView mutating column geometry directly (must provide configuration inputs to TabularSubstrate)
+* ListView maintaining parallel column geometry or selection state
+* Header implemented as a separate widget tree with independent geometry authority
 * Header scrolling vertically with rows
 
 ---
 
-## 8. Relationship to Future RFCs
+## 8. Relationship to Other RFCs
+
+This amendment is subordinate to RFC-HAL-164 (TabularSubstrate semantic engine authority).
 
 This amendment intentionally leaves space for:
 
@@ -182,14 +183,14 @@ This amendment intentionally leaves space for:
 * Column grouping RFC
 * Permission/provider RFC
 
-No future RFC may contradict the authority rules defined here.
+Intent mapping rules defined here must not contradict TabularSubstrate semantic authority (RFC-HAL-164–178).
 
 ---
 
 ## 9. Amendment Summary (Non-Negotiable)
 
 * Columns are projections, not containers
-* All column interaction meaning lives in ListView
-* Substrate is geometry + signal only
-* Sorting and resizing are intent-only
+* ListView maps gestures to intents; TabularSubstrate owns semantic authority
+* Sorting and resizing are intent-only from ListView's perspective
+* TabularSubstrate owns geometry resolution, sort projection, and intent execution
 * Demo scope is now locked and enforceable

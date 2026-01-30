@@ -3,6 +3,8 @@
 **Status:** Draft (Binding upon adoption)
 **Layer:** Widget Subsystems / Layout Consumer
 **Scope:** ListView v2, TabularView, TreeView, all row-based tabular views
+**Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
+**Restates:** RFC-HAL-165 (Column Model), RFC-HAL-168 (Horizontal Geometry Resolution)
 **Depends on:** RFC-HAL-141, RFC-HAL-158, RFC-HAL-038, RFC-HAL-079
 **Non-Goals:** Widget ownership, layout, content measurement, vertical geometry, rendering, scrolling, focus
 
@@ -15,23 +17,27 @@ This RFC defines the Column System as a first-class, governed subsystem responsi
 The Column System is not a feature.
 It is a geometry authority with explicit invariants.
 
+**Authority relationship:** The Column System is implemented by TabularSubstrate (RFC-HAL-164–178). This RFC is a formal invariant consolidation of RFC-HAL-165 (Column Model) and RFC-HAL-168 (Horizontal Geometry Resolution), expressed for embedding component consumption. It does not define a parallel authority.
+
 Violations of this RFC are architectural errors.
 
 ---
 
 ## 2. Definition
 
-Column System = the exclusive authority that:
+Column System = TabularSubstrate's column infrastructure (RFC-HAL-165, RFC-HAL-168), which:
 
 * partitions available horizontal space into columns
 * owns column widths and X offsets
-* governs column resize and reorder interactions
+* governs column resize and reorder interactions (via intent execution per RFC-HAL-177)
 * preserves column identity across time
+
+This is the same authority defined in RFC-HAL-165 (Column Model) and RFC-HAL-168 (Horizontal Geometry Resolution). No parallel column authority exists.
 
 The Column System does not:
 
 * own widgets
-* perform layout
+* perform layout (layout authority belongs to TabularSubstrate layout phase)
 * measure content
 * control vertical geometry
 * render
@@ -79,11 +85,12 @@ Reordering columns MUST move identity, width, and bindings together.
 
 ### INV-COL-AUTH-1: Exclusive Width Authority
 
-Only the Column System MAY mutate column widths.
+Only TabularSubstrate (via the Column System) MAY mutate column widths.
 
 * Rows MAY read widths.
 * Widgets MAY NOT influence widths.
-* Layout MUST NOT negotiate widths.
+* Layout consumers MUST NOT negotiate widths.
+* Embedding components (ListView, TreeView) provide configuration inputs but do not mutate widths directly.
 
 ---
 
@@ -147,6 +154,8 @@ Content-derived maxima are forbidden.
 
 ## 8. Resize Interaction Invariants
 
+Resize interaction flows through TabularSubstrate intent execution (RFC-HAL-169, RFC-HAL-177). Embedding components emit resize intents; TabularSubstrate owns semantic execution.
+
 ### INV-COL-RESIZE-1: Two-Column Locality
 
 Dragging a divider affects exactly two columns:
@@ -193,6 +202,8 @@ Only X offsets and widths change.
 ---
 
 ## 9. Column Reordering Invariants
+
+Column reordering flows through TabularSubstrate intent execution (RFC-HAL-177). Embedding components emit reorder intents; TabularSubstrate owns semantic execution.
 
 ### INV-COL-ORDER-1: X-Only Mutation
 
@@ -306,11 +317,12 @@ The following are architecturally illegal:
 
 RFC-HAL-180 is satisfied when:
 
-* Column widths are mutated only by the Column System
+* Column widths are mutated only by TabularSubstrate (via the Column System)
 * Resize behavior is local, predictable, and min-safe
 * Reordering preserves identity without relayout
 * Rows own Y; columns own X; no overlap exists
 * No content can influence column geometry
+* Embedding components (ListView, TreeView) emit intents, not direct mutations
 
 ---
 
@@ -318,5 +330,7 @@ RFC-HAL-180 is satisfied when:
 
 This RFC exists because columns failed twice when treated as UI sugar.
 They are mechanical geometry law.
+
+This RFC consolidates the invariants of RFC-HAL-165/168 into a single reference document for embedding components. It does not supersede or compete with TabularSubstrate authority — it restates it for clarity and enforcement.
 
 There will not be a third attempt without this contract.
