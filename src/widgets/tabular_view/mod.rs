@@ -6,7 +6,7 @@
 // It is NOT a List with columns. ListView, TableView, and TreeView are projections
 // over TabularSubstrate, not extensions of List.
 //
-// RFC-HAL-164 INVARIANT-1: Column geometry resolved once per frame.
+// RFC-HAL-164 INVARIANT-1: Column geometry resolved once per evaluation.
 // RFC-HAL-164 INVARIANT-2: Header/Body/Footer must not compute column widths independently.
 // RFC-HAL-164 INVARIANT-3: No projection may mutate column geometry during paint or input.
 //
@@ -54,7 +54,7 @@ pub mod sort;
 pub mod tree;
 pub mod tree_paint;
 
-use guards::{ColumnModelGuard, FramePhaseGuard, RowModelGuard, SortProcessingGuard};
+use guards::{ColumnModelGuard, EvaluationPhaseGuard, RowModelGuard, SortProcessingGuard};
 use sort::compute_sorted_order;
 
 use crate::core::event::{Event, EventPhase};
@@ -323,7 +323,7 @@ pub struct TabularSubstrate {
     sorted_indices: Vec<usize>,
 
     /// Frame phase guard for invariant enforcement.
-    frame_guard: FramePhaseGuard,
+    evaluation_guard: EvaluationPhaseGuard,
 
     /// Column model mutation guard.
     column_guard: ColumnModelGuard,
@@ -359,7 +359,7 @@ impl TabularSubstrate {
             selection_state: SelectionState::new(),
             ordered_selection_state: OrderedSelectionState::new(SelectionMode::Multi),
             sorted_indices: Vec::new(),
-            frame_guard: FramePhaseGuard::new(),
+            evaluation_guard: EvaluationPhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
             row_guard: RowModelGuard::new(),
             sort_guard: SortProcessingGuard::new(),
@@ -385,7 +385,7 @@ impl TabularSubstrate {
             selection_state: SelectionState::new(),
             ordered_selection_state: OrderedSelectionState::new(SelectionMode::Multi),
             sorted_indices: Vec::new(),
-            frame_guard: FramePhaseGuard::new(),
+            evaluation_guard: EvaluationPhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
             row_guard: RowModelGuard::new(),
             sort_guard: SortProcessingGuard::new(),
@@ -482,7 +482,10 @@ impl TabularSubstrate {
     /// This is the ONLY public method to access geometry. There is no raw
     /// &ColumnGeometryTable accessor.
     pub fn geometry_view(&self) -> GeometryView<'_> {
-        GeometryView::new(&self.geometry_table, self.frame_guard.frame_epoch())
+        GeometryView::new(
+            &self.geometry_table,
+            self.evaluation_guard.evaluation_epoch(),
+        )
     }
 
     /// Get total content width.
@@ -555,6 +558,15 @@ impl TabularSubstrate {
         &self.header
     }
 
+    /// Get header domain reference (mutable).
+    ///
+    /// RFC-HAL-186 INV-PART-INTENT-2: Header emits intents only.
+    /// Mutable access is needed for resize lifecycle (begin/commit/cancel)
+    /// which maintains internal resize state.
+    pub fn header_mut(&mut self) -> &mut HeaderDomain {
+        &mut self.header
+    }
+
     /// Get body domain reference.
     pub fn body(&self) -> &BodyDomain {
         &self.body
@@ -569,7 +581,7 @@ impl TabularSubstrate {
         self.body.set_viewport(viewport);
     }
 
-    /// Prepare TabularSubstrate for a new frame: resolve geometry and realize visible rows.
+    /// Prepare TabularSubstrate for geometry evaluation: resolve geometry and realize visible rows.
     ///
     /// **INV-LIST2-REALIZATION-NONEMPTY**: This must be called during layout to ensure
     /// rows are realized before paint. Without this call, realized_rows() will be empty.
@@ -579,9 +591,9 @@ impl TabularSubstrate {
     ///
     /// # Panics
     /// Panics if body viewport has zero height (must call set_body_viewport first).
-    pub fn prepare_frame(&mut self, available_width: f32) {
-        // Step 1: Resolve column geometry (only if not already resolved this frame)
-        if !self.frame_guard.is_geometry_resolved() {
+    pub fn prepare_evaluation(&mut self, available_width: f32) {
+        // Step 1: Resolve column geometry (only if not already resolved this evaluation)
+        if !self.evaluation_guard.is_geometry_resolved() {
             self.resolve_geometry(available_width);
         }
 
@@ -590,9 +602,9 @@ impl TabularSubstrate {
         // INV-TS-ORDERING-NONEMPTY: Must have ordering to realize.
         debug_assert!(
             !self.sorted_indices.is_empty(),
-            "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_frame"
+            "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_evaluation"
         );
-        let epoch = self.frame_guard.frame_epoch();
+        let epoch = self.evaluation_guard.evaluation_epoch();
         self.body.realize_viewport_sorted(
             GeometryView::new(&self.geometry_table, epoch),
             &self.sorted_indices,
@@ -1906,10 +1918,10 @@ impl TabularSubstrate {
     /// RFC-HAL-168: This is the SINGLE resolution point.
     /// Called exactly once per layout pass.
     fn resolve_geometry(&mut self, available_width: f32) {
-        let epoch = self.frame_guard.frame_epoch();
+        let epoch = self.evaluation_guard.evaluation_epoch();
         self.geometry_table
             .resolve(&self.column_model, available_width, epoch);
-        self.frame_guard.mark_geometry_resolved();
+        self.evaluation_guard.mark_geometry_resolved();
     }
 }
 
@@ -1934,19 +1946,19 @@ impl TabularSubstrate {
         &self.body
     }
 
-    /// Test accessor: begin frame.
-    pub(crate) fn test_begin_frame(&mut self) {
-        self.frame_guard.begin_frame();
+    /// Test accessor: begin evaluation.
+    pub(crate) fn test_begin_evaluation(&mut self) {
+        self.evaluation_guard.begin_evaluation();
     }
 
     /// Test accessor: mark geometry resolved.
     pub(crate) fn test_mark_geometry_resolved(&mut self) {
-        self.frame_guard.mark_geometry_resolved();
+        self.evaluation_guard.mark_geometry_resolved();
     }
 
     /// Test accessor: resolve geometry.
     pub(crate) fn test_resolve_geometry(&mut self, available_width: f32) {
-        let epoch = self.frame_guard.frame_epoch();
+        let epoch = self.evaluation_guard.evaluation_epoch();
         self.geometry_table
             .resolve(&self.column_model, available_width, epoch);
     }
@@ -1958,7 +1970,7 @@ impl TabularSubstrate {
 
     /// Test accessor: realize viewport with current state.
     pub(crate) fn test_realize_viewport(&mut self) {
-        let epoch = self.frame_guard.frame_epoch();
+        let epoch = self.evaluation_guard.evaluation_epoch();
         let geometry = GeometryView::new(&self.geometry_table, epoch);
         self.body
             .realize_viewport_sorted(geometry, &self.sorted_indices);
@@ -1983,8 +1995,8 @@ impl Widget for TabularSubstrate {
         _children: &[NodeId],
     ) -> LayoutResult {
         // RFC-HAL-164: Begin new frame
-        self.frame_guard.begin_frame();
-        self.frame_guard.enter_layout();
+        self.evaluation_guard.begin_evaluation();
+        self.evaluation_guard.enter_layout();
         self.geometry_table.invalidate();
 
         // Process any pending intents (including sort intents)
@@ -2011,7 +2023,7 @@ impl Widget for TabularSubstrate {
 
         // RFC-HAL-166: Project header cells from resolved geometry
         // RFC-HAL-168: Use GeometryView for epoch-safe access
-        let epoch = self.frame_guard.frame_epoch();
+        let epoch = self.evaluation_guard.evaluation_epoch();
         self.column_guard.lock();
         self.header
             .project(GeometryView::new(&self.geometry_table, epoch));
@@ -2129,7 +2141,7 @@ impl Widget for TabularSubstrate {
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         // RFC-HAL-164: Event phase - geometry is read-only
-        self.frame_guard.enter_event();
+        self.evaluation_guard.enter_event();
 
         // Foundation pass: wire intent emission paths but don't implement resolution logic
 
@@ -2579,7 +2591,10 @@ mod tests {
         // Scroll to 0, realize viewport
         view.body.set_scroll_y(0.0);
         view.body.realize_viewport_sorted(
-            geometry::GeometryView::new(&view.geometry_table, view.frame_guard.frame_epoch()),
+            geometry::GeometryView::new(
+                &view.geometry_table,
+                view.evaluation_guard.evaluation_epoch(),
+            ),
             &view.sorted_indices,
         );
 
@@ -2596,7 +2611,10 @@ mod tests {
         // Now scroll down by 300px (10 rows worth)
         view.body.set_scroll_y(300.0);
         view.body.realize_viewport_sorted(
-            geometry::GeometryView::new(&view.geometry_table, view.frame_guard.frame_epoch()),
+            geometry::GeometryView::new(
+                &view.geometry_table,
+                view.evaluation_guard.evaluation_epoch(),
+            ),
             &view.sorted_indices,
         );
 
@@ -2659,12 +2677,18 @@ mod tests {
         view.body.set_scroll_y(scroll_y);
 
         // Realize the viewport
-        view.frame_guard.begin_frame();
-        view.geometry_table
-            .resolve(&view.column_model, 100.0, view.frame_guard.frame_epoch());
-        view.frame_guard.mark_geometry_resolved();
+        view.evaluation_guard.begin_evaluation();
+        view.geometry_table.resolve(
+            &view.column_model,
+            100.0,
+            view.evaluation_guard.evaluation_epoch(),
+        );
+        view.evaluation_guard.mark_geometry_resolved();
         view.body.realize_viewport_sorted(
-            geometry::GeometryView::new(&view.geometry_table, view.frame_guard.frame_epoch()),
+            geometry::GeometryView::new(
+                &view.geometry_table,
+                view.evaluation_guard.evaluation_epoch(),
+            ),
             &view.sorted_indices,
         );
 

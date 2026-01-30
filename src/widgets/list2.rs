@@ -1013,9 +1013,9 @@ impl Widget for List2 {
             .set_body_viewport(RectF::new(0.0, 0.0, width, self.viewport_height));
 
         // Trigger row realization for the current viewport.
-        // prepare_frame guards geometry resolution (won't re-resolve if already done).
+        // prepare_evaluation guards geometry resolution (won't re-resolve if already done).
         // Realization updates realized_rows() for paint.
-        self.tabular.prepare_frame(width);
+        self.tabular.prepare_evaluation(width);
 
         // layout_bounds = viewport height, content_size = full content height.
         // ScrollArea uses content_size for scroll extent calculation.

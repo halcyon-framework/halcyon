@@ -61,7 +61,7 @@ fn create_substrate() -> (TabularSubstrate, Vec<RowId>) {
 
 /// Realize the viewport for the current scroll position.
 fn realize(view: &mut TabularSubstrate) {
-    view.test_begin_frame();
+    view.test_begin_evaluation();
     view.test_resolve_geometry(COLUMN_WIDTH);
     view.test_mark_geometry_resolved();
     view.test_realize_viewport();

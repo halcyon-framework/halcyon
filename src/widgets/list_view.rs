@@ -51,6 +51,7 @@
 
 use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
+use crate::widgets::tabular_view::header::{HeaderCell, HeaderDomain, HeaderHitResult};
 use crate::widgets::tabular_view::intents::{
     EditIntent, FocusIntent, ResizeIntent, SelectionIntent, SortIntent, TabularIntent,
 };
@@ -80,6 +81,10 @@ pub struct ListViewConfig {
     /// INV-LV-183-FIXED-H: Row height is uniform and fixed.
     pub row_height_px: f32,
 
+    /// Fixed header height in pixels.
+    /// RFC-HAL-186 INV-PART-SPACE-1: Header owns fixed vertical space.
+    pub header_height_px: f32,
+
     /// Column order by ColumnId (persisted or default).
     /// INV-LV-185-INPUT-ONLY: This is configuration input, not live mutation.
     pub column_order: Option<Vec<ColumnId>>,
@@ -95,6 +100,10 @@ pub struct ListViewConfig {
 
     /// Sort policy.
     pub sort_enabled: bool,
+
+    /// Header enabled policy.
+    /// RFC-HAL-186: When false, header domain is hidden but still exists.
+    pub header_enabled: bool,
 }
 
 impl Default for ListViewConfig {
@@ -102,11 +111,13 @@ impl Default for ListViewConfig {
         Self {
             columns: Vec::new(),
             row_height_px: 24.0,
+            header_height_px: 24.0,
             column_order: None,
             selection_enabled: true,
             reorder_enabled: true,
             resize_enabled: true,
             sort_enabled: true,
+            header_enabled: true,
         }
     }
 }
@@ -153,6 +164,20 @@ impl ListViewConfig {
     /// Set sort policy.
     pub fn with_sort_enabled(mut self, enabled: bool) -> Self {
         self.sort_enabled = enabled;
+        self
+    }
+
+    /// Set header height.
+    /// RFC-HAL-186 INV-PART-SPACE-1: Header owns fixed vertical space.
+    pub fn with_header_height(mut self, height: f32) -> Self {
+        self.header_height_px = height;
+        self
+    }
+
+    /// Set header enabled policy.
+    /// RFC-HAL-186: When false, header domain is hidden but still exists.
+    pub fn with_header_enabled(mut self, enabled: bool) -> Self {
+        self.header_enabled = enabled;
         self
     }
 }
@@ -320,7 +345,7 @@ impl ListView {
     /// Configuration is applied to the embedded TabularSubstrate during construction.
     /// INV-LV-185-INPUT-ONLY: Config values are inputs applied pre-layout.
     pub fn new(config: ListViewConfig) -> Self {
-        let mut substrate = TabularSubstrate::new();
+        let mut substrate = TabularSubstrate::new().with_header_height(config.header_height_px);
 
         // Apply column configuration.
         for column in &config.columns {
@@ -443,6 +468,69 @@ impl ListView {
     }
 
     // =========================================================================
+    // Header Domain Access (RFC-HAL-186)
+    // =========================================================================
+    //
+    // RFC-HAL-186 INV-PART-SPACE-1: Header owns fixed vertical space.
+    // RFC-HAL-186 INV-PART-VSCROLL-1: Only Body participates in vertical scroll.
+    // RFC-HAL-186 INV-PART-HSCROLL-2: Horizontal scroll via TabularSubstrate.
+    // RFC-HAL-186 INV-PART-COL-2: Header consumes same geometry as Body.
+    // =========================================================================
+
+    /// Access the header domain (immutable).
+    ///
+    /// RFC-HAL-186: Header is a separate domain that:
+    /// - Owns fixed vertical space (INV-PART-SPACE-1)
+    /// - Does NOT participate in vertical scroll (INV-PART-VSCROLL-1)
+    /// - Shares horizontal axis with body (INV-PART-HSCROLL-1)
+    /// - Reads column geometry from TabularSubstrate (INV-PART-COL-2)
+    pub fn header(&self) -> &HeaderDomain {
+        self.substrate.header()
+    }
+
+    /// Access the header domain (mutable).
+    ///
+    /// RFC-HAL-186 INV-PART-INTENT-2: Header emits intents only.
+    /// Mutable access is needed for resize lifecycle (begin/commit/cancel).
+    pub fn header_mut(&mut self) -> &mut HeaderDomain {
+        self.substrate.header_mut()
+    }
+
+    /// Get header height.
+    ///
+    /// RFC-HAL-186 INV-PART-SPACE-1: Header owns fixed vertical space.
+    pub fn header_height(&self) -> f32 {
+        self.substrate.header().height()
+    }
+
+    /// Check if header is enabled.
+    pub fn header_enabled(&self) -> bool {
+        self.config.header_enabled
+    }
+
+    /// Get header cells.
+    ///
+    /// RFC-HAL-186 INV-PART-COL-2: Header consumes resolved geometry from substrate.
+    /// RFC-HAL-186 INV-PART-COL-3: No caching, recomputation, or inference.
+    pub fn header_cells(&self) -> &[HeaderCell] {
+        self.substrate.header().cells()
+    }
+
+    /// Hit-test a point in the header domain.
+    ///
+    /// Returns None if:
+    /// - Header is disabled
+    /// - Point is outside header bounds
+    ///
+    /// RFC-HAL-186 INV-PART-INTENT-1: Header is exclusive origin for column intents.
+    pub fn header_hit_test(&self, x: f32, y: f32) -> Option<HeaderHitResult> {
+        if !self.config.header_enabled {
+            return None;
+        }
+        self.substrate.header().hit_test(x, y)
+    }
+
+    // =========================================================================
     // Policy Accessors
     // =========================================================================
 
@@ -529,6 +617,96 @@ impl ListView {
         if let Some(ref cb) = self.on_activate_intent {
             cb(ListViewActivateIntent { row_id });
         }
+    }
+
+    // =========================================================================
+    // Header Interaction (RFC-HAL-186 Compliant)
+    // =========================================================================
+    //
+    // RFC-HAL-186 INV-PART-INTENT-1: Header is exclusive origin for column intents.
+    // RFC-HAL-186 INV-PART-INTENT-2: Header emits intents only, never mutates.
+    //
+    // These methods delegate to HeaderDomain which returns TabularIntents.
+    // The intents are then routed to substrate for processing.
+    // =========================================================================
+
+    /// Begin a column resize operation from header interaction.
+    ///
+    /// RFC-HAL-169: Resize lifecycle = Begin / Update / Commit / Cancel.
+    /// RFC-HAL-186 INV-PART-INTENT-2: Emits intent only, no direct mutation.
+    ///
+    /// Returns the generated intent (for external routing if needed).
+    pub fn header_begin_resize(
+        &mut self,
+        column_id: ColumnId,
+        current_width: f32,
+    ) -> Option<TabularIntent> {
+        if !self.config.resize_enabled || !self.config.header_enabled {
+            return None;
+        }
+        let intent = self
+            .substrate
+            .header_mut()
+            .begin_resize(column_id, current_width);
+        Some(intent)
+    }
+
+    /// Update an active column resize operation.
+    ///
+    /// RFC-HAL-169 INV-RESIZE-4: Does not read or write column geometry.
+    /// Delta is relative to the initial width at begin_resize.
+    pub fn header_update_resize(&self, delta_x: f32) -> Option<TabularIntent> {
+        if !self.config.resize_enabled || !self.config.header_enabled {
+            return None;
+        }
+        self.substrate.header().update_resize(delta_x)
+    }
+
+    /// Commit an active column resize operation.
+    ///
+    /// RFC-HAL-169: Emits structural mutation request via intent.
+    pub fn header_commit_resize(&mut self, final_width: f32) -> Option<TabularIntent> {
+        if !self.config.resize_enabled || !self.config.header_enabled {
+            return None;
+        }
+        self.substrate.header_mut().commit_resize(final_width)
+    }
+
+    /// Cancel an active column resize operation.
+    pub fn header_cancel_resize(&mut self) -> Option<TabularIntent> {
+        if !self.config.resize_enabled || !self.config.header_enabled {
+            return None;
+        }
+        self.substrate.header_mut().cancel_resize()
+    }
+
+    /// Check if a header resize operation is active.
+    pub fn header_is_resizing(&self) -> bool {
+        self.substrate.header().is_resizing()
+    }
+
+    /// Get the column being resized (if any).
+    pub fn header_resizing_column(&self) -> Option<ColumnId> {
+        self.substrate.header().resizing_column()
+    }
+
+    /// Request sort on a column from header interaction.
+    ///
+    /// RFC-HAL-186 INV-PART-INTENT-1: Header is exclusive origin for sort intent.
+    /// RFC-HAL-186 INV-PART-INTENT-2: Emits intent only, no mutation.
+    pub fn header_request_sort(&self, column_id: ColumnId) -> Option<TabularIntent> {
+        if !self.config.sort_enabled || !self.config.header_enabled {
+            return None;
+        }
+        Some(self.substrate.header().request_sort(column_id))
+    }
+
+    /// Request to clear sort on a column from header interaction.
+    pub fn header_request_clear_sort(&self, column_id: ColumnId) -> Option<TabularIntent> {
+        if !self.config.sort_enabled || !self.config.header_enabled {
+            return None;
+        }
+        Some(self.substrate.header().request_clear_sort(column_id))
     }
 
     // =========================================================================
@@ -702,14 +880,14 @@ impl ListView {
     }
 
     // =========================================================================
-    // Frame Preparation
+    // Geometry Evaluation
     // =========================================================================
 
-    /// Prepare for a frame (routes to substrate).
+    /// Prepare for geometry evaluation (routes to substrate).
     ///
     /// Must be called during layout to resolve geometry.
-    pub fn prepare_frame(&mut self, available_width: f32) {
-        self.substrate.prepare_frame(available_width);
+    pub fn prepare_evaluation(&mut self, available_width: f32) {
+        self.substrate.prepare_evaluation(available_width);
     }
 }
 
@@ -737,11 +915,14 @@ mod invariant_tests {
         // This test passes by construction — the struct definition has no such fields.
         // If fields are added, this test should be updated to fail appropriately.
         let config = ListViewConfig::new(vec![]);
-        let lv = ListView::new(config);
+        let mut lv = ListView::new(config);
 
         // We can only access structural state through substrate.
         let _ = lv.substrate().ordered_selection();
         let _ = lv.substrate().focus_state();
+
+        // Geometry requires prepare_evaluation() to be called first (RFC-HAL-168 INVARIANT-6).
+        lv.prepare_evaluation(100.0);
         let _ = lv.substrate().geometry_view();
     }
 

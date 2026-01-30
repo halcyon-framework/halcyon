@@ -6,11 +6,11 @@
 // INVARIANT-2: No domain (Header, Body, Footer) may resolve or adjust horizontal geometry.
 // INVARIANT-3: Scroll state must not influence geometry resolution.
 // INVARIANT-4: Horizontal geometry is resolved exactly once per layout pass.
-// INVARIANT-5: Any attempt to re-resolve geometry within the same frame is illegal.
+// INVARIANT-5: Any attempt to re-resolve geometry within the same evaluation is illegal.
 // INVARIANT-6: Any attempt to read geometry before resolution is illegal.
 // INVARIANT-7: Stale geometry reads are illegal.
-//              Geometry is versioned per-frame. Reading geometry from a previous
-//              frame epoch without re-resolution is a violation.
+//              Geometry is versioned per-evaluation. Reading geometry from a previous
+//              evaluation epoch without re-resolution is a violation.
 //              In debug builds, this MUST panic.
 // =============================================================================
 
@@ -18,7 +18,7 @@ use super::column::{ColumnId, ColumnModel};
 
 /// Resolved geometry for a single column.
 ///
-/// RFC-HAL-168: Resolution outputs are frame-local, immutable, and versioned.
+/// RFC-HAL-168: Resolution outputs are evaluation-local, immutable, and versioned.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedColumnGeometry {
     /// Column identifier (for cross-referencing).
@@ -48,7 +48,7 @@ pub struct ColumnSlot {
 ///
 /// RFC-HAL-168: Produced by the single resolution point during layout.
 /// This table is:
-/// - frame-local
+/// - evaluation-local
 /// - immutable (after resolution)
 /// - versioned (matches ColumnModel version)
 /// - shared read-only across domains
@@ -60,9 +60,9 @@ pub struct ColumnGeometryTable {
     total_width: f32,
     /// Version of the ColumnModel this was resolved from.
     model_version: u64,
-    /// Frame epoch when this was resolved (for staleness detection).
-    frame_epoch: u64,
-    /// Whether resolution has completed for this frame.
+    /// Evaluation epoch when this was resolved (for staleness detection).
+    evaluation_epoch: u64,
+    /// Whether resolution has completed for this evaluation.
     resolved: bool,
 }
 
@@ -73,19 +73,19 @@ impl ColumnGeometryTable {
             entries: Vec::new(),
             total_width: 0.0,
             model_version: 0,
-            frame_epoch: 0,
+            evaluation_epoch: 0,
             resolved: false,
         }
     }
 
-    /// Check if geometry has been resolved for the current frame.
+    /// Check if geometry has been resolved for the current evaluation.
     pub fn is_resolved(&self) -> bool {
         self.resolved
     }
 
-    /// Get the frame epoch when this was resolved.
-    pub fn frame_epoch(&self) -> u64 {
-        self.frame_epoch
+    /// Get the evaluation epoch when this was resolved.
+    pub fn evaluation_epoch(&self) -> u64 {
+        self.evaluation_epoch
     }
 
     /// Get the model version this was resolved from.
@@ -165,19 +165,19 @@ impl ColumnGeometryTable {
     /// RFC-HAL-168: This is the SINGLE resolution point.
     /// Called exactly once per layout pass by TabularSubstrate.
     ///
-    /// RFC-HAL-168 INVARIANT-5: Panics if already resolved for this frame.
-    pub fn resolve(&mut self, model: &ColumnModel, available_width: f32, frame_epoch: u64) {
-        // INVARIANT-5: Cannot re-resolve within the same frame
-        if self.resolved && self.frame_epoch == frame_epoch {
+    /// RFC-HAL-168 INVARIANT-5: Panics if already resolved for this evaluation.
+    pub fn resolve(&mut self, model: &ColumnModel, available_width: f32, evaluation_epoch: u64) {
+        // INVARIANT-5: Cannot re-resolve within the same evaluation
+        if self.resolved && self.evaluation_epoch == evaluation_epoch {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
                 ║  RFC-HAL-168 INVARIANT-5 VIOLATION: Re-resolution attempted          ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
-                ║  Horizontal geometry was already resolved for frame epoch {}.       \n\
+                ║  Horizontal geometry was already resolved for evaluation epoch {}.  \n\
                 ║  Geometry must be resolved exactly once per layout pass.             ║\n\
                 ╚══════════════════════════════════════════════════════════════════════╝",
-                frame_epoch
+                evaluation_epoch
             );
         }
 
@@ -188,7 +188,7 @@ impl ColumnGeometryTable {
         if visible_columns.is_empty() {
             self.total_width = 0.0;
             self.model_version = model.version();
-            self.frame_epoch = frame_epoch;
+            self.evaluation_epoch = evaluation_epoch;
             self.resolved = true;
             return;
         }
@@ -241,11 +241,11 @@ impl ColumnGeometryTable {
 
         self.total_width = x_offset;
         self.model_version = model.version();
-        self.frame_epoch = frame_epoch;
+        self.evaluation_epoch = evaluation_epoch;
         self.resolved = true;
     }
 
-    /// Invalidate for new frame.
+    /// Invalidate for new evaluation.
     ///
     /// Called at the start of each layout pass to reset resolution state.
     pub fn invalidate(&mut self) {
@@ -269,11 +269,11 @@ impl ColumnGeometryTable {
         }
     }
 
-    /// Check if geometry is stale relative to a given frame epoch.
+    /// Check if geometry is stale relative to a given evaluation epoch.
     ///
     /// RFC-HAL-168 INVARIANT-7: Stale geometry reads are illegal.
     pub fn is_stale(&self, current_epoch: u64) -> bool {
-        self.frame_epoch != current_epoch
+        self.evaluation_epoch != current_epoch
     }
 
     /// Assert that geometry is not stale.
@@ -288,10 +288,10 @@ impl ColumnGeometryTable {
                 ║  RFC-HAL-168 INVARIANT-7 VIOLATION: Stale geometry read detected     ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  Geometry from epoch {} was read during epoch {}.                    \n\
-                ║  Geometry is frame-local and must not be accessed across frames      ║\n\
-                ║  without re-resolution.                                              ║\n\
+                ║  Geometry is evaluation-local and must not be accessed across        ║\n\
+                ║  evaluations without re-resolution.                                  ║\n\
                 ╚══════════════════════════════════════════════════════════════════════╝",
-                self.frame_epoch, current_epoch
+                self.evaluation_epoch, current_epoch
             );
         }
     }

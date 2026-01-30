@@ -5,13 +5,13 @@
 // This module provides guards that enforce TabularSubstrate invariants:
 //
 // RFC-HAL-164:
-// - INVARIANT-1: Column geometry resolved once per frame.
+// - INVARIANT-1: Column geometry resolved once per evaluation.
 // - INVARIANT-2: Header/Body/Footer must not compute column widths independently.
 // - INVARIANT-3: No projection may mutate column geometry during paint or input.
 //
 // RFC-HAL-165:
 // - INVARIANT-1: Column Model owned exclusively by TabularSubstrate.
-// - INVARIANT-4: Column geometry resolved at most once per frame.
+// - INVARIANT-4: Column geometry resolved at most once per evaluation.
 // - INVARIANT-5: Cannot read geometry before resolution.
 // - INVARIANT-6: Cannot re-resolve geometry after resolution.
 //
@@ -35,49 +35,49 @@ pub enum FramePhase {
     Event,
 }
 
-/// Guard for tracking frame phase and enforcing phase-specific invariants.
+/// Guard for tracking evaluation phase and enforcing phase-specific invariants.
 ///
 /// RFC-HAL-164/165/168: Ensures geometry operations happen in the correct phase.
 #[derive(Debug)]
-pub struct FramePhaseGuard {
-    /// Current frame phase.
+pub struct EvaluationPhaseGuard {
+    /// Current evaluation phase.
     phase: Cell<FramePhase>,
-    /// Current frame epoch.
-    frame_epoch: Cell<u64>,
-    /// Whether geometry has been resolved this frame.
+    /// Current evaluation epoch.
+    evaluation_epoch: Cell<u64>,
+    /// Whether geometry has been resolved this evaluation.
     geometry_resolved: Cell<bool>,
 }
 
-impl FramePhaseGuard {
+impl EvaluationPhaseGuard {
     /// Create a new guard in PreLayout phase.
     pub fn new() -> Self {
         Self {
             phase: Cell::new(FramePhase::PreLayout),
-            frame_epoch: Cell::new(0),
+            evaluation_epoch: Cell::new(0),
             geometry_resolved: Cell::new(false),
         }
     }
 
-    /// Get current frame phase.
+    /// Get current evaluation phase.
     pub fn phase(&self) -> FramePhase {
         self.phase.get()
     }
 
-    /// Get current frame epoch.
-    pub fn frame_epoch(&self) -> u64 {
-        self.frame_epoch.get()
+    /// Get current evaluation epoch.
+    pub fn evaluation_epoch(&self) -> u64 {
+        self.evaluation_epoch.get()
     }
 
-    /// Check if geometry has been resolved this frame.
+    /// Check if geometry has been resolved this evaluation.
     pub fn is_geometry_resolved(&self) -> bool {
         self.geometry_resolved.get()
     }
 
-    /// Begin a new frame.
+    /// Begin a new evaluation.
     ///
-    /// Resets phase to PreLayout and increments frame epoch.
-    pub fn begin_frame(&self) {
-        self.frame_epoch.set(self.frame_epoch.get() + 1);
+    /// Resets phase to PreLayout and increments evaluation epoch.
+    pub fn begin_evaluation(&self) {
+        self.evaluation_epoch.set(self.evaluation_epoch.get() + 1);
         self.phase.set(FramePhase::PreLayout);
         self.geometry_resolved.set(false);
     }
@@ -96,7 +96,7 @@ impl FramePhaseGuard {
 
     /// Mark geometry as resolved.
     ///
-    /// RFC-HAL-165 INVARIANT-4: Geometry resolved at most once per frame.
+    /// RFC-HAL-165 INVARIANT-4: Geometry resolved at most once per evaluation.
     pub fn mark_geometry_resolved(&self) {
         if self.geometry_resolved.get() {
             panic!(
@@ -104,10 +104,10 @@ impl FramePhaseGuard {
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
                 ║  RFC-HAL-165 INVARIANT-4 VIOLATION: Double geometry resolution       ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
-                ║  Column geometry was already resolved for frame {}.                 \n\
-                ║  Geometry must be resolved at most once per frame.                   ║\n\
+                ║  Column geometry was already resolved for evaluation {}.            \n\
+                ║  Geometry must be resolved at most once per evaluation.              ║\n\
                 ╚══════════════════════════════════════════════════════════════════════╝",
-                self.frame_epoch.get()
+                self.evaluation_epoch.get()
             );
         }
         self.geometry_resolved.set(true);
@@ -182,7 +182,7 @@ impl FramePhaseGuard {
     }
 }
 
-impl Default for FramePhaseGuard {
+impl Default for EvaluationPhaseGuard {
     fn default() -> Self {
         Self::new()
     }
