@@ -458,20 +458,26 @@ fn inv_d3_range_selection() {
 // =============================================================================
 // INV-E: BaseRowOrder Epoch Invariants (INV-ROW-ORDER-EPOCH-1 through EPOCH-4)
 // =============================================================================
+//
+// Tests validate that:
+// 1. Epoch increments on structural row mutations (test_only accessor)
+// 2. effective_row_order() is self-healing (no panic even without precompute)
+// 3. Navigation and selection work correctly after base-order mutations
+// =============================================================================
 
 #[test]
 fn inv_e1_epoch_increments_on_add_row() {
     let mut view = TabularSubstrate::new();
     view.add_column(Column::new(COLUMN_WIDTH));
 
-    let initial_epoch = view.base_row_order_epoch();
+    let initial_epoch = view.base_row_order_epoch_for_test();
     assert!(initial_epoch > 0, "Epoch should start at 1, not 0");
 
     // Add rows - each should increment epoch
     for i in 0..5 {
-        let before = view.base_row_order_epoch();
+        let before = view.base_row_order_epoch_for_test();
         view.add_row(RowId::new());
-        let after = view.base_row_order_epoch();
+        let after = view.base_row_order_epoch_for_test();
         assert_eq!(
             after,
             before + 1,
@@ -486,9 +492,9 @@ fn inv_e2_epoch_increments_on_clear_rows() {
     let (mut view, _row_ids) = create_substrate();
     realize(&mut view);
 
-    let before = view.base_row_order_epoch();
+    let before = view.base_row_order_epoch_for_test();
     view.clear_rows();
-    let after = view.base_row_order_epoch();
+    let after = view.base_row_order_epoch_for_test();
 
     assert_eq!(
         after,
@@ -498,7 +504,7 @@ fn inv_e2_epoch_increments_on_clear_rows() {
 }
 
 #[test]
-fn inv_e3_sorted_indices_epoch_tagging() {
+fn inv_e3_effective_row_order_self_healing() {
     let mut view = TabularSubstrate::new();
     view.add_column(Column::new(COLUMN_WIDTH));
 
@@ -516,22 +522,18 @@ fn inv_e3_sorted_indices_epoch_tagging() {
         VIEWPORT_HEIGHT,
     ));
 
-    // Before setting sorted_indices, effective_row_order should handle the mismatch gracefully
-    // by recomputing (in debug mode, it would assert if we didn't call compute first)
-
-    // Set sorted indices (natural order)
-    view.set_sorted_indices((0..100).collect());
-
-    // Realize - this triggers epoch tagging
-    realize(&mut view);
-
-    // Get effective row order - should work without panic
+    // DO NOT call realize() or set_sorted_indices() - test self-healing
+    // effective_row_order() should recompute internally and NOT panic
     let order = view.effective_row_order();
-    assert_eq!(order.len(), 100, "Effective order should have 100 rows");
+    assert_eq!(
+        order.len(),
+        100,
+        "Self-healing: effective_row_order should return valid order even without precompute"
+    );
 }
 
 #[test]
-fn inv_e4_selection_survives_epoch_change() {
+fn inv_e4_selection_survives_base_order_mutation() {
     let (mut view, row_ids) = create_substrate();
     realize(&mut view);
 
@@ -546,34 +548,27 @@ fn inv_e4_selection_survives_epoch_change() {
     assert!(view.legacy_selection_state().is_selected(row_ids[500]));
     assert!(view.legacy_selection_state().is_selected(row_ids[1000]));
 
-    let epoch_before = view.base_row_order_epoch();
-
-    // Add more rows (increments epoch)
+    // Add more rows (mutates base order, invalidates epoch)
     for _ in 0..10 {
         view.add_row(RowId::new());
     }
 
-    let epoch_after = view.base_row_order_epoch();
-    assert!(epoch_after > epoch_before, "Epoch should have increased");
-
-    // Update sorted_indices to include new rows
-    let new_count = view.body_ref().row_model().len();
-    view.set_sorted_indices((0..new_count).collect());
-    realize(&mut view);
+    // DO NOT manually update sorted_indices — test self-healing
+    // Navigation should work because effective_row_order() auto-recomputes
 
     // Selection should survive - it's identity-based (RowId), not index-based
     assert!(
         view.legacy_selection_state().is_selected(row_ids[500]),
-        "Selection lost after epoch change"
+        "Selection lost after base order mutation"
     );
     assert!(
         view.legacy_selection_state().is_selected(row_ids[1000]),
-        "Selection lost after epoch change"
+        "Selection lost after base order mutation"
     );
 }
 
 #[test]
-fn inv_e5_focus_survives_epoch_change() {
+fn inv_e5_focus_survives_base_order_mutation() {
     let (mut view, row_ids) = create_substrate();
     let col_id = view.column_model().columns()[0].id;
     realize(&mut view);
@@ -590,26 +585,17 @@ fn inv_e5_focus_survives_epoch_change() {
         "Focus should be on row 750"
     );
 
-    let epoch_before = view.base_row_order_epoch();
-
-    // Add more rows (increments epoch)
+    // Add more rows (mutates base order, invalidates epoch)
     for _ in 0..10 {
         view.add_row(RowId::new());
     }
 
-    let epoch_after = view.base_row_order_epoch();
-    assert!(epoch_after > epoch_before, "Epoch should have increased");
-
-    // Update sorted_indices
-    let new_count = view.body_ref().row_model().len();
-    view.set_sorted_indices((0..new_count).collect());
-    realize(&mut view);
-
+    // DO NOT manually update sorted_indices — test self-healing
     // Focus should survive - it's identity-based (RowId), not index-based
     assert_eq!(
         view.focus_state().focused().unwrap().row_id,
         row_ids[750],
-        "Focus lost after epoch change"
+        "Focus lost after base order mutation"
     );
 }
 

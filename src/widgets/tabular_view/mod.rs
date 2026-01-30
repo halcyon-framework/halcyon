@@ -422,10 +422,10 @@ impl TabularSubstrate {
 
     /// Set row model.
     ///
-    /// INV-ROW-ORDER-EPOCH-1: Increments base_row_order_epoch (structural row mutation).
+    /// INV-ROW-ORDER-EPOCH-1: Bumps base_row_order_epoch (structural row mutation).
     pub fn with_row_model(mut self, row_model: RowModel) -> Self {
         self.body = BodyDomain::with_row_model(row_model);
-        self.base_row_order_epoch += 1;
+        self.bump_base_row_order_epoch();
         self
     }
 
@@ -534,34 +534,45 @@ impl TabularSubstrate {
         self.body.row_model()
     }
 
+    /// Bump the base row order epoch and invalidate derived caches.
+    ///
+    /// INV-ROW-ORDER-EPOCH-1: Called from every operation that changes the base
+    /// RowId sequence / row model structure. Increments by exactly +1.
+    ///
+    /// Sets sorted_indices_epoch to 0 to force recompute on next semantic consumption.
+    fn bump_base_row_order_epoch(&mut self) {
+        self.base_row_order_epoch += 1;
+        self.sorted_indices_epoch = 0; // Force recompute
+    }
+
     /// Add a row.
     ///
     /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
-    /// INV-ROW-ORDER-EPOCH-1: Increments base_row_order_epoch (structural row mutation).
+    /// INV-ROW-ORDER-EPOCH-1: Bumps base_row_order_epoch (structural row mutation).
     pub fn add_row(&mut self, id: RowId) {
         self.sort_guard.assert_row_mutation_allowed();
         self.body.row_model_mut().push(id);
-        self.base_row_order_epoch += 1;
+        self.bump_base_row_order_epoch();
     }
 
     /// Add a row with specific height.
     ///
     /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
-    /// INV-ROW-ORDER-EPOCH-1: Increments base_row_order_epoch (structural row mutation).
+    /// INV-ROW-ORDER-EPOCH-1: Bumps base_row_order_epoch (structural row mutation).
     pub fn add_row_with_height(&mut self, id: RowId, height: f32) {
         self.sort_guard.assert_row_mutation_allowed();
         self.body.row_model_mut().push_with_height(id, height);
-        self.base_row_order_epoch += 1;
+        self.bump_base_row_order_epoch();
     }
 
     /// Clear all rows.
     ///
     /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
-    /// INV-ROW-ORDER-EPOCH-1: Increments base_row_order_epoch (structural row mutation).
+    /// INV-ROW-ORDER-EPOCH-1: Bumps base_row_order_epoch (structural row mutation).
     pub fn clear_rows(&mut self) {
         self.sort_guard.assert_row_mutation_allowed();
         self.body.row_model_mut().clear();
-        self.base_row_order_epoch += 1;
+        self.bump_base_row_order_epoch();
     }
 
     /// Set the fixed row height for all rows.
@@ -709,16 +720,6 @@ impl TabularSubstrate {
     /// Returns the current realization order. Empty if no rows exist.
     pub fn sorted_indices(&self) -> &[usize] {
         &self.sorted_indices
-    }
-
-    /// Get the base row order epoch.
-    ///
-    /// INV-ROW-ORDER-EPOCH-1: Increments by exactly +1 whenever the base RowId
-    /// order is replaced or structurally re-authored (add_row, clear_rows, with_row_model).
-    ///
-    /// INV-ROW-ORDER-EPOCH-3: Consumers may compare cached epoch values to detect staleness.
-    pub fn base_row_order_epoch(&self) -> u64 {
-        self.base_row_order_epoch
     }
 
     /// Set the row ordering for virtualization.
@@ -1654,26 +1655,27 @@ impl TabularSubstrate {
     /// INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
     /// This method returns sorted_indices (or tree-derived order) — never generates implicit ordering.
     ///
-    /// INV-ROW-ORDER-EPOCH-3: Validates that sorted_indices is current (not stale).
-    /// In debug builds, panics if epoch mismatch detected at semantic consumption site.
+    /// INV-ROW-ORDER-EPOCH-3: Self-healing — recomputes if stale, never panics from
+    /// caller forgetting to precompute. Postcondition asserts epoch correctness.
     ///
     /// Performance: When tree projection is NOT active, this clones sorted_indices (O(N)).
     /// For List2's common case (no tree), this is acceptable for typical list sizes.
     /// Tree projection case also allocates but must filter/reorder anyway.
     pub(crate) fn effective_row_order(&mut self) -> Vec<usize> {
-        // INV-TS-ORDERING-NONEMPTY: Must have ordering to navigate.
-        debug_assert!(
-            !self.sorted_indices.is_empty(),
-            "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before effective_row_order"
-        );
+        // Fast-path validity check: recompute if needed
+        let needs_recompute = self.sorted_indices.is_empty()
+            || self.sorted_indices_epoch != self.base_row_order_epoch
+            || self.sort_state.is_dirty()
+            || self.tree_projection.is_dirty();
 
-        // INV-ROW-ORDER-EPOCH-3: Validate epoch before consuming derived artifact.
-        // In debug builds, panic if stale artifact is used for semantics.
+        if needs_recompute {
+            self.compute_sorted_indices();
+        }
+
+        // Postcondition: epoch must now match (compute_sorted_indices tags it)
         debug_assert!(
             self.sorted_indices_epoch == self.base_row_order_epoch,
-            "INV-ROW-ORDER-EPOCH-3 VIOLATION: stale sorted_indices consumed \
-             (sorted_indices_epoch={}, base_row_order_epoch={}). \
-             Call compute_sorted_indices() after row mutations.",
+            "INV-ROW-ORDER-EPOCH-3 POSTCONDITION FAILED: sorted_indices_epoch ({}) != base_row_order_epoch ({}) after recompute",
             self.sorted_indices_epoch,
             self.base_row_order_epoch
         );
@@ -2031,6 +2033,13 @@ impl TabularSubstrate {
     /// Test accessor: tree projection reference (for hit_test_with_tree verification).
     pub(crate) fn tree_projection_ref(&self) -> &TreeProjection {
         &self.tree_projection
+    }
+
+    /// Test accessor: base row order epoch for invariant verification.
+    ///
+    /// INV-ROW-ORDER-EPOCH-1: Increments by exactly +1 on structural row mutations.
+    pub(crate) fn base_row_order_epoch_for_test(&self) -> u64 {
+        self.base_row_order_epoch
     }
 
     /// Test accessor: realize viewport with current state.
