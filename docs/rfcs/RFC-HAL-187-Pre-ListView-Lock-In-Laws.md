@@ -1,0 +1,124 @@
+# RFC-HAL-187: Pre-ListView Lock-In Laws
+
+**Status:** Binding
+**Layer:** TabularSubstrate / ListView Authority Boundary
+**Scope:** ListView v2, TreeView, adapters, demos, tests
+**Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
+**Depends on:** RFC-HAL-164, RFC-HAL-179, RFC-HAL-180, RFC-PM-001
+**Non-Goals:** Implementation details, rendering, animation, UX polish
+
+---
+
+## 1. Purpose
+
+This RFC freezes four structural laws before ListView-from-scratch begins.
+
+These are not suggestions. They are architectural invariants derived from historical failures (PM-001). Violation is not a bug — it is an RFC breach.
+
+---
+
+## 2. INV-ROW-BASE-REPLACE — Base Order Replacement Semantics
+
+Any operation that reorders or replaces the provider-supplied RowId sequence MUST be treated as a base order replacement and MUST bump `base_row_order_epoch` exactly once.
+
+Partial, in-place, or incremental reorder of the base RowId sequence is forbidden.
+
+**Rationale:**
+Prevents "fast reorder", "swap two rows", "adjust indices" shortcuts that bypass epoch invalidation.
+
+**Applies to:**
+- Provider-driven data refresh
+- Bulk row replacement
+- Any operation that changes the base RowId sequence
+
+---
+
+## 3. INV-ROW-INDEX-EPHEMERAL — Index Ephemerality Law
+
+Row indices (`usize`, render index, visible index) are frame-local artifacts.
+
+They MUST NOT be stored, cached, or persisted across frames, epochs, or intents.
+
+Any persisted reference to a row MUST use `RowId`.
+
+**Explicitly applies to:**
+- ListView
+- TreeView
+- Adapters
+- Demos
+- Tests
+- "Temporary helpers"
+
+**Rationale:**
+Prevents the silent reintroduction of PM-001 via convenience code.
+
+---
+
+## 4. ListView Authority Contract
+
+### 4.1 ListView MUST NOT:
+
+- Own row identity
+- Own row order
+- Own selection semantics
+- Own focus semantics
+- Reinterpret geometry
+- Cache row indices
+- Derive semantics from visibility
+
+### 4.2 ListView MUST:
+
+- Delegate ordering, navigation, selection, focus to TabularSubstrate
+- Render rows based on substrate projections
+- Forward intents only
+- Host row widgets only
+
+**Translation:**
+ListView is a host + renderer, not a brain.
+
+---
+
+## 5. Forbidden Index-Based APIs
+
+The following API patterns are architecturally illegal:
+
+### 5.1 Forbidden (examples):
+
+- `selected_index()`
+- `focused_row_index()`
+- `scroll_to_index(i)`
+- `row_at_y(y) -> usize`
+- `visible_row_indices()`
+
+### 5.2 Allowed equivalents:
+
+- `focused_row_id()`
+- `scroll_to_row(RowId)`
+- `row_at_y(y) -> Option<RowId>`
+
+**Rule:**
+If an API forces the caller to reason in indices, it is forbidden.
+
+**Rationale:**
+This single ban eliminates ~70% of historical ListView bugs.
+
+---
+
+## 6. Acceptance Criteria
+
+RFC-HAL-187 is satisfied when:
+
+- Base order replacement bumps epoch exactly once (INV-ROW-BASE-REPLACE)
+- No code persists row indices across frames (INV-ROW-INDEX-EPHEMERAL)
+- ListView delegates all semantic authority to TabularSubstrate (§4)
+- No index-based public APIs exist (§5)
+
+---
+
+## 7. Strategic Note (Non-Normative)
+
+This RFC exists because ListView failed twice when these rules were implicit.
+
+If these are not frozen now, ListView will grow "just one helper" and rot again.
+
+There will not be a third attempt without this contract.
