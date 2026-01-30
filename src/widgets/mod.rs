@@ -30,7 +30,6 @@ pub mod list2;
 pub mod list_interaction_policy;
 pub mod list_item;
 pub mod list_state;
-pub mod list_view;
 pub mod panel;
 pub mod radio_button;
 pub mod radio_group;
@@ -49,12 +48,6 @@ pub mod text_widget_test_harness;
 
 // RFC-HAL-020 Stage 6: Action Palette Widget
 pub use action_palette::ActionPalette;
-
-// RFC-HAL-179–185: ListView
-pub use list_view::{
-    ListView, ListViewActivateIntent, ListViewConfig, ListViewReorderIntent, ListViewResizeIntent,
-    ListViewSelectionIntent, ListViewSortIntent,
-};
 
 // RFC-HAL-130/131: RadioGroup
 pub use radio_group_widget::RadioGroupId;
