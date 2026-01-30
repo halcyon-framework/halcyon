@@ -5,7 +5,7 @@
 // RFC-HAL-164 substrate verification: 10k-row scroll/hit-test/navigation/selection.
 //
 // These are ENGINE-INTERNAL tests requiring pub(crate) access.
-// For black-box API tests, see tests/tabular_view_substrate.rs
+// For black-box API tests, see tests/tabular_substrate.rs
 //
 // Invariants verified:
 // - [A] Coordinate & Scroll: hit-testing consistent across scroll positions

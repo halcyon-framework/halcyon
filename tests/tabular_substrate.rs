@@ -5,7 +5,7 @@
 // RFC-HAL-164 substrate verification via PUBLIC API only.
 //
 // These are INTEGRATION tests that cannot access pub(crate) internals.
-// For white-box engine tests, see src/tests/tabular_view_substrate.rs
+// For white-box engine tests, see src/tests/tabular_substrate.rs
 //
 // Invariants verified:
 // - Focus/Selection via intents work through public API
