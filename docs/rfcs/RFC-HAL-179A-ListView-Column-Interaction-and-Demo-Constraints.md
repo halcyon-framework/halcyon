@@ -52,18 +52,18 @@ Substrates may only:
 ### 3.1 Resize Model
 
 * Column resizing is header-originated only
+* Resize lifecycle is Begin/Update/Commit/Cancel per RFC-HAL-169
+* Resize interaction must acquire capture and suppress scroll per RFC-HAL-169
 * Resize interaction emits:
     * `ColumnResizeIntent { column_id, delta_px }`
 * Resize intent does not mutate column widths directly
 
 ### 3.2 Width Resolution
 
-* Column width is a ListView-owned resolved value
-* ListView may:
-    * clamp
-    * quantize
-    * persist externally
-* Substrate never stores authoritative width
+* ListView owns preferred width inputs and persistence
+* TabularSubstrate owns resolved column geometry (x_offset, width) via RFC-HAL-165/168
+* Geometry table is authoritative for hit-testing and rendering
+* ListView may apply clamp/quantize only when committing a structural width preference update, not during pointer move dispatch, and never by reading/writing live geometry inside the interaction loop
 
 ### 3.3 Fixed Guarantees
 
@@ -87,13 +87,26 @@ Column resizing must not:
 
 ### 4.2 Sorting Flow (Canonical)
 
+Two lawful fulfillment modes exist:
+
+**Mode 1: Provider-Driven Reorder**
+
 1. User interacts with column header
 2. ListView emits sort intent
 3. External provider reorders rows
 4. ListView receives new ordered RowId set
 5. Identity stability is preserved
 
-Any shortcut around this flow is forbidden.
+**Mode 2: Comparator-Driven Reorder**
+
+1. User interacts with column header
+2. ListView emits sort intent
+3. TabularSubstrate applies comparator to stable row set
+4. Comparator application is gated by deferred comparator rules during edit (RFC-HAL-174A)
+5. Intent deferral rules apply (RFC-HAL-177)
+6. Identity stability is preserved
+
+Mixing modes within a single ListView instance is forbidden.
 
 ---
 
@@ -102,14 +115,14 @@ Any shortcut around this flow is forbidden.
 ### 5.1 Unified Horizontal Axis
 
 * Header and body must share a single horizontal scroll state
-* Horizontal scroll is owned by ListView
-* Substrates must accept externally provided horizontal offset
+* Horizontal scroll state may be owned at ListView composition boundary
+* TabularSubstrate MUST be the single consumer/propagator of the offset across Header/Body domains, as a post-resolution transform (RFC-HAL-168)
 
 ### 5.2 Forbidden Patterns
 
 * Independent header/body horizontal scroll
 * Geometry inference inside header widgets
-* Substrate-owned scroll state
+* ListView distributing scroll offset directly to domains (must go through TabularSubstrate)
 
 ---
 

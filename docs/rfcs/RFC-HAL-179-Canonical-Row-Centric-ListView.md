@@ -44,9 +44,9 @@ ListView is a row-centric interaction surface that presents an ordered set of ro
 ListView:
 
 * owns row identity
-* owns row ordering
-* owns row selection semantics
-* owns column definitions and interactions
+* owns the row ordering contract (provider-driven and/or comparator-driven), but does not mutate row order directly during interaction dispatch
+* owns selection policy/exposure at component boundary (selection semantics contract is defined by TabularSubstrate per RFC-HAL-178)
+* owns column interaction policy and column configuration inputs (TabularSubstrate owns the Column Model and resolved horizontal geometry per RFC-HAL-165/168)
 * owns header semantics
 * owns column resize and sort intent emission
 * coordinates horizontal and vertical scrolling
@@ -109,9 +109,10 @@ Header behavior (sorting, resizing, affordances) is ListView behavior, not subst
 ### 4.1 ListView Owns
 
 * Structural composition (header + body [+ footer])
-* Row identity and ordering
-* Column definitions and interaction semantics
-* Selection and focus semantics at the row level
+* Row identity
+* Row ordering contract (provider-driven and/or comparator-driven)
+* Column interaction policy and column configuration inputs
+* Selection policy/exposure at component boundary
 * Scroll coordination (horizontal + vertical)
 * Emission of intent (selection, activation, sort, resize)
 
@@ -127,6 +128,22 @@ Header behavior (sorting, resizing, affordances) is ListView behavior, not subst
 * Business rules
 
 Those are provided externally via a presentation / provider layer.
+
+---
+
+### 4.3 Authority Delegation Boundary
+
+ListView MUST NOT duplicate or shadow TabularSubstrate structural state.
+
+ListView MUST NOT maintain a second authoritative column geometry or selection store.
+
+TabularSubstrate owns:
+
+* Column Model (RFC-HAL-165)
+* Resolved horizontal geometry (RFC-HAL-168)
+* Selection semantics contract (RFC-HAL-178)
+
+ListView owns policy and composition above the substrate.
 
 ---
 
