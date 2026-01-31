@@ -32,6 +32,8 @@
 //!   (tests active-window gate and focus-loss teardown)
 //! - `tabular_substrate`: RFC-HAL-164 substrate invariant verification
 //!   (10k-row scroll/hit-test/navigation/selection invariants)
+//! - `list_view_v2_smoke`: RFC-HAL-187/188 ListView v2 skeleton smoke tests
+//!   (tests skeleton rendering, invalidation, no index leakage)
 
 #![cfg(test)]
 
@@ -39,5 +41,6 @@ mod focus_scroll_neutrality;
 mod interaction_domain_isolation;
 mod linked_scroll_engine;
 mod list_item_rebind;
+mod list_view_v2_smoke;
 pub mod oracles;
 mod tabular_substrate;
