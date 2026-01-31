@@ -762,7 +762,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         );
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         // Only handle events at target phase.
         if phase != EventPhase::Target {
             return false;
@@ -771,12 +771,23 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Minimal intent forwarding: pointer down → SelectRow.
         if let Event::Pointer(pe) = event {
             if pe.kind == PointerEventKind::Down {
-                // Hit test to find which row was clicked.
-                let local_x = pe.local_pos.0;
-                let local_y = pe.local_pos.1;
+                // Get widget bounds for coordinate conversion.
+                let Some(rect) = cx.widget_global_rect() else {
+                    return false;
+                };
+
+                // Compute viewport-local coordinates (matches List2 pattern).
+                // rect.y is the widget's layout position (does NOT include scroll offset).
+                // body_hit_test() will add scroll internally via BodyDomain.
+                // INV-HIT-VIEWPORT-COORDS: Use global_pos - rect to get viewport coords.
+                let viewport_local_x = pe.global_pos.0 - rect.x;
+                let viewport_local_y = pe.global_pos.1 - rect.y;
 
                 // Use substrate body hit test (returns CellId with row_id).
-                if let Some(hit_result) = self.substrate.body_hit_test(local_x, local_y) {
+                if let Some(hit_result) = self
+                    .substrate
+                    .body_hit_test(viewport_local_x, viewport_local_y)
+                {
                     // Extract row_id from hit result.
                     let row_id = match hit_result {
                         crate::widgets::tabular_view::body::BodyHitResult::Cell(cell_id) => {
