@@ -20,7 +20,7 @@
 //! ## Usage
 //!
 //! ```ignore
-//! use crate::tests::oracles::BaselineDataOracle;
+//! use crate::oracles::BaselineDataOracle;
 //!
 //! let mut oracle = BaselineDataOracle::new();
 //! let row_id = oracle.add_row();

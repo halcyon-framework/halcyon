@@ -1,6 +1,7 @@
 pub mod compositor;
 pub mod core;
 pub mod model;
+pub mod oracles;
 pub mod platform;
 pub mod renderer;
 pub mod runtime;
