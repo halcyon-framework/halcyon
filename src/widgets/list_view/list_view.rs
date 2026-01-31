@@ -667,21 +667,25 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let header_height = self.substrate.header().height();
 
         // =====================================================================
-        // HEADER PAINTING (RFC-HAL-179: Header is mandatory)
+        // HEADER PAINTING (RFC-HAL-179: Header is mandatory, stays fixed)
         // =====================================================================
-        let header_rect = RectF::new(rect.x, rect.y, rect.width, header_height);
+        // Header must stay fixed while body scrolls. Since ScrollArea applies
+        // scroll transform to entire coordinate system, we counteract by adding
+        // scroll_y to header position.
+        let header_y = rect.y + self.scroll_y;
+        let header_rect = RectF::new(rect.x, header_y, rect.width, header_height);
         cx.scene
             .push_rect(header_rect, cx.theme.colors.surfaces.level2, 0, None);
 
         // Paint header cells using geometry slots.
         for slot in self.substrate.geometry_view().header_slots() {
-            let cell_rect = RectF::new(rect.x + slot.x, rect.y, slot.width, header_height);
+            let cell_rect = RectF::new(rect.x + slot.x, header_y, slot.width, header_height);
 
             // Get title from our map.
             if let Some(title) = self.column_titles.get(&slot.column_id) {
                 // Paint title text, vertically centered.
                 let run = cx.text_engine.shape(title, font_size);
-                let text_y = rect.y + (header_height - run.height) / 2.0;
+                let text_y = header_y + (header_height - run.height) / 2.0;
 
                 // Header text uses secondary color for visual hierarchy.
                 cx.text_engine.draw(
@@ -695,13 +699,14 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
             // Paint column separator at right edge.
             let sep_x = cell_rect.right() - 1.0;
-            let sep_rect = RectF::new(sep_x, rect.y, 1.0, header_height);
+            let sep_rect = RectF::new(sep_x, header_y, 1.0, header_height);
             cx.scene
                 .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
         }
 
         // Paint header bottom border.
-        let header_border_rect = RectF::new(rect.x, rect.y + header_height - 1.0, rect.width, 1.0);
+        let header_border_rect =
+            RectF::new(rect.x, header_y + header_height - 1.0, rect.width, 1.0);
         cx.scene
             .push_rect(header_border_rect, cx.theme.colors.borders.subtle, 0, None);
 
@@ -741,13 +746,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Do NOT filter again - that would hide virtualization bugs.
         let realized_rows = self.substrate.body().realized_rows();
 
-        // Get substrate scroll_y (single source of truth for overlay).
-        let substrate_scroll_y = self.substrate.body().scroll_y();
-
         // Collect realized row info from substrate (NOT from paint-time filtering).
         let realized_count = realized_rows.len();
-        let first_row_index = realized_rows.first().map(|r| r.row_index);
-        let last_row_index = realized_rows.last().map(|r| r.row_index);
         let total_rows = self.row_count();
 
         // RFC-PM-001 Guard: Detect 0 realized rows with non-empty viewport.
@@ -760,9 +760,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 self.viewport_height, total_rows
             );
         }
-
-        // Body starts after header.
-        let body_y = rect.y + header_height;
 
         // Paint rows in projection order (substrate determines order).
         // NO visibility filtering - realized_rows are already the visible set.
@@ -833,60 +830,19 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             }
         }
 
-        // Paint diagnostics overlay below header.
-        // CRITICAL: All values come from substrate state (single source of truth).
-        let first_idx = first_row_index.unwrap_or(0);
-        let last_idx = last_row_index.unwrap_or(0);
-
-        // Overlay background (two lines), positioned below header.
-        let overlay_font_size = 11.0;
-        let overlay_line_height = 14.0;
-        let overlay_height = overlay_line_height * 2.0 + 4.0;
-        let overlay_y = rect.y + header_height;
-        let overlay_rect = RectF::new(rect.x, overlay_y, rect.width, overlay_height);
-        let overlay_bg = cx.theme.colors.surfaces.level2.with_alpha(0.9);
-        cx.scene.push_rect(overlay_rect, overlay_bg, 0, None);
-
-        // Line 1: Virtualization stats (from substrate, not paint-time).
-        let line1 = format!(
-            "realized: [{}..{}] ({}/{}) | scroll_y: {:.0} | cols: {}",
-            first_idx, last_idx, realized_count, total_rows, substrate_scroll_y, column_count
-        );
-        let run1 = cx.text_engine.shape(&line1, overlay_font_size);
-        cx.text_engine.draw(
-            &run1,
-            rect.x + 8.0,
-            overlay_y + 2.0,
-            cx.theme.colors.typography.secondary,
-            cx.scene,
-        );
-
-        // Line 2: Scroll sync check (detect divergence).
-        let sync_ok = (self.scroll_y - substrate_scroll_y).abs() < 0.01;
-        let line2 = if sync_ok {
-            format!(
-                "scroll_sync: OK | header: {} cols | footer: NOT IMPL",
-                column_count
-            )
-        } else {
-            format!(
-                "scroll_sync: DIVERGED (lv={:.0} sub={:.0}) | PATHOLOGY",
-                self.scroll_y, substrate_scroll_y
-            )
-        };
-        let line2_color = if sync_ok {
-            cx.theme.colors.typography.muted
-        } else {
-            cx.theme.colors.semantic.error
-        };
-        let run2 = cx.text_engine.shape(&line2, overlay_font_size);
-        cx.text_engine.draw(
-            &run2,
-            rect.x + 8.0,
-            overlay_y + 2.0 + overlay_line_height,
-            line2_color,
-            cx.scene,
-        );
+        // Paint vertical column separators extending through the body.
+        // These align with header separators for visual continuity.
+        let body_top = header_y + header_height;
+        let body_bottom = rect.y + rect.height;
+        let separator_height = body_bottom - body_top;
+        if separator_height > 0.0 {
+            for slot in self.substrate.geometry_view().header_slots() {
+                let sep_x = rect.x + slot.x + slot.width - 1.0;
+                let sep_rect = RectF::new(sep_x, body_top, 1.0, separator_height);
+                cx.scene
+                    .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+            }
+        }
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -903,12 +859,13 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     return false;
                 };
 
-                // Compute viewport-local coordinates (matches List2 pattern).
-                // rect.y is the widget's layout position (does NOT include scroll offset).
-                // body_hit_test() will add scroll internally via BodyDomain.
-                // INV-HIT-VIEWPORT-COORDS: Use global_pos - rect to get viewport coords.
+                // Compute widget-local coordinates.
+                // Since header is painted at fixed position (counteracting scroll transform),
+                // we must also counteract scroll in hit-test to maintain coordinate consistency.
+                // rect.y is in transformed space; global_pos is in window space.
+                // Subtracting scroll_y aligns them.
                 let viewport_local_x = pe.global_pos.0 - rect.x;
-                let viewport_local_y = pe.global_pos.1 - rect.y;
+                let viewport_local_y = pe.global_pos.1 - rect.y - self.scroll_y;
 
                 // Use substrate body hit test (returns CellId with row_id).
                 if let Some(hit_result) = self
