@@ -258,32 +258,42 @@ impl RowWidgetState {
     }
 
     // =========================================================================
-    // Dirty Flag Clearers
+    // Dirty Flag Clearers (pub(crate) — use consume_dirty() from external code)
     // =========================================================================
 
     /// Clear binding dirty flag after rebind.
-    pub fn clear_binding(&mut self) {
+    ///
+    /// **Internal:** Use `consume_dirty(UpdatePhase::Bind)` from external code.
+    pub(crate) fn clear_binding(&mut self) {
         self.dirty.remove(DirtyFlags::BINDING);
         self.version += 1;
     }
 
     /// Clear policy dirty flag after capability re-evaluation.
-    pub fn clear_policy(&mut self) {
+    ///
+    /// **Internal:** Use `consume_dirty(UpdatePhase::Policy)` from external code.
+    pub(crate) fn clear_policy(&mut self) {
         self.dirty.remove(DirtyFlags::POLICY);
     }
 
     /// Clear geometry dirty flag after layout.
-    pub fn clear_geometry(&mut self) {
+    ///
+    /// **Internal:** Use `consume_dirty(UpdatePhase::Layout)` from external code.
+    pub(crate) fn clear_geometry(&mut self) {
         self.dirty.remove(DirtyFlags::GEOMETRY);
     }
 
     /// Clear presentation dirty flag after repaint.
-    pub fn clear_presentation(&mut self) {
+    ///
+    /// **Internal:** Use `consume_dirty(UpdatePhase::Paint)` from external code.
+    pub(crate) fn clear_presentation(&mut self) {
         self.dirty.remove(DirtyFlags::PRESENTATION);
     }
 
     /// Clear all dirty flags.
-    pub fn clear_all_dirty(&mut self) {
+    ///
+    /// **Internal:** Use `consume_dirty()` for each phase from external code.
+    pub(crate) fn clear_all_dirty(&mut self) {
         self.dirty = DirtyFlags::empty();
         self.version += 1;
     }
@@ -313,14 +323,9 @@ impl RowWidgetState {
         match phase {
             UpdatePhase::Bind => {
                 // Precondition: GEOMETRY and POLICY must be clean.
+                // RFC-HAL-189: Ordering violation is reported via Blocked return, not panic.
                 let blockers = self.dirty & (DirtyFlags::GEOMETRY | DirtyFlags::POLICY);
                 if !blockers.is_empty() {
-                    debug_assert!(
-                        false,
-                        "INV-189-ORDERING: Cannot consume BINDING while GEOMETRY or POLICY is dirty. \
-                         Blockers: {:?}",
-                        blockers
-                    );
                     return DirtyOutcome::Blocked(blockers);
                 }
 
@@ -631,8 +636,12 @@ mod tests {
         assert!(widget.dirty().contains(DirtyFlags::BINDING));
         assert!(widget.needs_rebind()); // Legacy compatibility
 
-        // Clear binding.
-        host.get_mut(row_id).unwrap().clear_binding();
+        // Clear binding via consume_dirty.
+        let outcome = host
+            .get_mut(row_id)
+            .unwrap()
+            .consume_dirty(UpdatePhase::Bind);
+        assert!(outcome.was_consumed());
         assert!(host.get(row_id).unwrap().is_clean());
     }
 
@@ -730,9 +739,9 @@ mod tests {
         // First call creates.
         let v1 = host.get_or_create(row_id).version();
 
-        // Mark dirty and clear to bump version.
+        // Mark dirty and consume to bump version.
         host.get_or_create(row_id).mark_binding_dirty();
-        host.get_or_create(row_id).clear_binding();
+        host.get_or_create(row_id).consume_dirty(UpdatePhase::Bind);
 
         // Second call reuses (version should be bumped).
         let v2 = host.get_or_create(row_id).version();
@@ -751,11 +760,13 @@ mod tests {
         host.get_or_create(row_id);
         assert!(host.get(row_id).unwrap().is_clean());
 
-        // Mark dirty, then clear.
+        // Mark dirty, then consume.
         host.mark_binding_dirty(row_id);
         assert!(!host.get(row_id).unwrap().is_clean());
 
-        host.get_mut(row_id).unwrap().clear_all_dirty();
+        host.get_mut(row_id)
+            .unwrap()
+            .consume_dirty(UpdatePhase::Bind);
         assert!(host.get(row_id).unwrap().is_clean());
     }
 }

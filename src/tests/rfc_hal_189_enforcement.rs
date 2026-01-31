@@ -506,11 +506,13 @@ fn test_clean_widgets_identifiable() {
         "Dirty widget should not be clean"
     );
 
-    // Clear dirty.
-    host.get_mut(row_id).unwrap().clear_all_dirty();
+    // Consume dirty via consume_dirty.
+    host.get_mut(row_id)
+        .unwrap()
+        .consume_dirty(UpdatePhase::Bind);
     assert!(
         host.get(row_id).unwrap().is_clean(),
-        "Cleared widget should be clean"
+        "Consumed widget should be clean"
     );
 }
 
@@ -578,9 +580,11 @@ fn test_widget_version_proves_reuse() {
     let v0 = host.get_or_create(row_id).version();
     assert_eq!(v0, 0, "Initial version should be 0");
 
-    // Mark dirty and clear (simulates rebind).
+    // Mark dirty and consume (simulates rebind).
     host.mark_binding_dirty(row_id);
-    host.get_mut(row_id).unwrap().clear_binding();
+    host.get_mut(row_id)
+        .unwrap()
+        .consume_dirty(UpdatePhase::Bind);
 
     // Version should increment (proves reuse).
     let v1 = host.get(row_id).unwrap().version();
@@ -588,7 +592,9 @@ fn test_widget_version_proves_reuse() {
 
     // Another rebind cycle.
     host.mark_binding_dirty(row_id);
-    host.get_mut(row_id).unwrap().clear_binding();
+    host.get_mut(row_id)
+        .unwrap()
+        .consume_dirty(UpdatePhase::Bind);
     let v2 = host.get(row_id).unwrap().version();
     assert_eq!(v2, 2, "Version should continue incrementing");
 

@@ -42,7 +42,7 @@ use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
 use crate::widgets::tabular_view::row::RowId;
 
 use super::cell_host::CellHost;
-use super::row_host::RowHost;
+use super::row_host::{RowHost, UpdatePhase};
 
 // =============================================================================
 // ListView Widget
@@ -400,12 +400,9 @@ impl<S: DataSource> ListView<S> {
         for row_projection in realized_rows {
             let widget_state = row_host.get_or_create(row_projection.row_id);
 
-            // RFC-HAL-189: Process dirty flags, don't recreate.
-            // If marked for rebind (BindingDirty), complete it.
-            if widget_state.needs_rebind() {
-                // In a full implementation, actual rebind would happen here.
-                widget_state.rebind_complete();
-            }
+            // RFC-HAL-189: Process dirty flags via consume_dirty(), don't recreate.
+            // In a full implementation, actual rebind would happen here.
+            let _ = widget_state.consume_dirty(UpdatePhase::Bind);
         }
     }
 
@@ -420,14 +417,9 @@ impl<S: DataSource> ListView<S> {
         for column in self.substrate.column_model().visible_columns() {
             let widget_state = cell_host.get_or_create(row_id, column.id);
 
-            // RFC-HAL-189: Process dirty flags, don't recreate.
-            if widget_state
-                .dirty()
-                .contains(super::row_host::DirtyFlags::BINDING)
-            {
-                // In a full implementation, actual rebind would happen here.
-                widget_state.clear_binding();
-            }
+            // RFC-HAL-189: Process dirty flags via consume_dirty(), don't recreate.
+            // In a full implementation, actual rebind would happen here.
+            let _ = widget_state.consume_dirty(UpdatePhase::Bind);
         }
     }
 
@@ -515,22 +507,15 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 // Reuse or create row widget.
                 let widget_state = row_host.get_or_create(row_projection.row_id);
 
-                // RFC-HAL-189: Process dirty flags, don't recreate.
-                if widget_state.needs_rebind() {
-                    widget_state.rebind_complete();
-                }
+                // RFC-HAL-189: Process dirty flags via consume_dirty(), don't recreate.
+                let _ = widget_state.consume_dirty(UpdatePhase::Bind);
 
                 // Reuse or create cell widgets for visible columns.
                 for column in self.substrate.column_model().visible_columns() {
                     let cell_state = cell_host.get_or_create(row_projection.row_id, column.id);
 
-                    // Process cell dirty flags.
-                    if cell_state
-                        .dirty()
-                        .contains(super::row_host::DirtyFlags::BINDING)
-                    {
-                        cell_state.clear_binding();
-                    }
+                    // Process cell dirty flags via consume_dirty().
+                    let _ = cell_state.consume_dirty(UpdatePhase::Bind);
                 }
             }
         }
