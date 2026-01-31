@@ -428,6 +428,13 @@ impl BodyDomain {
             }
         }
 
+        // Row-level hit zone fallback: if we found a row but no cell matched,
+        // return the first cell of that row. This ensures clicks anywhere
+        // within the row's vertical bounds register as hits.
+        if let Some(first_cell) = self.realized_cells.iter().find(|c| c.row_id() == row_id) {
+            return Some(first_cell.cell_id);
+        }
+
         None
     }
 
@@ -489,6 +496,14 @@ impl BodyDomain {
                 {
                     return Some(BodyHitResult::Cell(cell.cell_id));
                 }
+            }
+
+            // Row-level hit zone fallback: if we found a row but no cell matched,
+            // return the first cell of that row. This ensures clicks anywhere
+            // within the row's vertical bounds register as hits.
+            // (Covers row background areas outside cell geometry.)
+            if let Some(first_cell) = self.realized_cells.iter().find(|c| c.row_id() == row_id) {
+                return Some(BodyHitResult::Cell(first_cell.cell_id));
             }
         }
 

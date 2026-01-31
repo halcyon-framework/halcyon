@@ -351,9 +351,15 @@ impl<S: DataSource> ListView<S> {
     ///
     /// RFC-HAL-189: Scroll does NOT trigger recreation. Widgets survive scroll.
     /// ListView does not own scroll state; it receives it from ScrollArea.
+    ///
+    /// CRITICAL: Must trigger re-realization so realized_rows reflect new scroll.
+    /// Without this, paint() uses stale realized_rows from layout-time scroll.
     pub fn set_scroll_y(&mut self, scroll_y: f32) {
         self.scroll_y = scroll_y;
         self.substrate.update_visible_range_from_scroll(scroll_y);
+        // Re-realize rows for the new scroll position.
+        // prepare_evaluation guards geometry resolution, so only realization runs.
+        self.substrate.prepare_evaluation(self.layout_bounds.width);
     }
 
     /// Get current scroll Y.
@@ -559,7 +565,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Skeleton: Paint background.
+        // Paint background.
         cx.scene
             .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
 
@@ -590,29 +596,158 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             }
         }
 
-        // Re-borrow immutably for painting (realized_rows was consumed above).
+        // Re-fetch realized rows for painting (previous iterator was consumed).
+        // CRITICAL: realized_rows are ALREADY the visible rows (computed by substrate).
+        // Do NOT filter again - that would hide virtualization bugs.
         let realized_rows = self.substrate.body().realized_rows();
 
+        // Get first column ID for cell reads (ListView is single-column).
+        let column_id = self.first_column_id();
+
+        // Get substrate scroll_y (single source of truth for overlay).
+        let substrate_scroll_y = self.substrate.body().scroll_y();
+
+        // Collect realized row info from substrate (NOT from paint-time filtering).
+        let realized_count = realized_rows.len();
+        let first_row_index = realized_rows.first().map(|r| r.row_index);
+        let last_row_index = realized_rows.last().map(|r| r.row_index);
+        let total_rows = self.row_count();
+
+        // RFC-PM-001 Guard: Detect 0 realized rows with non-empty viewport.
+        #[cfg(debug_assertions)]
+        if realized_count == 0 && self.viewport_height > 0.0 && total_rows > 0 {
+            panic!(
+                "RFC-PM-001 VIOLATION: 0 realized rows with viewport_height={} total_rows={}",
+                self.viewport_height, total_rows
+            );
+        }
+
+        // =====================================================================
+        // Visual Authority: All colors from cx.theme.colors.list (List2 parity)
+        // =====================================================================
+        let list_colors = &cx.theme.colors.list;
+
         // Paint rows in projection order (substrate determines order).
-        // Skeleton: Just paint row backgrounds to prove projection works.
+        // NO visibility filtering - realized_rows are already the visible set.
         for row_projection in realized_rows {
-            let row_y = rect.y + row_projection.y_offset - self.scroll_y;
+            let row_y = rect.y + row_projection.y_offset - substrate_scroll_y;
             let row_height = row_projection.height;
             let row_width = rect.width;
+            let row_rect = RectF::new(rect.x, row_y, row_width, row_height);
 
-            // Only paint if in viewport.
-            if row_y + row_height >= rect.y && row_y < rect.y + self.viewport_height {
-                let row_rect = RectF::new(rect.x, row_y, row_width, row_height);
+            // Check if row is selected.
+            let is_selected = self
+                .substrate
+                .ordered_selection()
+                .is_selected(row_projection.row_id);
 
-                // Alternating row colors for visibility.
-                let color = if row_projection.row_index % 2 == 0 {
-                    cx.theme.colors.surfaces.content
-                } else {
-                    cx.theme.colors.surfaces.level2
+            // ===================================================================
+            // Background color priority (matches List2):
+            //   1. selected → row_selected (ListView has no inactive state yet)
+            //   2. zebra alt (odd index) → row_background_alt
+            //   3. default → row_background
+            // ===================================================================
+            let bg_color = if is_selected {
+                list_colors.row_selected
+            } else if row_projection.row_index % 2 == 1 {
+                list_colors.row_background_alt
+            } else {
+                list_colors.row_background
+            };
+            cx.scene.push_rect(row_rect, bg_color, 0, None);
+
+            // Read and paint cell content.
+            if let Some(col_id) = column_id {
+                use crate::widgets::tabular_view::data_adapter::{CellValue, ValueState};
+
+                let cell_value = self.adapter.read_cell(row_projection.row_id, col_id);
+                let text = match cell_value {
+                    ValueState::Ready(CellValue::String(s)) => s,
+                    ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
+                    ValueState::Ready(CellValue::Float(f)) => format!("{:.2}", f),
+                    ValueState::Ready(CellValue::Bool(b)) => format!("{}", b),
+                    ValueState::Ready(CellValue::Null) => "—".to_string(),
+                    ValueState::Pending => "...".to_string(),
+                    ValueState::Missing => "".to_string(),
+                    ValueState::Denied { .. } => "🔒".to_string(),
+                    ValueState::Error { .. } => "⚠".to_string(),
                 };
-                cx.scene.push_rect(row_rect, color, 0, None);
+
+                // Text position using theme tokens (matches List2).
+                let text_padding = cx.theme.list_geom.padding_x;
+                let font_size = cx.theme.typography.font_size;
+
+                // Text color from list theme (matches List2).
+                let text_color = if is_selected {
+                    list_colors.text_selected
+                } else {
+                    list_colors.text
+                };
+
+                // Vertically center the text in the row.
+                let run = cx.text_engine.shape(&text, font_size);
+                let text_y = row_y + (row_height - run.height) / 2.0;
+
+                cx.text_engine
+                    .draw(&run, rect.x + text_padding, text_y, text_color, cx.scene);
             }
         }
+
+        // Paint diagnostics overlay at top of viewport.
+        // CRITICAL: All values come from substrate state (single source of truth).
+        let first_idx = first_row_index.unwrap_or(0);
+        let last_idx = last_row_index.unwrap_or(0);
+
+        // Overlay background (two lines).
+        let overlay_font_size = 11.0;
+        let overlay_line_height = 14.0;
+        let overlay_height = overlay_line_height * 2.0 + 4.0;
+        let overlay_rect = RectF::new(rect.x, rect.y, rect.width, overlay_height);
+        let overlay_bg = cx.theme.colors.surfaces.level2.with_alpha(0.9);
+        cx.scene.push_rect(overlay_rect, overlay_bg, 0, None);
+
+        // Line 1: Virtualization stats (from substrate, not paint-time).
+        let line1 = format!(
+            "realized: [{}..{}] ({}/{}) | scroll_y: {:.0} | viewport: {:.0}",
+            first_idx,
+            last_idx,
+            realized_count,
+            total_rows,
+            substrate_scroll_y,
+            self.viewport_height
+        );
+        let run1 = cx.text_engine.shape(&line1, overlay_font_size);
+        cx.text_engine.draw(
+            &run1,
+            rect.x + 8.0,
+            rect.y + 2.0,
+            cx.theme.colors.typography.secondary,
+            cx.scene,
+        );
+
+        // Line 2: Scroll sync check (detect divergence).
+        let sync_ok = (self.scroll_y - substrate_scroll_y).abs() < 0.01;
+        let line2 = if sync_ok {
+            "scroll_sync: OK | header: NOT PAINTED | footer: NOT IMPL".to_string()
+        } else {
+            format!(
+                "scroll_sync: DIVERGED (lv={:.0} sub={:.0}) | PATHOLOGY",
+                self.scroll_y, substrate_scroll_y
+            )
+        };
+        let line2_color = if sync_ok {
+            cx.theme.colors.typography.muted
+        } else {
+            cx.theme.colors.semantic.error
+        };
+        let run2 = cx.text_engine.shape(&line2, overlay_font_size);
+        cx.text_engine.draw(
+            &run2,
+            rect.x + 8.0,
+            rect.y + 2.0 + overlay_line_height,
+            line2_color,
+            cx.scene,
+        );
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -638,6 +773,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         crate::widgets::tabular_view::body::BodyHitResult::TreeControl {
                             row_index,
                         } => {
+                            // RFC-PM-001 Guard: row_index must be valid.
+                            let row_model_len = self.substrate.row_model().len();
+                            #[cfg(debug_assertions)]
+                            if row_index >= row_model_len {
+                                panic!(
+                                    "RFC-PM-001 VIOLATION: hit-test row_index {} >= row_model.len() {}",
+                                    row_index, row_model_len
+                                );
+                            }
+
                             // Get RowId from row index via substrate.
                             // INV-ROW-INDEX-EPHEMERAL: row_index is frame-local, not stored.
                             if let Some(row_id) = self.substrate.row_model().get(row_index) {
@@ -647,6 +792,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             }
                         }
                     };
+
+                    // RFC-PM-001 Guard: row_id must exist in adapter's cached_row_ids.
+                    // Detects invisible selection failure (selecting a row that no longer exists).
+                    #[cfg(debug_assertions)]
+                    if !self.adapter.cached_row_ids().contains(&row_id) {
+                        panic!(
+                            "RFC-PM-001 VIOLATION: selected row_id {:?} not in adapter cached_row_ids",
+                            row_id
+                        );
+                    }
 
                     // Forward SelectRow intent to substrate.
                     // ListView does NOT implement selection logic; it only forwards.
