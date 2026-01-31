@@ -1,17 +1,17 @@
 // =============================================================================
-// RFC-HAL-187/188: ListView v2 — Pure TabularSubstrate Consumer
+// RFC-HAL-187/188: ListView — Pure TabularSubstrate Consumer
 // =============================================================================
 //
-// ListView v2 is the first real consumer of TabularSubstrate. It demonstrates
+// ListView is the first real consumer of TabularSubstrate. It demonstrates
 // that a list view can exist WITHOUT owning any semantics.
 //
-// ## What ListView v2 OWNS
+// ## What ListView OWNS
 //
 // - A TabularSubstrate instance (for column geometry, focus, selection, navigation)
 // - Row widget hosting (creation/rebind keyed by RowId)
 // - Viewport wiring to substrate
 //
-// ## What ListView v2 does NOT OWN (RFC-HAL-187/188 contracts)
+// ## What ListView does NOT OWN (RFC-HAL-187/188 contracts)
 //
 // - Row identity (owned by data layer via RowId)
 // - Row order (owned by data layer, projected through adapter)

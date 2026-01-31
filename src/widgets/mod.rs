@@ -30,7 +30,7 @@ pub mod list2;
 pub mod list_interaction_policy;
 pub mod list_item;
 pub mod list_state;
-pub mod list_view_v2;
+pub mod list_view;
 pub mod panel;
 pub mod radio_button;
 pub mod radio_group;
@@ -53,5 +53,5 @@ pub use action_palette::ActionPalette;
 // RFC-HAL-130/131: RadioGroup
 pub use radio_group_widget::RadioGroupId;
 
-// RFC-HAL-187/188: ListView v2 (TabularSubstrate consumer)
-pub use list_view_v2::ListView;
+// RFC-HAL-187/188: ListView (TabularSubstrate consumer)
+pub use list_view::ListView;

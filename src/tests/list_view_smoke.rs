@@ -1,11 +1,12 @@
-//! RFC-HAL-187/188: ListView v2 Smoke Tests
+//! RFC-HAL-187/188: ListView Smoke Tests
 //!
-//! Verifies that ListView v2 skeleton:
+//! Verifies that ListView skeleton:
 //! - Configures substrate row model from data source RowIds
 //! - Survives BaseOrderReplaced invalidation without index leakage
 //! - Uses only RowId-based identity (no index-based APIs)
 //! - RowHost lifecycle: creates entries for realized rows
 //! - Invalidation → rebind wiring: marks rows for rebind
+//! - Selection authority: TabularSubstrate is sole owner; ListView is dumb mirror
 //!
 //! These are smoke tests only. Behavioral tests come later.
 
@@ -16,6 +17,7 @@ use crate::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource,
     Extent, PolicyInvalidationScope, UniverseMode, ValueState,
 };
+use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
 use crate::widgets::tabular_view::row::RowId;
 
 // =============================================================================
@@ -113,10 +115,10 @@ impl DataSource for TestDataSource {
 // Smoke Tests
 // =============================================================================
 
-/// Test: ListView v2 can be created with a data source.
+/// Test: ListView can be created with a data source.
 #[test]
-fn test_list_view_v2_creation() {
-    use crate::widgets::list_view_v2::ListView;
+fn test_list_view_creation() {
+    use crate::widgets::list_view::ListView;
 
     let source = TestDataSource::with_rows(10);
     let list_view = ListView::new(source);
@@ -128,10 +130,10 @@ fn test_list_view_v2_creation() {
     assert_eq!(list_view.substrate().row_model().len(), 10);
 }
 
-/// Test: ListView v2 renders N rows from data source.
+/// Test: ListView renders N rows from data source.
 #[test]
-fn test_list_view_v2_renders_rows() {
-    use crate::widgets::list_view_v2::ListView;
+fn test_list_view_renders_rows() {
+    use crate::widgets::list_view::ListView;
 
     let source = TestDataSource::with_rows(100);
     let list_view = ListView::new(source);
@@ -148,7 +150,7 @@ fn test_list_view_v2_renders_rows() {
 /// INV-ROW-BASE-REPLACE: No index recovery logic. Full replace-only.
 #[test]
 fn test_base_order_replaced_invalidation() {
-    use crate::widgets::list_view_v2::ListView;
+    use crate::widgets::list_view::ListView;
 
     let source = TestDataSource::with_rows(5);
     let mut list_view = ListView::new(source);
@@ -189,7 +191,7 @@ fn test_base_order_replaced_invalidation() {
 /// INV-ROW-INDEX-EPHEMERAL: Verifies no index-based helpers exist.
 #[test]
 fn test_no_index_based_apis() {
-    use crate::widgets::list_view_v2::ListView;
+    use crate::widgets::list_view::ListView;
 
     // This test documents that ListView has NO:
     // - selected_index()
@@ -222,7 +224,7 @@ fn test_no_index_based_apis() {
 /// Test: RowHost uses only RowId as key, not index.
 #[test]
 fn test_row_host_rowid_keyed() {
-    use crate::widgets::list_view_v2::RowHost;
+    use crate::widgets::list_view::RowHost;
 
     let mut host = RowHost::new();
 
@@ -242,10 +244,10 @@ fn test_row_host_rowid_keyed() {
     assert_eq!(host.widget_count(), 2);
 }
 
-/// Test: ListView v2 survives multiple BaseOrderReplaced events.
+/// Test: ListView survives multiple BaseOrderReplaced events.
 #[test]
 fn test_multiple_base_order_replacements() {
-    use crate::widgets::list_view_v2::ListView;
+    use crate::widgets::list_view::ListView;
 
     let source = TestDataSource::with_rows(5);
     let mut list_view = ListView::new(source);
@@ -284,10 +286,10 @@ fn test_multiple_base_order_replacements() {
     assert_eq!(list_view.substrate().row_model().len(), 20);
 }
 
-/// Test: Empty data source creates empty ListView v2.
+/// Test: Empty data source creates empty ListView.
 #[test]
 fn test_empty_data_source() {
-    use crate::widgets::list_view_v2::ListView;
+    use crate::widgets::list_view::ListView;
 
     let source = TestDataSource::with_rows(0);
     let list_view = ListView::new(source);
@@ -309,7 +311,7 @@ fn test_empty_data_source() {
 fn test_row_host_lifecycle_creates_entries() {
     use crate::core::layout::{Constraints, LayoutResult};
     use crate::core::math::RectF;
-    use crate::widgets::list_view_v2::ListView;
+    use crate::widgets::list_view::ListView;
 
     let source = TestDataSource::with_rows(10);
     let mut list_view = ListView::new(source);
@@ -337,7 +339,7 @@ fn test_row_host_lifecycle_creates_entries() {
 #[test]
 fn test_row_host_cleared_on_base_order_replaced() {
     use crate::core::math::RectF;
-    use crate::widgets::list_view_v2::ListView;
+    use crate::widgets::list_view::ListView;
 
     let source = TestDataSource::with_rows(5);
     let mut list_view = ListView::new(source);
@@ -384,7 +386,7 @@ fn test_row_host_cleared_on_base_order_replaced() {
 #[test]
 fn test_cells_invalidated_marks_rows_for_rebind() {
     use crate::core::math::RectF;
-    use crate::widgets::list_view_v2::ListView;
+    use crate::widgets::list_view::ListView;
 
     let source = TestDataSource::with_rows(5);
     let mut list_view = ListView::new(source);
@@ -423,7 +425,7 @@ fn test_cells_invalidated_marks_rows_for_rebind() {
 #[test]
 fn test_policy_invalidated_marks_rows_for_rebind() {
     use crate::core::math::RectF;
-    use crate::widgets::list_view_v2::ListView;
+    use crate::widgets::list_view::ListView;
 
     let source = TestDataSource::with_rows(5);
     let mut list_view = ListView::new(source);
@@ -451,4 +453,319 @@ fn test_policy_invalidated_marks_rows_for_rebind() {
     // The invalidation was processed; rows should be marked for rebind.
     // Calling realize_row_host again should clear rebind flags.
     list_view.realize_row_host();
+}
+
+// =============================================================================
+// Selection Authority Tests
+// =============================================================================
+//
+// These tests prove that TabularSubstrate is the SOLE semantic authority for
+// selection. ListView is a dumb mirror: it forwards intents and reads state
+// from substrate, but owns NO selection state of its own.
+//
+// Key invariants:
+// - Selection state lives in TabularSubstrate.selected_rows()
+// - ListView has NO selected_rows field, NO selection cache
+// - All selection changes flow through TabularIntent::Selection → substrate.handle_intent()
+// - ListView reflects selection only via substrate queries
+// =============================================================================
+
+/// Test: SelectRow intent changes selection in substrate.
+///
+/// Proves: Selection changes via intent → substrate, not via ListView.
+#[test]
+fn test_selection_intent_select_row() {
+    use crate::widgets::list_view::ListView;
+
+    let source = TestDataSource::with_rows(5);
+    let mut list_view = ListView::new(source);
+
+    let row_ids = list_view.adapter().cached_row_ids().to_vec();
+    let target_row = row_ids[2];
+
+    // Initial state: no selection.
+    assert!(
+        list_view
+            .substrate()
+            .legacy_selection_state()
+            .selected_rows()
+            .is_empty(),
+        "Initially no rows selected"
+    );
+
+    // Send SelectRow intent through substrate (as ListView would).
+    let intent = TabularIntent::Selection(SelectionIntent::SelectRow { row_id: target_row });
+    list_view.substrate_mut().handle_intent(&intent);
+
+    // Selection state is in substrate.
+    let selected = list_view
+        .substrate()
+        .legacy_selection_state()
+        .selected_rows();
+    assert_eq!(selected.len(), 1, "One row should be selected");
+    assert_eq!(selected[0], target_row, "Correct row should be selected");
+
+    // ListView has NO selection state of its own.
+    // There is NO list_view.selected_rows() method.
+    // There is NO list_view.selection field.
+    // The ONLY way to query selection is via substrate.
+}
+
+/// Test: Multiple SelectRow intents replace selection (single-select behavior).
+#[test]
+fn test_selection_intent_select_replaces_previous() {
+    use crate::widgets::list_view::ListView;
+
+    let source = TestDataSource::with_rows(5);
+    let mut list_view = ListView::new(source);
+
+    let row_ids = list_view.adapter().cached_row_ids().to_vec();
+
+    // Select first row.
+    let intent1 = TabularIntent::Selection(SelectionIntent::SelectRow { row_id: row_ids[0] });
+    list_view.substrate_mut().handle_intent(&intent1);
+    assert_eq!(
+        list_view
+            .substrate()
+            .legacy_selection_state()
+            .selected_rows(),
+        &[row_ids[0]]
+    );
+
+    // Select third row - should replace, not add.
+    let intent2 = TabularIntent::Selection(SelectionIntent::SelectRow { row_id: row_ids[2] });
+    list_view.substrate_mut().handle_intent(&intent2);
+
+    let selected = list_view
+        .substrate()
+        .legacy_selection_state()
+        .selected_rows();
+    assert_eq!(selected.len(), 1, "Selection should be replaced, not added");
+    assert_eq!(selected[0], row_ids[2], "Third row should now be selected");
+}
+
+/// Test: ToggleRow intent toggles selection state.
+#[test]
+fn test_selection_intent_toggle_row() {
+    use crate::widgets::list_view::ListView;
+
+    let source = TestDataSource::with_rows(5);
+    let mut list_view = ListView::new(source);
+
+    let row_ids = list_view.adapter().cached_row_ids().to_vec();
+
+    // Toggle first row (add to selection).
+    let toggle1 = TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: row_ids[0] });
+    list_view.substrate_mut().handle_intent(&toggle1);
+    assert!(
+        list_view
+            .substrate()
+            .legacy_selection_state()
+            .selected_rows()
+            .contains(&row_ids[0]),
+        "Row should be selected after toggle"
+    );
+
+    // Toggle second row (add to selection).
+    let toggle2 = TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: row_ids[1] });
+    list_view.substrate_mut().handle_intent(&toggle2);
+    assert_eq!(
+        list_view
+            .substrate()
+            .legacy_selection_state()
+            .selected_rows()
+            .len(),
+        2,
+        "Two rows should be selected"
+    );
+
+    // Toggle first row again (remove from selection).
+    list_view.substrate_mut().handle_intent(&toggle1);
+    let selected = list_view
+        .substrate()
+        .legacy_selection_state()
+        .selected_rows();
+    assert_eq!(selected.len(), 1, "One row should remain selected");
+    assert!(
+        !selected.contains(&row_ids[0]),
+        "First row should be deselected"
+    );
+    assert!(
+        selected.contains(&row_ids[1]),
+        "Second row should still be selected"
+    );
+}
+
+/// Test: ClearSelection intent clears all selection.
+#[test]
+fn test_selection_intent_clear_selection() {
+    use crate::widgets::list_view::ListView;
+
+    let source = TestDataSource::with_rows(5);
+    let mut list_view = ListView::new(source);
+
+    let row_ids = list_view.adapter().cached_row_ids().to_vec();
+
+    // Select multiple rows.
+    for row_id in &row_ids[0..3] {
+        let toggle = TabularIntent::Selection(SelectionIntent::ToggleRow { row_id: *row_id });
+        list_view.substrate_mut().handle_intent(&toggle);
+    }
+    assert_eq!(
+        list_view
+            .substrate()
+            .legacy_selection_state()
+            .selected_rows()
+            .len(),
+        3
+    );
+
+    // Clear selection.
+    let clear = TabularIntent::Selection(SelectionIntent::ClearSelection);
+    list_view.substrate_mut().handle_intent(&clear);
+
+    assert!(
+        list_view
+            .substrate()
+            .legacy_selection_state()
+            .selected_rows()
+            .is_empty(),
+        "Selection should be empty after clear"
+    );
+}
+
+/// Test: ExtendToRow intent for range selection.
+#[test]
+fn test_selection_intent_extend_to_row() {
+    use crate::widgets::list_view::ListView;
+
+    let source = TestDataSource::with_rows(5);
+    let mut list_view = ListView::new(source);
+
+    let row_ids = list_view.adapter().cached_row_ids().to_vec();
+
+    // Select first row (establishes anchor).
+    let select = TabularIntent::Selection(SelectionIntent::SelectRow { row_id: row_ids[0] });
+    list_view.substrate_mut().handle_intent(&select);
+
+    // Extend to third row.
+    let extend = TabularIntent::Selection(SelectionIntent::ExtendToRow { row_id: row_ids[2] });
+    list_view.substrate_mut().handle_intent(&extend);
+
+    // Should select range from anchor to target.
+    let selected = list_view
+        .substrate()
+        .legacy_selection_state()
+        .selected_rows();
+    assert!(
+        selected.len() >= 2,
+        "Range selection should include multiple rows"
+    );
+    assert!(
+        selected.contains(&row_ids[0]),
+        "Anchor should be in selection"
+    );
+    assert!(
+        selected.contains(&row_ids[2]),
+        "Target should be in selection"
+    );
+}
+
+/// Test: ListView has NO selection state - it's a dumb mirror.
+///
+/// This test documents that ListView does NOT have:
+/// - selected_rows field
+/// - selection_anchor field
+/// - any selection cache
+/// - any selection logic
+///
+/// All selection state is in TabularSubstrate.
+#[test]
+fn test_listview_has_no_selection_state() {
+    use crate::widgets::list_view::ListView;
+
+    let source = TestDataSource::with_rows(5);
+    let mut list_view = ListView::new(source);
+
+    let row_ids = list_view.adapter().cached_row_ids().to_vec();
+
+    // Mutate selection via substrate.
+    let intent = TabularIntent::Selection(SelectionIntent::SelectRow { row_id: row_ids[1] });
+    list_view.substrate_mut().handle_intent(&intent);
+
+    // The ONLY way to observe selection is via substrate.
+    // ListView is a pass-through; it has NO selection field.
+    //
+    // If someone adds list_view.selected_rows(), this test should fail compilation
+    // or require explicit RFC justification.
+    let substrate_selection = list_view
+        .substrate()
+        .legacy_selection_state()
+        .selected_rows();
+    assert_eq!(substrate_selection, &[row_ids[1]]);
+
+    // There is NO:
+    // - list_view.selected_rows()
+    // - list_view.selection_anchor()
+    // - list_view.is_selected(row_id)
+    // - list_view.selection_count()
+    //
+    // All such queries go through substrate().
+}
+
+/// Test: Selection survives across multiple operations (substrate is stateful).
+#[test]
+fn test_selection_state_persists_in_substrate() {
+    use crate::widgets::list_view::ListView;
+
+    let source = TestDataSource::with_rows(10);
+    let mut list_view = ListView::new(source);
+
+    let row_ids = list_view.adapter().cached_row_ids().to_vec();
+
+    // Build up selection through multiple operations.
+    list_view
+        .substrate_mut()
+        .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
+            row_id: row_ids[0],
+        }));
+    list_view
+        .substrate_mut()
+        .handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
+            row_id: row_ids[3],
+        }));
+    list_view
+        .substrate_mut()
+        .handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
+            row_id: row_ids[7],
+        }));
+
+    // Query multiple times - state should be consistent.
+    let sel1 = list_view
+        .substrate()
+        .legacy_selection_state()
+        .selected_rows()
+        .to_vec();
+    let sel2 = list_view
+        .substrate()
+        .legacy_selection_state()
+        .selected_rows()
+        .to_vec();
+    assert_eq!(sel1, sel2, "Selection should be consistent across queries");
+
+    // State persists (substrate is the authority).
+    assert!(
+        list_view
+            .substrate()
+            .legacy_selection_state()
+            .selected_rows()
+            .contains(&row_ids[3])
+    );
+    assert!(
+        list_view
+            .substrate()
+            .legacy_selection_state()
+            .selected_rows()
+            .contains(&row_ids[7])
+    );
 }

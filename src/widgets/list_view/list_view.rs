@@ -44,7 +44,7 @@ use super::row_host::RowHost;
 // ListView Widget
 // =============================================================================
 
-/// ListView v2: Pure consumer over TabularSubstrate.
+/// ListView: Pure consumer over TabularSubstrate.
 ///
 /// This widget is a structural container that:
 /// - Owns and configures a TabularSubstrate
@@ -115,7 +115,7 @@ impl<S: DataSource> ListView<S> {
         }
 
         // INV-TV-ORDERING-PERMUTATION: Set identity ordering (data source owns order).
-        // ListView v2 does NOT sort; it renders in data source order.
+        // ListView does NOT sort; it renders in data source order.
         substrate.set_sorted_indices((0..row_ids.len()).collect());
 
         Self {
@@ -175,7 +175,7 @@ impl<S: DataSource> ListView<S> {
 
     /// Process invalidation events from the data adapter.
     ///
-    /// This is the ONLY entry point for data layer changes to affect ListView v2.
+    /// This is the ONLY entry point for data layer changes to affect ListView.
     ///
     /// Invalidation handling:
     /// - BaseOrderReplaced: rebuild substrate row model + clear row_host
@@ -217,7 +217,7 @@ impl<S: DataSource> ListView<S> {
                     }
                     Some(PolicyInvalidationScope::Columns(_)) => {
                         // Column-scoped: affects all rows with those columns.
-                        // For single-column ListView v2, this is effectively all.
+                        // For single-column ListView, this is effectively all.
                         row_host.mark_rebind_all();
                     }
                     Some(PolicyInvalidationScope::Cells(cells)) => {
@@ -252,7 +252,7 @@ impl<S: DataSource> ListView<S> {
         }
 
         // Reset sorted_indices to identity order.
-        // ListView v2 does NOT sort; data source owns order.
+        // ListView does NOT sort; data source owns order.
         self.substrate
             .set_sorted_indices((0..row_ids.len()).collect());
 
@@ -266,7 +266,7 @@ impl<S: DataSource> ListView<S> {
 
     /// Update scroll position from external scroll area.
     ///
-    /// ListView v2 does not own scroll state; it receives it from ScrollArea.
+    /// ListView does not own scroll state; it receives it from ScrollArea.
     pub fn set_scroll_y(&mut self, scroll_y: f32) {
         self.scroll_y = scroll_y;
         self.substrate.update_visible_range_from_scroll(scroll_y);
@@ -475,7 +475,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     };
 
                     // Forward SelectRow intent to substrate.
-                    // ListView v2 does NOT implement selection logic; it only forwards.
+                    // ListView does NOT implement selection logic; it only forwards.
                     let intent = TabularIntent::Selection(SelectionIntent::SelectRow { row_id });
                     self.substrate.handle_intent(&intent);
 
