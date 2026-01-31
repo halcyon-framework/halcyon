@@ -352,19 +352,31 @@ impl<S: DataSource> ListView<S> {
     /// RFC-HAL-189: Scroll does NOT trigger recreation. Widgets survive scroll.
     /// ListView does not own scroll state; it receives it from ScrollArea.
     ///
-    /// CRITICAL: Must trigger re-realization so realized_rows reflect new scroll.
-    /// Without this, paint() uses stale realized_rows from layout-time scroll.
+    /// INV-SCROLL-SINGLE-SOURCE: Forward to TabularSubstrate (matches List2 pattern).
+    /// Realization happens during layout(), not here.
     pub fn set_scroll_y(&mut self, scroll_y: f32) {
         self.scroll_y = scroll_y;
-        self.substrate.update_visible_range_from_scroll(scroll_y);
-        // Re-realize rows for the new scroll position.
-        // prepare_evaluation guards geometry resolution, so only realization runs.
-        self.substrate.prepare_evaluation(self.layout_bounds.width);
+        self.substrate.set_scroll_y(scroll_y);
     }
 
     /// Get current scroll Y.
     pub fn scroll_y(&self) -> f32 {
         self.scroll_y
+    }
+
+    /// Update visible range from external scroll offset (scroll sync entry point).
+    ///
+    /// Called by the engine's scroll sync mechanism to propagate ScrollArea's
+    /// scroll offset to ListView's embedded TabularSubstrate.
+    ///
+    /// Returns true if the visible range changed (caller should mark layout dirty).
+    ///
+    /// INV-SCROLL-SOT-1: ListView receives scroll state from ScrollArea (single source of truth).
+    /// INV-SCROLL-REALIZE-1: Does NOT call prepare_evaluation here - that happens in layout().
+    /// This matches List2's pattern: sync just stores scroll_y, layout does realization.
+    pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
+        self.scroll_y = scroll_y;
+        self.substrate.update_visible_range_from_scroll(scroll_y)
     }
 
     /// Get total content height.
@@ -630,7 +642,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Paint rows in projection order (substrate determines order).
         // NO visibility filtering - realized_rows are already the visible set.
         for row_projection in realized_rows {
-            let row_y = rect.y + row_projection.y_offset - substrate_scroll_y;
+            let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
             let row_width = rect.width;
             let row_rect = RectF::new(rect.x, row_y, row_width, row_height);
@@ -814,6 +826,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         }
 
         false
+    }
+
+    fn sync_scroll(&mut self, scroll_y: f32) -> bool {
+        // INV-SCROLL-SOT-1: Receive scroll state from ScrollArea (single source of truth).
+        self.update_visible_range_from_scroll(scroll_y)
     }
 
     fn debug_type_name(&self) -> &'static str {

@@ -1205,6 +1205,31 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
                 tree.mark_layout_dirty(tabular_id);
             }
         }
+
+        // Phase 5: Sync scroll to all other widgets via Widget::sync_scroll trait method.
+        // This handles generic virtualizing widgets like ListView<S> that can't be downcast.
+        // CRITICAL: Must happen BEFORE layout so realization uses correct scroll_y.
+        let mut sync_visit = vec![content_id];
+        while let Some(current_id) = sync_visit.pop() {
+            let changed = if let Some(node) = tree.node_mut(current_id) {
+                // Skip ScrollAreas (they own their own sync)
+                if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
+                    continue;
+                }
+                node.widget.sync_scroll(scroll_y)
+            } else {
+                false
+            };
+
+            if changed {
+                tree.mark_layout_dirty(current_id);
+            }
+
+            // Add children to visit queue
+            for child_id in tree.children(current_id) {
+                sync_visit.push(child_id);
+            }
+        }
     }
 }
 
@@ -1285,6 +1310,32 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
                 if let Some(list2) = node.widget.as_any_mut().downcast_mut::<List2>() {
                     list2.update_visible_range_from_scroll(scroll_y);
                 }
+            }
+        }
+
+        // Phase 3c: Sync scroll to all other widgets via Widget::sync_scroll trait method.
+        // This handles generic virtualizing widgets like ListView<S> that can't be downcast
+        // to a concrete type. The default sync_scroll implementation is a no-op.
+        // Re-traverse from content_id to call sync_scroll on all widgets.
+        let mut sync_visit = vec![content_id];
+        while let Some(current_id) = sync_visit.pop() {
+            let changed = if let Some(node) = tree.node_mut(current_id) {
+                // Skip ScrollAreas (they own their own sync)
+                if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
+                    continue;
+                }
+                node.widget.sync_scroll(scroll_y)
+            } else {
+                false
+            };
+
+            if changed {
+                tree.mark_layout_dirty(current_id);
+            }
+
+            // Add children to visit queue
+            for child_id in tree.children(current_id) {
+                sync_visit.push(child_id);
             }
         }
 

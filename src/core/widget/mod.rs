@@ -1010,6 +1010,18 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
+    /// Sync scroll offset from ScrollArea (for virtualizing widgets).
+    ///
+    /// Called by post_layout_sync_scroll_to_lists() to propagate scroll offset
+    /// to widgets that need it for virtualization (List, List2, ListView, etc.).
+    ///
+    /// Returns true if the visible range changed (caller may mark layout dirty).
+    ///
+    /// INV-SCROLL-SOT-1: Scroll offsets originate from ScrollArea (single source of truth).
+    fn sync_scroll(&mut self, _scroll_y: f32) -> bool {
+        false
+    }
+
     /// Layout optimization: whether this widget's height is stable under width constraint changes.
     ///
     /// When true, the Flex wrap layout can skip relayout passes for this widget if only
