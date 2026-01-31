@@ -19,6 +19,7 @@ ttf-parser = "0.25"
 rustybuzz = "0.20"
 sha2 = "0.10"
 arboard = "3.4"
+bitflags = "2.9"
 
 # WASM-only: glyphon for swash-based rasterization (fallback)
 [target.'cfg(target_arch = "wasm32")'.dependencies]

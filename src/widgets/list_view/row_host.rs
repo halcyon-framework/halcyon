@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-187/188: RowHost — Row Widget Lifecycle Manager
+// RFC-HAL-187/188/189: RowHost — Row Widget Lifecycle Manager
 // =============================================================================
 //
 // RowHost manages the lifecycle of row widgets for ListView.
@@ -7,14 +7,26 @@
 // ## Responsibilities
 //
 // - Create row widgets keyed by RowId (NOT by index)
+// - Track dirty flags (Binding, Policy, Geometry, Presentation) per RFC-HAL-189
 // - Rebind row widgets on invalidation (by RowId)
-// - Clear all widgets on BaseOrderReplaced
+// - Clear all widgets ONLY on identity death (BaseOrderReplaced)
 //
-// ## Non-Responsibilities (explicit)
+// ## Non-Responsibilities (explicit, forbidden)
 //
 // - No RowId↔index mapping cache (INV-ROW-INDEX-EPHEMERAL)
 // - No "visible row" tracking across frames
+// - No visibility-based eviction
+// - No scroll-based eviction
+// - No reorder-based eviction
 // - No widget pooling by index
+//
+// ## RFC-HAL-189 Invariants Enforced
+//
+// - INV-189-ROW-IDENTITY: Row widget keyed by RowId
+// - INV-189-ROW-REUSE: Survives scroll, reorder, value/policy updates
+// - INV-189-RECREATION: Cleared ONLY on identity death
+// - INV-189-DIRTY-EXHAUSTIVE: Uses closed set of dirty flags
+// - INV-189-CLEAN-NOOP: No dirty flag ⇒ no work
 //
 // =============================================================================
 
@@ -22,18 +34,73 @@ use std::collections::HashMap;
 
 use crate::widgets::tabular_view::row::RowId;
 
+// =============================================================================
+// Dirty Flags (RFC-HAL-189 §5)
+// =============================================================================
+
+bitflags::bitflags! {
+    /// Dirty flags per RFC-HAL-189 §5.
+    ///
+    /// These flags drive widget updates. No additional flags may be introduced
+    /// without amending RFC-HAL-189.
+    ///
+    /// INV-189-DIRTY-EXHAUSTIVE: This is a closed set.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct DirtyFlags: u8 {
+        /// Underlying data value changed.
+        ///
+        /// Requires: Rebind data to existing widget.
+        /// Does NOT: Affect identity or geometry.
+        const BINDING = 0b0001;
+
+        /// Permissions / capabilities / editability changed.
+        ///
+        /// Requires: Capability re-evaluation.
+        /// Does NOT: Recreate widgets.
+        const POLICY = 0b0010;
+
+        /// Layout-affecting change (row height, column width).
+        ///
+        /// Requires: Layout recomputation.
+        /// Does NOT: Recreate widgets.
+        const GEOMETRY = 0b0100;
+
+        /// Purely visual change (theme, style, selection highlight).
+        ///
+        /// Requires: Repaint only.
+        /// Does NOT: Recreate widgets.
+        const PRESENTATION = 0b1000;
+    }
+}
+
+impl DirtyFlags {
+    /// Composite dirtiness (all flags).
+    ///
+    /// RFC-HAL-189: FullDirty is equivalent to all above flags.
+    /// Still does NOT permit recreation.
+    pub fn full() -> Self {
+        Self::all()
+    }
+}
+
+// =============================================================================
+// Row Widget State
+// =============================================================================
+
 /// Row widget state (placeholder for actual widget reference).
 ///
 /// In a full implementation, this would hold actual child widget references.
-/// For the skeleton, we track existence and rebind state only.
+/// For the current implementation, we track existence and dirty state only.
+///
+/// RFC-HAL-189: Dirty flags drive updates, not recreation.
 #[derive(Debug)]
 pub struct RowWidgetState {
     /// The RowId this widget represents.
     row_id: RowId,
     /// Version counter for rebind tracking.
     version: u64,
-    /// Whether this widget needs rebinding.
-    needs_rebind: bool,
+    /// Dirty flags per RFC-HAL-189.
+    dirty: DirtyFlags,
 }
 
 impl RowWidgetState {
@@ -42,7 +109,7 @@ impl RowWidgetState {
         Self {
             row_id,
             version: 0,
-            needs_rebind: false,
+            dirty: DirtyFlags::empty(),
         }
     }
 
@@ -51,26 +118,139 @@ impl RowWidgetState {
         self.row_id
     }
 
-    /// Mark for rebind.
-    pub fn mark_rebind(&mut self) {
-        self.needs_rebind = true;
+    /// Get the version counter.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
-    /// Clear rebind flag after rebinding.
-    pub fn rebind_complete(&mut self) {
-        self.needs_rebind = false;
+    /// Get current dirty flags.
+    pub fn dirty(&self) -> DirtyFlags {
+        self.dirty
+    }
+
+    /// Check if any dirty flag is set (needs work).
+    pub fn is_dirty(&self) -> bool {
+        !self.dirty.is_empty()
+    }
+
+    /// Check if clean (no work needed).
+    ///
+    /// RFC-HAL-189 INV-189-CLEAN-NOOP: Clean widgets MUST NOT be touched.
+    pub fn is_clean(&self) -> bool {
+        self.dirty.is_empty()
+    }
+
+    // =========================================================================
+    // Dirty Flag Setters (per RFC-HAL-189 §5)
+    // =========================================================================
+
+    /// Mark binding dirty (value changed).
+    ///
+    /// RFC-HAL-189: BindingDirty means underlying data value changed.
+    /// Requires rebind to existing widget. Does NOT affect identity or geometry.
+    pub fn mark_binding_dirty(&mut self) {
+        self.dirty.insert(DirtyFlags::BINDING);
+    }
+
+    /// Mark policy dirty (capabilities changed).
+    ///
+    /// RFC-HAL-189: PolicyDirty means permissions/capabilities/editability changed.
+    /// Requires capability re-evaluation. Does NOT recreate widgets.
+    pub fn mark_policy_dirty(&mut self) {
+        self.dirty.insert(DirtyFlags::POLICY);
+    }
+
+    /// Mark geometry dirty (layout change).
+    ///
+    /// RFC-HAL-189: GeometryDirty means layout-affecting change (row height, column width).
+    /// Requires layout recomputation. Does NOT recreate widgets.
+    pub fn mark_geometry_dirty(&mut self) {
+        self.dirty.insert(DirtyFlags::GEOMETRY);
+    }
+
+    /// Mark presentation dirty (visual change).
+    ///
+    /// RFC-HAL-189: PresentationDirty means purely visual change (theme, style, selection).
+    /// Requires repaint only. Does NOT recreate widgets.
+    pub fn mark_presentation_dirty(&mut self) {
+        self.dirty.insert(DirtyFlags::PRESENTATION);
+    }
+
+    /// Mark all dirty (composite).
+    ///
+    /// RFC-HAL-189: FullDirty is equivalent to all flags. Still does NOT permit recreation.
+    pub fn mark_full_dirty(&mut self) {
+        self.dirty = DirtyFlags::all();
+    }
+
+    // =========================================================================
+    // Dirty Flag Clearers
+    // =========================================================================
+
+    /// Clear binding dirty flag after rebind.
+    pub fn clear_binding(&mut self) {
+        self.dirty.remove(DirtyFlags::BINDING);
         self.version += 1;
     }
 
-    /// Check if rebind is needed.
+    /// Clear policy dirty flag after capability re-evaluation.
+    pub fn clear_policy(&mut self) {
+        self.dirty.remove(DirtyFlags::POLICY);
+    }
+
+    /// Clear geometry dirty flag after layout.
+    pub fn clear_geometry(&mut self) {
+        self.dirty.remove(DirtyFlags::GEOMETRY);
+    }
+
+    /// Clear presentation dirty flag after repaint.
+    pub fn clear_presentation(&mut self) {
+        self.dirty.remove(DirtyFlags::PRESENTATION);
+    }
+
+    /// Clear all dirty flags.
+    pub fn clear_all_dirty(&mut self) {
+        self.dirty = DirtyFlags::empty();
+        self.version += 1;
+    }
+
+    // =========================================================================
+    // Legacy Compatibility (deprecated but preserved for migration)
+    // =========================================================================
+
+    /// Mark for rebind (legacy, maps to mark_binding_dirty).
+    ///
+    /// **DEPRECATED:** Use mark_binding_dirty() for explicit flag control.
+    pub fn mark_rebind(&mut self) {
+        self.mark_binding_dirty();
+    }
+
+    /// Clear rebind flag after rebinding (legacy, maps to clear_binding).
+    ///
+    /// **DEPRECATED:** Use clear_binding() or clear_all_dirty() instead.
+    pub fn rebind_complete(&mut self) {
+        self.clear_binding();
+    }
+
+    /// Check if rebind is needed (legacy, maps to BindingDirty check).
+    ///
+    /// **DEPRECATED:** Use is_dirty() or dirty().contains(DirtyFlags::BINDING) instead.
     pub fn needs_rebind(&self) -> bool {
-        self.needs_rebind
+        self.dirty.contains(DirtyFlags::BINDING)
     }
 }
 
+// =============================================================================
+// Row Host
+// =============================================================================
+
 /// RowHost manages row widget lifecycle.
 ///
-/// Keyed by RowId, not by index. This is critical for RFC-HAL-187 compliance.
+/// RFC-HAL-189 INV-189-ROWHOST: Keyed by RowId, not by index.
+/// No index storage, no visibility-based eviction, survives scroll/reorder.
+/// Cleared ONLY on identity death (BaseOrderReplaced).
+///
+/// **RowHost is an identity cache, not a view cache.**
 pub struct RowHost {
     /// Row widgets keyed by RowId.
     ///
@@ -89,8 +269,10 @@ impl RowHost {
 
     /// Get or create a widget for the given RowId.
     ///
-    /// If the widget exists, returns it. Otherwise creates a new one.
     /// This is the ONLY entry point for widget creation.
+    /// If the widget exists, returns it (reuse). Otherwise creates a new one.
+    ///
+    /// RFC-HAL-189 INV-189-ROW-REUSE: Existing widgets are reused.
     pub fn get_or_create(&mut self, row_id: RowId) -> &mut RowWidgetState {
         self.widgets
             .entry(row_id)
@@ -107,35 +289,103 @@ impl RowHost {
         self.widgets.get_mut(&row_id)
     }
 
-    /// Mark a row for rebind.
+    // =========================================================================
+    // Dirty Flag Propagation (RFC-HAL-189 §6)
+    // =========================================================================
+
+    /// Mark a row's binding dirty.
     ///
     /// Called when CellsInvalidated affects this row.
-    pub fn mark_rebind(&mut self, row_id: RowId) {
+    /// RFC-HAL-189 INV-189-CELLS-INVALIDATED: CellsInvalidated → BindingDirty.
+    pub fn mark_binding_dirty(&mut self, row_id: RowId) {
         if let Some(widget) = self.widgets.get_mut(&row_id) {
-            widget.mark_rebind();
+            widget.mark_binding_dirty();
         }
     }
 
-    /// Mark multiple rows for rebind.
-    pub fn mark_rebind_many(&mut self, row_ids: &[RowId]) {
+    /// Mark a row's policy dirty.
+    ///
+    /// Called when PolicyInvalidated affects this row.
+    /// RFC-HAL-189 INV-189-POLICY-INVALIDATED: PolicyInvalidated → PolicyDirty.
+    pub fn mark_policy_dirty(&mut self, row_id: RowId) {
+        if let Some(widget) = self.widgets.get_mut(&row_id) {
+            widget.mark_policy_dirty();
+        }
+    }
+
+    /// Mark binding dirty for multiple rows.
+    pub fn mark_binding_dirty_many(&mut self, row_ids: &[RowId]) {
         for &row_id in row_ids {
-            self.mark_rebind(row_id);
+            self.mark_binding_dirty(row_id);
         }
     }
 
-    /// Mark all rows for rebind.
-    pub fn mark_rebind_all(&mut self) {
-        for widget in self.widgets.values_mut() {
-            widget.mark_rebind();
+    /// Mark policy dirty for multiple rows.
+    pub fn mark_policy_dirty_many(&mut self, row_ids: &[RowId]) {
+        for &row_id in row_ids {
+            self.mark_policy_dirty(row_id);
         }
     }
+
+    /// Mark binding dirty for all rows.
+    pub fn mark_binding_dirty_all(&mut self) {
+        for widget in self.widgets.values_mut() {
+            widget.mark_binding_dirty();
+        }
+    }
+
+    /// Mark policy dirty for all rows.
+    pub fn mark_policy_dirty_all(&mut self) {
+        for widget in self.widgets.values_mut() {
+            widget.mark_policy_dirty();
+        }
+    }
+
+    // =========================================================================
+    // Legacy Compatibility (deprecated)
+    // =========================================================================
+
+    /// Mark a row for rebind (legacy, maps to mark_binding_dirty).
+    ///
+    /// **DEPRECATED:** Use mark_binding_dirty() instead.
+    pub fn mark_rebind(&mut self, row_id: RowId) {
+        self.mark_binding_dirty(row_id);
+    }
+
+    /// Mark multiple rows for rebind (legacy, maps to mark_binding_dirty_many).
+    ///
+    /// **DEPRECATED:** Use mark_binding_dirty_many() instead.
+    pub fn mark_rebind_many(&mut self, row_ids: &[RowId]) {
+        self.mark_binding_dirty_many(row_ids);
+    }
+
+    /// Mark all rows for rebind (legacy, maps to mark_binding_dirty_all).
+    ///
+    /// **DEPRECATED:** Use mark_binding_dirty_all() instead.
+    pub fn mark_rebind_all(&mut self) {
+        self.mark_binding_dirty_all();
+    }
+
+    // =========================================================================
+    // Identity Death (RFC-HAL-189 §3.3)
+    // =========================================================================
 
     /// Clear all widgets.
     ///
-    /// Called on BaseOrderReplaced (RFC-HAL-187 INV-ROW-BASE-REPLACE).
-    /// The entire cache is invalid; widgets will be recreated on demand.
+    /// RFC-HAL-189 INV-189-RECREATION: Called ONLY on identity death.
+    /// Valid triggers: BaseOrderReplaced, full data source replacement.
+    ///
+    /// **WARNING:** Do NOT call this for scroll, reorder, visibility, or invalidation.
+    /// Those events use dirty flags, not recreation.
     pub fn clear(&mut self) {
         self.widgets.clear();
+    }
+
+    /// Remove a specific row (row identity death).
+    ///
+    /// RFC-HAL-189: Called when RowId is removed from data source.
+    pub fn remove(&mut self, row_id: RowId) {
+        self.widgets.remove(&row_id);
     }
 
     /// Remove widgets for rows that no longer exist.
@@ -147,6 +397,10 @@ impl RowHost {
         self.widgets.retain(|row_id, _| valid_set.contains(row_id));
     }
 
+    // =========================================================================
+    // Query Methods
+    // =========================================================================
+
     /// Get the number of cached widgets.
     pub fn widget_count(&self) -> usize {
         self.widgets.len()
@@ -155,6 +409,16 @@ impl RowHost {
     /// Check if a widget exists for the given RowId.
     pub fn contains(&self, row_id: RowId) -> bool {
         self.widgets.contains_key(&row_id)
+    }
+
+    /// Iterate all widgets.
+    pub fn iter(&self) -> impl Iterator<Item = (&RowId, &RowWidgetState)> {
+        self.widgets.iter()
+    }
+
+    /// Iterate all widgets mutably.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&RowId, &mut RowWidgetState)> {
+        self.widgets.iter_mut()
     }
 }
 
@@ -180,6 +444,7 @@ mod tests {
         // Create widget.
         let widget = host.get_or_create(row_id);
         assert_eq!(widget.row_id(), row_id);
+        assert!(widget.is_clean());
         assert!(!widget.needs_rebind());
 
         // Get existing widget.
@@ -188,18 +453,58 @@ mod tests {
     }
 
     #[test]
-    fn test_row_host_rebind_marking() {
+    fn test_row_host_dirty_flags() {
+        let mut host = RowHost::new();
+        let row_id = RowId::new();
+
+        // Create widget.
+        host.get_or_create(row_id);
+        assert!(host.get(row_id).unwrap().is_clean());
+
+        // Mark binding dirty.
+        host.mark_binding_dirty(row_id);
+        let widget = host.get(row_id).unwrap();
+        assert!(widget.is_dirty());
+        assert!(widget.dirty().contains(DirtyFlags::BINDING));
+        assert!(widget.needs_rebind()); // Legacy compatibility
+
+        // Clear binding.
+        host.get_mut(row_id).unwrap().clear_binding();
+        assert!(host.get(row_id).unwrap().is_clean());
+    }
+
+    #[test]
+    fn test_row_host_policy_dirty() {
+        let mut host = RowHost::new();
+        let row_id = RowId::new();
+
+        host.get_or_create(row_id);
+        host.mark_policy_dirty(row_id);
+
+        let widget = host.get(row_id).unwrap();
+        assert!(widget.dirty().contains(DirtyFlags::POLICY));
+        assert!(!widget.dirty().contains(DirtyFlags::BINDING));
+    }
+
+    #[test]
+    fn test_row_host_rebind_marking_legacy() {
         let mut host = RowHost::new();
         let row_id = RowId::new();
 
         // Create widget.
         host.get_or_create(row_id);
 
-        // Mark for rebind.
+        // Mark for rebind (legacy API).
         host.mark_rebind(row_id);
         assert!(host.get(row_id).unwrap().needs_rebind());
+        assert!(
+            host.get(row_id)
+                .unwrap()
+                .dirty()
+                .contains(DirtyFlags::BINDING)
+        );
 
-        // Complete rebind.
+        // Complete rebind (legacy API).
         host.get_mut(row_id).unwrap().rebind_complete();
         assert!(!host.get(row_id).unwrap().needs_rebind());
     }
@@ -242,7 +547,7 @@ mod tests {
     /// INV-ROW-INDEX-EPHEMERAL: Verify no index-based API exists.
     #[test]
     fn test_no_index_based_api() {
-        // This test exists to document that RowHost has no index-based methods.
+        // This test documents that RowHost has no index-based methods.
         // If someone adds get_by_index() or similar, this test should fail to compile
         // or this comment should be updated to explain why the violation is acceptable.
         let host = RowHost::new();
@@ -251,5 +556,43 @@ mod tests {
         // There is no host.get_by_index(0) method.
         // There is no host.index_of(row_id) method.
         assert_eq!(host.widget_count(), 0);
+    }
+
+    /// INV-189-ROW-REUSE: Verify get_or_create returns existing widget.
+    #[test]
+    fn test_row_reuse() {
+        let mut host = RowHost::new();
+        let row_id = RowId::new();
+
+        // First call creates.
+        let v1 = host.get_or_create(row_id).version();
+
+        // Mark dirty and clear to bump version.
+        host.get_or_create(row_id).mark_binding_dirty();
+        host.get_or_create(row_id).clear_binding();
+
+        // Second call reuses (version should be bumped).
+        let v2 = host.get_or_create(row_id).version();
+        assert_eq!(v2, v1 + 1, "Widget should be reused, version bumped");
+
+        // Only one widget in host.
+        assert_eq!(host.widget_count(), 1);
+    }
+
+    /// INV-189-CLEAN-NOOP: Verify clean widgets are identifiable.
+    #[test]
+    fn test_clean_noop() {
+        let mut host = RowHost::new();
+        let row_id = RowId::new();
+
+        host.get_or_create(row_id);
+        assert!(host.get(row_id).unwrap().is_clean());
+
+        // Mark dirty, then clear.
+        host.mark_binding_dirty(row_id);
+        assert!(!host.get(row_id).unwrap().is_clean());
+
+        host.get_mut(row_id).unwrap().clear_all_dirty();
+        assert!(host.get(row_id).unwrap().is_clean());
     }
 }

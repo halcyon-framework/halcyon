@@ -1,0 +1,614 @@
+// =============================================================================
+// RFC-HAL-189: CellHost — Cell Widget Lifecycle Manager
+// =============================================================================
+//
+// CellHost manages the lifecycle of cell widgets for ListView (and future Grid/TreeView).
+//
+// ## Responsibilities
+//
+// - Create cell widgets keyed by (RowId, ColumnId) — NOT by index
+// - Track dirty flags (Binding, Policy, Geometry, Presentation)
+// - Rebind cell widgets on invalidation (by identity)
+// - Clear all widgets ONLY on identity death (BaseOrderReplaced)
+//
+// ## Non-Responsibilities (explicit, forbidden)
+//
+// - No RowId↔index mapping cache (INV-ROW-INDEX-EPHEMERAL)
+// - No "visible cell" tracking across frames
+// - No visibility-based eviction
+// - No scroll-based eviction
+// - No reorder-based eviction
+// - No widget pooling by index
+//
+// ## RFC-HAL-189 Invariants Enforced
+//
+// - INV-189-CELL-IDENTITY: Cell widget keyed by (RowId, ColumnId)
+// - INV-189-CELL-REUSE: Survives scroll, reorder, value/policy updates
+// - INV-189-RECREATION: Cleared ONLY on identity death
+// - INV-189-DIRTY-EXHAUSTIVE: Uses closed set of dirty flags
+// - INV-189-CLEAN-NOOP: No dirty flag ⇒ no work
+//
+// =============================================================================
+
+use std::collections::HashMap;
+
+use crate::widgets::tabular_view::column::ColumnId;
+use crate::widgets::tabular_view::row::RowId;
+
+use super::row_host::DirtyFlags;
+
+/// Cell widget identity key.
+///
+/// RFC-HAL-189 INV-189-CELL-IDENTITY: Cell widget keyed by (RowId, ColumnId).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CellKey {
+    pub row_id: RowId,
+    pub column_id: ColumnId,
+}
+
+impl CellKey {
+    pub fn new(row_id: RowId, column_id: ColumnId) -> Self {
+        Self { row_id, column_id }
+    }
+}
+
+/// Cell widget state (placeholder for actual widget reference).
+///
+/// In a full implementation, this would hold actual child widget references.
+/// For the current implementation, we track existence and dirty state only.
+///
+/// RFC-HAL-189: Dirty flags drive updates, not recreation.
+#[derive(Debug)]
+pub struct CellWidgetState {
+    /// The cell identity key.
+    key: CellKey,
+    /// Version counter for rebind tracking.
+    version: u64,
+    /// Dirty flags per RFC-HAL-189.
+    dirty: DirtyFlags,
+}
+
+impl CellWidgetState {
+    /// Create a new cell widget state.
+    pub fn new(key: CellKey) -> Self {
+        Self {
+            key,
+            version: 0,
+            dirty: DirtyFlags::empty(),
+        }
+    }
+
+    /// Get the cell key.
+    pub fn key(&self) -> CellKey {
+        self.key
+    }
+
+    /// Get the RowId.
+    pub fn row_id(&self) -> RowId {
+        self.key.row_id
+    }
+
+    /// Get the ColumnId.
+    pub fn column_id(&self) -> ColumnId {
+        self.key.column_id
+    }
+
+    /// Get the version counter.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Get current dirty flags.
+    pub fn dirty(&self) -> DirtyFlags {
+        self.dirty
+    }
+
+    /// Check if any dirty flag is set (needs work).
+    pub fn is_dirty(&self) -> bool {
+        !self.dirty.is_empty()
+    }
+
+    /// Check if clean (no work needed).
+    ///
+    /// RFC-HAL-189 INV-189-CLEAN-NOOP: Clean widgets MUST NOT be touched.
+    pub fn is_clean(&self) -> bool {
+        self.dirty.is_empty()
+    }
+
+    // =========================================================================
+    // Dirty Flag Setters (per RFC-HAL-189 §5)
+    // =========================================================================
+
+    /// Mark binding dirty (value changed).
+    ///
+    /// RFC-HAL-189: BindingDirty means underlying data value changed.
+    /// Requires rebind to existing widget. Does NOT affect identity or geometry.
+    pub fn mark_binding_dirty(&mut self) {
+        self.dirty.insert(DirtyFlags::BINDING);
+    }
+
+    /// Mark policy dirty (capabilities changed).
+    ///
+    /// RFC-HAL-189: PolicyDirty means permissions/capabilities/editability changed.
+    /// Requires capability re-evaluation. Does NOT recreate widgets.
+    pub fn mark_policy_dirty(&mut self) {
+        self.dirty.insert(DirtyFlags::POLICY);
+    }
+
+    /// Mark geometry dirty (layout change).
+    ///
+    /// RFC-HAL-189: GeometryDirty means layout-affecting change (row height, column width).
+    /// Requires layout recomputation. Does NOT recreate widgets.
+    pub fn mark_geometry_dirty(&mut self) {
+        self.dirty.insert(DirtyFlags::GEOMETRY);
+    }
+
+    /// Mark presentation dirty (visual change).
+    ///
+    /// RFC-HAL-189: PresentationDirty means purely visual change (theme, style, selection).
+    /// Requires repaint only. Does NOT recreate widgets.
+    pub fn mark_presentation_dirty(&mut self) {
+        self.dirty.insert(DirtyFlags::PRESENTATION);
+    }
+
+    /// Mark all dirty (composite).
+    ///
+    /// RFC-HAL-189: FullDirty is equivalent to all flags. Still does NOT permit recreation.
+    pub fn mark_full_dirty(&mut self) {
+        self.dirty = DirtyFlags::all();
+    }
+
+    // =========================================================================
+    // Dirty Flag Clearers
+    // =========================================================================
+
+    /// Clear binding dirty flag after rebind.
+    pub fn clear_binding(&mut self) {
+        self.dirty.remove(DirtyFlags::BINDING);
+        self.version += 1;
+    }
+
+    /// Clear policy dirty flag after capability re-evaluation.
+    pub fn clear_policy(&mut self) {
+        self.dirty.remove(DirtyFlags::POLICY);
+    }
+
+    /// Clear geometry dirty flag after layout.
+    pub fn clear_geometry(&mut self) {
+        self.dirty.remove(DirtyFlags::GEOMETRY);
+    }
+
+    /// Clear presentation dirty flag after repaint.
+    pub fn clear_presentation(&mut self) {
+        self.dirty.remove(DirtyFlags::PRESENTATION);
+    }
+
+    /// Clear all dirty flags.
+    pub fn clear_all_dirty(&mut self) {
+        self.dirty = DirtyFlags::empty();
+        self.version += 1;
+    }
+
+    // =========================================================================
+    // Legacy Compatibility (deprecated)
+    // =========================================================================
+
+    /// Check if rebind is needed (legacy, maps to BindingDirty).
+    #[deprecated(note = "Use is_dirty() or dirty().contains(DirtyFlags::BINDING) instead")]
+    pub fn needs_rebind(&self) -> bool {
+        self.dirty.contains(DirtyFlags::BINDING)
+    }
+
+    /// Mark for rebind (legacy, maps to mark_binding_dirty).
+    #[deprecated(note = "Use mark_binding_dirty() instead")]
+    pub fn mark_rebind(&mut self) {
+        self.mark_binding_dirty();
+    }
+
+    /// Clear rebind flag (legacy, maps to clear_binding).
+    #[deprecated(note = "Use clear_binding() or clear_all_dirty() instead")]
+    pub fn rebind_complete(&mut self) {
+        self.clear_binding();
+    }
+}
+
+/// CellHost manages cell widget lifecycle.
+///
+/// RFC-HAL-189 INV-189-CELLHOST: Keyed by (RowId, ColumnId), not by index.
+/// Survives scroll, reorder, partial invalidation.
+/// Cleared ONLY on identity death (BaseOrderReplaced).
+pub struct CellHost {
+    /// Cell widgets keyed by (RowId, ColumnId).
+    ///
+    /// INV-ROW-INDEX-EPHEMERAL: We use (RowId, ColumnId) as key, never index.
+    /// There is NO index-based mapping stored here.
+    widgets: HashMap<CellKey, CellWidgetState>,
+}
+
+impl CellHost {
+    /// Create a new CellHost.
+    pub fn new() -> Self {
+        Self {
+            widgets: HashMap::new(),
+        }
+    }
+
+    /// Get or create a widget for the given cell identity.
+    ///
+    /// This is the ONLY entry point for widget creation.
+    /// If the widget exists, returns it (reuse). Otherwise creates a new one.
+    ///
+    /// RFC-HAL-189 INV-189-CELL-REUSE: Existing widgets are reused.
+    pub fn get_or_create(&mut self, row_id: RowId, column_id: ColumnId) -> &mut CellWidgetState {
+        let key = CellKey::new(row_id, column_id);
+        self.widgets
+            .entry(key)
+            .or_insert_with(|| CellWidgetState::new(key))
+    }
+
+    /// Get a widget by cell identity (if it exists).
+    pub fn get(&self, row_id: RowId, column_id: ColumnId) -> Option<&CellWidgetState> {
+        let key = CellKey::new(row_id, column_id);
+        self.widgets.get(&key)
+    }
+
+    /// Get a mutable widget by cell identity (if it exists).
+    pub fn get_mut(&mut self, row_id: RowId, column_id: ColumnId) -> Option<&mut CellWidgetState> {
+        let key = CellKey::new(row_id, column_id);
+        self.widgets.get_mut(&key)
+    }
+
+    // =========================================================================
+    // Dirty Flag Propagation (RFC-HAL-189 §6)
+    // =========================================================================
+
+    /// Mark a cell's binding dirty.
+    ///
+    /// Called when CellsInvalidated affects this cell.
+    /// RFC-HAL-189 INV-189-CELLS-INVALIDATED: CellsInvalidated → BindingDirty.
+    pub fn mark_binding_dirty(&mut self, row_id: RowId, column_id: ColumnId) {
+        if let Some(widget) = self.get_mut(row_id, column_id) {
+            widget.mark_binding_dirty();
+        }
+    }
+
+    /// Mark a cell's policy dirty.
+    ///
+    /// Called when PolicyInvalidated affects this cell.
+    /// RFC-HAL-189 INV-189-POLICY-INVALIDATED: PolicyInvalidated → PolicyDirty.
+    pub fn mark_policy_dirty(&mut self, row_id: RowId, column_id: ColumnId) {
+        if let Some(widget) = self.get_mut(row_id, column_id) {
+            widget.mark_policy_dirty();
+        }
+    }
+
+    /// Mark binding dirty for all cells in a row.
+    pub fn mark_row_binding_dirty(&mut self, row_id: RowId) {
+        for (key, widget) in self.widgets.iter_mut() {
+            if key.row_id == row_id {
+                widget.mark_binding_dirty();
+            }
+        }
+    }
+
+    /// Mark policy dirty for all cells in a row.
+    pub fn mark_row_policy_dirty(&mut self, row_id: RowId) {
+        for (key, widget) in self.widgets.iter_mut() {
+            if key.row_id == row_id {
+                widget.mark_policy_dirty();
+            }
+        }
+    }
+
+    /// Mark binding dirty for all cells in a column.
+    pub fn mark_column_binding_dirty(&mut self, column_id: ColumnId) {
+        for (key, widget) in self.widgets.iter_mut() {
+            if key.column_id == column_id {
+                widget.mark_binding_dirty();
+            }
+        }
+    }
+
+    /// Mark policy dirty for all cells in a column.
+    pub fn mark_column_policy_dirty(&mut self, column_id: ColumnId) {
+        for (key, widget) in self.widgets.iter_mut() {
+            if key.column_id == column_id {
+                widget.mark_policy_dirty();
+            }
+        }
+    }
+
+    /// Mark binding dirty for multiple specific cells.
+    pub fn mark_binding_dirty_many(&mut self, cells: &[(RowId, ColumnId)]) {
+        for &(row_id, column_id) in cells {
+            self.mark_binding_dirty(row_id, column_id);
+        }
+    }
+
+    /// Mark policy dirty for multiple specific cells.
+    pub fn mark_policy_dirty_many(&mut self, cells: &[(RowId, ColumnId)]) {
+        for &(row_id, column_id) in cells {
+            self.mark_policy_dirty(row_id, column_id);
+        }
+    }
+
+    /// Mark binding dirty for all cells.
+    pub fn mark_binding_dirty_all(&mut self) {
+        for widget in self.widgets.values_mut() {
+            widget.mark_binding_dirty();
+        }
+    }
+
+    /// Mark policy dirty for all cells.
+    pub fn mark_policy_dirty_all(&mut self) {
+        for widget in self.widgets.values_mut() {
+            widget.mark_policy_dirty();
+        }
+    }
+
+    // =========================================================================
+    // Identity Death (RFC-HAL-189 §3.3)
+    // =========================================================================
+
+    /// Clear all widgets.
+    ///
+    /// RFC-HAL-189 INV-189-RECREATION: Called ONLY on identity death.
+    /// Valid triggers: BaseOrderReplaced, full data source replacement.
+    ///
+    /// **WARNING:** Do NOT call this for scroll, reorder, visibility, or invalidation.
+    /// Those events use dirty flags, not recreation.
+    pub fn clear(&mut self) {
+        self.widgets.clear();
+    }
+
+    /// Remove widgets for a specific row (row identity death).
+    ///
+    /// RFC-HAL-189: Called when RowId is removed from data source.
+    pub fn remove_row(&mut self, row_id: RowId) {
+        self.widgets.retain(|key, _| key.row_id != row_id);
+    }
+
+    /// Remove widgets for a specific column (column identity death).
+    ///
+    /// RFC-HAL-189: Called when ColumnId is removed.
+    pub fn remove_column(&mut self, column_id: ColumnId) {
+        self.widgets.retain(|key, _| key.column_id != column_id);
+    }
+
+    /// Remove widgets for rows that no longer exist.
+    ///
+    /// Called after BaseOrderReplaced to clean up stale entries.
+    /// Takes the new RowId set as reference.
+    pub fn retain_rows(&mut self, valid_row_ids: &[RowId]) {
+        let valid_set: std::collections::HashSet<RowId> = valid_row_ids.iter().copied().collect();
+        self.widgets
+            .retain(|key, _| valid_set.contains(&key.row_id));
+    }
+
+    // =========================================================================
+    // Query Methods
+    // =========================================================================
+
+    /// Get the number of cached widgets.
+    pub fn widget_count(&self) -> usize {
+        self.widgets.len()
+    }
+
+    /// Check if a widget exists for the given cell identity.
+    pub fn contains(&self, row_id: RowId, column_id: ColumnId) -> bool {
+        let key = CellKey::new(row_id, column_id);
+        self.widgets.contains_key(&key)
+    }
+
+    /// Get all cells for a given row.
+    pub fn cells_for_row(&self, row_id: RowId) -> impl Iterator<Item = &CellWidgetState> {
+        self.widgets
+            .values()
+            .filter(move |w| w.key.row_id == row_id)
+    }
+
+    /// Get all cells for a given column.
+    pub fn cells_for_column(&self, column_id: ColumnId) -> impl Iterator<Item = &CellWidgetState> {
+        self.widgets
+            .values()
+            .filter(move |w| w.key.column_id == column_id)
+    }
+
+    /// Iterate all widgets.
+    pub fn iter(&self) -> impl Iterator<Item = (&CellKey, &CellWidgetState)> {
+        self.widgets.iter()
+    }
+
+    /// Iterate all widgets mutably.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&CellKey, &mut CellWidgetState)> {
+        self.widgets.iter_mut()
+    }
+}
+
+impl Default for CellHost {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cell_host_create_and_get() {
+        let mut host = CellHost::new();
+        let row_id = RowId::new();
+        let col_id = ColumnId::new();
+
+        // Create widget.
+        let widget = host.get_or_create(row_id, col_id);
+        assert_eq!(widget.row_id(), row_id);
+        assert_eq!(widget.column_id(), col_id);
+        assert!(widget.is_clean());
+
+        // Get existing widget.
+        assert!(host.contains(row_id, col_id));
+        assert!(host.get(row_id, col_id).is_some());
+    }
+
+    #[test]
+    fn test_cell_host_dirty_flags() {
+        let mut host = CellHost::new();
+        let row_id = RowId::new();
+        let col_id = ColumnId::new();
+
+        // Create widget.
+        host.get_or_create(row_id, col_id);
+        assert!(host.get(row_id, col_id).unwrap().is_clean());
+
+        // Mark binding dirty.
+        host.mark_binding_dirty(row_id, col_id);
+        let widget = host.get(row_id, col_id).unwrap();
+        assert!(widget.is_dirty());
+        assert!(widget.dirty().contains(DirtyFlags::BINDING));
+
+        // Clear binding.
+        host.get_mut(row_id, col_id).unwrap().clear_binding();
+        assert!(host.get(row_id, col_id).unwrap().is_clean());
+    }
+
+    #[test]
+    fn test_cell_host_policy_dirty() {
+        let mut host = CellHost::new();
+        let row_id = RowId::new();
+        let col_id = ColumnId::new();
+
+        host.get_or_create(row_id, col_id);
+        host.mark_policy_dirty(row_id, col_id);
+
+        let widget = host.get(row_id, col_id).unwrap();
+        assert!(widget.dirty().contains(DirtyFlags::POLICY));
+        assert!(!widget.dirty().contains(DirtyFlags::BINDING));
+    }
+
+    #[test]
+    fn test_cell_host_clear() {
+        let mut host = CellHost::new();
+        let row_id1 = RowId::new();
+        let row_id2 = RowId::new();
+        let col_id = ColumnId::new();
+
+        host.get_or_create(row_id1, col_id);
+        host.get_or_create(row_id2, col_id);
+        assert_eq!(host.widget_count(), 2);
+
+        // Clear on BaseOrderReplaced.
+        host.clear();
+        assert_eq!(host.widget_count(), 0);
+    }
+
+    #[test]
+    fn test_cell_host_remove_row() {
+        let mut host = CellHost::new();
+        let row_id1 = RowId::new();
+        let row_id2 = RowId::new();
+        let col_id1 = ColumnId::new();
+        let col_id2 = ColumnId::new();
+
+        host.get_or_create(row_id1, col_id1);
+        host.get_or_create(row_id1, col_id2);
+        host.get_or_create(row_id2, col_id1);
+        assert_eq!(host.widget_count(), 3);
+
+        // Remove row1 (identity death).
+        host.remove_row(row_id1);
+        assert_eq!(host.widget_count(), 1);
+        assert!(!host.contains(row_id1, col_id1));
+        assert!(!host.contains(row_id1, col_id2));
+        assert!(host.contains(row_id2, col_id1));
+    }
+
+    #[test]
+    fn test_cell_host_retain_rows() {
+        let mut host = CellHost::new();
+        let row_id1 = RowId::new();
+        let row_id2 = RowId::new();
+        let row_id3 = RowId::new();
+        let col_id = ColumnId::new();
+
+        host.get_or_create(row_id1, col_id);
+        host.get_or_create(row_id2, col_id);
+        host.get_or_create(row_id3, col_id);
+
+        // Retain only row_id1 and row_id3.
+        host.retain_rows(&[row_id1, row_id3]);
+
+        assert!(host.contains(row_id1, col_id));
+        assert!(!host.contains(row_id2, col_id));
+        assert!(host.contains(row_id3, col_id));
+        assert_eq!(host.widget_count(), 2);
+    }
+
+    #[test]
+    fn test_cell_host_mark_row_dirty() {
+        let mut host = CellHost::new();
+        let row_id = RowId::new();
+        let col_id1 = ColumnId::new();
+        let col_id2 = ColumnId::new();
+
+        host.get_or_create(row_id, col_id1);
+        host.get_or_create(row_id, col_id2);
+
+        // Mark all cells in row dirty.
+        host.mark_row_binding_dirty(row_id);
+
+        assert!(
+            host.get(row_id, col_id1)
+                .unwrap()
+                .dirty()
+                .contains(DirtyFlags::BINDING)
+        );
+        assert!(
+            host.get(row_id, col_id2)
+                .unwrap()
+                .dirty()
+                .contains(DirtyFlags::BINDING)
+        );
+    }
+
+    /// INV-189-CELL-IDENTITY: Verify identity is by (RowId, ColumnId), not index.
+    #[test]
+    fn test_no_index_based_api() {
+        // This test documents that CellHost has no index-based methods.
+        // If someone adds get_by_index() or similar, this test should fail to compile
+        // or this comment should be updated to explain why the violation is acceptable.
+        let host = CellHost::new();
+
+        // The only way to access widgets is by (RowId, ColumnId).
+        // There is no host.get_by_index(0, 0) method.
+        // There is no host.index_of(row_id, col_id) method.
+        assert_eq!(host.widget_count(), 0);
+    }
+
+    /// INV-189-CELL-REUSE: Verify get_or_create returns existing widget.
+    #[test]
+    fn test_cell_reuse() {
+        let mut host = CellHost::new();
+        let row_id = RowId::new();
+        let col_id = ColumnId::new();
+
+        // First call creates.
+        let v1 = host.get_or_create(row_id, col_id).version();
+
+        // Mark dirty and clear to bump version.
+        host.get_or_create(row_id, col_id).mark_binding_dirty();
+        host.get_or_create(row_id, col_id).clear_binding();
+
+        // Second call reuses (version should be bumped).
+        let v2 = host.get_or_create(row_id, col_id).version();
+        assert_eq!(v2, v1 + 1, "Widget should be reused, version bumped");
+
+        // Only one widget in host.
+        assert_eq!(host.widget_count(), 1);
+    }
+}

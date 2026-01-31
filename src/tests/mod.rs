@@ -34,6 +34,8 @@
 //!   (10k-row scroll/hit-test/navigation/selection invariants)
 //! - `list_view_smoke`: RFC-HAL-187/188 ListView skeleton + selection authority tests
 //!   (tests skeleton rendering, invalidation, no index leakage, substrate authority)
+//! - `rfc_hal_189_enforcement`: RFC-HAL-189 row/cell reuse + dirty flag enforcement
+//!   (tests reuse on reorder/scroll/invalidation, recreation ONLY on identity death)
 
 #![cfg(test)]
 
@@ -43,4 +45,5 @@ mod linked_scroll_engine;
 mod list_item_rebind;
 mod list_view_smoke;
 pub mod oracles;
+mod rfc_hal_189_enforcement;
 mod tabular_substrate;

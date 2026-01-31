@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-187/188: ListView — Pure TabularSubstrate Consumer
+// RFC-HAL-187/188/189: ListView — Pure TabularSubstrate Consumer
 // =============================================================================
 //
 // ListView is the first real consumer of TabularSubstrate. It demonstrates
@@ -9,6 +9,7 @@
 //
 // - A TabularSubstrate instance (for column geometry, focus, selection, navigation)
 // - Row widget hosting (creation/rebind keyed by RowId)
+// - Cell widget hosting (creation/rebind keyed by (RowId, ColumnId))
 // - Viewport wiring to substrate
 //
 // ## What ListView does NOT OWN (RFC-HAL-187/188 contracts)
@@ -21,18 +22,22 @@
 // - Data (owned by DataSource via adapter)
 // - Permissions (owned by data layer via CellCapabilities)
 //
-// ## Forbidden Patterns (RFC-HAL-187 Laws)
+// ## Forbidden Patterns (RFC-HAL-187/189 Laws)
 //
 // - INV-ROW-BASE-REPLACE: No index-based row identity across epochs
 // - INV-ROW-INDEX-EPHEMERAL: No persisted RowId↔index mappings
+// - INV-189-RECREATION: No widget recreation outside identity death
+// - INV-189-FORBIDDEN: No recreation on scroll, reorder, visibility, value/policy change
 // - No `selected_index()`, `row_at_index()`, `scroll_to_index()` helpers
 // - No caching of "visible rows" across frames
 // - No assumption of contiguous, finite, or in-memory data
 //
 // =============================================================================
 
+mod cell_host;
 mod list_view;
 mod row_host;
 
+pub use cell_host::{CellHost, CellKey, CellWidgetState};
 pub use list_view::ListView;
-pub use row_host::RowHost;
+pub use row_host::{DirtyFlags, RowHost, RowWidgetState};

@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-187/188: ListView — Pure TabularSubstrate Consumer
+// RFC-HAL-187/188/189: ListView — Pure TabularSubstrate Consumer
 // =============================================================================
 //
 // This is a SKELETON implementation proving the architecture.
@@ -8,7 +8,9 @@
 // ## Currently Implemented (skeleton)
 //
 // - RowHost lifecycle: creates RowWidgetState entries during layout for realized rows
-// - Invalidation → rebind wiring: marks rows for rebind on CellsInvalidated/PolicyInvalidated
+// - CellHost lifecycle: creates CellWidgetState entries keyed by (RowId, ColumnId)
+// - Invalidation → dirty flag wiring: marks rows/cells with appropriate dirty flags
+// - RFC-HAL-189 enforcement: dirty flags drive updates, not recreation
 // - Minimal intent forwarding: pointer down triggers SelectRow intent to substrate
 // - Paint: alternating row backgrounds to prove projection works
 //
@@ -33,11 +35,13 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::Column;
 use crate::widgets::tabular_view::data_adapter::{
-    AdapterInvalidationResult, DataAdapter, DataSource, Extent, PolicyInvalidationScope,
+    AdapterInvalidationResult, ColumnInvalidationScope, DataAdapter, DataSource, Extent,
+    PolicyInvalidationScope,
 };
 use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
 use crate::widgets::tabular_view::row::RowId;
 
+use super::cell_host::CellHost;
 use super::row_host::RowHost;
 
 // =============================================================================
@@ -50,6 +54,7 @@ use super::row_host::RowHost;
 /// - Owns and configures a TabularSubstrate
 /// - Consumes substrate projections for rendering
 /// - Manages RowHost lifecycle (creates RowWidgetState entries keyed by RowId)
+/// - Manages CellHost lifecycle (creates CellWidgetState entries keyed by (RowId, ColumnId))
 /// - Forwards minimal intents to substrate (pointer down → SelectRow)
 ///
 /// It does NOT:
@@ -59,6 +64,13 @@ use super::row_host::RowHost;
 /// - Reorder, filter, or cache "visible rows"
 /// - Render actual cell content (skeleton: just backgrounds)
 /// - Handle keyboard navigation (deferred)
+///
+/// ## RFC-HAL-189 Enforcement
+///
+/// - Row/cell widgets are reused by identity and updated via dirty-flagging
+/// - Recreation is permitted ONLY when identity dies (BaseOrderReplaced)
+/// - Dirty flags (Binding, Policy, Geometry, Presentation) drive all updates
+/// - No recreation on scroll, reorder, visibility, value/policy change
 pub struct ListView<S: DataSource> {
     /// Widget internal ID.
     id: WidgetInternalId,
@@ -71,7 +83,15 @@ pub struct ListView<S: DataSource> {
 
     /// Row host (manages row widget lifecycle).
     /// RefCell for interior mutability in paint() which takes &self.
+    ///
+    /// RFC-HAL-189: Keyed by RowId, cleared ONLY on identity death.
     row_host: RefCell<RowHost>,
+
+    /// Cell host (manages cell widget lifecycle).
+    /// RefCell for interior mutability in paint() which takes &self.
+    ///
+    /// RFC-HAL-189: Keyed by (RowId, ColumnId), cleared ONLY on identity death.
+    cell_host: RefCell<CellHost>,
 
     /// Layout bounds (cached from last layout).
     layout_bounds: Size,
@@ -123,6 +143,7 @@ impl<S: DataSource> ListView<S> {
             substrate,
             adapter,
             row_host: RefCell::new(RowHost::new()),
+            cell_host: RefCell::new(CellHost::new()),
             layout_bounds: Size::zero(),
             viewport_height: 0.0,
             scroll_y: 0.0,
@@ -170,18 +191,18 @@ impl<S: DataSource> ListView<S> {
     }
 
     // =========================================================================
-    // Invalidation Handling (RFC-HAL-188 §9)
+    // Invalidation Handling (RFC-HAL-188 §9 + RFC-HAL-189 §6)
     // =========================================================================
 
     /// Process invalidation events from the data adapter.
     ///
     /// This is the ONLY entry point for data layer changes to affect ListView.
     ///
-    /// Invalidation handling:
-    /// - BaseOrderReplaced: rebuild substrate row model + clear row_host
-    /// - CellsInvalidated: mark affected rows for rebind (or all if no specific rows)
-    /// - PolicyInvalidated: mark affected rows for rebind (capability changes affect presentation)
-    /// - ExtentChanged: row count updated via adapter (no row_host action)
+    /// RFC-HAL-189 Dirty Flag Mapping:
+    /// - BaseOrderReplaced: Identity death → clear hosts, rebuild substrate
+    /// - CellsInvalidated: BindingDirty for affected rows/cells (NO rebuild)
+    /// - PolicyInvalidated: PolicyDirty for affected rows/cells (NO rebuild)
+    /// - ExtentChanged: GeometryDirty (may imply layout change, NO rebuild)
     ///
     /// INV-ROW-BASE-REPLACE: RowId sequence replacement triggers epoch bump
     /// and full row model rebuild. No index recovery logic.
@@ -189,48 +210,91 @@ impl<S: DataSource> ListView<S> {
         let result = self.adapter.process_invalidation();
 
         if result.base_order_replaced {
-            // RFC-HAL-187 INV-ROW-BASE-REPLACE: Epoch bumps on base order change.
-            // Rebuild substrate row model from adapter.
+            // RFC-HAL-189 INV-189-BASE-ORDER-REPLACED: Identity death.
+            // This is the ONLY valid path for clearing hosts and rebuilding.
             self.rebuild_row_model_from_adapter();
         } else {
-            // Handle incremental invalidations (only if not a full replace).
+            // Handle incremental invalidations via dirty flags.
+            // RFC-HAL-189: NO rebuild for CellsInvalidated, PolicyInvalidated, ExtentChanged.
             let mut row_host = self.row_host.borrow_mut();
+            let mut cell_host = self.cell_host.borrow_mut();
 
             if result.cells_invalidated {
-                // Mark affected rows for rebind.
+                // RFC-HAL-189 INV-189-CELLS-INVALIDATED: CellsInvalidated → BindingDirty.
+                // Mark affected rows and cells for rebind, NOT recreation.
                 if result.invalidated_rows.is_empty() {
-                    // No specific rows provided → mark all.
-                    row_host.mark_rebind_all();
+                    // No specific rows provided → mark all binding dirty.
+                    row_host.mark_binding_dirty_all();
+                    cell_host.mark_binding_dirty_all();
                 } else {
-                    row_host.mark_rebind_many(&result.invalidated_rows);
+                    // Specific rows → mark those rows binding dirty.
+                    row_host.mark_binding_dirty_many(&result.invalidated_rows);
+
+                    // Also mark cells in those rows based on column scope.
+                    match &result.invalidated_columns {
+                        Some(ColumnInvalidationScope::All) => {
+                            // All columns in specified rows.
+                            for &row_id in &result.invalidated_rows {
+                                cell_host.mark_row_binding_dirty(row_id);
+                            }
+                        }
+                        Some(ColumnInvalidationScope::Specific(columns)) => {
+                            // Specific columns in specified rows.
+                            for &row_id in &result.invalidated_rows {
+                                for &col_id in columns {
+                                    cell_host.mark_binding_dirty(row_id, col_id);
+                                }
+                            }
+                        }
+                        None => {
+                            // No column scope → all columns in specified rows.
+                            for &row_id in &result.invalidated_rows {
+                                cell_host.mark_row_binding_dirty(row_id);
+                            }
+                        }
+                    }
                 }
             }
 
             if result.policy_invalidated {
-                // Capability changes can affect presentation → mark for rebind.
+                // RFC-HAL-189 INV-189-POLICY-INVALIDATED: PolicyInvalidated → PolicyDirty.
+                // Capability changes require re-evaluation, NOT recreation.
                 match &result.policy_scope {
                     Some(PolicyInvalidationScope::All) => {
-                        row_host.mark_rebind_all();
+                        row_host.mark_policy_dirty_all();
+                        cell_host.mark_policy_dirty_all();
                     }
                     Some(PolicyInvalidationScope::Rows(rows)) => {
-                        row_host.mark_rebind_many(rows);
+                        row_host.mark_policy_dirty_many(rows);
+                        for &row_id in rows {
+                            cell_host.mark_row_policy_dirty(row_id);
+                        }
                     }
-                    Some(PolicyInvalidationScope::Columns(_)) => {
+                    Some(PolicyInvalidationScope::Columns(columns)) => {
                         // Column-scoped: affects all rows with those columns.
-                        // For single-column ListView, this is effectively all.
-                        row_host.mark_rebind_all();
+                        // For single-column ListView, this is effectively all rows.
+                        row_host.mark_policy_dirty_all();
+                        for &col_id in columns {
+                            cell_host.mark_column_policy_dirty(col_id);
+                        }
                     }
                     Some(PolicyInvalidationScope::Cells(cells)) => {
-                        // Extract unique row IDs from cell list.
+                        // Specific cells → mark those cells.
                         let rows: Vec<RowId> = cells.iter().map(|(row_id, _)| *row_id).collect();
-                        row_host.mark_rebind_many(&rows);
+                        row_host.mark_policy_dirty_many(&rows);
+                        cell_host.mark_policy_dirty_many(cells);
                     }
                     None => {
-                        // No scope provided → mark all.
-                        row_host.mark_rebind_all();
+                        // No scope provided → mark all policy dirty.
+                        row_host.mark_policy_dirty_all();
+                        cell_host.mark_policy_dirty_all();
                     }
                 }
             }
+
+            // RFC-HAL-189 INV-189-EXTENT-CHANGED: ExtentChanged → NO rebuild.
+            // May imply GeometryDirty but does not affect identity.
+            // (Currently no action needed for extent change in skeleton.)
         }
 
         result
@@ -238,8 +302,11 @@ impl<S: DataSource> ListView<S> {
 
     /// Rebuild the substrate row model from the adapter's RowId sequence.
     ///
-    /// Called on BaseOrderReplaced. This is the replace-only pattern:
-    /// we don't diff or recover indices, we just replace the entire model.
+    /// RFC-HAL-189 INV-189-BASE-ORDER-REPLACED: Called ONLY on BaseOrderReplaced.
+    /// This is the ONLY valid path for clearing hosts.
+    ///
+    /// This is the replace-only pattern: we don't diff or recover indices,
+    /// we just replace the entire model.
     fn rebuild_row_model_from_adapter(&mut self) {
         // Clear existing rows in substrate.
         self.substrate.clear_rows();
@@ -256,8 +323,10 @@ impl<S: DataSource> ListView<S> {
         self.substrate
             .set_sorted_indices((0..row_ids.len()).collect());
 
-        // Clear row host cache (rows will be recreated on next layout/paint).
+        // RFC-HAL-189 INV-189-RECREATION: Clear hosts ONLY on identity death.
+        // BaseOrderReplaced is identity death — this is the ONLY place clear() is called.
         self.row_host.borrow_mut().clear();
+        self.cell_host.borrow_mut().clear();
     }
 
     // =========================================================================
@@ -266,6 +335,7 @@ impl<S: DataSource> ListView<S> {
 
     /// Update scroll position from external scroll area.
     ///
+    /// RFC-HAL-189: Scroll does NOT trigger recreation. Widgets survive scroll.
     /// ListView does not own scroll state; it receives it from ScrollArea.
     pub fn set_scroll_y(&mut self, scroll_y: f32) {
         self.scroll_y = scroll_y;
@@ -299,7 +369,7 @@ impl<S: DataSource> ListView<S> {
     }
 
     // =========================================================================
-    // RowHost Access (for testing / debugging)
+    // Host Access (for testing / debugging)
     // =========================================================================
 
     /// Get the number of row widgets currently in the host.
@@ -310,9 +380,18 @@ impl<S: DataSource> ListView<S> {
         self.row_host.borrow().widget_count()
     }
 
+    /// Get the number of cell widgets currently in the host.
+    ///
+    /// Test-only: Allows verification that CellHost lifecycle is working.
+    #[cfg(test)]
+    pub fn debug_cell_host_count(&self) -> usize {
+        self.cell_host.borrow().widget_count()
+    }
+
     /// Realize rows into row_host (called during layout or manually for testing).
     ///
-    /// This populates the RowHost with RowWidgetState entries for all realized rows.
+    /// RFC-HAL-189: This populates hosts with widget state entries for realized rows.
+    /// Existing widgets are REUSED (not recreated). Dirty flags are processed.
     /// Called automatically in layout() but exposed for testing.
     pub fn realize_row_host(&self) {
         let mut row_host = self.row_host.borrow_mut();
@@ -321,9 +400,33 @@ impl<S: DataSource> ListView<S> {
         for row_projection in realized_rows {
             let widget_state = row_host.get_or_create(row_projection.row_id);
 
-            // If marked for rebind, complete it (no actual widget to rebind in skeleton).
+            // RFC-HAL-189: Process dirty flags, don't recreate.
+            // If marked for rebind (BindingDirty), complete it.
             if widget_state.needs_rebind() {
+                // In a full implementation, actual rebind would happen here.
                 widget_state.rebind_complete();
+            }
+        }
+    }
+
+    /// Realize cells into cell_host for a given row.
+    ///
+    /// RFC-HAL-189: Cell widgets are REUSED. Dirty flags drive updates.
+    #[cfg(test)]
+    pub fn realize_cells_for_row(&self, row_id: RowId) {
+        let mut cell_host = self.cell_host.borrow_mut();
+
+        // Get visible columns from substrate.
+        for column in self.substrate.column_model().visible_columns() {
+            let widget_state = cell_host.get_or_create(row_id, column.id);
+
+            // RFC-HAL-189: Process dirty flags, don't recreate.
+            if widget_state
+                .dirty()
+                .contains(super::row_host::DirtyFlags::BINDING)
+            {
+                // In a full implementation, actual rebind would happen here.
+                widget_state.clear_binding();
             }
         }
     }
@@ -402,16 +505,32 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // INV-ROW-INDEX-EPHEMERAL: We iterate realized_rows, not a cached index list.
         let realized_rows = self.substrate.body().realized_rows();
 
-        // RowHost lifecycle: get_or_create for each realized row, handle rebind.
-        // This uses RefCell for interior mutability since paint() takes &self.
+        // RFC-HAL-189: RowHost/CellHost lifecycle with dirty flag processing.
+        // get_or_create REUSES existing widgets (INV-189-ROW-REUSE, INV-189-CELL-REUSE).
         {
             let mut row_host = self.row_host.borrow_mut();
+            let mut cell_host = self.cell_host.borrow_mut();
+
             for row_projection in realized_rows {
+                // Reuse or create row widget.
                 let widget_state = row_host.get_or_create(row_projection.row_id);
 
-                // If marked for rebind, complete it (no actual child widgets in skeleton).
+                // RFC-HAL-189: Process dirty flags, don't recreate.
                 if widget_state.needs_rebind() {
                     widget_state.rebind_complete();
+                }
+
+                // Reuse or create cell widgets for visible columns.
+                for column in self.substrate.column_model().visible_columns() {
+                    let cell_state = cell_host.get_or_create(row_projection.row_id, column.id);
+
+                    // Process cell dirty flags.
+                    if cell_state
+                        .dirty()
+                        .contains(super::row_host::DirtyFlags::BINDING)
+                    {
+                        cell_state.clear_binding();
+                    }
                 }
             }
         }

@@ -859,6 +859,7 @@ name = "halcyon"
 version = "0.1.2"
 dependencies = [
  "arboard",
+ "bitflags 2.10.0",
  "bytemuck",
  "core-foundation 0.10.1",
  "core-graphics 0.24.0",
