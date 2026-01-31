@@ -41,8 +41,8 @@ use crate::widgets::tabular_view::data_adapter::{
 use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
 use crate::widgets::tabular_view::row::RowId;
 
-use super::cell_host::CellHost;
-use super::row_host::{RowHost, UpdatePhase};
+use super::cell_host::{CellHost, CellWidgetState};
+use super::row_host::{DirtyOutcome, RowHost, RowWidgetState, UpdatePhase};
 
 // =============================================================================
 // ListView Widget
@@ -400,9 +400,9 @@ impl<S: DataSource> ListView<S> {
         for row_projection in realized_rows {
             let widget_state = row_host.get_or_create(row_projection.row_id);
 
-            // RFC-HAL-189: Process dirty flags via consume_dirty(), don't recreate.
+            // RFC-HAL-189: Drain dirty flags in-order, don't recreate.
             // In a full implementation, actual rebind would happen here.
-            let _ = widget_state.consume_dirty(UpdatePhase::Bind);
+            Self::drain_row_dirty(widget_state);
         }
     }
 
@@ -417,9 +417,9 @@ impl<S: DataSource> ListView<S> {
         for column in self.substrate.column_model().visible_columns() {
             let widget_state = cell_host.get_or_create(row_id, column.id);
 
-            // RFC-HAL-189: Process dirty flags via consume_dirty(), don't recreate.
+            // RFC-HAL-189: Drain dirty flags in-order, don't recreate.
             // In a full implementation, actual rebind would happen here.
-            let _ = widget_state.consume_dirty(UpdatePhase::Bind);
+            Self::drain_cell_dirty(widget_state);
         }
     }
 
@@ -434,6 +434,62 @@ impl<S: DataSource> ListView<S> {
             .visible_columns()
             .next()
             .map(|c| c.id)
+    }
+
+    // =========================================================================
+    // RFC-HAL-189 Dirty Flag Drain Helpers
+    // =========================================================================
+
+    /// Drain dirty flags from a RowWidgetState in RFC-HAL-189 order.
+    ///
+    /// Consumes phases in strict order: Layout → Policy → Bind → Paint.
+    /// Loops until an iteration consumes nothing (all outcomes are Clean).
+    ///
+    /// RFC-HAL-189: This is the ONLY correct way to process dirty flags in ListView.
+    /// If Bind returns Blocked after Layout/Policy were attempted, that's a bug.
+    fn drain_row_dirty(widget: &mut RowWidgetState) {
+        loop {
+            let layout = widget.consume_dirty(UpdatePhase::Layout);
+            let policy = widget.consume_dirty(UpdatePhase::Policy);
+            let bind = widget.consume_dirty(UpdatePhase::Bind);
+            let paint = widget.consume_dirty(UpdatePhase::Paint);
+
+            // If Bind is blocked after Layout/Policy were just attempted, that's a bug.
+            if let DirtyOutcome::Blocked(blockers) = bind {
+                debug_assert!(false, "INV-189-LOOP: drain still blocked: {:?}", blockers);
+            }
+
+            // Exit when all phases are clean (nothing consumed).
+            if layout.was_clean() && policy.was_clean() && bind.was_clean() && paint.was_clean() {
+                break;
+            }
+        }
+    }
+
+    /// Drain dirty flags from a CellWidgetState in RFC-HAL-189 order.
+    ///
+    /// Consumes phases in strict order: Layout → Policy → Bind → Paint.
+    /// Loops until an iteration consumes nothing (all outcomes are Clean).
+    ///
+    /// RFC-HAL-189: This is the ONLY correct way to process dirty flags in ListView.
+    /// If Bind returns Blocked after Layout/Policy were attempted, that's a bug.
+    fn drain_cell_dirty(widget: &mut CellWidgetState) {
+        loop {
+            let layout = widget.consume_dirty(UpdatePhase::Layout);
+            let policy = widget.consume_dirty(UpdatePhase::Policy);
+            let bind = widget.consume_dirty(UpdatePhase::Bind);
+            let paint = widget.consume_dirty(UpdatePhase::Paint);
+
+            // If Bind is blocked after Layout/Policy were just attempted, that's a bug.
+            if let DirtyOutcome::Blocked(blockers) = bind {
+                debug_assert!(false, "INV-189-LOOP: drain still blocked: {:?}", blockers);
+            }
+
+            // Exit when all phases are clean (nothing consumed).
+            if layout.was_clean() && policy.was_clean() && bind.was_clean() && paint.was_clean() {
+                break;
+            }
+        }
     }
 }
 
@@ -507,15 +563,15 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 // Reuse or create row widget.
                 let widget_state = row_host.get_or_create(row_projection.row_id);
 
-                // RFC-HAL-189: Process dirty flags via consume_dirty(), don't recreate.
-                let _ = widget_state.consume_dirty(UpdatePhase::Bind);
+                // RFC-HAL-189: Drain dirty flags in-order, don't recreate.
+                Self::drain_row_dirty(widget_state);
 
                 // Reuse or create cell widgets for visible columns.
                 for column in self.substrate.column_model().visible_columns() {
                     let cell_state = cell_host.get_or_create(row_projection.row_id, column.id);
 
-                    // Process cell dirty flags via consume_dirty().
-                    let _ = cell_state.consume_dirty(UpdatePhase::Bind);
+                    // RFC-HAL-189: Drain dirty flags in-order, don't recreate.
+                    Self::drain_cell_dirty(cell_state);
                 }
             }
         }

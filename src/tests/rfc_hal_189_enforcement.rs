@@ -1104,3 +1104,130 @@ fn test_would_block_is_read_only() {
     let layout_blockers = widget.would_block(UpdatePhase::Layout);
     assert!(layout_blockers.is_empty(), "Layout should have no blockers");
 }
+
+// =============================================================================
+// INV-189-DRAIN: ListView Drain Cannot Deadlock Binding
+// =============================================================================
+
+/// Test: ListView drain sequence cannot deadlock binding.
+///
+/// RFC-HAL-189: When GEOMETRY | POLICY | BINDING are set, the drain sequence
+/// (Layout → Policy → Bind → Paint) clears blockers first, then Bind.
+/// There is no perpetual Blocked state.
+///
+/// This test reproduces the ListView drain_row_dirty logic to prove it works.
+#[test]
+fn test_drain_sequence_cannot_deadlock_binding() {
+    let mut host = RowHost::new();
+    let row_id = RowId::new();
+
+    host.get_or_create(row_id);
+    let widget = host.get_mut(row_id).unwrap();
+
+    // Set all blocking flags (worst case).
+    widget.mark_geometry_dirty();
+    widget.mark_policy_dirty();
+    widget.mark_binding_dirty();
+
+    // Verify Bind is initially blocked.
+    let initial_blockers = widget.would_block(UpdatePhase::Bind);
+    assert!(
+        initial_blockers.contains(DirtyFlags::GEOMETRY),
+        "GEOMETRY should block Bind initially"
+    );
+    assert!(
+        initial_blockers.contains(DirtyFlags::POLICY),
+        "POLICY should block Bind initially"
+    );
+
+    let initial_version = widget.version();
+
+    // Reproduce ListView::drain_row_dirty logic.
+    // This is the same sequence used in list_view.rs.
+    loop {
+        let layout = widget.consume_dirty(UpdatePhase::Layout);
+        let policy = widget.consume_dirty(UpdatePhase::Policy);
+        let bind = widget.consume_dirty(UpdatePhase::Bind);
+        let paint = widget.consume_dirty(UpdatePhase::Paint);
+
+        // If Bind is blocked after Layout/Policy were just attempted, that's a bug.
+        if let DirtyOutcome::Blocked(blockers) = bind {
+            panic!(
+                "INV-189-LOOP violated: drain still blocked after Layout/Policy: {:?}",
+                blockers
+            );
+        }
+
+        // Exit when all phases are clean.
+        if layout.was_clean() && policy.was_clean() && bind.was_clean() && paint.was_clean() {
+            break;
+        }
+    }
+
+    // Final state should be clean.
+    assert!(
+        widget.is_clean(),
+        "Widget should be clean after drain sequence"
+    );
+
+    // Version should increment exactly once (only Bind increments version).
+    assert_eq!(
+        widget.version(),
+        initial_version + 1,
+        "Version should increment exactly once (on Bind consume)"
+    );
+
+    // Blockers should be empty.
+    let final_blockers = widget.would_block(UpdatePhase::Bind);
+    assert!(
+        final_blockers.is_empty(),
+        "No blockers should remain after drain"
+    );
+}
+
+/// Test: Cell drain sequence cannot deadlock binding.
+///
+/// Same as row test but for CellWidgetState, proving uniform enforcement.
+#[test]
+fn test_cell_drain_sequence_cannot_deadlock_binding() {
+    let mut host = CellHost::new();
+    let row_id = RowId::new();
+    let col_id = ColumnId::new();
+
+    host.get_or_create(row_id, col_id);
+    let widget = host.get_mut(row_id, col_id).unwrap();
+
+    // Set all blocking flags.
+    widget.mark_geometry_dirty();
+    widget.mark_policy_dirty();
+    widget.mark_binding_dirty();
+
+    let initial_version = widget.version();
+
+    // Reproduce ListView::drain_cell_dirty logic.
+    loop {
+        let layout = widget.consume_dirty(UpdatePhase::Layout);
+        let policy = widget.consume_dirty(UpdatePhase::Policy);
+        let bind = widget.consume_dirty(UpdatePhase::Bind);
+        let paint = widget.consume_dirty(UpdatePhase::Paint);
+
+        // If Bind is blocked after Layout/Policy, that's a bug.
+        if let DirtyOutcome::Blocked(blockers) = bind {
+            panic!(
+                "INV-189-LOOP violated for cell: drain still blocked: {:?}",
+                blockers
+            );
+        }
+
+        if layout.was_clean() && policy.was_clean() && bind.was_clean() && paint.was_clean() {
+            break;
+        }
+    }
+
+    assert!(widget.is_clean(), "Cell should be clean after drain");
+    assert_eq!(
+        widget.version(),
+        initial_version + 1,
+        "Cell version should increment exactly once"
+    );
+}
