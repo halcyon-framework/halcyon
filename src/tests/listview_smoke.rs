@@ -1,4 +1,4 @@
-//! RFC-HAL-187/188: ListView Smoke Tests
+//! ListView smoke tests
 //!
 //! Verifies that ListView skeleton:
 //! - Configures substrate row model from data source RowIds

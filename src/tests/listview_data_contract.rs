@@ -1,12 +1,12 @@
-//! RFC-HAL-188 Contract Enforcement Tests
+//! ListView data contract enforcement tests
 //!
-//! These tests prove that ListView depends ONLY on RFC-HAL-188 contracts
-//! (the `DataSource` trait), not on concrete oracle types.
+//! These tests prove that ListView depends ONLY on the `DataSource` trait,
+//! not on concrete oracle types.
 //!
 //! ## What These Tests Prove
 //!
 //! 1. ListView accepts any `DataSource` implementation (trait-based, not type-based)
-//! 2. Invalidation events correctly drive RFC-HAL-189 dirty flags
+//! 2. Invalidation events correctly drive dirty flags
 //! 3. Identity death (BaseOrderReplaced) triggers host eviction
 //! 4. Non-identity invalidation marks dirty, never recreates
 //!

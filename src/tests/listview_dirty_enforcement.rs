@@ -1,12 +1,12 @@
-//! RFC-HAL-189 Enforcement Tests
+//! ListView dirty flag enforcement tests
 //!
-//! These tests prove the RFC-HAL-189 invariants are mechanically enforced:
+//! These tests prove the dirty flag invariants are mechanically enforced:
 //!
-//! - INV-189-ROW-REUSE: Row widgets survive reorder, scroll, value/policy changes
-//! - INV-189-CELL-REUSE: Cell widgets survive reorder, scroll, value/policy changes
-//! - INV-189-RECREATION: Widgets are recreated ONLY on identity death (BaseOrderReplaced)
-//! - INV-189-DIRTY-EXHAUSTIVE: Dirty flags drive updates, not recreation
-//! - INV-189-CLEAN-NOOP: Clean widgets are not touched
+//! - Row widgets survive reorder, scroll, value/policy changes
+//! - Cell widgets survive reorder, scroll, value/policy changes
+//! - Widgets are recreated ONLY on identity death (BaseOrderReplaced)
+//! - Dirty flags drive updates, not recreation
+//! - Clean widgets are not touched
 //!
 //! CRITICAL: These tests are ENFORCEMENT, not documentation. They must FAIL if someone
 //! adds lazy rebuild logic, visibility-based eviction, or scroll-based recreation.
