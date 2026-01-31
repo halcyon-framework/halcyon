@@ -10,6 +10,10 @@
 //!
 //! This oracle is the behavior reference for all tests.
 //!
+//! **Note:** This type is a reference oracle, not a required production dependency.
+//! Production applications should implement their own data sources against the
+//! RFC-HAL-188 contracts. UI widgets must never depend on this concrete type.
+//!
 //! ## Design Constraints (from RFC-HAL-188)
 //!
 //! - All data access is RowId-based (no index-based APIs).
