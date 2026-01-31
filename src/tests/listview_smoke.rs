@@ -769,3 +769,82 @@ fn test_selection_state_persists_in_substrate() {
             .contains(&row_ids[7])
     );
 }
+
+// =============================================================================
+// Scroll + BaseOrderReplaced Edge Case Tests
+// =============================================================================
+
+/// Test: ListView realizes rows after BaseOrderReplaced with smaller dataset.
+///
+/// BUG REPRO: When scroll_y exceeds new content height, ListView fails to
+/// realize any rows, resulting in empty paint despite data existing.
+///
+/// This test must FAIL on current code until the bug is fixed.
+#[test]
+fn test_scroll_position_after_base_order_replaced_with_smaller_dataset() {
+    use crate::core::math::RectF;
+    use crate::widgets::list_view::ListView;
+
+    // Create ListView with many rows.
+    let source = TestDataSource::with_rows(1000);
+    let mut list_view = ListView::new(source);
+
+    // Configure viewport.
+    let viewport = RectF::new(0.0, 0.0, 200.0, 300.0);
+    list_view.substrate_mut().set_body_viewport(viewport);
+    list_view.substrate_mut().prepare_evaluation(200.0);
+
+    // Scroll deep into the list (row height = 24px, so 1000 rows = 24000px content).
+    // Scroll to position 20000px (near the end).
+    list_view.set_scroll_y(20000.0);
+    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.realize_row_host();
+
+    // Verify we have realized rows at deep scroll position.
+    let deep_scroll_count = list_view.debug_row_host_count();
+    assert!(
+        deep_scroll_count > 0,
+        "Should have realized rows at deep scroll"
+    );
+
+    // Now trigger BaseOrderReplaced with a MUCH smaller dataset (only 5 rows).
+    // Content height becomes 5 * 24px = 120px.
+    // But scroll_y is still 20000px.
+    let new_rows: Vec<RowId> = (0..5).map(|_| RowId::new()).collect();
+    let new_data: Vec<String> = vec!["A".into(), "B".into(), "C".into(), "D".into(), "E".into()];
+    list_view
+        .adapter_mut()
+        .source_mut()
+        .replace_rows(new_rows, new_data);
+
+    // Process the invalidation.
+    let result = list_view.process_invalidation();
+    assert!(result.base_order_replaced, "Should be BaseOrderReplaced");
+
+    // Re-prepare substrate evaluation after rebuild.
+    list_view.substrate_mut().prepare_evaluation(200.0);
+
+    // Realize rows after BaseOrderReplaced.
+    list_view.realize_row_host();
+
+    // BUG: Current code fails here because scroll_y (20000) >> content_height (120).
+    // realize_viewport_sorted finds no visible rows since all content is above viewport.
+    //
+    // EXPECTED: At least one row should be realized after identity death + rebuild.
+    // The scroll position should be clamped or reset so data is visible.
+    let row_count_after = list_view.debug_row_host_count();
+    assert!(
+        row_count_after > 0,
+        "BUG: After BaseOrderReplaced with smaller dataset, scroll_y ({}) exceeds \
+         new content height. ListView realizes 0 rows despite 5 rows existing. \
+         Scroll must be clamped or reset on identity death.",
+        list_view.scroll_y()
+    );
+
+    // Additional verification: all 5 new rows should be realizable in the viewport.
+    // (5 rows * 24px = 120px fits in 300px viewport)
+    assert_eq!(
+        row_count_after, 5,
+        "All 5 rows should be realized after scroll correction"
+    );
+}

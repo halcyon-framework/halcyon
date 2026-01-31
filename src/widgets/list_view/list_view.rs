@@ -327,6 +327,20 @@ impl<S: DataSource> ListView<S> {
         // BaseOrderReplaced is identity death — this is the ONLY place clear() is called.
         self.row_host.borrow_mut().clear();
         self.cell_host.borrow_mut().clear();
+
+        // Identity death invalidates scroll position.
+        // Scroll must be renormalized before realization.
+        //
+        // INV-SCROLL-CLAMP: After identity death, scroll must be within [0, max_scroll]
+        // to ensure ListView converges to a renderable state.
+        let content_height = self.substrate.content_height();
+        let viewport_height = self.substrate.body().viewport().height;
+        let max_scroll = (content_height - viewport_height).max(0.0);
+        self.scroll_y = self.scroll_y.clamp(0.0, max_scroll);
+
+        // Sync clamped scroll to substrate so realization uses correct position.
+        self.substrate
+            .update_visible_range_from_scroll(self.scroll_y);
     }
 
     // =========================================================================
