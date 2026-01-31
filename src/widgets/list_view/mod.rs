@@ -40,4 +40,4 @@ mod row_host;
 
 pub use cell_host::{CellHost, CellKey, CellWidgetState};
 pub use list_view::ListView;
-pub use row_host::{DirtyFlags, RowHost, RowWidgetState};
+pub use row_host::{DirtyFlags, DirtyOutcome, RowHost, RowWidgetState, UpdatePhase};

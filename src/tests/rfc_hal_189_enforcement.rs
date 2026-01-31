@@ -14,7 +14,9 @@
 #![cfg(test)]
 
 use crate::core::math::RectF;
-use crate::widgets::list_view::{CellHost, DirtyFlags, ListView, RowHost};
+use crate::widgets::list_view::{
+    CellHost, DirtyFlags, DirtyOutcome, ListView, RowHost, UpdatePhase,
+};
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource,
@@ -643,4 +645,456 @@ fn test_multiple_invalidation_types_no_recreation() {
         cell_count,
         "Cell hosts should be unchanged"
     );
+}
+
+// =============================================================================
+// NEGATIVE ENFORCEMENT TESTS — Prove Forbidden Things Are Impossible
+// =============================================================================
+//
+// These tests verify the NEGATIVE space: that violating RFC-HAL-189 is impossible.
+// If someone adds cheating logic later, these tests MUST fail.
+//
+// =============================================================================
+
+// =============================================================================
+// INV-189-DIRTY-NO-RECREATION: Dirty Flag Set Does NOT Change Widget Identity
+// =============================================================================
+
+/// Test: Setting dirty flags does NOT change widget identity (version unchanged until consume).
+///
+/// This proves that dirty flags are MARKERS, not triggers for recreation.
+/// If this test fails, someone added recreation on dirty flag set.
+#[test]
+fn test_dirty_set_does_not_change_identity() {
+    let mut host = RowHost::new();
+    let row_id = RowId::new();
+
+    // Create widget.
+    let initial_version = host.get_or_create(row_id).version();
+    assert_eq!(initial_version, 0);
+
+    // Set EVERY dirty flag.
+    host.get_mut(row_id).unwrap().mark_binding_dirty();
+    host.get_mut(row_id).unwrap().mark_policy_dirty();
+    host.get_mut(row_id).unwrap().mark_geometry_dirty();
+    host.get_mut(row_id).unwrap().mark_presentation_dirty();
+
+    // CRITICAL: Version MUST be unchanged (no recreation).
+    let version_after_dirty = host.get(row_id).unwrap().version();
+    assert_eq!(
+        version_after_dirty, initial_version,
+        "INV-189-DIRTY-NO-RECREATION violated: setting dirty flags should NOT change version"
+    );
+
+    // Widget is still the same widget (identity preserved).
+    assert!(
+        host.contains(row_id),
+        "Widget identity should be preserved after dirty"
+    );
+}
+
+// =============================================================================
+// INV-189-ORDERING: Geometry Dirty Blocks Binding Consumption
+// =============================================================================
+
+/// Test: Cannot consume BINDING while GEOMETRY is dirty.
+///
+/// RFC-HAL-189 ordering: GEOMETRY blocks BINDING.
+/// If this test fails, someone removed the ordering enforcement.
+#[test]
+fn test_geometry_dirty_blocks_binding() {
+    let mut host = RowHost::new();
+    let row_id = RowId::new();
+
+    host.get_or_create(row_id);
+    let widget = host.get_mut(row_id).unwrap();
+
+    // Set both GEOMETRY and BINDING dirty.
+    widget.mark_geometry_dirty();
+    widget.mark_binding_dirty();
+
+    // Attempt to consume BINDING — should be blocked.
+    let outcome = widget.consume_dirty(UpdatePhase::Bind);
+
+    assert!(
+        outcome.was_blocked(),
+        "INV-189-ORDERING violated: BINDING should be blocked by GEOMETRY. Got: {:?}",
+        outcome
+    );
+
+    // BINDING should still be set (not consumed).
+    assert!(
+        widget.dirty().contains(DirtyFlags::BINDING),
+        "BINDING should still be set after blocked consume"
+    );
+
+    // GEOMETRY should still be set.
+    assert!(
+        widget.dirty().contains(DirtyFlags::GEOMETRY),
+        "GEOMETRY should still be set"
+    );
+}
+
+// =============================================================================
+// INV-189-ORDERING: Policy Dirty Blocks Binding Consumption
+// =============================================================================
+
+/// Test: Cannot consume BINDING while POLICY is dirty.
+///
+/// RFC-HAL-189 ordering: POLICY blocks BINDING.
+/// If this test fails, someone removed the ordering enforcement.
+#[test]
+fn test_policy_dirty_blocks_binding() {
+    let mut host = RowHost::new();
+    let row_id = RowId::new();
+
+    host.get_or_create(row_id);
+    let widget = host.get_mut(row_id).unwrap();
+
+    // Set both POLICY and BINDING dirty.
+    widget.mark_policy_dirty();
+    widget.mark_binding_dirty();
+
+    // Attempt to consume BINDING — should be blocked.
+    let outcome = widget.consume_dirty(UpdatePhase::Bind);
+
+    assert!(
+        outcome.was_blocked(),
+        "INV-189-ORDERING violated: BINDING should be blocked by POLICY. Got: {:?}",
+        outcome
+    );
+
+    // Verify blocking flags are reported correctly.
+    if let DirtyOutcome::Blocked(blockers) = outcome {
+        assert!(
+            blockers.contains(DirtyFlags::POLICY),
+            "Blocker should include POLICY"
+        );
+    }
+}
+
+// =============================================================================
+// INV-189-ORDERING: Binding Cannot Clear Policy
+// =============================================================================
+
+/// Test: Consuming BINDING does not clear POLICY.
+///
+/// RFC-HAL-189: BINDING cannot clear POLICY. They are independent.
+/// If this test fails, someone coupled the flags.
+#[test]
+fn test_binding_cannot_clear_policy() {
+    let mut host = RowHost::new();
+    let row_id = RowId::new();
+
+    host.get_or_create(row_id);
+    let widget = host.get_mut(row_id).unwrap();
+
+    // Set BINDING only.
+    widget.mark_binding_dirty();
+
+    // Consume BINDING.
+    let outcome = widget.consume_dirty(UpdatePhase::Bind);
+    assert!(outcome.was_consumed(), "BINDING should be consumed");
+
+    // Now set POLICY and BINDING again.
+    widget.mark_policy_dirty();
+
+    // POLICY must still be set (not cleared by previous consume).
+    assert!(
+        widget.dirty().contains(DirtyFlags::POLICY),
+        "POLICY should be independent of BINDING consumption"
+    );
+
+    // Clear POLICY first (correct ordering).
+    let policy_outcome = widget.consume_dirty(UpdatePhase::Policy);
+    assert!(policy_outcome.was_consumed(), "POLICY should be consumed");
+
+    // Now POLICY is clear.
+    assert!(
+        !widget.dirty().contains(DirtyFlags::POLICY),
+        "POLICY should be cleared"
+    );
+}
+
+// =============================================================================
+// INV-189-ORDERING: Presentation Never Clears Others
+// =============================================================================
+
+/// Test: Consuming PRESENTATION does not clear any other flag.
+///
+/// RFC-HAL-189: PRESENTATION is terminal, only clears itself.
+/// If this test fails, someone coupled PRESENTATION to other flags.
+#[test]
+fn test_presentation_never_clears_others() {
+    let mut host = RowHost::new();
+    let row_id = RowId::new();
+
+    host.get_or_create(row_id);
+    let widget = host.get_mut(row_id).unwrap();
+
+    // Set ALL flags.
+    widget.mark_full_dirty();
+    assert_eq!(widget.dirty(), DirtyFlags::all());
+
+    // Consume PRESENTATION only.
+    let outcome = widget.consume_dirty(UpdatePhase::Paint);
+    assert!(outcome.was_consumed(), "PRESENTATION should be consumed");
+
+    // All OTHER flags must still be set.
+    assert!(
+        widget.dirty().contains(DirtyFlags::BINDING),
+        "BINDING should be untouched by PRESENTATION"
+    );
+    assert!(
+        widget.dirty().contains(DirtyFlags::POLICY),
+        "POLICY should be untouched by PRESENTATION"
+    );
+    assert!(
+        widget.dirty().contains(DirtyFlags::GEOMETRY),
+        "GEOMETRY should be untouched by PRESENTATION"
+    );
+
+    // Only PRESENTATION should be cleared.
+    assert!(
+        !widget.dirty().contains(DirtyFlags::PRESENTATION),
+        "PRESENTATION should be cleared"
+    );
+}
+
+// =============================================================================
+// INV-189-CLEAN-NOOP: Clean Widget Consume Is No-Op
+// =============================================================================
+
+/// Test: consume_dirty on clean widget returns Clean and does nothing.
+///
+/// RFC-HAL-189 INV-189-CLEAN-NOOP: No dirty flag ⇒ no work.
+/// If this test fails, someone added spurious work on clean widgets.
+#[test]
+fn test_clean_widget_consume_is_noop() {
+    let mut host = RowHost::new();
+    let row_id = RowId::new();
+
+    host.get_or_create(row_id);
+    let widget = host.get_mut(row_id).unwrap();
+
+    // Widget is clean.
+    assert!(widget.is_clean());
+    let initial_version = widget.version();
+
+    // Attempt to consume all phases on clean widget.
+    assert_eq!(
+        widget.consume_dirty(UpdatePhase::Bind),
+        DirtyOutcome::Clean,
+        "Clean widget should return Clean for Bind"
+    );
+    assert_eq!(
+        widget.consume_dirty(UpdatePhase::Policy),
+        DirtyOutcome::Clean,
+        "Clean widget should return Clean for Policy"
+    );
+    assert_eq!(
+        widget.consume_dirty(UpdatePhase::Layout),
+        DirtyOutcome::Clean,
+        "Clean widget should return Clean for Layout"
+    );
+    assert_eq!(
+        widget.consume_dirty(UpdatePhase::Paint),
+        DirtyOutcome::Clean,
+        "Clean widget should return Clean for Paint"
+    );
+
+    // Version should be unchanged (no work done).
+    assert_eq!(
+        widget.version(),
+        initial_version,
+        "Version should be unchanged after no-op consumes"
+    );
+
+    // Widget should still be clean.
+    assert!(widget.is_clean(), "Widget should still be clean");
+}
+
+// =============================================================================
+// INV-189-ORDERING: Correct Order Allows Binding
+// =============================================================================
+
+/// Test: Consuming in correct order (Layout → Policy → Bind) works.
+///
+/// This proves the ordering rules are not overly restrictive.
+#[test]
+fn test_correct_ordering_allows_binding() {
+    let mut host = RowHost::new();
+    let row_id = RowId::new();
+
+    host.get_or_create(row_id);
+    let widget = host.get_mut(row_id).unwrap();
+
+    // Set all blocking flags.
+    widget.mark_geometry_dirty();
+    widget.mark_policy_dirty();
+    widget.mark_binding_dirty();
+
+    // Consume in correct order.
+    let layout_outcome = widget.consume_dirty(UpdatePhase::Layout);
+    assert!(layout_outcome.was_consumed(), "Layout should be consumed");
+
+    let policy_outcome = widget.consume_dirty(UpdatePhase::Policy);
+    assert!(policy_outcome.was_consumed(), "Policy should be consumed");
+
+    // Now BINDING should be consumable.
+    let bind_outcome = widget.consume_dirty(UpdatePhase::Bind);
+    assert!(
+        bind_outcome.was_consumed(),
+        "Binding should be consumable after blockers cleared. Got: {:?}",
+        bind_outcome
+    );
+
+    // Widget should be clean now.
+    assert!(
+        widget.is_clean(),
+        "Widget should be clean after all consumed"
+    );
+}
+
+// =============================================================================
+// INV-189-CELL-ORDERING: Cell Widgets Have Same Ordering Rules
+// =============================================================================
+
+/// Test: CellWidgetState has same ordering enforcement as RowWidgetState.
+///
+/// RFC-HAL-189: Ordering rules apply uniformly to rows and cells.
+#[test]
+fn test_cell_ordering_enforcement() {
+    let mut host = CellHost::new();
+    let row_id = RowId::new();
+    let col_id = ColumnId::new();
+
+    host.get_or_create(row_id, col_id);
+    let widget = host.get_mut(row_id, col_id).unwrap();
+
+    // Set GEOMETRY and BINDING.
+    widget.mark_geometry_dirty();
+    widget.mark_binding_dirty();
+
+    // Attempt to consume BINDING — should be blocked.
+    let outcome = widget.consume_dirty(UpdatePhase::Bind);
+    assert!(
+        outcome.was_blocked(),
+        "Cell BINDING should be blocked by GEOMETRY"
+    );
+
+    // Clear GEOMETRY first.
+    let layout_outcome = widget.consume_dirty(UpdatePhase::Layout);
+    assert!(layout_outcome.was_consumed());
+
+    // Now BINDING should work.
+    let bind_outcome = widget.consume_dirty(UpdatePhase::Bind);
+    assert!(bind_outcome.was_consumed(), "Cell BINDING should now work");
+}
+
+// =============================================================================
+// INV-189-IDENTITY-SCOPED-EVICTION: Row Removal Evicts Cells
+// =============================================================================
+
+/// Test: Removing a row evicts all cells for that row.
+///
+/// RFC-HAL-189: Identity death evicts related widgets.
+#[test]
+fn test_row_removal_evicts_cells() {
+    let mut host = CellHost::new();
+    let row_id1 = RowId::new();
+    let row_id2 = RowId::new();
+    let col_id1 = ColumnId::new();
+    let col_id2 = ColumnId::new();
+
+    // Create cells for two rows.
+    host.get_or_create(row_id1, col_id1);
+    host.get_or_create(row_id1, col_id2);
+    host.get_or_create(row_id2, col_id1);
+    host.get_or_create(row_id2, col_id2);
+    assert_eq!(host.widget_count(), 4);
+
+    // Remove row1 (identity death for row1).
+    host.remove_row(row_id1);
+
+    // row1 cells should be gone.
+    assert!(!host.contains(row_id1, col_id1));
+    assert!(!host.contains(row_id1, col_id2));
+
+    // row2 cells should remain.
+    assert!(host.contains(row_id2, col_id1));
+    assert!(host.contains(row_id2, col_id2));
+
+    assert_eq!(host.widget_count(), 2);
+}
+
+// =============================================================================
+// INV-189-IDENTITY-SCOPED-EVICTION: Column Removal Evicts Cells
+// =============================================================================
+
+/// Test: Removing a column evicts all cells for that column.
+///
+/// RFC-HAL-189: Identity death evicts related widgets.
+#[test]
+fn test_column_removal_evicts_cells() {
+    let mut host = CellHost::new();
+    let row_id1 = RowId::new();
+    let row_id2 = RowId::new();
+    let col_id1 = ColumnId::new();
+    let col_id2 = ColumnId::new();
+
+    // Create cells.
+    host.get_or_create(row_id1, col_id1);
+    host.get_or_create(row_id1, col_id2);
+    host.get_or_create(row_id2, col_id1);
+    host.get_or_create(row_id2, col_id2);
+    assert_eq!(host.widget_count(), 4);
+
+    // Remove col1 (identity death for col1).
+    host.remove_column(col_id1);
+
+    // col1 cells should be gone.
+    assert!(!host.contains(row_id1, col_id1));
+    assert!(!host.contains(row_id2, col_id1));
+
+    // col2 cells should remain.
+    assert!(host.contains(row_id1, col_id2));
+    assert!(host.contains(row_id2, col_id2));
+
+    assert_eq!(host.widget_count(), 2);
+}
+
+// =============================================================================
+// INV-189-WOULD-BLOCK: Read-Only Block Check
+// =============================================================================
+
+/// Test: would_block() returns blocking flags without modifying state.
+///
+/// This allows callers to check preconditions before attempting consume.
+#[test]
+fn test_would_block_is_read_only() {
+    let mut host = RowHost::new();
+    let row_id = RowId::new();
+
+    host.get_or_create(row_id);
+    let widget = host.get_mut(row_id).unwrap();
+
+    // Set GEOMETRY.
+    widget.mark_geometry_dirty();
+    let dirty_before = widget.dirty();
+
+    // Check would_block for Bind (should report GEOMETRY).
+    let blockers = widget.would_block(UpdatePhase::Bind);
+    assert!(blockers.contains(DirtyFlags::GEOMETRY));
+
+    // Dirty flags should be unchanged.
+    assert_eq!(
+        widget.dirty(),
+        dirty_before,
+        "would_block should not modify state"
+    );
+
+    // Check would_block for Layout (should be empty, no blockers).
+    let layout_blockers = widget.would_block(UpdatePhase::Layout);
+    assert!(layout_blockers.is_empty(), "Layout should have no blockers");
 }

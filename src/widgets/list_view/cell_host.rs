@@ -35,7 +35,7 @@ use std::collections::HashMap;
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::tabular_view::row::RowId;
 
-use super::row_host::DirtyFlags;
+use super::row_host::{DirtyFlags, DirtyOutcome, UpdatePhase};
 
 /// Cell widget identity key.
 ///
@@ -187,6 +187,95 @@ impl CellWidgetState {
     pub fn clear_all_dirty(&mut self) {
         self.dirty = DirtyFlags::empty();
         self.version += 1;
+    }
+
+    // =========================================================================
+    // Authoritative Dirty Consumption (RFC-HAL-189 §5 enforcement)
+    // =========================================================================
+
+    /// Consume dirty flag for the given phase.
+    ///
+    /// RFC-HAL-189: This is the SINGLE authoritative path for clearing dirty flags.
+    /// No ad-hoc `if dirty.contains(...)` followed by clear is permitted outside this function.
+    ///
+    /// ## Ordering Rules (enforced via debug_assert)
+    ///
+    /// - GEOMETRY blocks BINDING: Must process layout before binding.
+    /// - POLICY blocks BINDING: Must process policy before binding.
+    /// - BINDING cannot clear POLICY: Policy is independent.
+    /// - PRESENTATION never clears anything else: Paint is terminal.
+    ///
+    /// ## Returns
+    ///
+    /// - `DirtyOutcome::Clean` — flag was not set, no work needed.
+    /// - `DirtyOutcome::Consumed` — flag was set and cleared.
+    /// - `DirtyOutcome::Blocked(flags)` — precondition not met, blocked by `flags`.
+    pub fn consume_dirty(&mut self, phase: UpdatePhase) -> DirtyOutcome {
+        match phase {
+            UpdatePhase::Bind => {
+                // Precondition: GEOMETRY and POLICY must be clean.
+                let blockers = self.dirty & (DirtyFlags::GEOMETRY | DirtyFlags::POLICY);
+                if !blockers.is_empty() {
+                    debug_assert!(
+                        false,
+                        "INV-189-ORDERING: Cannot consume BINDING while GEOMETRY or POLICY is dirty. \
+                         Blockers: {:?}",
+                        blockers
+                    );
+                    return DirtyOutcome::Blocked(blockers);
+                }
+
+                if self.dirty.contains(DirtyFlags::BINDING) {
+                    self.dirty.remove(DirtyFlags::BINDING);
+                    self.version += 1;
+                    DirtyOutcome::Consumed
+                } else {
+                    DirtyOutcome::Clean
+                }
+            }
+
+            UpdatePhase::Policy => {
+                // No precondition. Policy can be consumed independently.
+                if self.dirty.contains(DirtyFlags::POLICY) {
+                    self.dirty.remove(DirtyFlags::POLICY);
+                    DirtyOutcome::Consumed
+                } else {
+                    DirtyOutcome::Clean
+                }
+            }
+
+            UpdatePhase::Layout => {
+                // No precondition. Layout can be consumed independently.
+                if self.dirty.contains(DirtyFlags::GEOMETRY) {
+                    self.dirty.remove(DirtyFlags::GEOMETRY);
+                    DirtyOutcome::Consumed
+                } else {
+                    DirtyOutcome::Clean
+                }
+            }
+
+            UpdatePhase::Paint => {
+                // PRESENTATION never clears anything else.
+                // It only clears itself.
+                if self.dirty.contains(DirtyFlags::PRESENTATION) {
+                    self.dirty.remove(DirtyFlags::PRESENTATION);
+                    DirtyOutcome::Consumed
+                } else {
+                    DirtyOutcome::Clean
+                }
+            }
+        }
+    }
+
+    /// Check if consuming a phase would be blocked.
+    ///
+    /// Returns the blocking flags if blocked, or empty if not blocked.
+    /// This is a read-only check that does not modify state.
+    pub fn would_block(&self, phase: UpdatePhase) -> DirtyFlags {
+        match phase {
+            UpdatePhase::Bind => self.dirty & (DirtyFlags::GEOMETRY | DirtyFlags::POLICY),
+            UpdatePhase::Policy | UpdatePhase::Layout | UpdatePhase::Paint => DirtyFlags::empty(),
+        }
     }
 
     // =========================================================================
