@@ -117,7 +117,7 @@ impl DataSource for TestDataSource {
 
 /// Test: ListView can be created with a data source.
 #[test]
-fn test_list_view_creation() {
+fn test_listview_creation() {
     use crate::widgets::list_view::ListView;
 
     let source = TestDataSource::with_rows(10);
@@ -132,7 +132,7 @@ fn test_list_view_creation() {
 
 /// Test: ListView renders N rows from data source.
 #[test]
-fn test_list_view_renders_rows() {
+fn test_listview_renders_rows() {
     use crate::widgets::list_view::ListView;
 
     let source = TestDataSource::with_rows(100);

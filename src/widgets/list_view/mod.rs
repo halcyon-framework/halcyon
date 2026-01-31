@@ -2,8 +2,12 @@
 // RFC-HAL-187/188/189: ListView — Pure TabularSubstrate Consumer
 // =============================================================================
 //
-// ListView is the first real consumer of TabularSubstrate. It demonstrates
-// that a list view can exist WITHOUT owning any semantics.
+// STRUCTURALLY COMPLETE — NO NEW FEATURES
+//
+// ListView is the gold reference consumer of TabularSubstrate. It demonstrates
+// that a list view can exist WITHOUT owning any semantics. This implementation
+// is frozen; only bug fixes are permitted. New features must be added to new
+// consumers (TreeView, Grid, etc.) that layer on top of the same substrate.
 //
 // ## What ListView OWNS
 //

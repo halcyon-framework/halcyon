@@ -30,6 +30,19 @@
 //! - `read_cell_at_index(i, j)` — index-based cell access
 //! - storing row indices in adapters
 //! - caching visible index lists across epochs
+//!
+//! ## Reusability (TabularSubstrate Consumers)
+//!
+//! The following are **consumer-agnostic** and reusable by TreeView, Grid, etc:
+//! - `DataSource` trait (row identity, cell reads, invalidation events)
+//! - `DataAdapter<S>` (integration seam, epoch management, invalidation→dirty mapping)
+//! - `DataInvalidationEvent` enum (BaseOrderReplaced, CellsInvalidated, PolicyInvalidated)
+//! - `ValueState`, `Extent`, `UniverseMode`, `CellCapabilities` (contract types)
+//! - Dirty flag enforcement (RFC-HAL-189 UpdatePhase/DirtyFlags/DirtyOutcome)
+//!
+//! The following are **ListView-specific**:
+//! - Single-column projection (ListView has no column model exposure)
+//! - RowHost widget lifecycle (specific to ListView's rendering approach)
 
 use super::column::ColumnId;
 use super::row::RowId;
@@ -37,8 +50,19 @@ use super::row::RowId;
 // =============================================================================
 // RFC-HAL-188 Contract Types (Re-exported for adapter consumers)
 // =============================================================================
+//
+// FROZEN — These types are the stable contract between data layer and UI.
+//
+// Adding variants to these enums is permitted (non-breaking).
+// Removing or changing existing variants is FORBIDDEN.
+// Changing trait method signatures is FORBIDDEN.
+//
+// New consumers (TreeView, Grid, etc.) MUST use these exact types.
+// =============================================================================
 
 /// Cell read result (RFC-HAL-188 §4).
+///
+/// FROZEN: Variants may be added; existing variants must not change.
 ///
 /// All cell reads through the adapter return this type.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +95,8 @@ impl<T> ValueState<T> {
 }
 
 /// Row count extent (RFC-HAL-188 §5.2).
+///
+/// FROZEN: Variants may be added; existing variants must not change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Extent {
     /// Exactly n rows exist.
@@ -88,6 +114,8 @@ pub enum Extent {
 }
 
 /// Universe mode (RFC-HAL-188 §5.3).
+///
+/// FROZEN: Variants may be added; existing variants must not change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UniverseMode {
     /// Universe may change; emits invalidations.
@@ -97,6 +125,8 @@ pub enum UniverseMode {
 }
 
 /// Cell capabilities (RFC-HAL-188 §8).
+///
+/// FROZEN: Fields may be added; existing fields must not change or be removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellCapabilities {
     /// Cell may be rendered at all.
@@ -136,6 +166,8 @@ pub enum CellValue {
 }
 
 /// Invalidation event from the data layer (RFC-HAL-188 §9.1).
+///
+/// FROZEN: Variants may be added; existing variants must not change.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DataInvalidationEvent {
     /// The RowId sequence has been replaced.
@@ -181,8 +213,16 @@ pub enum PolicyInvalidationScope {
 // =============================================================================
 // Data Source Trait (RFC-HAL-188 Contract Interface)
 // =============================================================================
+//
+// FROZEN — This trait signature is the stable contract.
+//
+// New methods may be added with default implementations (non-breaking).
+// Existing method signatures MUST NOT change.
+// =============================================================================
 
 /// RFC-HAL-188 data source contract.
+///
+/// FROZEN: Method signatures must not change. New methods require defaults.
 ///
 /// This trait defines the interface that data providers must implement.
 /// The adapter wraps implementations of this trait.
