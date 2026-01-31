@@ -24,6 +24,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::marker::PhantomData;
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
@@ -33,7 +34,7 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::TabularSubstrate;
-use crate::widgets::tabular_view::column::Column;
+use crate::widgets::tabular_view::column::{Column, ColumnId};
 use crate::widgets::tabular_view::data_adapter::{
     AdapterInvalidationResult, ColumnInvalidationScope, DataAdapter, DataSource, Extent,
     PolicyInvalidationScope,
@@ -105,6 +106,10 @@ pub struct ListView<S: DataSource> {
     /// Item height (uniform for this skeleton).
     item_height: f32,
 
+    /// Column titles (presentation layer, keyed by ColumnId).
+    /// Titles are owned by ListView since Column struct is in sealed TabularSubstrate.
+    column_titles: HashMap<ColumnId, String>,
+
     /// PhantomData for DataSource type.
     _phantom: PhantomData<S>,
 }
@@ -114,15 +119,21 @@ impl<S: DataSource> ListView<S> {
     ///
     /// The data source provides RFC-HAL-188 contract implementations.
     /// ListView does NOT interpret the data source's ordering logic.
+    /// Create a new ListView with a data source.
+    ///
+    /// The data source provides RFC-HAL-188 contract implementations.
+    /// ListView does NOT interpret the data source's ordering logic.
+    ///
+    /// IMPORTANT: Columns must be configured via `add_column()` or `with_columns()`
+    /// before the ListView is usable. No default column is created.
     pub fn new(source: S) -> Self {
         let mut adapter = DataAdapter::new(source);
 
         // Fetch initial RowIds from data source.
         let row_ids = adapter.fetch_row_ids().to_vec();
 
-        // Create substrate with single column (list is single-column).
+        // Create substrate WITHOUT columns - consumer must configure via add_column().
         let mut substrate = TabularSubstrate::new();
-        substrate.add_column(Column::new(200.0));
 
         // INV-TV-ROW-HEIGHT-CONSISTENCY: Set fixed row height BEFORE adding rows.
         let item_height = 24.0;
@@ -148,6 +159,7 @@ impl<S: DataSource> ListView<S> {
             viewport_height: 0.0,
             scroll_y: 0.0,
             item_height,
+            column_titles: HashMap::new(),
             _phantom: PhantomData,
         }
     }
@@ -188,6 +200,74 @@ impl<S: DataSource> ListView<S> {
     pub fn set_item_height(&mut self, height: f32) {
         self.item_height = height;
         self.substrate.set_fixed_row_height(height);
+    }
+
+    // =========================================================================
+    // Column Configuration (RFC-HAL-179 §3.2)
+    // =========================================================================
+
+    /// Add a column with title and preferred width.
+    ///
+    /// Returns the stable ColumnId for use in DataSource.read_cell().
+    /// Columns must be added before layout for proper geometry resolution.
+    pub fn add_column(&mut self, title: &str, width: f32) -> ColumnId {
+        let column = Column::new(width);
+        let column_id = column.id;
+        self.substrate.add_column(column);
+        self.column_titles.insert(column_id, title.to_string());
+        column_id
+    }
+
+    /// Add a column with full configuration.
+    ///
+    /// Returns the stable ColumnId for use in DataSource.read_cell().
+    pub fn add_column_with_config(
+        &mut self,
+        title: &str,
+        width: f32,
+        min_width: Option<f32>,
+        max_width: Option<f32>,
+        flex: Option<f32>,
+    ) -> ColumnId {
+        let mut column = Column::new(width);
+        if let Some(min) = min_width {
+            column = column.with_min_width(min);
+        }
+        if let Some(max) = max_width {
+            column = column.with_max_width(max);
+        }
+        if let Some(f) = flex {
+            column = column.with_flex(f);
+        }
+        let column_id = column.id;
+        self.substrate.add_column(column);
+        self.column_titles.insert(column_id, title.to_string());
+        column_id
+    }
+
+    /// Builder method: configure columns from a list of (title, width) pairs.
+    ///
+    /// Returns Vec of ColumnIds in order, for use in DataSource.read_cell().
+    pub fn with_columns(mut self, columns: Vec<(&str, f32)>) -> Self {
+        for (title, width) in columns {
+            self.add_column(title, width);
+        }
+        self
+    }
+
+    /// Get the title for a column by ID.
+    pub fn column_title(&self, column_id: ColumnId) -> Option<&str> {
+        self.column_titles.get(&column_id).map(|s| s.as_str())
+    }
+
+    /// Get all configured column IDs in order.
+    pub fn column_ids(&self) -> Vec<ColumnId> {
+        self.substrate
+            .column_model()
+            .columns()
+            .iter()
+            .map(|c| c.id)
+            .collect()
     }
 
     // =========================================================================
@@ -458,17 +538,6 @@ impl<S: DataSource> ListView<S> {
     // =========================================================================
     // Intent Forwarding
     // =========================================================================
-
-    /// Get the first column ID (list is single-column).
-    fn first_column_id(&self) -> Option<crate::widgets::tabular_view::column::ColumnId> {
-        self.substrate
-            .column_model()
-            .visible_columns()
-            .next()
-            .map(|c| c.id)
-    }
-
-    // =========================================================================
     // RFC-HAL-189 Dirty Flag Drain Helpers
     // =========================================================================
 
@@ -558,16 +627,20 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let available_height = constraints.max_height;
 
         self.layout_bounds = Size::new(available_width, available_height);
-        self.viewport_height = available_height;
 
-        // Configure substrate body viewport.
-        let viewport = RectF::new(0.0, 0.0, available_width, available_height);
+        // RFC-HAL-179: Header is mandatory, body starts below header.
+        let header_height = self.substrate.header().height();
+        let body_height = (available_height - header_height).max(0.0);
+        self.viewport_height = body_height;
+
+        // Configure substrate body viewport (Y offset by header height).
+        let viewport = RectF::new(0.0, header_height, available_width, body_height);
         self.substrate.set_body_viewport(viewport);
 
         // Prepare evaluation (resolve geometry, realize visible rows).
         self.substrate.prepare_evaluation(available_width);
 
-        // Content height is determined by substrate (total row height).
+        // Content height is body only (header is fixed, not scrollable).
         let content_height = self.substrate.content_height();
 
         // Layout result: viewport-sized, content may overflow.
@@ -577,9 +650,64 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        use crate::widgets::tabular_view::data_adapter::{CellValue, ValueState};
+
         // Paint background.
         cx.scene
             .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
+
+        // =====================================================================
+        // Visual Authority: All colors from cx.theme.colors.list (List2 parity)
+        // =====================================================================
+        let list_colors = &cx.theme.colors.list;
+        let text_padding = cx.theme.list_geom.padding_x;
+        let font_size = cx.theme.typography.font_size;
+
+        // Get header height for layout calculations.
+        let header_height = self.substrate.header().height();
+
+        // =====================================================================
+        // HEADER PAINTING (RFC-HAL-179: Header is mandatory)
+        // =====================================================================
+        let header_rect = RectF::new(rect.x, rect.y, rect.width, header_height);
+        cx.scene
+            .push_rect(header_rect, cx.theme.colors.surfaces.level2, 0, None);
+
+        // Paint header cells using geometry slots.
+        for slot in self.substrate.geometry_view().header_slots() {
+            let cell_rect = RectF::new(rect.x + slot.x, rect.y, slot.width, header_height);
+
+            // Get title from our map.
+            if let Some(title) = self.column_titles.get(&slot.column_id) {
+                // Paint title text, vertically centered.
+                let run = cx.text_engine.shape(title, font_size);
+                let text_y = rect.y + (header_height - run.height) / 2.0;
+
+                // Header text uses secondary color for visual hierarchy.
+                cx.text_engine.draw(
+                    &run,
+                    cell_rect.x + text_padding,
+                    text_y,
+                    cx.theme.colors.typography.secondary,
+                    cx.scene,
+                );
+            }
+
+            // Paint column separator at right edge.
+            let sep_x = cell_rect.right() - 1.0;
+            let sep_rect = RectF::new(sep_x, rect.y, 1.0, header_height);
+            cx.scene
+                .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+        }
+
+        // Paint header bottom border.
+        let header_border_rect = RectF::new(rect.x, rect.y + header_height - 1.0, rect.width, 1.0);
+        cx.scene
+            .push_rect(header_border_rect, cx.theme.colors.borders.subtle, 0, None);
+
+        // =====================================================================
+        // BODY PAINTING (RFC-HAL-179: Multi-column cells)
+        // =====================================================================
 
         // Get realized rows from substrate projection.
         // INV-ROW-INDEX-EPHEMERAL: We iterate realized_rows, not a cached index list.
@@ -613,9 +741,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Do NOT filter again - that would hide virtualization bugs.
         let realized_rows = self.substrate.body().realized_rows();
 
-        // Get first column ID for cell reads (ListView is single-column).
-        let column_id = self.first_column_id();
-
         // Get substrate scroll_y (single source of truth for overlay).
         let substrate_scroll_y = self.substrate.body().scroll_y();
 
@@ -626,22 +751,24 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let total_rows = self.row_count();
 
         // RFC-PM-001 Guard: Detect 0 realized rows with non-empty viewport.
+        // Relaxed: allow 0 realized rows if no columns configured yet.
+        let column_count = self.substrate.column_model().len();
         #[cfg(debug_assertions)]
-        if realized_count == 0 && self.viewport_height > 0.0 && total_rows > 0 {
+        if realized_count == 0 && self.viewport_height > 0.0 && total_rows > 0 && column_count > 0 {
             panic!(
                 "RFC-PM-001 VIOLATION: 0 realized rows with viewport_height={} total_rows={}",
                 self.viewport_height, total_rows
             );
         }
 
-        // =====================================================================
-        // Visual Authority: All colors from cx.theme.colors.list (List2 parity)
-        // =====================================================================
-        let list_colors = &cx.theme.colors.list;
+        // Body starts after header.
+        let body_y = rect.y + header_height;
 
         // Paint rows in projection order (substrate determines order).
         // NO visibility filtering - realized_rows are already the visible set.
         for row_projection in realized_rows {
+            // Row Y is relative to body origin (header_height already baked into y_offset
+            // by substrate viewport, but we paint relative to rect.y).
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
             let row_width = rect.width;
@@ -668,11 +795,22 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             };
             cx.scene.push_rect(row_rect, bg_color, 0, None);
 
-            // Read and paint cell content.
-            if let Some(col_id) = column_id {
-                use crate::widgets::tabular_view::data_adapter::{CellValue, ValueState};
+            // Text color from list theme (matches List2).
+            let text_color = if is_selected {
+                list_colors.text_selected
+            } else {
+                list_colors.text
+            };
 
-                let cell_value = self.adapter.read_cell(row_projection.row_id, col_id);
+            // Paint each cell using geometry slots.
+            for slot in self.substrate.geometry_view().body_slots() {
+                let cell_x = rect.x + slot.x;
+                let cell_width = slot.width;
+
+                // Read cell value from adapter.
+                let cell_value = self
+                    .adapter
+                    .read_cell(row_projection.row_id, slot.column_id);
                 let text = match cell_value {
                     ValueState::Ready(CellValue::String(s)) => s,
                     ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
@@ -681,58 +819,44 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     ValueState::Ready(CellValue::Null) => "—".to_string(),
                     ValueState::Pending => "...".to_string(),
                     ValueState::Missing => "".to_string(),
-                    ValueState::Denied { .. } => "🔒".to_string(),
-                    ValueState::Error { .. } => "⚠".to_string(),
+                    ValueState::Denied { .. } => "[denied]".to_string(),
+                    ValueState::Error { .. } => "[error]".to_string(),
                 };
 
-                // Text position using theme tokens (matches List2).
-                let text_padding = cx.theme.list_geom.padding_x;
-                let font_size = cx.theme.typography.font_size;
-
-                // Text color from list theme (matches List2).
-                let text_color = if is_selected {
-                    list_colors.text_selected
-                } else {
-                    list_colors.text
-                };
-
-                // Vertically center the text in the row.
+                // Vertically center the text in the cell.
                 let run = cx.text_engine.shape(&text, font_size);
                 let text_y = row_y + (row_height - run.height) / 2.0;
 
+                // TODO: Text clipping to cell_width (truncation/ellipsis)
                 cx.text_engine
-                    .draw(&run, rect.x + text_padding, text_y, text_color, cx.scene);
+                    .draw(&run, cell_x + text_padding, text_y, text_color, cx.scene);
             }
         }
 
-        // Paint diagnostics overlay at top of viewport.
+        // Paint diagnostics overlay below header.
         // CRITICAL: All values come from substrate state (single source of truth).
         let first_idx = first_row_index.unwrap_or(0);
         let last_idx = last_row_index.unwrap_or(0);
 
-        // Overlay background (two lines).
+        // Overlay background (two lines), positioned below header.
         let overlay_font_size = 11.0;
         let overlay_line_height = 14.0;
         let overlay_height = overlay_line_height * 2.0 + 4.0;
-        let overlay_rect = RectF::new(rect.x, rect.y, rect.width, overlay_height);
+        let overlay_y = rect.y + header_height;
+        let overlay_rect = RectF::new(rect.x, overlay_y, rect.width, overlay_height);
         let overlay_bg = cx.theme.colors.surfaces.level2.with_alpha(0.9);
         cx.scene.push_rect(overlay_rect, overlay_bg, 0, None);
 
         // Line 1: Virtualization stats (from substrate, not paint-time).
         let line1 = format!(
-            "realized: [{}..{}] ({}/{}) | scroll_y: {:.0} | viewport: {:.0}",
-            first_idx,
-            last_idx,
-            realized_count,
-            total_rows,
-            substrate_scroll_y,
-            self.viewport_height
+            "realized: [{}..{}] ({}/{}) | scroll_y: {:.0} | cols: {}",
+            first_idx, last_idx, realized_count, total_rows, substrate_scroll_y, column_count
         );
         let run1 = cx.text_engine.shape(&line1, overlay_font_size);
         cx.text_engine.draw(
             &run1,
             rect.x + 8.0,
-            rect.y + 2.0,
+            overlay_y + 2.0,
             cx.theme.colors.typography.secondary,
             cx.scene,
         );
@@ -740,7 +864,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Line 2: Scroll sync check (detect divergence).
         let sync_ok = (self.scroll_y - substrate_scroll_y).abs() < 0.01;
         let line2 = if sync_ok {
-            "scroll_sync: OK | header: NOT PAINTED | footer: NOT IMPL".to_string()
+            format!(
+                "scroll_sync: OK | header: {} cols | footer: NOT IMPL",
+                column_count
+            )
         } else {
             format!(
                 "scroll_sync: DIVERGED (lv={:.0} sub={:.0}) | PATHOLOGY",
@@ -756,7 +883,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         cx.text_engine.draw(
             &run2,
             rect.x + 8.0,
-            rect.y + 2.0 + overlay_line_height,
+            overlay_y + 2.0 + overlay_line_height,
             line2_color,
             cx.scene,
         );
