@@ -1389,3 +1389,127 @@ After implementation, verify:
 5. All mutations flow through `emit_intent` + `process_intents`.
 6. No examples in documentation suggest sibling authority access.
 7. No examples suggest direct mutation of authority by non-owners.
+
+---
+
+## Appendix A: When RFC-HAL-190 Is Required (and When It Is Not)
+
+This appendix clarifies the boundary between closed composites (which do NOT need RFC-HAL-190 runtime machinery) and open composites (which DO).
+
+---
+
+### A.1 Closed Composites: Direct Substrate Passing
+
+A **closed composite** is a widget where:
+
+- All internal structure is fixed at implementation time
+- No external widgets are plugged in as children
+- Internal organs (header, body, footer, etc.) are implementation details, not extensibility points
+- The composite owns and directly passes its substrate to internal phases
+
+**Example: ListView**
+
+ListView is the canonical closed composite:
+
+- Owns a `TabularSubstrate` directly
+- Header/body/footer are internal organs, not widget children
+- Layout/paint/event phases access substrate via `&self.substrate`
+- No `cx.authority<T>()` lookups
+- No `cx.emit_intent()` calls
+- No `AuthorityOwner` implementation
+
+This is **correct and preferred** for closed composites.
+
+**INV-CLOSED-COMPOSITE-1:**
+Closed composites SHOULD use direct substrate ownership and method calls, not RFC-HAL-190 projection mechanisms.
+
+**INV-CLOSED-COMPOSITE-2:**
+ListView, TreeView, and Grid — when implemented as closed composites — are exempt from RFC-HAL-190 runtime machinery.
+
+---
+
+### A.2 When RFC-HAL-190 Is REQUIRED
+
+RFC-HAL-190 projection and intent machinery is **required** only when at least ONE of the following is true:
+
+| Condition | Example |
+|-----------|---------|
+| **Children are externally pluggable** | A dock panel accepting arbitrary user-defined panes |
+| **Multiple heterogeneous widgets must coordinate** | Search panel coordinating list, tree, and grid |
+| **Ownership crosses widget boundaries** | Filter bar owned by panel A, consumed by list B |
+| **Deferred multi-step interaction semantics** | Drag range spanning tree and list simultaneously |
+| **Siblings need shared truth** | Two independent lists sharing selection authority |
+
+In these cases, direct substrate passing is impossible because:
+
+- The substrate owner and consumers are in different widget subtrees
+- External code cannot access private `&self.substrate`
+- Coordination requires ancestor-mediated authority lookup
+
+**INV-RFC-190-TRIGGER-1:**
+RFC-HAL-190 machinery is required ONLY when coordination crosses widget ownership boundaries.
+
+---
+
+### A.3 Non-Goal: RFC-HAL-190 Is Not Internal Plumbing
+
+**RFC-HAL-190 is infrastructure for cross-composite coordination, not a replacement for direct method calls inside a widget.**
+
+Forbidden reasoning:
+
+> "ListView should use `cx.authority<TabularSubstrate>()` because RFC-HAL-190 says authority access goes through projections."
+
+This is wrong. RFC-HAL-190 defines how **children** access **ancestor-owned** authority. ListView owns its substrate — there is no ancestor lookup.
+
+**INV-RFC-190-SCOPE-1:**
+RFC-HAL-190 mechanisms are for parent→child authority sharing, not for a widget accessing its own fields.
+
+**INV-RFC-190-SCOPE-2:**
+Cargo-culting RFC-HAL-190 into closed composites adds complexity without benefit and violates the principle of simplest correct implementation.
+
+---
+
+### A.4 Decision Flowchart
+
+```
+Does the widget own all semantic state internally?
+│
+├─ YES → Does it have externally pluggable children?
+│        │
+│        ├─ NO  → CLOSED COMPOSITE: Direct substrate passing. No RFC-HAL-190.
+│        │
+│        └─ YES → OPEN COMPOSITE: RFC-HAL-190 required for child coordination.
+│
+└─ NO  → Is the semantic state owned by an ancestor?
+         │
+         ├─ YES → AUTHORITY CONSUMER: Use cx.authority<T>() per RFC-HAL-190.
+         │
+         └─ NO  → ARCHITECTURE ERROR: Clarify ownership before proceeding.
+```
+
+---
+
+### A.5 Canonical Classification
+
+| Widget | Type | RFC-HAL-190 |
+|--------|------|-------------|
+| ListView | Closed composite | NOT REQUIRED |
+| TreeView | Closed composite | NOT REQUIRED |
+| Grid | Closed composite | NOT REQUIRED |
+| EditorPanel with pluggable panes | Open composite | REQUIRED |
+| SearchCoordinator (list + tree + grid) | Coordination root | REQUIRED |
+| Filter bar consumed by sibling lists | Authority consumer | REQUIRED |
+
+---
+
+### A.6 Why This Matters
+
+Without this distinction:
+
+1. Future implementers cargo-cult RFC-HAL-190 into simple widgets
+2. Simple composites acquire unnecessary machinery
+3. Performance degrades from indirect authority lookups
+4. Codebase becomes harder to understand
+5. The actual use case for RFC-HAL-190 (cross-widget coordination) gets diluted
+
+ListView remains the canonical example of "closed composite done right" — sovereign, self-contained, zero external dependencies, maximum simplicity.
