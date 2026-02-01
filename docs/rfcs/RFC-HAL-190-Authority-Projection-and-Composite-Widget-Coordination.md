@@ -65,6 +65,71 @@ Examples:
 
 ---
 
+### 3.1.1 Authority Qualification Filter
+
+Before introducing an authority, ALL of the following must be true:
+
+1. **Multiple consumers**: More than one widget needs to read this state independently.
+
+2. **Independent lifetime**: The state remains meaningful even if some consumers disappear.
+
+3. **Semantic weight**: The state represents meaning, not presentation (selection, predicates, domains, geometry models).
+
+4. **Single lawful owner**: There is exactly one widget that can legitimately own and mutate it.
+
+If ANY of these is false → the state is NOT an authority.
+
+**INV-AUTH-QUALIFY-1:**
+State that fails the qualification filter MUST NOT be modeled as authority.
+
+---
+
+### 3.1.2 What Is Not Authority
+
+The following MUST remain local widget state, never authority:
+
+- hover state
+- pressed state
+- animation progress
+- scroll offsets
+- transient hit-test results
+- temporary drag state
+- visual interpolation
+- layout bookkeeping
+
+These are:
+
+- mechanical (not semantic),
+- ephemeral (not persistent),
+- phase-local (not cross-phase).
+
+Turning any of these into authorities is a design failure.
+
+**INV-AUTH-NOT-MECHANICAL:**
+Mechanical, ephemeral, or phase-local state MUST NOT be modeled as authority.
+
+---
+
+### 3.1.3 Typical Authority Axes
+
+Real UI systems have a small, bounded number of semantic authority axes:
+
+- selection
+- structure / hierarchy
+- filtering / predicates
+- time / domain
+- focus
+- geometry models (when shared)
+
+If you are tempted to create dozens of authorities, either:
+
+- ownership is unclear, or
+- semantics are not properly factored.
+
+Authorities are coarse, not fine-grained.
+
+---
+
 ### 3.2 Authority Owner
 
 The Authority Owner is a widget that:
@@ -111,6 +176,95 @@ Composite widgets coordinate through shared authority, not shared layout or hidd
 - Layout remains hierarchical and dumb.
 - State remains centralized and authoritative.
 - Children cooperate by reading the same truth, not by coordinating geometry.
+
+---
+
+## 4A. Sovereign Widgets vs Composite Containers
+
+### 4A.1 The Distinction
+
+A **sovereign widget** owns authority. It:
+
+- owns semantic state (TabularSubstrate, SelectionSet, etc.),
+- processes intents,
+- decides invalidation,
+- defines semantics.
+
+A **composite container** is a structural grouping that:
+
+- has no semantic ownership,
+- routes events mechanically,
+- provides layout coordination only.
+
+**INV-SOVEREIGN-1:**
+ListView, TreeView, and similar complex widgets are sovereign — not composite containers.
+
+---
+
+### 4A.2 Sovereign Widgets Have Internal Structure
+
+Sovereignty does NOT mean:
+
+- one paint function,
+- one event handler,
+- one giant rect,
+- one private layout system.
+
+Those are implementation smells.
+
+A sovereign widget:
+
+- is the semantic root,
+- but may materialize as a small, ordinary widget subtree.
+
+Header, body, footer of a ListView are:
+
+- intentionally separate widgets,
+- with real layout rects,
+- with clear responsibilities,
+- with zero shared ownership.
+
+They are not peers. They are organs of a single semantic entity.
+
+---
+
+### 4A.3 The Correct Mental Model
+
+**INV-SOVEREIGN-2:**
+A sovereign widget is a single semantic entity whose physical realization is a fixed internal widget topology.
+
+Externally: ListView behaves like one widget.
+Internally: It expands into multiple child widgets.
+Semantically: Authority lives only at the root.
+Mechanically: Children are normal widgets — no cheats.
+
+This avoids both:
+
+- monolithic god-widgets (reimplementing layout, scroll, hit-testing),
+- fake component containers (leaking authority, unclear ownership, implicit coordination).
+
+---
+
+### 4A.4 The Decisive Test
+
+Ask: "If I replace ListView with something else, what disappears?"
+
+Correct answer:
+
+- selection semantics
+- column model
+- intent processing
+- shared truth
+
+Incorrect answer:
+
+- header widget
+- scroll area
+- footer widget
+
+Those are implementation details.
+
+If the authority goes away, the ListView is gone — even if the child widgets remain.
 
 ---
 
@@ -283,6 +437,46 @@ This is the cheapest correct model.
 
 ---
 
+### 9.1 Complexity Scaling
+
+**INV-SCALE-1:**
+Internal interaction complexity grows linearly with the number of authorities, not exponentially with widget connections.
+
+Compare costs:
+
+**Composite-centric design (FORBIDDEN):**
+
+- N widgets
+- N×(N−1) coordination paths
+- hidden coupling
+- exponential failure modes
+
+**Authority-centric design (REQUIRED):**
+
+- N widgets
+- M authorities (M ≪ N)
+- N×M read paths
+- zero peer coupling
+
+The authority model is strictly cheaper and more stable.
+
+---
+
+### 9.2 When Interaction Grows Complex
+
+When internal interaction becomes more complex:
+
+- you add authorities (if they pass the qualification filter),
+- you do NOT add composites,
+- you do NOT add routing,
+- you do NOT add containers.
+
+The model does not change. Only the number of authorities does.
+
+Widgets do not talk to other widgets. They talk to truth.
+
+---
+
 ## 10. Explicitly Forbidden Patterns
 
 **FORBID-AUTH-STORAGE:**
@@ -299,6 +493,21 @@ Manual scroll offsets in layout, paint, or hit-test.
 
 **FORBID-WIDGET-COUPLING:**
 Widgets directly accessing sibling or parent widgets.
+
+**FORBID-CYCLIC-AUTHORITY:**
+Cyclic semantic dependencies between authorities (A mutates B while B mutates A in the same frame).
+
+If you encounter what appears to be a cyclic dependency:
+
+- you MUST introduce a new authority that linearizes the dependency,
+- you MUST NOT add callbacks or bidirectional communication.
+
+Cyclic dependencies are unresolvable without nondeterminism.
+
+**FORBID-AUTHORITY-INFLATION:**
+Creating authorities for state that fails the qualification filter (Section 3.1.1).
+
+If tempted to create dozens of authorities, ownership is unclear or semantics are not properly factored. Authorities are coarse, not fine-grained.
 
 ---
 
@@ -321,13 +530,68 @@ RFC-E documents are superseded and should be archived as historical context only
 
 ## 12. Canonical Examples (Non-Normative)
 
-- ListView with header / body / footer sharing column authority.
-- Advanced search UI controlling multiple views simultaneously.
-- Dashboards with synchronized cursors and domains.
-- Charts sharing scale or time range.
+### 12.1 Single Authority: ListView
+
+ListView with header / body / footer sharing column authority (TabularSubstrate).
+
+- **Authority**: TabularSubstrate (columns, selection, focus)
+- **Owner**: ListView
+- **Readers**: HeaderWidget, BodyWidget, FooterWidget
+- **Intents**: SelectRowIntent, ResizeColumnIntent, etc.
+
+---
+
+### 12.2 Multiple Authorities: Coordinated Editor Panel
+
+A more complex example with query editor, result list, preview panel, timeline, status bar:
+
+**Authorities:**
+
+- QueryAuthority — owns query text, parse state, errors
+- ResultAuthority — owns filtered result set
+- TimelineAuthority — owns current time window / cursor
+- SelectionAuthority — shared selection across panels (optional)
+
+**Ownership:**
+
+- QueryEditor widget owns QueryAuthority
+- ResultController widget owns ResultAuthority
+- Timeline widget owns TimelineAuthority
+
+None of these widgets "own the composite." They own truth.
+
+**Example flow — Typing in query editor:**
+
+1. QueryEditor child emits UpdateQueryIntent
+2. QueryEditor mutates QueryAuthority
+3. QueryEditor invalidates paint + layout if needed
+4. ResultController reads updated query authority
+5. ResultController recomputes results (during its mutation phase)
+6. ResultController invalidates itself
+7. Result list repaints
+
+No widget talks to another widget. They all talk to truth.
+
+**Example flow — Clicking a result:**
+
+1. Result list emits SelectResultIntent
+2. ResultController updates SelectionAuthority
+3. Preview panel reads selection
+4. Timeline reads selection
+5. Both repaint
+
+Still no cross-widget calls.
+
+---
+
+### 12.3 The Pattern
 
 All are instances of the same pattern:
-one authority owner, many readers, intent-based mutation.
+
+- authority owners control semantic truth,
+- readers project authority during phases,
+- intents express desired change,
+- no widget-to-widget communication.
 
 ---
 
