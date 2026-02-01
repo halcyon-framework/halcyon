@@ -1,3 +1,4 @@
+use crate::core::authority::{Authority, AuthorityRegistry, IntentBuffers, Projection};
 use crate::core::event::HitTestResult;
 use crate::core::hit_test::{
     HIT_TEST_ACCEL_THRESHOLD, HIT_TEST_CELL_HEIGHT, HIT_TEST_CELL_WIDTH, HitTestGrid,
@@ -12,6 +13,7 @@ use crate::core::rect_authority::assert_rect_mutation_authorized;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetContentKey, WidgetDowncast};
 use crate::prelude::ScrollArea;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
+use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 
 // ============================================================================
@@ -221,6 +223,12 @@ pub struct WidgetTree {
     /// Updated during compute_absolute_paint_rects, queried for transition detection.
     /// LT-INV-12: Zero cost when idle (buffer reuse, no per-frame allocation).
     layout_transition_store: LayoutTransitionStore,
+    /// RFC-HAL-190: Authority registry mapping NodeId to provided TypeIds.
+    /// Updated on tree mutations (add/remove nodes), not per frame.
+    authority_registry: AuthorityRegistry,
+    /// RFC-HAL-190: Intent buffers for deferred mutation phase.
+    /// Keyed by TreeWidgetId of authority owner.
+    intent_buffers: IntentBuffers,
 }
 
 impl WidgetTree {
@@ -240,6 +248,8 @@ impl WidgetTree {
             scroll_anchor_nodes: Vec::new(),
             input_projections: HashMap::new(),
             layout_transition_store: LayoutTransitionStore::new(),
+            authority_registry: AuthorityRegistry::new(),
+            intent_buffers: IntentBuffers::new(),
         }
     }
 
@@ -313,6 +323,13 @@ impl WidgetTree {
             self.scroll_anchor_nodes.push(node_id);
         }
 
+        // RFC-HAL-190: Register authority if widget provides one
+        if let Some(node) = self.nodes[node_id.0].as_ref() {
+            if let Some((_, type_id)) = node.widget.provided_authority() {
+                self.authority_registry.register(node_id, type_id);
+            }
+        }
+
         // RFC-HAL-087 Stage 2: Verify newly created root node
         #[cfg(debug_assertions)]
         debug_assert!(self.verify_tree_widget_id(widget_id));
@@ -364,6 +381,13 @@ impl WidgetTree {
             self.scroll_anchor_nodes.push(node_id);
         }
 
+        // RFC-HAL-190: Register authority if widget provides one
+        if let Some(node) = self.nodes[node_id.0].as_ref() {
+            if let Some((_, type_id)) = node.widget.provided_authority() {
+                self.authority_registry.register(node_id, type_id);
+            }
+        }
+
         // RFC-HAL-087 Stage 2: Verify newly created node
         #[cfg(debug_assertions)]
         debug_assert!(self.verify_tree_widget_id(widget_id));
@@ -410,6 +434,9 @@ impl WidgetTree {
         while let Some(current_id) = to_remove.pop() {
             // RFC-HAL-131A Stage 14: Unregister from typed index
             self.scroll_anchor_nodes.retain(|&id| id != current_id);
+
+            // RFC-HAL-190: Unregister authority from registry
+            self.authority_registry.unregister(current_id);
 
             if let Some(mut node) = self.nodes[current_id.0].take() {
                 node.widget.on_unmount();
@@ -592,6 +619,97 @@ impl WidgetTree {
     /// Get parent of a node
     pub fn parent(&self, node_id: NodeId) -> Option<NodeId> {
         self.node(node_id).and_then(|n| n.parent)
+    }
+
+    // ========================================================================
+    // RFC-HAL-190: Authority Projection Lookup
+    // ========================================================================
+
+    /// RFC-HAL-190: Look up authority by walking the ancestor chain.
+    ///
+    /// Returns a Projection to the nearest ancestor that provides authority of type A.
+    ///
+    /// # Type Parameters
+    ///
+    /// - `A`: The authority type to look up. Must implement `Authority`.
+    ///
+    /// # Invariants
+    ///
+    /// - INV-AUTH-LOOKUP-1: Authority lookup is O(depth).
+    /// - INV-AUTH-LOOKUP-2: If multiple ancestors provide the same type, nearest wins.
+    /// - INV-AUTH-ANCESTOR-ONLY: Only walks ancestor chain, never siblings.
+    ///
+    /// # Returns
+    ///
+    /// - `Some(Projection<A>)` if an ancestor provides authority A
+    /// - `None` if no ancestor provides authority A
+    pub fn lookup_authority<'a, A: Authority + 'static>(
+        &'a self,
+        from_node: NodeId,
+    ) -> Option<Projection<'a, A>> {
+        let type_id = TypeId::of::<A>();
+        let mut current = Some(from_node);
+
+        // Walk ancestor chain (INV-AUTH-ANCESTOR-ONLY)
+        while let Some(node_id) = current {
+            if self.authority_registry.provides(node_id, type_id) {
+                // Found a provider - get the authority reference
+                if let Some(node) = self.node(node_id) {
+                    if let Some((any_ref, _)) = node.widget.provided_authority() {
+                        if let Some(authority) = any_ref.downcast_ref::<A>() {
+                            return Some(Projection::new(authority));
+                        }
+                    }
+                }
+            }
+            // Move to parent
+            current = self.parent(node_id);
+        }
+
+        None // No ancestor provides this authority type
+    }
+
+    /// RFC-HAL-190: Find the authority owner (TreeWidgetId) for a given authority type.
+    ///
+    /// Used by emit_intent to find which owner's buffer to push to.
+    ///
+    /// # Returns
+    ///
+    /// - `Some(TreeWidgetId)` if an ancestor provides authority A
+    /// - `None` if no ancestor provides authority A
+    pub fn find_authority_owner<A: Authority + 'static>(
+        &self,
+        from_node: NodeId,
+    ) -> Option<TreeWidgetId> {
+        let type_id = TypeId::of::<A>();
+        let mut current = Some(from_node);
+
+        while let Some(node_id) = current {
+            if self.authority_registry.provides(node_id, type_id) {
+                if let Some(node) = self.node(node_id) {
+                    return Some(node.id);
+                }
+            }
+            current = self.parent(node_id);
+        }
+
+        None
+    }
+
+    /// RFC-HAL-190: Get mutable access to intent buffers.
+    ///
+    /// Used during event handling to push intents.
+    pub fn intent_buffers_mut(&mut self) -> &mut IntentBuffers {
+        &mut self.intent_buffers
+    }
+
+    /// RFC-HAL-190: Drain all intent buffers for deferred mutation phase.
+    ///
+    /// Returns vec of (owner_id, intents) pairs. Clears all buffers.
+    pub fn drain_intent_buffers(
+        &mut self,
+    ) -> Vec<(TreeWidgetId, Vec<Box<dyn crate::core::authority::Intent>>)> {
+        self.intent_buffers.drain_all()
     }
 
     /// RFC-HAL-038 Stage 3: Check if a node is a descendant of an ancestor.

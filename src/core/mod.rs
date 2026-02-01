@@ -3,6 +3,7 @@ mod scene_frame_guard;
 pub mod action_palette_modal;
 pub mod animation;
 pub mod app;
+pub mod authority;
 pub mod deferred_wiring;
 pub mod editing;
 pub mod editing_history;

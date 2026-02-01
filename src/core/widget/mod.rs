@@ -51,6 +51,8 @@ pub struct LayoutContext<'a> {
     pub tree: &'a mut WidgetTree,
     pub text_engine: &'a mut dyn TextEngine,
     pub theme: &'a Theme,
+    /// RFC-HAL-190: Current node being laid out, for authority lookup.
+    current_node: Option<crate::core::widget_tree::NodeId>,
 }
 
 impl<'a> LayoutContext<'a> {
@@ -63,7 +65,35 @@ impl<'a> LayoutContext<'a> {
             tree,
             text_engine,
             theme,
+            current_node: None,
         }
+    }
+
+    /// RFC-HAL-190: Set the current node being laid out.
+    ///
+    /// Called by layout_child before invoking widget.layout().
+    /// Used for authority lookup.
+    pub(crate) fn set_current_node(&mut self, node_id: crate::core::widget_tree::NodeId) {
+        self.current_node = Some(node_id);
+    }
+
+    /// RFC-HAL-190: Look up authority from the nearest ancestor.
+    ///
+    /// Returns a Projection to the authority if an ancestor provides it.
+    ///
+    /// # Type Parameters
+    ///
+    /// - `A`: The authority type to look up. Must implement `Authority`.
+    ///
+    /// # Returns
+    ///
+    /// - `Some(Projection<A>)` if an ancestor provides authority A
+    /// - `None` if no ancestor provides authority A or current node not set
+    pub fn authority<A: crate::core::authority::Authority + 'static>(
+        &self,
+    ) -> Option<crate::core::authority::Projection<'_, A>> {
+        let node_id = self.current_node?;
+        self.tree.lookup_authority::<A>(node_id)
     }
 
     /// Layout a child widget with given constraints
@@ -129,9 +159,16 @@ impl<'a> LayoutContext<'a> {
             crate::core::deferred_wiring::enforce_deferred_wiring(dw);
         }
 
+        // RFC-HAL-190: Set current node for authority lookup.
+        let prev_node = self.current_node;
+        self.current_node = Some(child_id);
+
         // RFC-HAL-086 Stage 2: Call layout on child, returns LayoutResult
         let result = widget.layout(self, constraints, &children);
         let size = result.size;
+
+        // RFC-HAL-190: Restore previous current node.
+        self.current_node = prev_node;
 
         // Restore widget with placeholder rect (Flex will set final rect)
         let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);
@@ -203,8 +240,15 @@ impl<'a> LayoutContext<'a> {
             crate::core::deferred_wiring::enforce_deferred_wiring(dw);
         }
 
+        // RFC-HAL-190: Set current node for authority lookup.
+        let prev_node = self.current_node;
+        self.current_node = Some(child_id);
+
         // Call layout on child, returns full LayoutResult
         let result = widget.layout(self, constraints, &children);
+
+        // RFC-HAL-190: Restore previous current node.
+        self.current_node = prev_node;
 
         // Restore widget with updated rect
         let new_rect = RectF::new(rect.x, rect.y, result.size.width, result.size.height);
@@ -268,9 +312,16 @@ impl<'a> LayoutContext<'a> {
             crate::core::deferred_wiring::enforce_deferred_wiring(dw);
         }
 
+        // RFC-HAL-190: Set current node for authority lookup.
+        let prev_node = self.current_node;
+        self.current_node = Some(child_id);
+
         // Re-layout with tight constraints
         let constraints = Constraints::tight(size);
         let result = widget.layout(self, constraints, &children);
+
+        // RFC-HAL-190: Restore previous current node.
+        self.current_node = prev_node;
 
         // Restore widget with same x/y, new width/height
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
@@ -327,9 +378,16 @@ impl<'a> LayoutContext<'a> {
             crate::core::deferred_wiring::enforce_deferred_wiring(dw);
         }
 
+        // RFC-HAL-190: Set current node for authority lookup.
+        let prev_node = self.current_node;
+        self.current_node = Some(child_id);
+
         // RFC-HAL-086 Stage 2: Re-layout with provided constraints, extract size
         let result = widget.layout(self, constraints, &children);
         let size = result.size;
+
+        // RFC-HAL-190: Restore previous current node.
+        self.current_node = prev_node;
 
         // Restore widget with same x/y, new computed size
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
@@ -394,6 +452,8 @@ pub struct PaintContext<'a> {
     /// RFC-HAL-083 Phase-10: Guard against nested `with_scene_key` calls (debug-only).
     #[cfg(debug_assertions)]
     scene_key_active: bool,
+    /// RFC-HAL-190: Current node being painted, for authority lookup.
+    current_node: Option<crate::core::widget_tree::NodeId>,
 }
 
 impl<'a> PaintContext<'a> {
@@ -419,7 +479,35 @@ impl<'a> PaintContext<'a> {
             scene_key: None,
             #[cfg(debug_assertions)]
             scene_key_active: false,
+            current_node: None,
         }
+    }
+
+    /// RFC-HAL-190: Set the current node being painted.
+    ///
+    /// Called by paint_node before invoking widget.paint().
+    /// Used for authority lookup.
+    pub(crate) fn set_current_node(&mut self, node_id: crate::core::widget_tree::NodeId) {
+        self.current_node = Some(node_id);
+    }
+
+    /// RFC-HAL-190: Look up authority from the nearest ancestor.
+    ///
+    /// Returns a Projection to the authority if an ancestor provides it.
+    ///
+    /// # Type Parameters
+    ///
+    /// - `A`: The authority type to look up. Must implement `Authority`.
+    ///
+    /// # Returns
+    ///
+    /// - `Some(Projection<A>)` if an ancestor provides authority A
+    /// - `None` if no ancestor provides authority A or current node not set
+    pub fn authority<A: crate::core::authority::Authority + 'static>(
+        &self,
+    ) -> Option<crate::core::authority::Projection<'_, A>> {
+        let node_id = self.current_node?;
+        self.tree.lookup_authority::<A>(node_id)
     }
 
     /// Register an overlay hit region (scrollbars, etc.) during paint.
@@ -875,6 +963,81 @@ impl<'a> EventContext<'a> {
                 .as_mut()
                 .map(|c| c.set_text(text))
                 .unwrap_or(false)
+        }
+    }
+
+    // ========================================================================
+    // RFC-HAL-190: Authority Projection
+    // ========================================================================
+
+    /// RFC-HAL-190: Look up authority from the nearest ancestor.
+    ///
+    /// Returns a Projection to the authority if an ancestor provides it.
+    ///
+    /// # Type Parameters
+    ///
+    /// - `A`: The authority type to look up. Must implement `Authority`.
+    ///
+    /// # Returns
+    ///
+    /// - `Some(Projection<A>)` if an ancestor provides authority A
+    /// - `None` if no ancestor provides authority A
+    pub fn authority<A: crate::core::authority::Authority + 'static>(
+        &self,
+    ) -> Option<crate::core::authority::Projection<'_, A>> {
+        // Safety: tree pointer is valid for duration of event dispatch
+        unsafe {
+            let tree = self.tree.as_ref()?;
+            let node_id = tree.find_by_id(self.widget_id)?;
+            tree.lookup_authority::<A>(node_id)
+        }
+    }
+
+    /// RFC-HAL-190: Emit an intent to the nearest ancestor authority owner of type A.
+    ///
+    /// The intent is buffered; the owner processes it during deferred mutation phase.
+    ///
+    /// # Type Parameters
+    ///
+    /// - `A`: The authority type to target. Must implement `Authority`.
+    /// - `I`: The intent type. Must implement `Intent`.
+    ///
+    /// # Returns
+    ///
+    /// - `true` if the intent was pushed to a buffer (owner found)
+    /// - `false` if no ancestor provides authority A
+    ///
+    /// # Invariants
+    ///
+    /// - INV-INTENT-EMIT-1: May only be called during event handling phase.
+    /// - INV-INTENT-EMIT-2: Child has no visibility into buffer contents or owner identity.
+    pub fn emit_intent<
+        A: crate::core::authority::Authority + 'static,
+        I: crate::core::authority::Intent + 'static,
+    >(
+        &mut self,
+        intent: I,
+    ) -> bool {
+        // Safety: tree pointer is valid for duration of event dispatch
+        unsafe {
+            let tree = self.tree.as_mut();
+            let Some(tree) = tree else { return false };
+
+            // Find the node for this widget
+            let Some(node_id) = tree.find_by_id(self.widget_id) else {
+                return false;
+            };
+
+            // Find the authority owner
+            let Some(owner_id) = tree.find_authority_owner::<A>(node_id) else {
+                return false;
+            };
+
+            // Push to the owner's intent buffer
+            tree.intent_buffers_mut()
+                .buffer_for(owner_id)
+                .push(Box::new(intent));
+            true
         }
     }
 }
@@ -1337,6 +1500,69 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     fn deferred_wiring(&self) -> Option<&dyn crate::core::deferred_wiring::DeferredWiring> {
         None
     }
+
+    // ========================================================================
+    // RFC-HAL-190: Authority Projection
+    // ========================================================================
+    //
+    // Widgets that own authority state (TabularSubstrate, SelectionSet, etc.)
+    // implement these methods to declare their authority ownership.
+    // ========================================================================
+
+    /// RFC-HAL-190: Return a type-erased reference to the authority this widget provides.
+    ///
+    /// Called by the engine during tree traversal to build the authority registry.
+    /// The registry maps NodeId to TypeId for efficient ancestor lookup.
+    ///
+    /// # Invariants
+    ///
+    /// - INV-AUTH-REGISTER-1: A widget MUST return the same TypeId for its lifetime.
+    /// - INV-AUTH-REGISTER-2: Only direct ownership is permitted.
+    ///
+    /// # Returns
+    ///
+    /// - `Some((authority_ref, type_id))` if this widget owns an authority
+    /// - `None` if this widget does not own any authority
+    ///
+    /// Default: None (widget does not provide authority)
+    fn provided_authority(&self) -> Option<(&dyn std::any::Any, std::any::TypeId)> {
+        None
+    }
+
+    /// RFC-HAL-190: Return a mutable type-erased reference to the authority.
+    ///
+    /// Used by the deferred mutation phase to allow authority owners to mutate
+    /// their state after processing intents.
+    ///
+    /// # Returns
+    ///
+    /// - `Some((authority_ref_mut, type_id))` if this widget owns an authority
+    /// - `None` if this widget does not own any authority
+    ///
+    /// Default: None (widget does not provide authority)
+    fn provided_authority_mut(&mut self) -> Option<(&mut dyn std::any::Any, std::any::TypeId)> {
+        None
+    }
+
+    /// RFC-HAL-190: Process pending intents during deferred mutation phase.
+    ///
+    /// Called by the engine after event routing completes. The intent buffer
+    /// is drained before this call; the owner receives owned intents.
+    ///
+    /// The owner should:
+    /// - Validate intents
+    /// - Order/merge/clamp/reject as needed
+    /// - Mutate authority state
+    /// - Mark layout/paint dirty if needed
+    ///
+    /// # Invariants
+    ///
+    /// - INV-INTENT-PROCESS-1: Called exactly once per frame if buffer is non-empty.
+    /// - INV-INTENT-PROCESS-2: Buffer is cleared before call; owner receives owned data.
+    /// - INV-INTENT-INDEPENDENCE: Authorities processed in same phase are independent.
+    ///
+    /// Default: No-op (widget does not process intents)
+    fn process_intents(&mut self, _intents: Vec<Box<dyn crate::core::authority::Intent>>) {}
 }
 
 // ============================================================================

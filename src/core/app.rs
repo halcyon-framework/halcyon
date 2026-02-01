@@ -1387,6 +1387,49 @@ fn update_widget_recursive(tree: &mut WidgetTree, node_id: NodeId, dt: f32) {
     }
 }
 
+// ============================================================================
+// RFC-HAL-190: Deferred Mutation Phase
+// ============================================================================
+
+/// RFC-HAL-190 Section 15.1: Deferred Mutation Phase.
+///
+/// This phase runs after event routing and before layout. It processes
+/// all pending intents that were emitted during event handling.
+///
+/// # Invariants
+///
+/// - INV-INTENT-PROCESS-1: `process_intents` is called exactly once per frame if non-empty.
+/// - INV-INTENT-PROCESS-2: Buffer is cleared before the call; owner receives owned data.
+/// - INV-INTENT-BEST-EFFORT: If owner widget is removed before phase runs, intents are silently dropped.
+///
+/// # Phase Sequence
+///
+/// 1. EVENT ROUTING (input events delivered to widgets)
+/// 2. DEFERRED MUTATION ← this phase (intents processed by authority owners)
+/// 3. LAYOUT (geometry computed)
+/// 4. POST-LAYOUT SYNC (scroll anchors resolved)
+/// 5. PAINT (scene rendered)
+fn run_deferred_mutation_phase(tree: &mut WidgetTree) {
+    // Drain all intent buffers. Each (owner_id, intents) pair represents
+    // a set of intents targeting a specific authority owner.
+    let pending_intents = tree.drain_intent_buffers();
+
+    // Process each owner's intents
+    for (owner_id, intents) in pending_intents {
+        // Look up the node by TreeWidgetId
+        if let Some(node_id) = tree.find_by_id(owner_id) {
+            // Get mutable access to the widget and call process_intents
+            if let Some(node) = tree.node_mut(node_id) {
+                node.widget.process_intents(intents);
+            }
+            // If node_mut returns None, widget was removed between find_by_id and here.
+            // INV-INTENT-BEST-EFFORT: silently drop intents.
+        }
+        // If find_by_id returns None, owner widget was removed.
+        // INV-INTENT-BEST-EFFORT: silently drop intents.
+    }
+}
+
 /// RFC-HAL-131C: Populates input projection snapshots for virtualizing containers.
 ///
 /// INV-PROJECTION-SNAPSHOT-1: Called after layout_tree(), projections are read-only after.
@@ -2418,6 +2461,9 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     if let Some(node) = cx.tree.node(node_id) {
         // RFC-HAL-154: Centralized paint guard (debug-only).
         crate::core::deferred_wiring::assert_sealed_for_phase(node.widget.as_ref(), "paint");
+
+        // RFC-HAL-190: Set current node for authority lookup.
+        cx.set_current_node(node_id);
 
         // RFC-HAL-083 Phase-9: Set current painting widget for key emission tracking
         #[cfg(debug_assertions)]
@@ -5104,6 +5150,12 @@ impl App {
                                 if ticker.should_throttle(frame_time.now) {
                                     return;
                                 }
+
+                                // RFC-HAL-190: Deferred Mutation Phase
+                                // Process intents emitted during event routing before layout runs.
+                                // This allows authority owners to mutate their state in response to
+                                // child widget intents, with changes reflected in the upcoming layout.
+                                run_deferred_mutation_phase(&mut widget_tree);
 
                                 // Build and render scene
                                 // RFC-HAL-021 Stage 3: Advance TransitionLayer and pass timeline to build_scene
