@@ -7,6 +7,7 @@ pub mod guard;
 
 // ============================================================================
 
+use crate::core::authority::AuthorityOwner;
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
@@ -1544,25 +1545,30 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
-    /// RFC-HAL-190: Process pending intents during deferred mutation phase.
+    /// RFC-HAL-190: Return self as AuthorityOwner if this widget owns authority.
     ///
-    /// Called by the engine after event routing completes. The intent buffer
-    /// is drained before this call; the owner receives owned intents.
+    /// This method enables mechanical enforcement of INV-AUTH-SINGLE-OWNER:
+    /// only widgets that implement AuthorityOwner can receive intents during
+    /// the deferred mutation phase.
     ///
-    /// The owner should:
-    /// - Validate intents
-    /// - Order/merge/clamp/reject as needed
-    /// - Mutate authority state
-    /// - Mark layout/paint dirty if needed
+    /// # Implementation
+    ///
+    /// Widgets that own authority and implement `AuthorityOwner` must override:
+    /// ```ignore
+    /// fn as_authority_owner(&mut self) -> Option<&mut dyn AuthorityOwner> {
+    ///     Some(self)
+    /// }
+    /// ```
     ///
     /// # Invariants
     ///
+    /// - INV-AUTH-OWNER-MECHANICAL: Only AuthorityOwner implementors receive intents.
     /// - INV-INTENT-PROCESS-1: Called exactly once per frame if buffer is non-empty.
-    /// - INV-INTENT-PROCESS-2: Buffer is cleared before call; owner receives owned data.
-    /// - INV-INTENT-INDEPENDENCE: Authorities processed in same phase are independent.
     ///
-    /// Default: No-op (widget does not process intents)
-    fn process_intents(&mut self, _intents: Vec<Box<dyn crate::core::authority::Intent>>) {}
+    /// Default: None (widget does not own authority)
+    fn as_authority_owner(&mut self) -> Option<&mut dyn AuthorityOwner> {
+        None
+    }
 }
 
 // ============================================================================

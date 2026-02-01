@@ -1418,9 +1418,16 @@ fn run_deferred_mutation_phase(tree: &mut WidgetTree) {
     for (owner_id, intents) in pending_intents {
         // Look up the node by TreeWidgetId
         if let Some(node_id) = tree.find_by_id(owner_id) {
-            // Get mutable access to the widget and call process_intents
+            // Get mutable access to the widget
             if let Some(node) = tree.node_mut(node_id) {
-                node.widget.process_intents(intents);
+                // INV-AUTH-OWNER-MECHANICAL: Only call process_intents on AuthorityOwner.
+                // Widgets that don't implement AuthorityOwner return None from as_authority_owner().
+                // This mechanically enforces that only authority owners receive intents.
+                if let Some(owner) = node.widget.as_authority_owner() {
+                    owner.process_intents(intents);
+                }
+                // If not an AuthorityOwner, intents are silently dropped.
+                // This is a programming error - emit_intent should only target authority owners.
             }
             // If node_mut returns None, widget was removed between find_by_id and here.
             // INV-INTENT-BEST-EFFORT: silently drop intents.

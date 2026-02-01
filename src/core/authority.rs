@@ -194,9 +194,22 @@ pub struct AuthorityEntry {
 /// (NodeId, TypeId) to authority availability.
 ///
 /// The registry is rebuilt on tree mutation only (not per frame).
+///
+/// # Multi-Authority Ownership
+///
+/// INV-AUTH-MULTI-1: A sovereign widget MAY own multiple authorities.
+///
+/// This is explicitly allowed and expected for complex widgets like ListView
+/// that own both TabularSubstrate (data authority) and SelectionState (selection
+/// authority). Each authority type has independent lookup semantics:
+/// - Children can request each authority type independently
+/// - Intent routing targets owners by authority type, not widget identity
+/// - Multiple authorities from the same owner are processed in undefined order
+///   (they must be semantically independent per INV-INTENT-INDEPENDENCE)
 #[derive(Default)]
 pub struct AuthorityRegistry {
     /// Map from NodeId to list of TypeIds that node provides.
+    /// A node may provide multiple authority types (INV-AUTH-MULTI-1).
     /// Used for quick lookup during ancestor chain walking.
     providers: HashMap<NodeId, Vec<TypeId>>,
 }
@@ -412,52 +425,19 @@ pub trait AuthorityOwner {
 }
 
 // ============================================================================
-// Authority Lookup State for Context API
+// Authority Lookup
 // ============================================================================
-
-/// State for authority lookup during a phase.
-///
-/// Passed to contexts to enable `cx.authority<A>()` calls.
-/// Contains references to the registry and tree for ancestor walking.
-pub struct AuthorityLookupState<'a> {
-    /// The authority registry (NodeId -> TypeIds).
-    pub registry: &'a AuthorityRegistry,
-    /// Current widget's NodeId (starting point for ancestor walk).
-    pub current_node: NodeId,
-    /// Function to get parent of a node.
-    pub get_parent: &'a dyn Fn(NodeId) -> Option<NodeId>,
-    /// Function to get authority reference from a node.
-    pub get_authority: &'a dyn Fn(NodeId, TypeId) -> Option<&'a dyn Any>,
-}
-
-impl<'a> AuthorityLookupState<'a> {
-    /// Look up authority by walking the ancestor chain.
-    ///
-    /// RFC-HAL-190 Section 13.4: The engine resolves the request by walking
-    /// the ancestor chain from the current widget until it finds a widget
-    /// providing the requested TypeId.
-    ///
-    /// INV-AUTH-LOOKUP-1: Authority lookup is O(depth).
-    /// INV-AUTH-LOOKUP-2: If multiple ancestors provide the same type, nearest wins.
-    pub fn lookup<A: Authority + 'static>(&self) -> Option<Projection<'a, A>> {
-        let type_id = TypeId::of::<A>();
-        let mut current = Some(self.current_node);
-
-        // Walk ancestor chain (INV-AUTH-ANCESTOR-ONLY)
-        while let Some(node_id) = current {
-            if self.registry.provides(node_id, type_id) {
-                // Found a provider - get the authority reference
-                if let Some(any_ref) = (self.get_authority)(node_id, type_id) {
-                    // Downcast to concrete type
-                    if let Some(authority) = any_ref.downcast_ref::<A>() {
-                        return Some(Projection::new(authority));
-                    }
-                }
-            }
-            // Move to parent
-            current = (self.get_parent)(node_id);
-        }
-
-        None // No ancestor provides this authority type
-    }
-}
+//
+// Authority lookup is implemented in WidgetTree::lookup_authority().
+// There is exactly ONE lookup implementation (INV-AUTH-SINGLE-LOOKUP).
+//
+// The lookup algorithm (RFC-HAL-190 Section 13.4):
+// 1. Start from the requesting widget's NodeId
+// 2. Walk the ancestor chain toward the root
+// 3. For each ancestor, check if it provides the requested TypeId
+// 4. Return the first (nearest) match as a Projection
+//
+// INV-AUTH-LOOKUP-1: Authority lookup is O(depth).
+// INV-AUTH-LOOKUP-2: If multiple ancestors provide the same type, nearest wins.
+// INV-AUTH-ANCESTOR-ONLY: Lookup only walks ancestors, never siblings/cousins.
+// ============================================================================
