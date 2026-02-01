@@ -859,19 +859,14 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     return false;
                 };
 
-                // Compute widget-local coordinates.
-                // Since header is painted at fixed position (counteracting scroll transform),
-                // we must also counteract scroll in hit-test to maintain coordinate consistency.
-                // rect.y is in transformed space; global_pos is in window space.
-                // Subtracting scroll_y aligns them.
-                let viewport_local_x = pe.global_pos.0 - rect.x;
-                let viewport_local_y = pe.global_pos.1 - rect.y - self.scroll_y;
+                // RFC-PM-002: Compute widget-local coordinates.
+                // absolute_paint_rect does NOT include scroll offset.
+                // body_hit_test() adds scroll internally — do NOT subtract scroll here.
+                let local_x = pe.global_pos.0 - rect.x;
+                let local_y = pe.global_pos.1 - rect.y;
 
                 // Use substrate body hit test (returns CellId with row_id).
-                if let Some(hit_result) = self
-                    .substrate
-                    .body_hit_test(viewport_local_x, viewport_local_y)
-                {
+                if let Some(hit_result) = self.substrate.body_hit_test(local_x, local_y) {
                     // Extract row_id from hit result.
                     let row_id = match hit_result {
                         crate::widgets::tabular_view::body::BodyHitResult::Cell(cell_id) => {
