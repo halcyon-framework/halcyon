@@ -23,6 +23,7 @@
 //! ## Current Tests
 //!
 //! - `authority_probe`: RFC-HAL-190 usage validation (composite widget exercising full flow)
+//! - `authority_probe_engine`: RFC-HAL-190 engine-level phase enforcement
 //! - `authority_projection`: RFC-HAL-190 authority projection unit tests
 //! - `focus_scroll_neutrality`: first focus does not trigger scroll reveal
 //! - `linked_scroll_engine`: private linked scroll intent processing
@@ -37,6 +38,8 @@
 #![cfg(test)]
 
 mod authority_probe;
+mod authority_probe_demo;
+mod authority_probe_engine;
 mod authority_projection;
 mod focus_scroll_neutrality;
 mod interaction_domain_isolation;
