@@ -328,6 +328,30 @@ All mutation flows through:
 
 ---
 
+### 5.5 Ancestor-Only Authority Access
+
+**INV-AUTH-ANCESTOR-ONLY:**
+Authority projection walks the ancestor chain ONLY. Siblings cannot read each other's authority.
+
+If widget A and widget B are siblings, and both need authority X:
+
+- They MUST share a common ancestor C that owns X.
+- Both A and B access X via ancestor lookup (which finds C).
+- Neither A nor B can access the other's state directly.
+
+**INV-AUTH-NO-SIBLING-READ:**
+A widget MUST NOT read authority owned by a sibling, cousin, or any non-ancestor.
+
+**Consequence:**
+If two widgets need the same authority and have no common ancestor owning it, the architecture is wrong. Fix by:
+
+1. Introducing a common ancestor that owns the authority, OR
+2. Recognizing the widgets belong to different semantic domains.
+
+This is not a limitation. It is the law that makes complexity tractable.
+
+---
+
 ## 6. Intent Routing
 
 ### 6.1 Intent Emission
@@ -543,44 +567,59 @@ ListView with header / body / footer sharing column authority (TabularSubstrate)
 
 ### 12.2 Multiple Authorities: Coordinated Editor Panel
 
-A more complex example with query editor, result list, preview panel, timeline, status bar:
+A more complex example with query editor, result list, preview panel, timeline, status bar.
+
+**Critical Ownership Rule:**
+Cross-cutting authorities MUST be owned by a common ancestor. Sibling widgets cannot share authority directly.
+
+**Widget Hierarchy:**
+
+```
+EditorPanel (sovereign root)
+├── owns: SelectionAuthority, FilterAuthority
+├── QueryEditor
+│   └── owns: QueryAuthority (local to query editing)
+├── ResultList
+│   └── reads: SelectionAuthority, FilterAuthority (from ancestor)
+├── PreviewPanel
+│   └── reads: SelectionAuthority (from ancestor)
+└── Timeline
+    └── owns: TimelineAuthority (local to timeline)
+    └── reads: SelectionAuthority (from ancestor)
+```
 
 **Authorities:**
 
-- QueryAuthority — owns query text, parse state, errors
-- ResultAuthority — owns filtered result set
-- TimelineAuthority — owns current time window / cursor
-- SelectionAuthority — shared selection across panels (optional)
+- QueryAuthority — owned by QueryEditor; query text, parse state, errors
+- SelectionAuthority — owned by EditorPanel; shared selection across panels
+- FilterAuthority — owned by EditorPanel; shared filter predicate
+- TimelineAuthority — owned by Timeline; time window / cursor
 
-**Ownership:**
-
-- QueryEditor widget owns QueryAuthority
-- ResultController widget owns ResultAuthority
-- Timeline widget owns TimelineAuthority
-
-None of these widgets "own the composite." They own truth.
+**Key Constraint (INV-AUTH-ANCESTOR-ONLY):**
+SelectionAuthority is owned by EditorPanel (the common ancestor), not by any sibling. All children read it via ancestor projection.
 
 **Example flow — Typing in query editor:**
 
 1. QueryEditor child emits UpdateQueryIntent
 2. QueryEditor mutates QueryAuthority
 3. QueryEditor invalidates paint + layout if needed
-4. ResultController reads updated query authority
-5. ResultController recomputes results (during its mutation phase)
-6. ResultController invalidates itself
-7. Result list repaints
+4. ResultList reads FilterAuthority (owned by EditorPanel)
+5. ResultList applies filter during its paint
+6. No widget reads another sibling's authority
 
-No widget talks to another widget. They all talk to truth.
+Each widget reads from its ancestor chain only.
 
 **Example flow — Clicking a result:**
 
-1. Result list emits SelectResultIntent
-2. ResultController updates SelectionAuthority
-3. Preview panel reads selection
-4. Timeline reads selection
-5. Both repaint
+1. ResultList emits SelectResultIntent
+2. EditorPanel (owner of SelectionAuthority) processes intent
+3. EditorPanel mutates SelectionAuthority
+4. EditorPanel invalidates (marks descendants dirty)
+5. PreviewPanel reads SelectionAuthority (ancestor lookup)
+6. Timeline reads SelectionAuthority (ancestor lookup)
+7. Both repaint with current selection
 
-Still no cross-widget calls.
+No widget-to-widget calls. No sibling authority reads.
 
 ---
 
@@ -598,6 +637,23 @@ All are instances of the same pattern:
 ---
 
 # Part II: Implementation Mechanisms
+
+## Part Inseparability
+
+**INV-RFC-190-UNITY:**
+Part I (invariants and principles, Sections 1-12) and Part II (mechanisms, Sections 13-20) are a SINGLE UNIT.
+
+Partial adoption is FORBIDDEN.
+
+- You MUST NOT implement Part II mechanisms without respecting Part I invariants.
+- You MUST NOT claim Part I compliance while omitting Part II mechanisms.
+- You MUST NOT implement a "simplified version" that skips Projection wrappers, intent buffers, or deferred mutation.
+
+Either implement RFC-HAL-190 in full, or do not implement it at all.
+
+This is not negotiable. Partial implementations create coordination gaps that are worse than no implementation.
+
+---
 
 The following sections define concrete engine mechanisms required to implement Authority Projection. These are normative.
 
@@ -878,6 +934,52 @@ If an intent causes visual change only (e.g., selection change):
 
 ---
 
+### 15.4 Cross-Authority Independence
+
+**INV-INTENT-INDEPENDENCE:**
+Authorities processed in the same deferred mutation phase MUST be semantically independent.
+
+This means:
+
+- Authority A's mutation MUST NOT depend on reading Authority B's post-mutation state.
+- Authority B's mutation MUST NOT depend on reading Authority A's post-mutation state.
+- Each authority owner processes intents using only its own pre-mutation state.
+
+If two authorities have a causal dependency (A must change before B reads the result):
+
+1. A single higher-level authority MUST own both, OR
+2. The mutation MUST be split across frames.
+
+**FORBID-CROSS-AUTHORITY-FRAME-DEPENDENCY:**
+An authority owner MUST NOT read another authority during `process_intents()` and expect to see that authority's post-mutation state from the same frame.
+
+Ordering within a single authority is the owner's responsibility.
+Ordering across authorities within a frame is FORBIDDEN.
+
+---
+
+### 15.5 Tree Mutation During Event Phase
+
+**INV-TREE-MUTATION-LEGAL:**
+Tree mutations (add/remove widgets) during event phase are legal.
+
+If an authority owner is removed from the tree before deferred mutation:
+
+- Pending intents targeting that owner are silently dropped.
+- This is NOT an error.
+- Widgets emitting intents MUST NOT assume delivery is guaranteed.
+
+**INV-INTENT-BEST-EFFORT:**
+Intent delivery is best-effort. If the target authority owner ceases to exist, the intent disappears.
+
+This is acceptable because:
+
+1. Intents express desire, not obligation.
+2. The semantic effect would be meaningless if the owner is gone.
+3. Error reporting would require tracking intent origins, which adds complexity for no benefit.
+
+---
+
 ## 16. Relationship to sync_scroll
 
 ### 16.1 sync_scroll Is Not Authority Projection
@@ -1039,18 +1141,251 @@ With this RFC, no parallel UI architectures are required.
 
 ---
 
-## 20. Implementation Checklist
+## 20. Engine Kickstart Checklist (Strict Implementation Order)
 
-For engine developers implementing this RFC:
+Implementation MUST proceed in the order below. Each step is:
 
-1. Add `Authority` marker trait.
-2. Add `AuthorityProvider` trait to Widget or as separate trait.
-3. Add `Projection<'phase, A>` type with private constructor.
-4. Add `authority<A>()` method to `LayoutContext`, `PaintContext`, `EventContext`.
-5. Add `Intent` trait.
-6. Add engine-owned `intent_buffers: HashMap<TreeWidgetId, IntentBuffer>`.
-7. Add `emit_intent<A, I>()` method to `EventContext`.
-8. Add `AuthorityOwner` trait with `process_intents()`.
-9. Add deferred mutation phase between event routing and layout.
-10. Verify `sync_scroll` continues to work unchanged.
-11. Verify `HorizontalScrollLink` continues to work unchanged.
+- **Atomic**: Completes one mechanism fully.
+- **Testable**: Has clear verification criteria.
+- **Non-overlapping**: Does not depend on future steps.
+
+No speculative optimizations. No caching. No shortcuts.
+
+---
+
+### Step 1: Authority Marker Trait
+
+**Implement:**
+```rust
+pub trait Authority: 'static {}
+```
+
+**Test:**
+- Define a test authority type implementing `Authority`.
+- Verify trait bound works in generic contexts.
+
+**Verification:** Compiles. No runtime behavior yet.
+
+---
+
+### Step 2: Projection Type
+
+**Implement:**
+```rust
+pub struct Projection<'phase, A: Authority> {
+    inner: &'phase A,
+    _sealed: SealedMarker,
+}
+
+impl<'phase, A: Authority> Projection<'phase, A> {
+    pub(crate) fn new(inner: &'phase A) -> Self;
+    pub fn get(&self) -> &A;
+}
+```
+
+**Test:**
+- Verify `Projection` cannot be constructed outside crate.
+- Verify `Projection` does not implement `Clone` or `Copy`.
+- Verify lifetime bounds prevent storage.
+
+**Verification:** Attempting to store `Projection` in a struct field fails to compile.
+
+---
+
+### Step 3: AuthorityProvider Trait
+
+**Implement:**
+```rust
+pub trait AuthorityProvider {
+    fn provided_authority(&self) -> Option<(&dyn Any, TypeId)>;
+}
+```
+
+**Provide default impl returning `None` for Widget.**
+
+**Test:**
+- Widget that does not provide authority returns `None`.
+- Widget that provides authority returns correct `TypeId`.
+
+**Verification:** Unit tests pass.
+
+---
+
+### Step 4: Authority Registry in Engine
+
+**Implement:**
+- Engine maintains mapping from `(NodeId, TypeId)` to authority availability.
+- Mapping rebuilt on tree mutation only (not per frame).
+
+**Test:**
+- Add widget providing authority → registry updated.
+- Remove widget → registry updated.
+- No registry update during frame without tree mutation.
+
+**Verification:** Unit tests with mock tree mutations.
+
+---
+
+### Step 5: Ancestor Lookup in Contexts
+
+**Implement:**
+Add to `LayoutContext`, `PaintContext`, `EventContext`:
+```rust
+pub fn authority<A: Authority + 'static>(&self) -> Option<Projection<'a, A>>;
+```
+
+**Implementation:**
+Walk ancestor chain using registry. Return first match or `None`.
+
+**Test:**
+- Child widget calls `authority<TestAuthority>()`.
+- Returns `Some` if ancestor provides it.
+- Returns `None` if no ancestor provides it.
+- Returns nearest ancestor if multiple provide same type.
+
+**Verification:** Unit tests with mock widget tree.
+
+---
+
+### Step 6: Intent Trait
+
+**Implement:**
+```rust
+pub trait Intent: Any + Send {
+    fn as_any(&self) -> &dyn Any;
+}
+```
+
+**Test:**
+- Define test intent type.
+- Verify downcast works via `as_any()`.
+
+**Verification:** Compiles, downcast succeeds in unit test.
+
+---
+
+### Step 7: Intent Buffer in Engine
+
+**Implement:**
+```rust
+struct IntentBuffer {
+    intents: Vec<Box<dyn Intent>>,
+}
+
+// In engine frame state:
+intent_buffers: HashMap<TreeWidgetId, IntentBuffer>,
+```
+
+**Test:**
+- Buffer created empty.
+- Intents pushed into buffer.
+- Buffer drained returns all intents.
+
+**Verification:** Unit tests for buffer operations.
+
+---
+
+### Step 8: emit_intent in EventContext
+
+**Implement:**
+Add to `EventContext`:
+```rust
+pub fn emit_intent<A: Authority, I: Intent>(&mut self, intent: I) -> bool;
+```
+
+**Implementation:**
+1. Lookup ancestor providing `A`.
+2. If found, push intent to that ancestor's buffer.
+3. Return `true` if pushed, `false` if no ancestor found.
+
+**Test:**
+- Emit intent with ancestor present → returns `true`, buffer contains intent.
+- Emit intent with no ancestor → returns `false`, no buffer created.
+
+**Verification:** Unit tests with mock tree.
+
+---
+
+### Step 9: AuthorityOwner Trait
+
+**Implement:**
+```rust
+pub trait AuthorityOwner: Widget {
+    fn process_intents(&mut self, intents: Vec<Box<dyn Intent>>);
+}
+```
+
+**Test:**
+- Trait implementable on test widget.
+- `process_intents` receives drained buffer contents.
+
+**Verification:** Unit test calling trait method.
+
+---
+
+### Step 10: Deferred Mutation Phase
+
+**Implement:**
+Insert new phase between event routing and layout:
+
+1. For each non-empty intent buffer:
+   a. Lookup widget by `TreeWidgetId`.
+   b. If widget exists and implements `AuthorityOwner`:
+      - Drain buffer.
+      - Call `widget.process_intents(intents)`.
+   c. If widget removed: drop intents silently.
+2. Clear all buffers.
+
+**Test:**
+- Intent emitted → owner's `process_intents` called after event phase.
+- Owner removed before deferred mutation → intent dropped, no panic.
+- Multiple owners → each receives only their intents.
+
+**Verification:** Integration test with full frame cycle.
+
+---
+
+### Step 11: Verify sync_scroll Unchanged
+
+**Test:**
+- Existing sync_scroll tests pass.
+- ScrollArea + ListView virtualization still works.
+- No changes to sync_scroll API.
+
+**Verification:** All existing sync_scroll tests green.
+
+---
+
+### Step 12: Verify HorizontalScrollLink Unchanged
+
+**Test:**
+- Existing horizontal scroll behavior unchanged.
+- No API changes to HorizontalScrollLink.
+
+**Verification:** All existing horizontal scroll tests green.
+
+---
+
+### Step 13: End-to-End Verification
+
+**Test:**
+- Build ListView using Authority Projection (TabularSubstrate as authority).
+- Verify header/body/footer read column geometry via projection.
+- Verify selection intent flow: click → emit intent → owner mutates → children repaint.
+- Verify no RFC-190 invariant violations.
+
+**Verification:** `listview_demo` runs correctly with authority-based implementation.
+
+---
+
+## 21. Post-Implementation Audit
+
+After implementation, verify:
+
+1. No `Rc<RefCell<...>>` for semantic authority anywhere in codebase.
+2. All authority types implement `Authority` marker.
+3. All authority owners implement `AuthorityOwner`.
+4. All children access authority via `cx.authority<A>()`.
+5. All mutations flow through `emit_intent` + `process_intents`.
+6. No examples in documentation suggest sibling authority access.
+7. No examples suggest direct mutation of authority by non-owners.
