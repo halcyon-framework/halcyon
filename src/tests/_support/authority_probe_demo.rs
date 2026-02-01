@@ -99,6 +99,21 @@ impl Intent for IncrementCounterIntent {
     }
 }
 
+/// Intent to set ProbeAuthority counter to an absolute value.
+///
+/// Used for testing intent ordering: Set(100) then Inc(5) = 105,
+/// but Inc(5) then Set(100) = 100.
+#[derive(Debug)]
+pub struct SetCounterIntent {
+    pub value: i32,
+}
+
+impl Intent for SetCounterIntent {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 // ============================================================================
 // AuthorityProbeComposite (the authority owner)
 // ============================================================================
@@ -229,6 +244,12 @@ impl AuthorityOwner for AuthorityProbeComposite {
             if let Some(inc) = intent.as_any().downcast_ref::<IncrementCounterIntent>() {
                 // Deferred mutation: only place where authority is mutated.
                 self.authority.counter += inc.delta;
+                self.authority
+                    .mutation_count
+                    .set(self.authority.mutation_count.get() + 1);
+            } else if let Some(set) = intent.as_any().downcast_ref::<SetCounterIntent>() {
+                // Set counter to absolute value (for ordering tests).
+                self.authority.counter = set.value;
                 self.authority
                     .mutation_count
                     .set(self.authority.mutation_count.get() + 1);

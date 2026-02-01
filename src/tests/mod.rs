@@ -37,8 +37,8 @@
 
 #![cfg(test)]
 
+pub(crate) mod _support;
 mod authority_probe;
-mod authority_probe_demo;
 mod authority_probe_engine;
 mod authority_projection;
 mod focus_scroll_neutrality;

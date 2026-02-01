@@ -18,9 +18,6 @@
 use std::any::TypeId;
 use std::collections::HashMap;
 
-use super::authority_probe_demo::{
-    AuthorityProbeComposite, BodyProbe, FooterProbe, HeaderProbe, ProbeAuthority,
-};
 use crate::core::authority::AuthorityOwner;
 use crate::core::event::{
     Event, EventPhase, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType,
@@ -33,6 +30,10 @@ use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
 use crate::core::theme::Theme;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::WidgetTree;
+use crate::tests::_support::authority_probe_demo::{
+    AuthorityProbeComposite, BodyProbe, FooterProbe, HeaderProbe, IncrementCounterIntent,
+    ProbeAuthority, SetCounterIntent,
+};
 
 /// Helper to create test theme
 fn test_theme() -> Theme {
@@ -939,5 +940,312 @@ fn test_authority_ancestor_only_no_sibling_access() {
         composite2.authority().layout_reads.get(),
         0,
         "Sibling authority should not be accessed"
+    );
+}
+
+// ============================================================================
+// Test: INV-AUTH-LOOKUP-2 - Nearest Ancestor Wins
+// ============================================================================
+
+#[test]
+fn test_nearest_ancestor_wins() {
+    let _guard = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+    let mut tree = WidgetTree::new();
+    let theme = test_theme();
+    let mut text_engine = NullTextEngine;
+
+    // Build 3-level chain: RootOwner(1) → MidOwner(2) → LeafProbe
+    // LeafProbe should see MidOwner's authority (2), not RootOwner's (1)
+
+    // Level 1: Root authority owner with counter = 1
+    let root_owner = AuthorityProbeComposite::new(1);
+    let root_id = tree.create_root(Box::new(root_owner), None, 0);
+    tree.set_rect(root_id, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+    // Level 2: Mid authority owner with counter = 2
+    let mid_owner = AuthorityProbeComposite::new(2);
+    let mid_id = tree.add_child(root_id, Box::new(mid_owner), None, 0);
+    tree.set_rect(mid_id, RectF::new(0.0, 0.0, 100.0, 80.0));
+
+    // Level 3: Leaf probe that reads authority
+    let leaf = HeaderProbe::new(30.0);
+    let leaf_id = tree.add_child(mid_id, Box::new(leaf), None, 0);
+    tree.set_rect(leaf_id, RectF::new(0.0, 0.0, 100.0, 30.0));
+
+    // Layout the leaf probe (triggers authority lookup)
+    {
+        let (mut widget, children, _rect) = tree.take_widget(leaf_id).unwrap();
+        let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
+        cx.set_current_node(leaf_id);
+        let constraints = Constraints::new(0.0, 100.0, 0.0, 100.0);
+        let _result = widget.layout(&mut cx, constraints, &children);
+        tree.restore_widget(leaf_id, widget, RectF::new(0.0, 0.0, 100.0, 30.0));
+    }
+
+    // Verify leaf saw nearest ancestor (mid_owner with counter=2)
+    let leaf = tree
+        .node(leaf_id)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<HeaderProbe>()
+        .unwrap();
+    assert_eq!(
+        leaf.last_layout_counter.get(),
+        2,
+        "Leaf should see nearest ancestor's authority (mid=2), not root (1)"
+    );
+
+    // Verify mid_owner was read, root_owner was not
+    let mid = tree
+        .node(mid_id)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<AuthorityProbeComposite>()
+        .unwrap();
+    assert_eq!(
+        mid.authority().layout_reads.get(),
+        1,
+        "Mid owner should have been read"
+    );
+
+    let root = tree
+        .node(root_id)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<AuthorityProbeComposite>()
+        .unwrap();
+    assert_eq!(
+        root.authority().layout_reads.get(),
+        0,
+        "Root owner should NOT have been read (nearest wins)"
+    );
+}
+
+// ============================================================================
+// Test: Empty Buffer - process_intents NOT Called
+// ============================================================================
+
+#[test]
+fn test_empty_buffer_no_process_intents_call() {
+    let _guard = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+    let mut tree = WidgetTree::new();
+
+    // Create authority owner
+    let composite = AuthorityProbeComposite::new(50);
+    let root = tree.create_root(Box::new(composite), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+    // DO NOT emit any intents - buffer should be empty
+
+    // Run the same drain+process logic used in deferred mutation
+    let pending = tree.drain_intent_buffers();
+
+    // Process any pending intents (there should be none)
+    for (owner_id, intents) in pending {
+        if let Some(node_id) = tree.find_by_id(owner_id) {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(owner) = node.widget.as_authority_owner() {
+                    owner.process_intents(intents);
+                }
+            }
+        }
+    }
+
+    // Verify process_intents was NOT called
+    let composite = tree
+        .node(root)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<AuthorityProbeComposite>()
+        .unwrap();
+    assert_eq!(
+        composite.process_intents_calls.get(),
+        0,
+        "process_intents should NOT be called when buffer is empty"
+    );
+    assert_eq!(
+        composite.authority().mutation_count.get(),
+        0,
+        "No mutations should have occurred"
+    );
+    assert_eq!(
+        composite.authority().counter,
+        50,
+        "Counter should remain unchanged"
+    );
+}
+
+// ============================================================================
+// Test: Intent Ordering Preserved Within Single Owner
+// ============================================================================
+
+#[test]
+fn test_intent_ordering_preserved() {
+    let _guard = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+    let mut tree = WidgetTree::new();
+
+    // Create authority owner with counter = 0
+    let composite = AuthorityProbeComposite::new(0);
+    let root = tree.create_root(Box::new(composite), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+    // Get owner's TreeWidgetId for direct buffer access
+    let root_tree_id = tree.node(root).unwrap().id;
+
+    // Emit intents in specific order: Set(100), then Inc(5)
+    // If order preserved: result = 100 + 5 = 105
+    // If order reversed: result = 0 + 5 = 5, then set to 100
+    {
+        let buffers = tree.intent_buffers_mut();
+        let buffer = buffers.buffer_for(root_tree_id);
+        buffer.push(Box::new(SetCounterIntent { value: 100 }));
+        buffer.push(Box::new(IncrementCounterIntent { delta: 5 }));
+    }
+
+    // Process intents
+    let pending = tree.drain_intent_buffers();
+    for (owner_id, intents) in pending {
+        if let Some(node_id) = tree.find_by_id(owner_id) {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(owner) = node.widget.as_authority_owner() {
+                    owner.process_intents(intents);
+                }
+            }
+        }
+    }
+
+    // Verify order was preserved: Set(100) then Inc(5) = 105
+    let composite = tree
+        .node(root)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<AuthorityProbeComposite>()
+        .unwrap();
+    assert_eq!(
+        composite.authority().counter,
+        105,
+        "Intent order must be preserved: Set(100) then Inc(5) = 105"
+    );
+}
+
+#[test]
+fn test_intent_ordering_reversed_gives_different_result() {
+    let _guard = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+    let mut tree = WidgetTree::new();
+
+    // Create authority owner with counter = 0
+    let composite = AuthorityProbeComposite::new(0);
+    let root = tree.create_root(Box::new(composite), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+    // Get owner's TreeWidgetId for direct buffer access
+    let root_tree_id = tree.node(root).unwrap().id;
+
+    // Emit intents in REVERSED order: Inc(5), then Set(100)
+    // Result should be: 0 + 5 = 5, then set to 100 = 100
+    {
+        let buffers = tree.intent_buffers_mut();
+        let buffer = buffers.buffer_for(root_tree_id);
+        buffer.push(Box::new(IncrementCounterIntent { delta: 5 }));
+        buffer.push(Box::new(SetCounterIntent { value: 100 }));
+    }
+
+    // Process intents
+    let pending = tree.drain_intent_buffers();
+    for (owner_id, intents) in pending {
+        if let Some(node_id) = tree.find_by_id(owner_id) {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(owner) = node.widget.as_authority_owner() {
+                    owner.process_intents(intents);
+                }
+            }
+        }
+    }
+
+    // Verify reversed order gives different result: Inc(5) then Set(100) = 100
+    let composite = tree
+        .node(root)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<AuthorityProbeComposite>()
+        .unwrap();
+    assert_eq!(
+        composite.authority().counter,
+        100,
+        "Reversed order: Inc(5) then Set(100) = 100 (proves order matters)"
+    );
+}
+
+// ============================================================================
+// Test: emit_intent Returns False When Authority Not Found
+// ============================================================================
+
+#[test]
+fn test_emit_intent_returns_false_when_no_authority() {
+    let _guard = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+    let mut tree = WidgetTree::new();
+
+    // Create a root that does NOT provide ProbeAuthority (using FixedSpacer)
+    let root_spacer = crate::widgets::fixed_spacer::FixedSpacer::new(100.0, 100.0);
+    let root = tree.create_root(Box::new(root_spacer), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 100.0, 100.0));
+
+    // Add BodyProbe as child (it will try to emit intent to ProbeAuthority)
+    let body = BodyProbe::new(5, 50.0);
+    let body_id = tree.add_child(root, Box::new(body), None, 0);
+    tree.set_rect(body_id, RectF::new(0.0, 0.0, 100.0, 50.0));
+
+    // Attempt to emit intent via event handling
+    let body_tree_id = tree.node(body_id).unwrap().id;
+    let mut cx = EventContext::new(
+        body_tree_id,
+        &mut tree as *mut _,
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+    );
+
+    let event = Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
+        kind: PointerEventKind::Down,
+        button: Some(PointerButton::Primary),
+        local_pos: (25.0, 25.0),
+        global_pos: (25.0, 25.0),
+        modifiers: Default::default(),
+        pointer_type: PointerType::Mouse,
+    });
+
+    // Handle event - BodyProbe will try to emit intent
+    let node = tree.node_mut(body_id).unwrap();
+    let _handled = node
+        .widget
+        .handle_event(&mut cx, &event, EventPhase::Target);
+
+    // Verify emit_intent returned false (BodyProbe tracks successful emissions)
+    let body_widget = tree
+        .node(body_id)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<BodyProbe>()
+        .unwrap();
+    assert_eq!(
+        body_widget.intents_emitted.get(),
+        0,
+        "emit_intent should return false when no authority owner exists"
+    );
+
+    // Verify intent buffers are empty
+    assert!(
+        tree.intent_buffers_mut().all_empty(),
+        "No intents should be buffered when authority not found"
     );
 }
