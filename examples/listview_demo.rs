@@ -41,6 +41,7 @@ use halcyon::prelude::*;
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
 use halcyon::widgets::list_view::ListView;
+use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::tabular_view::column::ColumnId;
 use halcyon::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
@@ -210,23 +211,45 @@ impl Screen for ListViewDemoScreen {
             .source_mut()
             .set_columns(col_index, col_name, col_desc);
 
+        // Create body widget BEFORE moving list_view (shares Rc state).
+        let body_widget = list_view.create_body_widget();
+
         // Build widget tree:
         // Root (Flex column)
-        //   └─ ListView (flexible, fills remaining space, manages its own scroll)
+        //   └─ ListView (flexible, fills remaining space)
+        //        └─ ScrollArea (body scroll)
+        //             └─ ListViewBody (row content)
         //
-        // NOTE: ListView is NOT wrapped by ScrollArea. It is a closed composite
-        // with internal scroll management:
-        // - Header: Fixed at top, never scrolled
-        // - Body: The ONLY scroll domain (internal scroll)
-        // - Footer: Fixed at bottom, never scrolled
+        // ListView paints header/footer directly.
+        // ScrollArea handles body scrolling (smooth scroll, scrollbar, clipping).
+        // ListViewBody paints rows at layout positions (no scroll math).
         let tree_root = cx.tree.root.expect("Tree must have root");
         let root = cx
             .tree
             .add_child(tree_root, Box::new(Flex::column()), None, 0);
 
-        // Add ListView directly as child of Flex (no ScrollArea wrapper).
+        // Add ListView as child of Flex.
         let list_view_id = cx.tree.add_child(root, Box::new(list_view), None, 0);
         cx.tree.set_flex(list_view_id, FlexParams::flexible(1.0));
+
+        // Add ScrollArea (unwired) as child of ListView.
+        let scroll_area = ScrollArea::new_unwired();
+        let scroll_area_id = cx
+            .tree
+            .add_child(list_view_id, Box::new(scroll_area), None, 0);
+
+        // Add body widget as child of ScrollArea.
+        let body_id = cx
+            .tree
+            .add_child(scroll_area_id, Box::new(body_widget), None, 0);
+
+        // Wire ScrollArea to its content.
+        if let Some(node) = cx.tree.node_mut(scroll_area_id) {
+            if let Some(scroll_area_widget) = node.widget.as_any_mut().downcast_mut::<ScrollArea>()
+            {
+                scroll_area_widget.wire_content(body_id);
+            }
+        }
 
         &mut self.placeholder
     }
