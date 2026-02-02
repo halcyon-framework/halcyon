@@ -8,12 +8,20 @@
 // ## What This Demo Proves (RFC-HAL-179A §6.1)
 //
 // 1. Multi-column rendering (3 columns: Index, Name, Description)
-// 2. Mandatory header with column titles
-// 3. Scrollable body (vertical scrolling via ScrollArea)
+// 2. Mandatory header with column titles (FIXED, never scrolls)
+// 3. Scrollable body (vertical scrolling internal to ListView)
 // 4. Virtualized row rendering (10,000 rows, only ~34 realized)
 // 5. Hit-testing and selection (click selects row, selection highlighted)
 // 6. Diagnostics overlay (realized range, scroll_y, column count)
-// 7. Real scrollbars (visible track + thumb, draggable)
+//
+// ## Structural Model
+//
+// ListView is a closed composite with internal scroll:
+// - Header region: Fixed at top, never scrolled
+// - Body region: The ONLY scroll domain (internal scroll management)
+// - Footer region: Fixed at bottom, never scrolled (not implemented)
+//
+// ListView is NOT wrapped by ScrollArea. It manages its own scroll state.
 //
 // ## What This Demo Does NOT Prove (deferred)
 //
@@ -22,6 +30,7 @@
 // - Column sorting (interaction deferred)
 // - Horizontal scrolling (deferred)
 // - Keyboard navigation (deferred)
+// - External scrollbar (ListView manages scroll internally)
 //
 // =============================================================================
 
@@ -32,7 +41,6 @@ use halcyon::prelude::*;
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
 use halcyon::widgets::list_view::ListView;
-use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::tabular_view::column::ColumnId;
 use halcyon::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
@@ -204,35 +212,21 @@ impl Screen for ListViewDemoScreen {
 
         // Build widget tree:
         // Root (Flex column)
-        //   └─ ScrollArea (flexible, fills remaining space)
-        //        └─ ListView
+        //   └─ ListView (flexible, fills remaining space, manages its own scroll)
+        //
+        // NOTE: ListView is NOT wrapped by ScrollArea. It is a closed composite
+        // with internal scroll management:
+        // - Header: Fixed at top, never scrolled
+        // - Body: The ONLY scroll domain (internal scroll)
+        // - Footer: Fixed at bottom, never scrolled
         let tree_root = cx.tree.root.expect("Tree must have root");
         let root = cx
             .tree
             .add_child(tree_root, Box::new(Flex::column()), None, 0);
 
-        // ScrollArea with deferred wiring.
-        // Content size: header + full body content height for scrollbar thumb calculation.
-        // INV-SCROLL-EXTENT-1: Content extent = header_height + row_count * row_height.
-        let content_height = HEADER_HEIGHT + ROW_COUNT as f32 * ROW_HEIGHT;
-        let content_width = COL_INDEX_WIDTH + COL_NAME_WIDTH + COL_DESC_WIDTH;
-        let scroll_area =
-            ScrollArea::new_unwired().with_content_size(content_width, content_height);
-        let scroll_area_id = cx.tree.add_child(root, Box::new(scroll_area), None, 0);
-        cx.tree.set_flex(scroll_area_id, FlexParams::flexible(1.0));
-
-        // Add ListView as child of ScrollArea.
-        let list_view_id = cx
-            .tree
-            .add_child(scroll_area_id, Box::new(list_view), None, 0);
-
-        // Wire ScrollArea content to ListView.
-        // INV-SCROLL-SOT-1: ScrollArea owns scroll state, ListView receives via sync_scroll.
-        if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                scroll_area.wire_content(list_view_id);
-            }
-        }
+        // Add ListView directly as child of Flex (no ScrollArea wrapper).
+        let list_view_id = cx.tree.add_child(root, Box::new(list_view), None, 0);
+        cx.tree.set_flex(list_view_id, FlexParams::flexible(1.0));
 
         &mut self.placeholder
     }
@@ -255,19 +249,22 @@ impl Screen for ListViewDemoScreen {
         println!("  - Row height: {}px", ROW_HEIGHT);
         println!("  - Header height: {}px", HEADER_HEIGHT);
         println!();
+        println!("Structural model (INV-LV-DOMAIN-1):");
+        println!("  - Header: FIXED at top, never scrolls");
+        println!("  - Body: Scrollable region (internal scroll management)");
+        println!("  - Footer: FIXED at bottom, never scrolls (not implemented)");
+        println!();
         println!("Controls:");
-        println!("  - Mouse wheel: scroll (via ScrollArea)");
-        println!("  - Scrollbar drag: scroll (via ScrollArea)");
+        println!("  - Mouse wheel: scroll body (internal to ListView)");
         println!("  - Click: select row");
         println!();
         println!("Verification checklist (RFC-HAL-179A §6.1):");
         println!("  [ ] HEADER: 3 column titles visible at top");
+        println!("  [ ] HEADER FIXED: Header stays put when body scrolls");
         println!("  [ ] COLUMNS: Each row shows Index, Name, Description");
-        println!("  [ ] VIRTUALIZATION: Overlay shows realized count bounded (~34)");
-        println!("  [ ] SCROLL: realized range [N..M] changes smoothly with scroll");
-        println!("  [ ] SCROLLBAR: Vertical scrollbar visible with thumb");
-        println!("  [ ] HIT-TEST: Click row -> entire row highlights");
-        println!("  [ ] SCROLL SYNC: Overlay shows 'scroll_sync: OK'");
+        println!("  [ ] VIRTUALIZATION: Only visible rows realized");
+        println!("  [ ] SCROLL: Mouse wheel scrolls body content");
+        println!("  [ ] HIT-TEST: Click row -> row highlights (scroll applied once)");
         println!();
         println!("Close window to exit.");
         println!("=================================================");

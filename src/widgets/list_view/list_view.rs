@@ -56,22 +56,23 @@ use super::row_host::{DirtyOutcome, RowHost, RowWidgetState, UpdatePhase};
 // ListView Widget
 // =============================================================================
 
-/// ListView: Pure consumer over TabularSubstrate.
+/// ListView: Closed composite with Header + Body (scroll domain) + Footer.
 ///
-/// This widget is a structural container that:
-/// - Owns and configures a TabularSubstrate
-/// - Consumes substrate projections for rendering
-/// - Manages RowHost lifecycle (creates RowWidgetState entries keyed by RowId)
-/// - Manages CellHost lifecycle (creates CellWidgetState entries keyed by (RowId, ColumnId))
-/// - Forwards minimal intents to substrate (pointer down → SelectRow)
+/// ## Structural Model (INV-LV-DOMAIN-1)
 ///
-/// It does NOT:
-/// - Own row identity, order, selection, focus, navigation, data, or permissions
-/// - Store row indices between frames (INV-ROW-INDEX-EPHEMERAL)
-/// - Assume contiguous, finite, or in-memory data
-/// - Reorder, filter, or cache "visible rows"
-/// - Render actual cell content (skeleton: just backgrounds)
-/// - Handle keyboard navigation (deferred)
+/// ListView is a closed composite with three internal regions:
+/// - **Header region**: Fixed at top, never scrolled
+/// - **Body region**: The ONLY scroll domain, hosts TabularSubstrate body
+/// - **Footer region**: Fixed at bottom, never scrolled
+///
+/// ListView is NOT wrapped by ScrollArea. It manages its own scroll state
+/// for the Body region internally. This eliminates counter-scroll math.
+///
+/// ## Key Invariants
+///
+/// - INV-LV-DOMAIN-1: header.y=0, body.y=header.bottom, footer.bottom=listview.bottom
+/// - INV-LV-SCROLL-1: Scroll transform applied ONLY to Body painting/hit-testing
+/// - INV-PM-002-ONCE: Body scroll applied exactly once (paint and hit-test agree)
 ///
 /// ## RFC-HAL-189 Enforcement
 ///
@@ -104,11 +105,29 @@ pub struct ListView<S: DataSource> {
     /// Layout bounds (cached from last layout).
     layout_bounds: Size,
 
-    /// Viewport height (from constraints).
-    viewport_height: f32,
+    // =========================================================================
+    // INV-LV-DOMAIN-1: Internal region geometry (ListView-local coordinates)
+    // =========================================================================
+    /// Header region height (fixed, never scrolled).
+    header_height: f32,
 
-    /// Scroll Y position (received from external scroll sync).
-    scroll_y: f32,
+    /// Body region rect (scroll domain).
+    /// body_rect.y = header_height, body_rect.height = available - header - footer
+    body_rect: RectF,
+
+    /// Footer region height (fixed, never scrolled).
+    /// Currently 0 (footer not implemented).
+    footer_height: f32,
+
+    // =========================================================================
+    // INV-LV-SCROLL-1: Body-only scroll state
+    // =========================================================================
+    /// Body scroll Y position (owned by ListView, NOT received from ScrollArea).
+    /// Applied ONLY to body painting and hit-testing.
+    body_scroll_y: f32,
+
+    /// Maximum scroll Y (body content height - body viewport height).
+    max_scroll_y: f32,
 
     /// Item height (uniform for this skeleton).
     item_height: f32,
@@ -163,8 +182,13 @@ impl<S: DataSource> ListView<S> {
             row_host: RefCell::new(RowHost::new()),
             cell_host: RefCell::new(CellHost::new()),
             layout_bounds: Size::zero(),
-            viewport_height: 0.0,
-            scroll_y: 0.0,
+            // INV-LV-DOMAIN-1: Initialize region geometry
+            header_height: 24.0, // Default header height
+            body_rect: RectF::zero(),
+            footer_height: 0.0, // Footer not implemented yet
+            // INV-LV-SCROLL-1: Body scroll state
+            body_scroll_y: 0.0,
+            max_scroll_y: 0.0,
             item_height,
             column_titles: HashMap::new(),
             _phantom: PhantomData,
@@ -420,50 +444,75 @@ impl<S: DataSource> ListView<S> {
         //
         // INV-SCROLL-CLAMP: After identity death, scroll must be within [0, max_scroll]
         // to ensure ListView converges to a renderable state.
-        let content_height = self.substrate.content_height();
-        let viewport_height = self.substrate.body().viewport().height;
-        let max_scroll = (content_height - viewport_height).max(0.0);
-        self.scroll_y = self.scroll_y.clamp(0.0, max_scroll);
+        let body_content_height = self.substrate.body().content_height();
+        let body_viewport_height = self.substrate.body().viewport().height;
+        self.max_scroll_y = (body_content_height - body_viewport_height).max(0.0);
+        self.body_scroll_y = self.body_scroll_y.clamp(0.0, self.max_scroll_y);
 
         // Sync clamped scroll to substrate so realization uses correct position.
         self.substrate
-            .update_visible_range_from_scroll(self.scroll_y);
+            .update_visible_range_from_scroll(self.body_scroll_y);
     }
 
     // =========================================================================
-    // Scroll Sync (INV-SCROLL-SYNC)
+    // Body Scroll (INV-LV-SCROLL-1: Body-only scroll)
     // =========================================================================
 
-    /// Update scroll position from external scroll area.
+    /// Set body scroll position.
+    ///
+    /// INV-LV-SCROLL-1: Scroll applies ONLY to body content.
+    /// Header and footer are never scrolled.
     ///
     /// RFC-HAL-189: Scroll does NOT trigger recreation. Widgets survive scroll.
-    /// ListView does not own scroll state; it receives it from ScrollArea.
+    pub fn set_body_scroll_y(&mut self, scroll_y: f32) {
+        let clamped = scroll_y.clamp(0.0, self.max_scroll_y);
+        self.body_scroll_y = clamped;
+        self.substrate.set_scroll_y(clamped);
+    }
+
+    /// Get current body scroll Y.
+    pub fn body_scroll_y(&self) -> f32 {
+        self.body_scroll_y
+    }
+
+    /// Scroll body by delta (for wheel events).
     ///
-    /// INV-SCROLL-SINGLE-SOURCE: Forward to TabularSubstrate (matches List2 pattern).
-    /// Realization happens during layout(), not here.
+    /// INV-LV-SCROLL-1: Scroll delta applies to body only.
+    pub fn scroll_body_by(&mut self, delta_y: f32) {
+        let new_scroll = (self.body_scroll_y + delta_y).clamp(0.0, self.max_scroll_y);
+        if new_scroll != self.body_scroll_y {
+            self.body_scroll_y = new_scroll;
+            self.substrate.set_scroll_y(new_scroll);
+        }
+    }
+
+    /// Get maximum body scroll Y.
+    pub fn max_scroll_y(&self) -> f32 {
+        self.max_scroll_y
+    }
+
+    /// Legacy: Update scroll position (maps to body scroll for compatibility).
+    ///
+    /// DEPRECATED: Use set_body_scroll_y() directly.
     pub fn set_scroll_y(&mut self, scroll_y: f32) {
-        self.scroll_y = scroll_y;
-        self.substrate.set_scroll_y(scroll_y);
+        self.set_body_scroll_y(scroll_y);
     }
 
-    /// Get current scroll Y.
+    /// Legacy: Get current scroll Y (maps to body scroll for compatibility).
+    ///
+    /// DEPRECATED: Use body_scroll_y() directly.
     pub fn scroll_y(&self) -> f32 {
-        self.scroll_y
+        self.body_scroll_y
     }
 
-    /// Update visible range from external scroll offset (scroll sync entry point).
+    /// Legacy: Update visible range from scroll (maps to body scroll for compatibility).
     ///
-    /// Called by the engine's scroll sync mechanism to propagate ScrollArea's
-    /// scroll offset to ListView's embedded TabularSubstrate.
-    ///
-    /// Returns true if the visible range changed (caller should mark layout dirty).
-    ///
-    /// INV-SCROLL-SOT-1: ListView receives scroll state from ScrollArea (single source of truth).
-    /// INV-SCROLL-REALIZE-1: Does NOT call prepare_evaluation here - that happens in layout().
-    /// This matches List2's pattern: sync just stores scroll_y, layout does realization.
+    /// DEPRECATED: ListView now owns its scroll state.
+    /// Returns true if the visible range changed.
     pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
-        self.scroll_y = scroll_y;
-        self.substrate.update_visible_range_from_scroll(scroll_y)
+        let old = self.body_scroll_y;
+        self.set_body_scroll_y(scroll_y);
+        self.body_scroll_y != old
     }
 
     /// Get total content height.
@@ -635,24 +684,62 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         self.layout_bounds = Size::new(available_width, available_height);
 
-        // RFC-HAL-179: Header is mandatory, body starts below header.
-        let header_height = self.substrate.header().height();
-        let body_height = (available_height - header_height).max(0.0);
-        self.viewport_height = body_height;
+        // =====================================================================
+        // INV-LV-DOMAIN-1: Partition into Header, Body, Footer regions
+        // =====================================================================
+        //
+        // This is ListView acting as a CONTAINER, not forbidden spatial math.
+        // ListView owns its internal layout partitioning.
+        //
+        // header_rect.y = 0 (top of ListView)
+        // body_rect.y = header_height
+        // footer_rect.bottom() = available_height
+        // body_rect.height = available_height - header_height - footer_height
 
-        // Configure substrate body viewport (Y offset by header height).
-        let viewport = RectF::new(0.0, header_height, available_width, body_height);
-        self.substrate.set_body_viewport(viewport);
+        // Get header height from substrate (header owns its height).
+        self.header_height = self.substrate.header().height();
+
+        // Footer height (not implemented yet, always 0).
+        self.footer_height = 0.0;
+
+        // Body height: remaining space after header and footer.
+        let body_height = (available_height - self.header_height - self.footer_height).max(0.0);
+
+        // Body rect in ListView-local coordinates.
+        // INV-LV-DOMAIN-1: body.y = header.bottom()
+        self.body_rect = RectF::new(0.0, self.header_height, available_width, body_height);
+
+        // =====================================================================
+        // Configure substrate body viewport
+        // =====================================================================
+        // The viewport Y is 0 (body-local), not header_height.
+        // This is because the body is its own coordinate space.
+        let body_viewport = RectF::new(0.0, 0.0, available_width, body_height);
+        self.substrate.set_body_viewport(body_viewport);
+
+        // =====================================================================
+        // INV-LV-SCROLL-1: Compute max scroll for body
+        // =====================================================================
+        let body_content_height = self.substrate.body().content_height();
+        self.max_scroll_y = (body_content_height - body_height).max(0.0);
+
+        // Clamp current scroll to valid range.
+        if self.body_scroll_y > self.max_scroll_y {
+            self.body_scroll_y = self.max_scroll_y;
+            self.substrate.set_scroll_y(self.body_scroll_y);
+        }
 
         // Prepare evaluation (resolve geometry, realize visible rows).
         self.substrate.prepare_evaluation(available_width);
 
-        // Content height is body only (header is fixed, not scrollable).
-        let content_height = self.substrate.content_height();
-
-        // Layout result: viewport-sized, content may overflow.
-        let size = Size::new(available_width, available_height.min(content_height));
-        let content_size = Size::new(available_width, content_height);
+        // =====================================================================
+        // Layout result: ListView fills allocated space
+        // =====================================================================
+        // Content size includes header + body content (for external scroll info).
+        // But ListView handles scrolling internally now.
+        let size = Size::new(available_width, available_height);
+        let total_content_height = self.header_height + body_content_height + self.footer_height;
+        let content_size = Size::new(available_width, total_content_height);
         LayoutResult::new(size, content_size)
     }
 
@@ -670,29 +757,34 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let text_padding = cx.theme.list_geom.padding_x;
         let font_size = cx.theme.typography.font_size;
 
-        // Get header height for layout calculations.
-        let header_height = self.substrate.header().height();
+        // =====================================================================
+        // INV-LV-DOMAIN-1: Region positions in widget coordinates
+        // =====================================================================
+        // header_rect.y = rect.y (fixed at top)
+        // body_rect.y = rect.y + header_height
+        // footer_rect.y = rect.y + header_height + body_height
+
+        let header_y = rect.y; // INV-LV-SCROLL-1: Header NOT scrolled
+        let body_y = rect.y + self.header_height;
+        let body_height = self.body_rect.height;
+        // footer_y would be rect.y + header_height + body_height (if footer existed)
 
         // =====================================================================
-        // HEADER PAINTING (RFC-HAL-179: Header is mandatory, stays fixed)
+        // HEADER PAINTING (INV-LV-SCROLL-1: Never scrolled)
         // =====================================================================
-        // Header must stay fixed while body scrolls. Since ScrollArea applies
-        // scroll transform to entire coordinate system, we counteract by adding
-        // scroll_y to header position.
-        let header_y = rect.y + self.scroll_y;
-        let header_rect = RectF::new(rect.x, header_y, rect.width, header_height);
+        let header_rect = RectF::new(rect.x, header_y, rect.width, self.header_height);
         cx.scene
             .push_rect(header_rect, cx.theme.colors.surfaces.level2, 0, None);
 
         // Paint header cells using geometry slots.
         for slot in self.substrate.geometry_view().header_slots() {
-            let cell_rect = RectF::new(rect.x + slot.x, header_y, slot.width, header_height);
+            let cell_rect = RectF::new(rect.x + slot.x, header_y, slot.width, self.header_height);
 
             // Get title from our map.
             if let Some(title) = self.column_titles.get(&slot.column_id) {
                 // Paint title text, vertically centered.
                 let run = cx.text_engine.shape(title, font_size);
-                let text_y = header_y + (header_height - run.height) / 2.0;
+                let text_y = header_y + (self.header_height - run.height) / 2.0;
 
                 // Header text uses secondary color for visual hierarchy.
                 cx.text_engine.draw(
@@ -706,20 +798,26 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
             // Paint column separator at right edge.
             let sep_x = cell_rect.right() - 1.0;
-            let sep_rect = RectF::new(sep_x, header_y, 1.0, header_height);
+            let sep_rect = RectF::new(sep_x, header_y, 1.0, self.header_height);
             cx.scene
                 .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
         }
 
         // Paint header bottom border.
         let header_border_rect =
-            RectF::new(rect.x, header_y + header_height - 1.0, rect.width, 1.0);
+            RectF::new(rect.x, header_y + self.header_height - 1.0, rect.width, 1.0);
         cx.scene
             .push_rect(header_border_rect, cx.theme.colors.borders.subtle, 0, None);
 
         // =====================================================================
-        // BODY PAINTING (RFC-HAL-179: Multi-column cells)
+        // BODY PAINTING (INV-LV-SCROLL-1: Scroll applied here, exactly once)
         // =====================================================================
+        //
+        // INV-PM-002-ONCE: Body scroll transform applied exactly once.
+        // Row y_offset is in body-content space. We transform to widget space:
+        //   widget_y = body_y + (row_y_offset - body_scroll_y)
+        //
+        // This places rows at their scrolled position within the body region.
 
         // Get realized rows from substrate projection.
         // INV-ROW-INDEX-EPHEMERAL: We iterate realized_rows, not a cached index list.
@@ -761,19 +859,20 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Relaxed: allow 0 realized rows if no columns configured yet.
         let column_count = self.substrate.column_model().len();
         #[cfg(debug_assertions)]
-        if realized_count == 0 && self.viewport_height > 0.0 && total_rows > 0 && column_count > 0 {
+        if realized_count == 0 && body_height > 0.0 && total_rows > 0 && column_count > 0 {
             panic!(
-                "RFC-PM-001 VIOLATION: 0 realized rows with viewport_height={} total_rows={}",
-                self.viewport_height, total_rows
+                "RFC-PM-001 VIOLATION: 0 realized rows with body_height={} total_rows={}",
+                body_height, total_rows
             );
         }
 
         // Paint rows in projection order (substrate determines order).
         // NO visibility filtering - realized_rows are already the visible set.
         for row_projection in realized_rows {
-            // Row Y is relative to body origin (header_height already baked into y_offset
-            // by substrate viewport, but we paint relative to rect.y).
-            let row_y = rect.y + row_projection.y_offset;
+            // INV-PM-002-ONCE: Apply body scroll transform exactly once.
+            // row_projection.y_offset is in body-content space (0 = first row top).
+            // Transform to widget space: body_y + y_offset - scroll_y
+            let row_y = body_y + row_projection.y_offset - self.body_scroll_y;
             let row_height = row_projection.height;
             let row_width = rect.width;
             let row_rect = RectF::new(rect.x, row_y, row_width, row_height);
@@ -809,7 +908,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             // Paint each cell using geometry slots.
             for slot in self.substrate.geometry_view().body_slots() {
                 let cell_x = rect.x + slot.x;
-                let cell_width = slot.width;
+                let _cell_width = slot.width; // For future text clipping
 
                 // Read cell value from adapter.
                 let cell_value = self
@@ -839,13 +938,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         // Paint vertical column separators extending through the body.
         // These align with header separators for visual continuity.
-        let body_top = header_y + header_height;
-        let body_bottom = rect.y + rect.height;
-        let separator_height = body_bottom - body_top;
+        // INV-LV-DOMAIN-1: body_y is already computed from header position.
+        let separator_height = body_height;
         if separator_height > 0.0 {
             for slot in self.substrate.geometry_view().header_slots() {
                 let sep_x = rect.x + slot.x + slot.width - 1.0;
-                let sep_rect = RectF::new(sep_x, body_top, 1.0, separator_height);
+                let sep_rect = RectF::new(sep_x, body_y, 1.0, separator_height);
                 cx.scene
                     .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
             }
@@ -858,22 +956,71 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             return false;
         }
 
-        // Minimal intent forwarding: pointer down → SelectRow.
+        // Get widget bounds for coordinate conversion.
+        let Some(rect) = cx.widget_global_rect() else {
+            return false;
+        };
+
+        // =====================================================================
+        // INV-LV-SCROLL-1: Handle scroll events for body scrolling
+        // =====================================================================
+        if let Event::Pointer(pe) = event {
+            if let PointerEventKind::Scroll {
+                delta_x: _,
+                delta_y,
+            } = pe.kind
+            {
+                // Scroll the body by wheel delta.
+                // Negative delta_y from wheel means scroll up (subtract from scroll_y).
+                // The delta is already in pixels from the event.
+                let old_scroll = self.body_scroll_y;
+                self.scroll_body_by(-delta_y);
+
+                // Mark layout dirty if scroll changed (for re-realization).
+                if self.body_scroll_y != old_scroll {
+                    cx.invalidate_layout();
+                }
+
+                return true;
+            }
+        }
+
+        // =====================================================================
+        // Handle pointer events (click → selection)
+        // =====================================================================
         if let Event::Pointer(pe) = event {
             if pe.kind == PointerEventKind::Down {
-                // Get widget bounds for coordinate conversion.
-                let Some(rect) = cx.widget_global_rect() else {
-                    return false;
-                };
-
                 // RFC-PM-002: Compute widget-local coordinates.
-                // absolute_paint_rect does NOT include scroll offset.
-                // body_hit_test() adds scroll internally — do NOT subtract scroll here.
                 let local_x = pe.global_pos.0 - rect.x;
                 let local_y = pe.global_pos.1 - rect.y;
 
+                // INV-LV-DOMAIN-1: Check which region was clicked.
+                // Header: local_y < header_height
+                // Body: header_height <= local_y < header_height + body_height
+                // Footer: local_y >= header_height + body_height
+
+                if local_y < self.header_height {
+                    // Header click - no action for now (future: sort, resize)
+                    return false;
+                }
+
+                if local_y >= self.header_height + self.body_rect.height {
+                    // Footer click - no action for now
+                    return false;
+                }
+
+                // Body click - convert to body-local coordinates for hit-test.
+                // INV-PM-002-ONCE: The body hit-test adds scroll internally.
+                // We pass body-local Y (subtract header_height).
+                let body_local_y = local_y - self.header_height;
+
+                // Create a temporary viewport-adjusted coordinate for hit-test.
+                // The substrate body_hit_test expects widget-local coords where
+                // viewport.y is the header offset. But we've changed the viewport
+                // to start at y=0. So we pass coords adjusted for the body region.
+
                 // Use substrate body hit test (returns CellId with row_id).
-                if let Some(hit_result) = self.substrate.body_hit_test(local_x, local_y) {
+                if let Some(hit_result) = self.substrate.body_hit_test(local_x, body_local_y) {
                     // Extract row_id from hit result.
                     let row_id = match hit_result {
                         crate::widgets::tabular_view::body::BodyHitResult::Cell(cell_id) => {
@@ -926,7 +1073,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
     }
 
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
-        // INV-SCROLL-SOT-1: Receive scroll state from ScrollArea (single source of truth).
+        // Legacy compatibility: sync_scroll maps to body scroll.
+        // ListView now owns its scroll state, but this allows external
+        // coordination if needed.
         self.update_visible_range_from_scroll(scroll_y)
     }
 
