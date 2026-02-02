@@ -1,6 +1,13 @@
 // =============================================================================
-// RFC-HAL-187/188/189: ListView — Pure TabularSubstrate Consumer
+// RFC-HAL-187/188/189/192: ListView — Closed Composite (Direct Substrate Only)
 // =============================================================================
+//
+// RFC-HAL-192 LOCK: ListView is a closed composite per RFC-HAL-190 Appendix A.
+//
+// FORBIDDEN (enforced by source scan test):
+// - cx.authority<T>()   — ListView owns its substrate; no ancestor lookup
+// - cx.emit_intent()    — ListView calls self.substrate.handle_intent() directly
+// - AuthorityOwner      — ListView is not an authority provider
 //
 // This is a SKELETON implementation proving the architecture.
 // It demonstrates that a ListView can exist without owning any semantics.

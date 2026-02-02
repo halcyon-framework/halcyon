@@ -33,6 +33,7 @@
 //! - `listview_smoke`: ListView skeleton rendering, invalidation, substrate authority
 //! - `listview_dirty_enforcement`: row/cell reuse + dirty flag enforcement
 //! - `listview_data_contract`: ListView data contract wiring verification
+//! - `listview_closed_composite_lock`: RFC-HAL-192 forbidden API source scan
 //! - `treeview_smoke`: TreeView skeleton validation (second substrate consumer)
 
 #![cfg(test)]
@@ -45,6 +46,7 @@ mod focus_scroll_neutrality;
 mod interaction_domain_isolation;
 mod linked_scroll_engine;
 mod list_item_rebind;
+mod listview_closed_composite_lock;
 mod listview_data_contract;
 mod listview_dirty_enforcement;
 mod listview_smoke;
