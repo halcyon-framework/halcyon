@@ -233,7 +233,8 @@ impl Screen for ListViewDemoScreen {
         cx.tree.set_flex(list_view_id, FlexParams::flexible(1.0));
 
         // Add ScrollArea (unwired) as child of ListView.
-        let scroll_area = ScrollArea::new_unwired();
+        // Disable vertical inset so body content touches header directly.
+        let scroll_area = ScrollArea::new_unwired().with_vertical_inset(false);
         let scroll_area_id = cx
             .tree
             .add_child(list_view_id, Box::new(scroll_area), None, 0);

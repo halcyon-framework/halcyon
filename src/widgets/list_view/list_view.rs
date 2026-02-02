@@ -201,6 +201,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.list_geom.padding_x;
 
+        // ScrollArea positions body content at root_inset. Apply same offset to header
+        // so columns align with body cells.
+        let root_inset = cx.theme.geometry.root_inset;
+
         // =====================================================================
         // HEADER PAINTING (fixed at top)
         // =====================================================================
@@ -209,9 +213,14 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         cx.scene
             .push_rect(header_rect, cx.theme.colors.surfaces.level2, 0, None);
 
-        // Paint header cells.
+        // Paint header cells (offset by root_inset to align with body).
         for slot in core.substrate.geometry_view().header_slots() {
-            let cell_rect = RectF::new(rect.x + slot.x, header_y, slot.width, self.header_height);
+            let cell_rect = RectF::new(
+                rect.x + root_inset + slot.x,
+                header_y,
+                slot.width,
+                self.header_height,
+            );
 
             if let Some(title) = core.column_titles.get(&slot.column_id) {
                 let run = cx.text_engine.shape(title, font_size);
@@ -254,12 +263,14 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
     ) {
         let core = self.core.borrow();
 
-        // Paint column separators spanning full height (header + body).
-        // Painted in overlay so they appear on top of body content.
-        let total_height = self.header_height + self.body_rect.height;
+        // Same root_inset offset as header painting to align separators.
+        let root_inset = cx.theme.geometry.root_inset;
+
+        // Paint column separators spanning header only.
+        // Body separators are painted by ListViewBody (inside ScrollArea clipping).
         for slot in core.substrate.geometry_view().header_slots() {
-            let sep_x = rect.x + slot.x + slot.width - 1.0;
-            let sep_rect = RectF::new(sep_x, rect.y, 1.0, total_height);
+            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
+            let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
             cx.scene
                 .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
         }

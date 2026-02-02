@@ -114,6 +114,9 @@ pub struct ScrollArea {
     /// INV-ROOT-INSET-SCROLLABLE: Used to position child at (root_inset, root_inset).
     /// Clip origin is (0, 0), so the inset is visible at scroll=0 and scrolls away.
     content_offset: f32,
+    /// Whether to apply vertical inset (top/bottom padding).
+    /// Default: true. Set to false for ListView body where content should touch header.
+    use_vertical_inset: bool,
 }
 
 impl ScrollArea {
@@ -150,7 +153,15 @@ impl ScrollArea {
             warned_no_tight_constraints: false,
             container_size: Size::zero(),
             content_offset: 0.0,
+            use_vertical_inset: true,
         }
+    }
+
+    /// Disable vertical inset (top/bottom padding).
+    /// Use for ListView body where content should touch the header directly.
+    pub fn with_vertical_inset(mut self, enabled: bool) -> Self {
+        self.use_vertical_inset = enabled;
+        self
     }
 
     /// Wire the content NodeId (RFC-HAL-154: deferred wiring phase only).
@@ -980,22 +991,30 @@ impl Widget for ScrollArea {
         // ScrollArea consumes root_inset here (and ONLY here) to position content.
         // - Scrollbars use container_size (full allocation) for their track/thumb.
         // - Content constraints use content_viewport_size (container minus inset).
-        // - Child positioned at (root_inset, root_inset) in container.
+        // - Child positioned at (inset_x, inset_y) in container.
         // - Clip at (0, 0) so inset is visible at scroll=0 and scrolls away.
         // - viewport_extent = container; content_extent = child + 2*inset.
         // =======================================================================
         let root_inset = cx.theme.geometry.root_inset;
+        // Horizontal inset always applied (for scrollbar). Vertical inset is optional
+        // (disabled for ListView body where content should touch header).
+        let inset_x = root_inset;
+        let inset_y = if self.use_vertical_inset {
+            root_inset
+        } else {
+            0.0
+        };
         let content_viewport_size = Size::new(
-            (container_size.width - 2.0 * root_inset).max(0.0),
-            (container_size.height - 2.0 * root_inset).max(0.0),
+            (container_size.width - 2.0 * inset_x).max(0.0),
+            (container_size.height - 2.0 * inset_y).max(0.0),
         );
 
         // Cache geometry for scrollbar hit testing and child positioning.
         // - container_size: scrollbar positioning uses full allocation
-        // - content_offset: child positioned at (offset, offset); clip at (0,0)
+        // - content_offset: child positioned at (offset_x, offset_y); clip at (0,0)
         // INV-ROOT-INSET-SCROLLABLE: content_offset positions child, NOT clip origin.
         self.container_size = container_size;
-        self.content_offset = root_inset;
+        self.content_offset = root_inset; // Used for scrollbar positioning (horizontal)
 
         // Track old extents for drag cancellation check
         let old_viewport = self.state.viewport_extent;
@@ -1047,10 +1066,10 @@ impl Widget for ScrollArea {
             content_viewport_size.height
         );
 
-        // Position content at (inset, inset) - scrollbars remain at container edges
+        // Position content at (inset_x, inset_y) - scrollbars remain at container edges
         cx.set_child_rect(
             content,
-            RectF::new(root_inset, root_inset, child_rect_width, child_rect_height),
+            RectF::new(inset_x, inset_y, child_rect_width, child_rect_height),
         );
 
         // Stage 2.8: Only update scroll metrics on the final/tight pass.
@@ -1077,10 +1096,10 @@ impl Widget for ScrollArea {
                 content_size.width.is_finite() && content_size.height.is_finite(),
                 "Child returned INFINITY content_size; this should not happen with finite constraints"
             );
-            // INV-ROOT-INSET-SCROLLABLE: Expand content by 2*root_inset (top + bottom padding).
+            // INV-ROOT-INSET-SCROLLABLE: Expand content by inset (horizontal + optional vertical).
             let expanded_content = Size::new(
-                content_size.width + 2.0 * root_inset,
-                content_size.height + 2.0 * root_inset,
+                content_size.width + 2.0 * inset_x,
+                content_size.height + 2.0 * inset_y,
             );
             self.state.set_content_extent(expanded_content);
 
