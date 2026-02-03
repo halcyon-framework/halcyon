@@ -39,6 +39,20 @@ pub struct ListViewBody<S: DataSource> {
     id: WidgetInternalId,
     /// Shared core state with ListView.
     core: Rc<RefCell<ListViewCore<S>>>,
+
+    // =========================================================================
+    // RFC-HAL-135: Drag Selection State (mirrors List2)
+    // =========================================================================
+    /// Drag selection active.
+    drag_active: bool,
+    /// Drag anchor index (row where drag started).
+    drag_anchor: Option<usize>,
+    /// Last index during drag (for change detection).
+    drag_last_index: Option<usize>,
+    /// Whether drag extended selection (moved to different row).
+    drag_did_extend: bool,
+    /// Whether this drag started with Shift modifier.
+    drag_is_shift: bool,
 }
 
 impl<S: DataSource> ListViewBody<S> {
@@ -46,7 +60,44 @@ impl<S: DataSource> ListViewBody<S> {
         Self {
             id: WidgetInternalId::new(),
             core,
+            drag_active: false,
+            drag_anchor: None,
+            drag_last_index: None,
+            drag_did_extend: false,
+            drag_is_shift: false,
         }
+    }
+
+    // =========================================================================
+    // Hit Testing
+    // =========================================================================
+
+    /// Hit-test to find the row index at a given local Y coordinate.
+    /// Returns None if outside content.
+    fn hit_test_item(&self, local_y: f32) -> Option<usize> {
+        let core = self.core.borrow();
+        // Hit-test using substrate (handles scroll offset internally).
+        let hit_result = core.substrate.body_hit_test(0.0, local_y)?;
+        let row_id = match hit_result {
+            crate::widgets::tabular_view::body::BodyHitResult::Cell(cell_id) => cell_id.row_id,
+            crate::widgets::tabular_view::body::BodyHitResult::TreeControl { row_index } => {
+                core.substrate.row_model().get(row_index)?
+            }
+        };
+        core.row_id_to_index(row_id)
+    }
+
+    // =========================================================================
+    // Drag State Cleanup
+    // =========================================================================
+
+    /// Finalize drag and clean up transient drag state.
+    fn finalize_drag(&mut self) {
+        self.drag_active = false;
+        self.drag_anchor = None;
+        self.drag_last_index = None;
+        self.drag_did_extend = false;
+        self.drag_is_shift = false;
     }
 }
 
@@ -187,63 +238,122 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        if phase != EventPhase::Target {
-            return false;
-        }
-
         let Some(rect) = cx.widget_global_rect() else {
             return false;
         };
 
-        // Handle pointer events for selection.
+        // Handle pointer events for selection and drag.
         if let Event::Pointer(pe) = event {
-            if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary) {
-                let local_x = pe.global_pos.0 - rect.x;
-                let local_y = pe.global_pos.1 - rect.y;
+            // Compute local coordinates for hit-testing.
+            let _local_x = pe.global_pos.0 - rect.x;
+            let local_y = pe.global_pos.1 - rect.y;
 
-                let mut core = self.core.borrow_mut();
-
-                // Hit-test using substrate.
-                if let Some(hit_result) = core.substrate.body_hit_test(local_x, local_y) {
-                    let row_id = match hit_result {
-                        crate::widgets::tabular_view::body::BodyHitResult::Cell(cell_id) => {
-                            cell_id.row_id
-                        }
-                        crate::widgets::tabular_view::body::BodyHitResult::TreeControl {
-                            row_index,
-                        } => {
-                            if let Some(row_id) = core.substrate.row_model().get(row_index) {
-                                row_id
-                            } else {
-                                return false;
+            match pe.kind {
+                // =============================================================
+                // Move: Drag selection update (Capture + Target phases)
+                // =============================================================
+                PointerEventKind::Move => {
+                    if phase == EventPhase::Capture || phase == EventPhase::Target {
+                        if self.drag_active {
+                            let hit_index = self.hit_test_item(local_y);
+                            if let (Some(_anchor), Some(current)) = (self.drag_anchor, hit_index) {
+                                if self.drag_last_index != hit_index {
+                                    // Extend selection to current row.
+                                    let mut core = self.core.borrow_mut();
+                                    core.action_drag_select(current);
+                                    if self.drag_anchor != hit_index {
+                                        self.drag_did_extend = true;
+                                    }
+                                    self.drag_last_index = hit_index;
+                                }
                             }
                         }
-                    };
-
-                    // Get row index for action methods.
-                    let Some(index) = core.row_id_to_index(row_id) else {
-                        return false;
-                    };
-
-                    // Detect modifiers.
-                    let is_ctrl_or_cmd = pe.modifiers.ctrl || pe.modifiers.meta;
-                    let is_shift = pe.modifiers.shift;
-
-                    // Handle selection based on modifiers.
-                    if is_ctrl_or_cmd {
-                        core.action_ctrl_click(index);
-                    } else if is_shift {
-                        core.action_shift_click(index);
-                    } else {
-                        core.action_click(index);
                     }
-
-                    return true;
+                    false
                 }
-            }
-        }
 
-        false
+                // =============================================================
+                // Down: Start drag session (Target phase for ListViewBody)
+                // =============================================================
+                PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
+                    if phase == EventPhase::Target {
+                        let hit_index = self.hit_test_item(local_y);
+
+                        if let Some(idx) = hit_index {
+                            let is_ctrl_or_cmd = pe.modifiers.ctrl || pe.modifiers.meta;
+                            let is_shift = pe.modifiers.shift;
+
+                            let mut core = self.core.borrow_mut();
+
+                            if is_ctrl_or_cmd {
+                                // Ctrl+click: toggle selection, no drag.
+                                core.action_ctrl_click(idx);
+                            } else if is_shift {
+                                // Shift+click: set anchor at clicked row, then start drag session.
+                                // This anchors the drag at the shift+clicked row, not the previous anchor.
+                                core.action_click(idx); // Sets substrate anchor to idx
+                                drop(core); // Release borrow before cx call
+                                cx.capture_pointer(PointerButton::Primary);
+                                self.drag_active = true;
+                                self.drag_anchor = Some(idx);
+                                self.drag_last_index = Some(idx);
+                                self.drag_did_extend = false;
+                                self.drag_is_shift = true;
+                            } else {
+                                // Plain click: select row and set substrate anchor,
+                                // then start drag session.
+                                core.action_click(idx);
+                                // Capture pointer to receive Move/Up events during drag.
+                                drop(core); // Release borrow before cx call
+                                cx.capture_pointer(PointerButton::Primary);
+                                self.drag_active = true;
+                                self.drag_anchor = Some(idx);
+                                self.drag_last_index = Some(idx);
+                                self.drag_did_extend = false;
+                                self.drag_is_shift = false;
+                            }
+                        } else {
+                            // Clicked empty space - finalize any drag session.
+                            self.finalize_drag();
+                        }
+                    }
+                    false
+                }
+
+                // =============================================================
+                // Up: End drag session (Capture + Target phases)
+                // =============================================================
+                PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
+                    if phase == EventPhase::Capture || phase == EventPhase::Target {
+                        if self.drag_active {
+                            let did_extend = self.drag_did_extend;
+                            let anchor_idx = self.drag_anchor;
+                            let was_shift = self.drag_is_shift;
+
+                            // Clear drag state.
+                            self.finalize_drag();
+
+                            if was_shift && !did_extend {
+                                // Shift+click with no drag movement: perform shift-click.
+                                if let Some(idx) = anchor_idx {
+                                    let mut core = self.core.borrow_mut();
+                                    core.action_shift_click(idx);
+                                }
+                            }
+                            // Shift gestures never activate, return consumed.
+                            if was_shift {
+                                return true;
+                            }
+                        }
+                    }
+                    false
+                }
+
+                _ => false,
+            }
+        } else {
+            false
+        }
     }
 
     fn debug_type_name(&self) -> &'static str {

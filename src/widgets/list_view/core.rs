@@ -213,6 +213,22 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    /// Drag selection: extend range from anchor to current index.
+    /// Called during drag move to update selection.
+    pub fn action_drag_select(&mut self, index: usize) {
+        if self.selection_mode != SelectionMode::Multi {
+            return;
+        }
+
+        if let Some(row_id) = self.index_to_row_id(index) {
+            self.substrate
+                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
+                    row_id,
+                }));
+            self.set_focus(index);
+        }
+    }
+
     // =========================================================================
     // Keyboard Navigation
     // =========================================================================
