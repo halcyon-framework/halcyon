@@ -300,17 +300,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                                 self.drag_did_extend = false;
                                 self.drag_is_shift = true;
                             } else {
-                                // Plain click: select row and set substrate anchor,
-                                // then start drag session.
+                                // Plain click: select row only, no drag range selection.
                                 core.action_click(idx);
-                                // Capture pointer to receive Move/Up events during drag.
-                                drop(core); // Release borrow before cx call
-                                cx.capture_pointer(PointerButton::Primary);
-                                self.drag_active = true;
-                                self.drag_anchor = Some(idx);
-                                self.drag_last_index = Some(idx);
-                                self.drag_did_extend = false;
-                                self.drag_is_shift = false;
                             }
                         } else {
                             // Clicked empty space - finalize any drag session.
