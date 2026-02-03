@@ -15,7 +15,7 @@ use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
 use crate::widgets::tabular_view::data_adapter::{DataAdapter, DataSource};
 use crate::widgets::tabular_view::intents::{FocusIntent, SelectionIntent, TabularIntent};
-use crate::widgets::tabular_view::row::RowId;
+pub use crate::widgets::tabular_view::row::RowId;
 
 /// Core state shared between ListView and ListViewBody.
 pub struct ListViewCore<S: DataSource> {
@@ -227,6 +227,59 @@ impl<S: DataSource> ListViewCore<S> {
                 }));
             self.set_focus(index);
         }
+    }
+
+    // =========================================================================
+    // RowId-based Selection Operations (invariant-safe under reordering)
+    // =========================================================================
+
+    /// Set focus to a row by RowId.
+    pub fn set_focus_by_row_id(&mut self, row_id: RowId) {
+        if let Some(col_id) = self.first_column_id() {
+            self.substrate
+                .handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+                    row_id,
+                    column_id: col_id,
+                }));
+
+            // Request scroll to reveal the focused row.
+            if let Some(index) = self.row_id_to_index(row_id) {
+                if let Some(scroll_y) = self.substrate.compute_scroll_to_reveal_index(index) {
+                    self.requested_scroll_y = Some(scroll_y);
+                }
+            }
+        }
+    }
+
+    /// Select a single row by RowId (click without modifiers).
+    pub fn action_select_row(&mut self, row_id: RowId) {
+        self.substrate
+            .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
+                row_id,
+            }));
+        self.set_focus_by_row_id(row_id);
+    }
+
+    /// Extend selection to a row by RowId (shift-click or drag).
+    pub fn action_extend_to_row(&mut self, row_id: RowId) {
+        if self.selection_mode == SelectionMode::Single {
+            self.action_select_row(row_id);
+            return;
+        }
+        self.substrate
+            .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
+                row_id,
+            }));
+        self.set_focus_by_row_id(row_id);
+    }
+
+    /// Toggle selection of a row by RowId (ctrl-click).
+    pub fn action_toggle_row(&mut self, row_id: RowId) {
+        self.substrate
+            .handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
+                row_id,
+            }));
+        self.set_focus_by_row_id(row_id);
     }
 
     // =========================================================================

@@ -29,7 +29,7 @@ use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, ValueState};
 
-use super::core::ListViewCore;
+use super::core::{ListViewCore, RowId};
 
 /// Body widget that renders rows inside ScrollArea.
 ///
@@ -42,13 +42,14 @@ pub struct ListViewBody<S: DataSource> {
 
     // =========================================================================
     // RFC-HAL-135: Drag Selection State (mirrors List2)
+    // Uses RowId (not index) for invariant-safety under reordering.
     // =========================================================================
     /// Drag selection active.
     drag_active: bool,
-    /// Drag anchor index (row where drag started).
-    drag_anchor: Option<usize>,
-    /// Last index during drag (for change detection).
-    drag_last_index: Option<usize>,
+    /// Drag anchor row (row where drag started).
+    drag_anchor: Option<RowId>,
+    /// Last row during drag (for change detection).
+    drag_last: Option<RowId>,
     /// Whether drag extended selection (moved to different row).
     drag_did_extend: bool,
     /// Whether this drag started with Shift modifier.
@@ -62,7 +63,7 @@ impl<S: DataSource> ListViewBody<S> {
             core,
             drag_active: false,
             drag_anchor: None,
-            drag_last_index: None,
+            drag_last: None,
             drag_did_extend: false,
             drag_is_shift: false,
         }
@@ -72,19 +73,20 @@ impl<S: DataSource> ListViewBody<S> {
     // Hit Testing
     // =========================================================================
 
-    /// Hit-test to find the row index at a given local Y coordinate.
+    /// Hit-test to find the RowId at a given local Y coordinate.
     /// Returns None if outside content.
-    fn hit_test_item(&self, local_y: f32) -> Option<usize> {
+    fn hit_test_row(&self, local_y: f32) -> Option<RowId> {
         let core = self.core.borrow();
         // Hit-test using substrate (handles scroll offset internally).
         let hit_result = core.substrate.body_hit_test(0.0, local_y)?;
-        let row_id = match hit_result {
-            crate::widgets::tabular_view::body::BodyHitResult::Cell(cell_id) => cell_id.row_id,
-            crate::widgets::tabular_view::body::BodyHitResult::TreeControl { row_index } => {
-                core.substrate.row_model().get(row_index)?
+        match hit_result {
+            crate::widgets::tabular_view::body::BodyHitResult::Cell(cell_id) => {
+                Some(cell_id.row_id)
             }
-        };
-        core.row_id_to_index(row_id)
+            crate::widgets::tabular_view::body::BodyHitResult::TreeControl { row_index } => {
+                core.substrate.row_model().get(row_index)
+            }
+        }
     }
 
     // =========================================================================
@@ -95,7 +97,7 @@ impl<S: DataSource> ListViewBody<S> {
     fn finalize_drag(&mut self) {
         self.drag_active = false;
         self.drag_anchor = None;
-        self.drag_last_index = None;
+        self.drag_last = None;
         self.drag_did_extend = false;
         self.drag_is_shift = false;
     }
@@ -255,16 +257,20 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 PointerEventKind::Move => {
                     if phase == EventPhase::Capture || phase == EventPhase::Target {
                         if self.drag_active {
-                            let hit_index = self.hit_test_item(local_y);
-                            if let (Some(_anchor), Some(current)) = (self.drag_anchor, hit_index) {
-                                if self.drag_last_index != hit_index {
-                                    // Extend selection to current row.
+                            let hit_row = self.hit_test_row(local_y);
+                            if let (Some(anchor), Some(current_row)) = (self.drag_anchor, hit_row) {
+                                if self.drag_last != hit_row {
                                     let mut core = self.core.borrow_mut();
-                                    core.action_drag_select(current);
-                                    if self.drag_anchor != hit_index {
+                                    // On first extension, set anchor to drag start row.
+                                    if !self.drag_did_extend {
+                                        core.action_select_row(anchor);
+                                    }
+                                    // Extend selection to current row.
+                                    core.action_extend_to_row(current_row);
+                                    if self.drag_anchor != hit_row {
                                         self.drag_did_extend = true;
                                     }
-                                    self.drag_last_index = hit_index;
+                                    self.drag_last = hit_row;
                                 }
                             }
                         }
@@ -277,31 +283,29 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 // =============================================================
                 PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                     if phase == EventPhase::Target {
-                        let hit_index = self.hit_test_item(local_y);
+                        let hit_row = self.hit_test_row(local_y);
 
-                        if let Some(idx) = hit_index {
+                        if let Some(row_id) = hit_row {
                             let is_ctrl_or_cmd = pe.modifiers.ctrl || pe.modifiers.meta;
                             let is_shift = pe.modifiers.shift;
 
-                            let mut core = self.core.borrow_mut();
-
                             if is_ctrl_or_cmd {
                                 // Ctrl+click: toggle selection, no drag.
-                                core.action_ctrl_click(idx);
+                                let mut core = self.core.borrow_mut();
+                                core.action_toggle_row(row_id);
                             } else if is_shift {
-                                // Shift+click: set anchor at clicked row, then start drag session.
-                                // This anchors the drag at the shift+clicked row, not the previous anchor.
-                                core.action_click(idx); // Sets substrate anchor to idx
-                                drop(core); // Release borrow before cx call
+                                // Shift+click: capture pointer for potential drag.
+                                // Don't change selection until Move (preserves anchor for click-only).
                                 cx.capture_pointer(PointerButton::Primary);
                                 self.drag_active = true;
-                                self.drag_anchor = Some(idx);
-                                self.drag_last_index = Some(idx);
+                                self.drag_anchor = Some(row_id);
+                                self.drag_last = Some(row_id);
                                 self.drag_did_extend = false;
                                 self.drag_is_shift = true;
                             } else {
                                 // Plain click: select row only, no drag range selection.
-                                core.action_click(idx);
+                                let mut core = self.core.borrow_mut();
+                                core.action_select_row(row_id);
                             }
                         } else {
                             // Clicked empty space - finalize any drag session.
@@ -318,17 +322,18 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     if phase == EventPhase::Capture || phase == EventPhase::Target {
                         if self.drag_active {
                             let did_extend = self.drag_did_extend;
-                            let anchor_idx = self.drag_anchor;
+                            let anchor_row = self.drag_anchor;
                             let was_shift = self.drag_is_shift;
 
                             // Clear drag state.
                             self.finalize_drag();
 
                             if was_shift && !did_extend {
-                                // Shift+click with no drag movement: perform shift-click.
-                                if let Some(idx) = anchor_idx {
+                                // Shift+click with no drag movement: extend from ORIGINAL anchor.
+                                // This preserves standard shift+click behavior (extend selection).
+                                if let Some(row_id) = anchor_row {
                                     let mut core = self.core.borrow_mut();
-                                    core.action_shift_click(idx);
+                                    core.action_extend_to_row(row_id);
                                 }
                             }
                             // Shift gestures never activate, return consumed.
