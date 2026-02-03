@@ -10,9 +10,12 @@
 
 use std::collections::HashMap;
 
+use crate::core::ordered_selection::SelectionMode;
 use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
 use crate::widgets::tabular_view::data_adapter::{DataAdapter, DataSource};
+use crate::widgets::tabular_view::intents::{FocusIntent, SelectionIntent, TabularIntent};
+use crate::widgets::tabular_view::row::RowId;
 
 /// Core state shared between ListView and ListViewBody.
 pub struct ListViewCore<S: DataSource> {
@@ -27,6 +30,22 @@ pub struct ListViewCore<S: DataSource> {
 
     /// Item height (uniform for this implementation).
     pub item_height: f32,
+
+    /// Row IDs for index-to-RowId mapping.
+    row_ids: Vec<RowId>,
+
+    /// Widget has keyboard focus.
+    pub focused: bool,
+
+    /// Requested scroll Y for focus reveal.
+    /// Set by navigation handlers, consumed by ScrollArea.
+    pub requested_scroll_y: Option<f32>,
+
+    /// Selection mode.
+    selection_mode: SelectionMode,
+
+    /// Viewport height (cached for page size calculation).
+    pub viewport_height: f32,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -56,6 +75,11 @@ impl<S: DataSource> ListViewCore<S> {
             adapter,
             column_titles: HashMap::new(),
             item_height,
+            row_ids,
+            focused: false,
+            requested_scroll_y: None,
+            selection_mode: SelectionMode::Multi,
+            viewport_height: 0.0,
         }
     }
 
@@ -70,6 +94,300 @@ impl<S: DataSource> ListViewCore<S> {
 
     /// Get total row count.
     pub fn row_count(&self) -> usize {
-        self.substrate.row_model().len()
+        self.row_ids.len()
+    }
+
+    /// Get selection mode.
+    pub fn selection_mode(&self) -> SelectionMode {
+        self.selection_mode
+    }
+
+    /// Set selection mode.
+    pub fn set_selection_mode(&mut self, mode: SelectionMode) {
+        self.selection_mode = mode;
+        self.substrate.set_selection_mode(mode);
+    }
+
+    // =========================================================================
+    // Index/RowId Conversion
+    // =========================================================================
+
+    pub fn index_to_row_id(&self, index: usize) -> Option<RowId> {
+        self.row_ids.get(index).copied()
+    }
+
+    pub fn row_id_to_index(&self, row_id: RowId) -> Option<usize> {
+        self.row_ids.iter().position(|&id| id == row_id)
+    }
+
+    /// Get first column ID (for focus).
+    pub fn first_column_id(&self) -> Option<ColumnId> {
+        self.substrate
+            .column_model()
+            .columns()
+            .first()
+            .map(|c| c.id)
+    }
+
+    // =========================================================================
+    // Focus State Accessors
+    // =========================================================================
+
+    /// Get focused row index.
+    pub fn focused_index(&self) -> Option<usize> {
+        self.substrate
+            .focus_state()
+            .focused()
+            .and_then(|c| self.row_id_to_index(c.row_id))
+    }
+
+    /// Check if a row is focused.
+    pub fn is_row_focused(&self, row_id: RowId) -> bool {
+        self.substrate
+            .focus_state()
+            .focused()
+            .map(|c| c.row_id == row_id)
+            .unwrap_or(false)
+    }
+
+    // =========================================================================
+    // Focus Operations
+    // =========================================================================
+
+    /// Set focus to a row by index.
+    pub fn set_focus(&mut self, index: usize) {
+        if let (Some(row_id), Some(col_id)) = (self.index_to_row_id(index), self.first_column_id())
+        {
+            self.substrate
+                .handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
+                    row_id,
+                    column_id: col_id,
+                }));
+
+            // Request scroll to reveal the focused row.
+            if let Some(scroll_y) = self.substrate.compute_scroll_to_reveal_index(index) {
+                self.requested_scroll_y = Some(scroll_y);
+            }
+        }
+    }
+
+    // =========================================================================
+    // Selection Operations (via TabularSubstrate intents)
+    // =========================================================================
+
+    /// Select a single row (click without modifiers).
+    pub fn action_click(&mut self, index: usize) {
+        if let Some(row_id) = self.index_to_row_id(index) {
+            self.substrate
+                .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
+                    row_id,
+                }));
+            self.set_focus(index);
+        }
+    }
+
+    /// Toggle selection (Ctrl/Cmd+click).
+    pub fn action_ctrl_click(&mut self, index: usize) {
+        if let Some(row_id) = self.index_to_row_id(index) {
+            self.substrate
+                .handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
+                    row_id,
+                }));
+            self.set_focus(index);
+        }
+    }
+
+    /// Shift+click range selection.
+    pub fn action_shift_click(&mut self, index: usize) {
+        if self.selection_mode == SelectionMode::Single {
+            self.action_click(index);
+            return;
+        }
+
+        if let Some(row_id) = self.index_to_row_id(index) {
+            self.substrate
+                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
+                    row_id,
+                }));
+            self.set_focus(index);
+        }
+    }
+
+    // =========================================================================
+    // Keyboard Navigation
+    // =========================================================================
+
+    fn page_size(&self) -> usize {
+        if self.item_height > 0.0 && self.viewport_height > 0.0 {
+            (self.viewport_height / self.item_height).floor() as usize
+        } else {
+            10
+        }
+        .max(1)
+    }
+
+    fn compute_new_focus(&self, delta: isize) -> usize {
+        let last = self.row_count().saturating_sub(1);
+        match self.focused_index() {
+            Some(idx) => {
+                if delta < 0 {
+                    idx.saturating_sub((-delta) as usize)
+                } else {
+                    (idx + delta as usize).min(last)
+                }
+            }
+            None => {
+                if delta < 0 {
+                    last
+                } else {
+                    0
+                }
+            }
+        }
+    }
+
+    /// Handle arrow up navigation.
+    pub fn handle_nav_up(&mut self, shift: bool, ctrl: bool) {
+        if shift && self.selection_mode == SelectionMode::Multi {
+            self.handle_extend_direction(-1);
+        } else if ctrl {
+            self.handle_move_focus_direction(-1);
+        } else {
+            self.handle_focus_direction(-1);
+        }
+    }
+
+    /// Handle arrow down navigation.
+    pub fn handle_nav_down(&mut self, shift: bool, ctrl: bool) {
+        if shift && self.selection_mode == SelectionMode::Multi {
+            self.handle_extend_direction(1);
+        } else if ctrl {
+            self.handle_move_focus_direction(1);
+        } else {
+            self.handle_focus_direction(1);
+        }
+    }
+
+    /// Handle Home key.
+    pub fn handle_nav_home(&mut self, shift: bool, ctrl: bool) {
+        if shift && self.selection_mode == SelectionMode::Multi {
+            self.handle_extend_to(0);
+        } else if ctrl {
+            self.handle_move_focus_to(0);
+        } else {
+            self.handle_focus_to(0);
+        }
+    }
+
+    /// Handle End key.
+    pub fn handle_nav_end(&mut self, shift: bool, ctrl: bool) {
+        let last = self.row_count().saturating_sub(1);
+        if shift && self.selection_mode == SelectionMode::Multi {
+            self.handle_extend_to(last);
+        } else if ctrl {
+            self.handle_move_focus_to(last);
+        } else {
+            self.handle_focus_to(last);
+        }
+    }
+
+    /// Handle Page Up.
+    pub fn handle_nav_page_up(&mut self, shift: bool, ctrl: bool) {
+        let page = self.page_size();
+        let current = self
+            .focused_index()
+            .unwrap_or(self.row_count().saturating_sub(1));
+        let target = current.saturating_sub(page);
+        if shift && self.selection_mode == SelectionMode::Multi {
+            self.handle_extend_to(target);
+        } else if ctrl {
+            self.handle_move_focus_to(target);
+        } else {
+            self.handle_focus_to(target);
+        }
+    }
+
+    /// Handle Page Down.
+    pub fn handle_nav_page_down(&mut self, shift: bool, ctrl: bool) {
+        let page = self.page_size();
+        let current = self.focused_index().unwrap_or(0);
+        let last = self.row_count().saturating_sub(1);
+        let target = (current + page).min(last);
+        if shift && self.selection_mode == SelectionMode::Multi {
+            self.handle_extend_to(target);
+        } else if ctrl {
+            self.handle_move_focus_to(target);
+        } else {
+            self.handle_focus_to(target);
+        }
+    }
+
+    fn handle_focus_direction(&mut self, delta: isize) {
+        let new_focus = self.compute_new_focus(delta);
+        self.set_focus(new_focus);
+        // In immediate mode, update selection too.
+        if self.selection_mode != SelectionMode::None {
+            if let Some(row_id) = self.index_to_row_id(new_focus) {
+                self.substrate.handle_intent(&TabularIntent::Selection(
+                    SelectionIntent::SelectRow { row_id },
+                ));
+            }
+        }
+    }
+
+    fn handle_move_focus_direction(&mut self, delta: isize) {
+        let new_focus = self.compute_new_focus(delta);
+        self.set_focus(new_focus);
+        // Move focus only, don't change selection.
+    }
+
+    fn handle_focus_to(&mut self, target: usize) {
+        let target = target.min(self.row_count().saturating_sub(1));
+        self.set_focus(target);
+        if self.selection_mode != SelectionMode::None {
+            if let Some(row_id) = self.index_to_row_id(target) {
+                self.substrate.handle_intent(&TabularIntent::Selection(
+                    SelectionIntent::SelectRow { row_id },
+                ));
+            }
+        }
+    }
+
+    fn handle_move_focus_to(&mut self, target: usize) {
+        let target = target.min(self.row_count().saturating_sub(1));
+        self.set_focus(target);
+    }
+
+    fn handle_extend_direction(&mut self, delta: isize) {
+        if self.row_count() == 0 {
+            return;
+        }
+        let new_focus = self.compute_new_focus(delta);
+        if let Some(row_id) = self.index_to_row_id(new_focus) {
+            self.substrate
+                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
+                    row_id,
+                }));
+            self.set_focus(new_focus);
+        }
+    }
+
+    fn handle_extend_to(&mut self, target: usize) {
+        if self.row_count() == 0 {
+            return;
+        }
+        let target = target.min(self.row_count().saturating_sub(1));
+        if let Some(row_id) = self.index_to_row_id(target) {
+            self.substrate
+                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
+                    row_id,
+                }));
+            self.set_focus(target);
+        }
+    }
+
+    /// Take requested scroll Y (for ScrollArea consumption).
+    pub fn take_requested_scroll_y(&mut self) -> Option<f32> {
+        self.requested_scroll_y.take()
     }
 }

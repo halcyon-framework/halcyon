@@ -15,19 +15,19 @@
 // - Row painting at layout positions (NO scroll math - ScrollArea does that)
 // - Row hit-testing
 // - Cell rendering
+// - Focus highlight rendering
 // =============================================================================
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::core::event::{Event, EventPhase, PointerEventKind};
+use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, ValueState};
-use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
 
 use super::core::ListViewCore;
 
@@ -99,6 +99,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // Get realized rows from substrate.
         let realized_rows = core.substrate.body().realized_rows();
 
+        // Whether the ListView has keyboard focus (affects selection appearance).
+        let list_focused = core.focused;
+
         // Paint rows at their layout positions.
         // NO scroll arithmetic here - ScrollArea handles that via scroll_offset().
         // RFC-PM-002: Paint at layout-assigned positions.
@@ -114,15 +117,28 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .ordered_selection()
                 .is_selected(row_projection.row_id);
 
-            // Background color.
+            // Check if row is focused.
+            let is_focused = core.is_row_focused(row_projection.row_id);
+
+            // Background color (matches List2 priority).
             let bg_color = if is_selected {
-                list_colors.row_selected
+                if list_focused {
+                    list_colors.row_selected
+                } else {
+                    list_colors.row_selected_inactive
+                }
             } else if row_projection.row_index % 2 == 1 {
                 list_colors.row_background_alt
             } else {
                 list_colors.row_background
             };
             cx.scene.push_rect(row_rect, bg_color, 0, None);
+
+            // Paint focus outline (visible when row is focused, regardless of list focus).
+            if is_focused {
+                cx.scene
+                    .push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 1, None);
+            }
 
             // Text color.
             let text_color = if is_selected {
@@ -179,9 +195,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             return false;
         };
 
-        // Handle click for selection.
+        // Handle pointer events for selection.
         if let Event::Pointer(pe) = event {
-            if pe.kind == PointerEventKind::Down {
+            if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary) {
                 let local_x = pe.global_pos.0 - rect.x;
                 let local_y = pe.global_pos.1 - rect.y;
 
@@ -204,9 +220,24 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         }
                     };
 
-                    // Forward selection intent.
-                    let intent = TabularIntent::Selection(SelectionIntent::SelectRow { row_id });
-                    core.substrate.handle_intent(&intent);
+                    // Get row index for action methods.
+                    let Some(index) = core.row_id_to_index(row_id) else {
+                        return false;
+                    };
+
+                    // Detect modifiers.
+                    let is_ctrl_or_cmd = pe.modifiers.ctrl || pe.modifiers.meta;
+                    let is_shift = pe.modifiers.shift;
+
+                    // Handle selection based on modifiers.
+                    if is_ctrl_or_cmd {
+                        core.action_ctrl_click(index);
+                    } else if is_shift {
+                        core.action_shift_click(index);
+                    } else {
+                        core.action_click(index);
+                    }
+
                     return true;
                 }
             }
@@ -225,5 +256,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let mut core = self.core.borrow_mut();
         core.substrate.set_scroll_y(scroll_y);
         core.substrate.update_visible_range_from_scroll(scroll_y)
+    }
+
+    /// Take requested scroll Y for focus-driven auto-scroll.
+    fn take_requested_scroll_y(&mut self) -> Option<f32> {
+        self.core.borrow_mut().take_requested_scroll_y()
     }
 }

@@ -20,7 +20,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::core::event::{Event, EventPhase};
+use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -135,6 +135,49 @@ impl<S: DataSource> ListView<S> {
     pub fn row_count(&self) -> usize {
         self.core.borrow().row_count()
     }
+
+    // =========================================================================
+    // Keyboard Handling
+    // =========================================================================
+
+    fn handle_keyboard(&mut self, event: &KeyEvent) -> bool {
+        if !event.is_down {
+            return false;
+        }
+
+        let shift = event.modifiers.shift;
+        let ctrl_or_cmd = event.modifiers.ctrl || event.modifiers.meta;
+
+        let mut core = self.core.borrow_mut();
+
+        match event.key_code {
+            KeyCode::Up => {
+                core.handle_nav_up(shift, ctrl_or_cmd);
+                true
+            }
+            KeyCode::Down => {
+                core.handle_nav_down(shift, ctrl_or_cmd);
+                true
+            }
+            KeyCode::Home => {
+                core.handle_nav_home(shift, ctrl_or_cmd);
+                true
+            }
+            KeyCode::End => {
+                core.handle_nav_end(shift, ctrl_or_cmd);
+                true
+            }
+            KeyCode::PageUp => {
+                core.handle_nav_page_up(shift, ctrl_or_cmd);
+                true
+            }
+            KeyCode::PageDown => {
+                core.handle_nav_page_down(shift, ctrl_or_cmd);
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 impl<S: DataSource + 'static> WidgetDowncast for ListView<S> {
@@ -167,11 +210,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let body_height = (available_height - self.header_height - self.footer_height).max(0.0);
         self.body_rect = RectF::new(0.0, self.header_height, available_width, body_height);
 
-        // Configure substrate body viewport.
+        // Configure substrate body viewport and cache viewport height.
         {
             let mut core = self.core.borrow_mut();
             let body_viewport = RectF::new(0.0, 0.0, available_width, body_height);
             core.substrate.set_body_viewport(body_viewport);
+            core.viewport_height = body_height;
         }
 
         // Layout ScrollArea child (body) with body constraints.
@@ -276,11 +320,33 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         }
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
-        // ListView itself doesn't handle events.
-        // Header clicks would be handled here for sorting/resizing (deferred).
-        // Body events are handled by ScrollArea and ListViewBody.
-        false
+    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Only handle events at Target phase.
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        match event {
+            Event::Key(ke) => {
+                // Keyboard navigation handled here; scroll reveal happens in post_layout phase
+                // via ListViewBody's take_requested_scroll_y() being checked in
+                // post_layout_resolve_scroll_anchors().
+                self.handle_keyboard(ke)
+            }
+            _ => false,
+        }
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn on_focus(&mut self, _cx: &mut EventContext) {
+        self.core.borrow_mut().focused = true;
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.core.borrow_mut().focused = false;
     }
 
     fn debug_type_name(&self) -> &'static str {

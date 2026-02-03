@@ -1186,6 +1186,14 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
+    /// Take and return any pending scroll Y request.
+    /// Used by post_layout_resolve_scroll_anchors to handle focus-driven auto-scroll.
+    /// Widgets like List2 and ListViewBody implement this to request scroll reveal
+    /// after focus changes from keyboard navigation.
+    fn take_requested_scroll_y(&mut self) -> Option<f32> {
+        None
+    }
+
     /// Layout optimization: whether this widget's height is stable under width constraint changes.
     ///
     /// When true, the Flex wrap layout can skip relayout passes for this widget if only

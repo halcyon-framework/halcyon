@@ -937,19 +937,29 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
 
     // List2 scroll-follow-active: Collect requested scroll positions from List2 nodes.
     // List2 uses direct scroll_y values instead of anchor-based resolution.
-    let mut list2_scroll_requests: Vec<(NodeId, f32)> = Vec::new();
+    let mut direct_scroll_requests: Vec<(NodeId, f32)> = Vec::new();
     for &(scroll_id, content_id) in &work {
         if let Some(content_node) = tree.node_mut(content_id) {
             if let Some(list2) = content_node.widget.as_any_mut().downcast_mut::<List2>() {
                 if let Some(scroll_y) = list2.take_requested_scroll_y() {
-                    list2_scroll_requests.push((scroll_id, scroll_y));
+                    direct_scroll_requests.push((scroll_id, scroll_y));
                 }
             }
         }
     }
 
-    // Apply List2 scroll requests directly to ScrollArea.
-    for (scroll_id, scroll_y) in list2_scroll_requests {
+    // Generic scroll-follow-active: Use Widget::take_requested_scroll_y() for any widget.
+    // This handles ListViewBody and any future widgets with scroll requests.
+    for &(scroll_id, content_id) in &work {
+        if let Some(content_node) = tree.node_mut(content_id) {
+            if let Some(scroll_y) = content_node.widget.take_requested_scroll_y() {
+                direct_scroll_requests.push((scroll_id, scroll_y));
+            }
+        }
+    }
+
+    // Apply direct scroll requests to ScrollArea.
+    for (scroll_id, scroll_y) in direct_scroll_requests {
         if let Some(scroll_node) = tree.node_mut(scroll_id) {
             if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
                 scroll.scroll_to_y(scroll_y);
