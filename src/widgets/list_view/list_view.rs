@@ -88,6 +88,9 @@ pub struct ListView<S: DataSource> {
     /// Column whose separator is currently hovered (if any).
     /// The separator is at the RIGHT edge of the column.
     hovered_separator: Option<ColumnId>,
+
+    /// Cached root_inset from theme (set during layout for event hit-testing).
+    root_inset: f32,
 }
 
 impl<S: DataSource> ListView<S> {
@@ -107,6 +110,7 @@ impl<S: DataSource> ListView<S> {
             body_rect: RectF::zero(),
             body_taken: false,
             hovered_separator: None,
+            root_inset: 0.0,
         }
     }
 
@@ -206,22 +210,19 @@ impl<S: DataSource> ListView<S> {
     ///
     /// INV-HOVER-NO-CAPTURE: This is detection only, no capture.
     /// INV-HOVER-NO-DRAG: This does not arm any drag state.
-    fn hit_test_separator(&self, local_x: f32, local_y: f32, rect: &RectF) -> Option<ColumnId> {
-        // Only test within header region.
-        if local_y < 0.0 || local_y > self.header_height {
-            return None;
-        }
+    fn hit_test_separator(&self, local_x: f32) -> Option<ColumnId> {
+        // No Y restriction: separator is active along full column height.
+        // Separators visually extend through header and body rows.
 
         let core = self.core.borrow();
 
         // Check each column separator (at right edge of column).
+        // Use same geometry as paint: root_inset + slot.x + slot.width - 1.0
         for slot in core.substrate.geometry_view().header_slots() {
-            // Separator is at slot.x + slot.width (right edge).
-            // Account for root_inset if needed.
-            let sep_center = slot.x + slot.width;
+            let sep_x_local = self.root_inset + slot.x + slot.width - 1.0;
 
             // Check if within hit zone.
-            if (local_x - sep_center).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+            if (local_x - sep_x_local).abs() <= SEPARATOR_HIT_HALF_WIDTH {
                 return Some(slot.column_id);
             }
         }
@@ -255,6 +256,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         // Get header height from substrate.
         self.header_height = self.core.borrow().substrate.header().height();
+
+        // Cache root_inset for event hit-testing (must match paint coordinates).
+        self.root_inset = cx.theme.geometry.root_inset;
 
         // Body height: remaining space after header and footer.
         let body_height = (available_height - self.header_height - self.footer_height).max(0.0);
@@ -404,12 +408,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             return false;
                         };
 
-                        // Compute local coordinates for hit-testing.
+                        // Compute local X for hit-testing.
                         let local_x = pe.global_pos.0 - rect.x;
-                        let local_y = pe.global_pos.1 - rect.y;
 
-                        // Hit-test separator.
-                        let hit_sep = self.hit_test_separator(local_x, local_y, &rect);
+                        // Hit-test separator (no Y restriction - active along full height).
+                        let hit_sep = self.hit_test_separator(local_x);
 
                         // Update hover state.
                         self.hovered_separator = hit_sep;
