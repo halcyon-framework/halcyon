@@ -621,36 +621,35 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             }
 
                             // --- ARMED → DRAGGING: First move after arm ---
+                            // INV-RESIZE-TRANSITION: First PointerMove after arm MUST start
+                            // dragging, regardless of EventPhase. In header, Move may arrive
+                            // in Capture phase; gating on Target/Bubble would block transition.
                             ResizeState::Armed {
                                 column_id,
                                 start_x,
                                 initial_width,
                             } => {
-                                if phase == EventPhase::Target || phase == EventPhase::Bubble {
-                                    // Transition to Dragging and capture pointer.
-                                    // INV-RESIZE-CAPTURE: Capture only in Dragging state.
-                                    self.resize_state = ResizeState::Dragging {
-                                        column_id,
-                                        start_x,
-                                        initial_width,
-                                    };
-                                    cx.capture_pointer(PointerButton::Primary);
+                                // Transition to Dragging and capture pointer.
+                                // INV-RESIZE-CAPTURE: Capture only in Dragging state.
+                                self.resize_state = ResizeState::Dragging {
+                                    column_id,
+                                    start_x,
+                                    initial_width,
+                                };
+                                cx.capture_pointer(PointerButton::Primary);
 
-                                    // Apply initial delta (may be non-zero if mouse moved before capture).
-                                    let delta_x = pe.global_pos.0 - start_x;
-                                    let mut new_width = initial_width + delta_x;
-                                    if let Some((min_w, max_w)) =
-                                        self.get_column_constraints(column_id)
-                                    {
-                                        new_width = new_width.max(min_w).min(max_w);
-                                    }
-                                    new_width = new_width.max(10.0);
-                                    self.apply_column_width(column_id, new_width);
-
-                                    cx.request_cursor(crate::core::event::CursorIcon::ColResize);
-                                    return true;
+                                // Apply initial delta (may be non-zero if mouse moved before capture).
+                                let delta_x = pe.global_pos.0 - start_x;
+                                let mut new_width = initial_width + delta_x;
+                                if let Some((min_w, max_w)) = self.get_column_constraints(column_id)
+                                {
+                                    new_width = new_width.max(min_w).min(max_w);
                                 }
-                                false
+                                new_width = new_width.max(10.0);
+                                self.apply_column_width(column_id, new_width);
+
+                                cx.request_cursor(crate::core::event::CursorIcon::ColResize);
+                                true
                             }
 
                             // --- IDLE: Hover detection ---
