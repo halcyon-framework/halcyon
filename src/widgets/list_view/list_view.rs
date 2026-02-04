@@ -440,7 +440,34 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             // Column separators painted in paint_overlay for full height.
         }
 
-        // Header bottom border.
+        // =====================================================================
+        // INV-SEP-Z-PRIORITY: Active > Hovered > Border > Normal separators
+        //
+        // Paint order for header separators and border:
+        // 1. Normal separators (not hovered, not active) - lowest
+        // 2. Header bottom border - above normal separators
+        // 3. Hovered/active separators painted in paint_overlay() - highest
+        // =====================================================================
+
+        // Phase 1: Paint normal separators (below border).
+        for slot in core.substrate.geometry_view().header_slots() {
+            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
+
+            let is_active = core.active_resize_separator == Some(slot.column_id);
+            let is_hovered = core.hovered_separator == Some(slot.column_id);
+
+            // Skip hovered/active - they're painted in paint_overlay() above border.
+            if is_active || is_hovered {
+                continue;
+            }
+
+            // Normal: 1px width, subtle color.
+            let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
+            cx.scene
+                .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+        }
+
+        // Phase 2: Header bottom border (above normal separators).
         let header_border_rect =
             RectF::new(rect.x, header_y + self.header_height - 1.0, rect.width, 1.0);
         cx.scene
@@ -472,26 +499,31 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Same root_inset offset as header painting to align separators.
         let root_inset = cx.theme.geometry.root_inset;
 
-        // Paint column separators spanning header only.
-        // Body separators are painted by ListViewBody (inside ScrollArea clipping).
+        // =====================================================================
+        // INV-SEP-Z-PRIORITY: Phase 3 - Hovered/Active separators (above border)
+        //
+        // Normal separators and border are painted in paint().
+        // This overlay paints only hovered/active separators on top of everything.
+        // =====================================================================
         for slot in core.substrate.geometry_view().header_slots() {
-            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
-
-            // Visual priority: active resize > hover > normal
-            // INV-RESIZE-VISUAL-PRIORITY: Active resize overrides hover.
-            // INV-HOVER-VISUAL-CONSISTENCY: Header and body render identically.
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
 
+            // Only paint hovered or active separators in overlay.
+            // Normal separators are painted in paint() below the border.
+            if !is_active && !is_hovered {
+                continue;
+            }
+
+            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
+
+            // INV-RESIZE-VISUAL-PRIORITY: Active resize overrides hover.
             let (sep_width, sep_color) = if is_active {
                 // Active resize: 2px width, focus/accent color for clear feedback.
                 (2.0, cx.theme.colors.borders.focus)
-            } else if is_hovered {
+            } else {
                 // Hovered: 2px width, default border color.
                 (2.0, cx.theme.colors.borders.default)
-            } else {
-                // Normal: 1px width, subtle color.
-                (1.0, cx.theme.colors.borders.subtle)
             };
 
             let sep_rect = RectF::new(sep_x, rect.y, sep_width, self.header_height);

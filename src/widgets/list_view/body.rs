@@ -268,29 +268,53 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
         }
 
-        // Paint column separators in body region.
-        // These are in the same coordinate space as cells, so they align.
+        // =====================================================================
+        // INV-SEP-Z-PRIORITY: Active > Hovered > Border > Normal separators
+        //
+        // Body has no region border, but follows same two-pass pattern for
+        // visual consistency with header and footer:
+        // 1. Normal separators (not hovered, not active)
+        // 2. Hovered/active separators (on top of all row content)
         //
         // INV-RESIZE-SHARED-READONLY: Body observes resize state but never mutates it.
         // INV-HOVER-SHARED-READONLY: Body observes hover state but never mutates it.
-        // INV-RESIZE-VISUAL-CONSISTENCY: Header and body render active resize identically.
-        // INV-HOVER-VISUAL-CONSISTENCY: Header and body render hovered separators identically.
-        for slot in core.substrate.geometry_view().header_slots() {
-            let sep_x = rect.x + slot.x + slot.width - 1.0;
+        // INV-RESIZE-VISUAL-CONSISTENCY: Header, body, footer render identically.
+        // INV-HOVER-VISUAL-CONSISTENCY: Header, body, footer render identically.
+        // =====================================================================
 
-            // Visual priority: active resize > hover > normal
+        // Phase 1: Paint normal separators.
+        for slot in core.substrate.geometry_view().header_slots() {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
 
+            // Skip hovered/active - painted in phase 2.
+            if is_active || is_hovered {
+                continue;
+            }
+
+            let sep_x = rect.x + slot.x + slot.width - 1.0;
+            let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
+            cx.scene
+                .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+        }
+
+        // Phase 2: Paint hovered/active separators (on top of everything).
+        for slot in core.substrate.geometry_view().header_slots() {
+            let is_active = core.active_resize_separator == Some(slot.column_id);
+            let is_hovered = core.hovered_separator == Some(slot.column_id);
+
+            // Only paint hovered or active separators in this phase.
+            if !is_active && !is_hovered {
+                continue;
+            }
+
+            let sep_x = rect.x + slot.x + slot.width - 1.0;
+
+            // INV-RESIZE-VISUAL-PRIORITY: Active resize overrides hover.
             let (sep_width, sep_color) = if is_active {
-                // Active resize: 2px width, focus color for clear feedback.
                 (2.0, cx.theme.colors.borders.focus)
-            } else if is_hovered {
-                // Hovered: 2px width, default border color.
-                (2.0, cx.theme.colors.borders.default)
             } else {
-                // Normal: 1px width, subtle color.
-                (1.0, cx.theme.colors.borders.subtle)
+                (2.0, cx.theme.colors.borders.default)
             };
 
             let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
