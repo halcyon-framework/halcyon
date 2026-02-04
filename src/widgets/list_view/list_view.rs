@@ -33,6 +33,7 @@ use crate::widgets::tabular_view::intents::{ResizeIntent, TabularIntent};
 
 use super::body::ListViewBody;
 use super::core::ListViewCore;
+use super::footer::ListViewFooter;
 
 // =============================================================================
 // ListView Widget
@@ -66,7 +67,8 @@ pub struct ListView<S: DataSource> {
     /// Header region height.
     header_height: f32,
 
-    /// Footer region height (not implemented, always 0).
+    /// Footer region height (default 0, structural no-op).
+    /// Set via `set_footer_height()` to show footer with column separators.
     footer_height: f32,
 
     /// Cached body rect for layout.
@@ -158,6 +160,27 @@ impl<S: DataSource> ListView<S> {
     /// This is separate from ScrollArea creation so the tree can wire them.
     pub fn create_body_widget(&self) -> ListViewBody<S> {
         ListViewBody::new(self.core.clone())
+    }
+
+    /// Create the footer widget (ListViewFooter).
+    ///
+    /// Footer is a structural completeness widget for resize. Default height is 0.
+    /// Add as second child of ListView (after ScrollArea).
+    ///
+    /// ## Child Order
+    ///
+    /// - children[0]: ScrollArea (body, required)
+    /// - children[1]: ListViewFooter (optional, structural no-op with height 0)
+    pub fn create_footer_widget(&self) -> ListViewFooter<S> {
+        ListViewFooter::new(self.core.clone())
+    }
+
+    /// Set footer height.
+    ///
+    /// Default is 0 (structural no-op, footer invisible).
+    /// Set > 0 to show footer region with column separators.
+    pub fn set_footer_height(&mut self, height: f32) {
+        self.footer_height = height;
     }
 
     /// Get total row count.
@@ -326,6 +349,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         // Layout ScrollArea child (body) with body constraints.
         // Position it at the body region (below header).
+        //
+        // Child order:
+        // - children[0]: ScrollArea (body, required)
+        // - children[1]: ListViewFooter (optional)
         if !children.is_empty() {
             let body_constraints =
                 Constraints::new(available_width, available_width, body_height, body_height);
@@ -334,6 +361,22 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             // Position child at body region (y = header_height).
             let child_rect = RectF::new(0.0, self.header_height, available_width, body_height);
             cx.set_child_rect(children[0], child_rect);
+        }
+
+        // Layout footer child (if present).
+        // Footer is positioned below body, fixed at bottom.
+        if children.len() > 1 {
+            let footer_y = self.header_height + body_height;
+            let footer_constraints = Constraints::new(
+                available_width,
+                available_width,
+                self.footer_height,
+                self.footer_height,
+            );
+            cx.layout_child(children[1], footer_constraints);
+
+            let footer_rect = RectF::new(0.0, footer_y, available_width, self.footer_height);
+            cx.set_child_rect(children[1], footer_rect);
         }
 
         // ListView fills allocated space.
@@ -400,9 +443,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let _ = children; // Children painted by traversal
 
         // =====================================================================
-        // FOOTER PAINTING (fixed at bottom, not implemented)
+        // FOOTER REGION (painted by ListViewFooter child via tree traversal)
         // =====================================================================
-        // Footer would be painted here if implemented.
+        // Footer (children[1] if present) is painted by tree traversal.
+        // Default height is 0 (structural no-op). When height > 0, footer
+        // paints column separators aligned with header and body.
     }
 
     fn paint_overlay(

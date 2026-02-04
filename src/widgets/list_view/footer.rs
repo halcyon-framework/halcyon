@@ -1,0 +1,204 @@
+// =============================================================================
+// ListViewFooter: Structural No-Op Widget for Resize Completeness
+// =============================================================================
+//
+// This widget exists for structural completeness. It enables resize arming
+// and hover detection from the footer region, ensuring the column resize
+// surface is geometrically complete across header, body, and footer.
+//
+// Default height is 0 (invisible). When height > 0, footer renders separator
+// visuals aligned with header and body columns.
+//
+// ## Invariants
+//
+// INV-FOOTER-NO-SELECTION: Footer does not own or participate in row selection.
+// INV-FOOTER-NO-SCROLL: Footer is fixed, does not scroll.
+// INV-FOOTER-NO-RESIZE-LOGIC: Resize logic owned by ListView, not footer.
+// INV-FOOTER-READONLY-STATE: Footer reads hovered_separator and
+//   active_resize_separator but never mutates shared state.
+// INV-FOOTER-STRUCTURAL: Removing footer must not change resize behavior.
+//
+// =============================================================================
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::core::event::{Event, EventPhase};
+use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget_tree::NodeId;
+use crate::utils::id::WidgetInternalId;
+use crate::widgets::tabular_view::data_adapter::DataSource;
+
+use super::core::ListViewCore;
+
+/// Separator hit zone half-width (±3px from separator center).
+/// Must match ListView::SEPARATOR_HIT_HALF_WIDTH for consistent behavior.
+const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+
+/// Footer widget for ListView.
+///
+/// Structural completeness widget that participates in separator hit-testing
+/// and resize arming. Default height is 0 (invisible, structural no-op).
+///
+/// ## What Footer Does
+///
+/// - Paints column separators (when height > 0)
+/// - Allows separator hover detection (read-only shared state)
+/// - Allows resize arming via event bubbling to ListView
+///
+/// ## What Footer Does NOT Do
+///
+/// - Own selection logic (no rows in footer)
+/// - Own scroll behavior (footer is fixed)
+/// - Own resize logic (ListView handles resize)
+/// - Mutate any shared state
+pub struct ListViewFooter<S: DataSource> {
+    id: WidgetInternalId,
+    /// Shared core state with ListView and ListViewBody.
+    core: Rc<RefCell<ListViewCore<S>>>,
+}
+
+impl<S: DataSource> ListViewFooter<S> {
+    /// Create a new footer widget with shared core state.
+    pub fn new(core: Rc<RefCell<ListViewCore<S>>>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            core,
+        }
+    }
+
+    /// Check if a local X coordinate is within a separator hit zone.
+    ///
+    /// INV-RESIZE-EXCLUSIVE: Used for yielding to resize arming.
+    fn is_in_separator_hit_zone(&self, local_x: f32, root_inset: f32) -> bool {
+        let core = self.core.borrow();
+        for slot in core.substrate.geometry_view().header_slots() {
+            let sep_x = root_inset + slot.x + slot.width - 1.0;
+            if (local_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl<S: DataSource + 'static> WidgetDowncast for ListViewFooter<S> {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        // Footer fills available width with height determined by constraints.
+        // ListView sets footer height via constraints; default is 0.
+        let size = Size::new(constraints.max_width, constraints.max_height);
+        LayoutResult::new(size, size)
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Skip paint if footer has no height (structural no-op).
+        if rect.height <= 0.0 {
+            return;
+        }
+
+        let core = self.core.borrow();
+
+        // Paint footer background.
+        cx.scene
+            .push_rect(rect, cx.theme.colors.surfaces.level2, 0, None);
+
+        // Root inset matches header/body alignment.
+        let root_inset = cx.theme.geometry.root_inset;
+
+        // Paint column separators.
+        // INV-FOOTER-READONLY-STATE: Read-only access to shared separator state.
+        for slot in core.substrate.geometry_view().header_slots() {
+            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
+
+            // Visual priority: active resize > hover > normal.
+            // INV-RESIZE-VISUAL-CONSISTENCY: Same rendering as header/body.
+            let is_active = core.active_resize_separator == Some(slot.column_id);
+            let is_hovered = core.hovered_separator == Some(slot.column_id);
+
+            let (sep_width, sep_color) = if is_active {
+                (2.0, cx.theme.colors.borders.focus)
+            } else if is_hovered {
+                (2.0, cx.theme.colors.borders.default)
+            } else {
+                (1.0, cx.theme.colors.borders.subtle)
+            };
+
+            let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
+            cx.scene.push_rect(sep_rect, sep_color, 0, None);
+        }
+
+        // Footer top border (separator from body region).
+        let border_rect = RectF::new(rect.x, rect.y, rect.width, 1.0);
+        cx.scene
+            .push_rect(border_rect, cx.theme.colors.borders.subtle, 0, None);
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // INV-FOOTER-NO-RESIZE-LOGIC: Footer does not own resize.
+        // Events bubble to ListView for resize arming.
+        //
+        // However, footer must check separator hit zone to avoid consuming
+        // events that should bubble for resize arming.
+
+        if let Event::Pointer(pe) = event {
+            // Only handle Target phase - let events bubble to ListView.
+            if phase != EventPhase::Target {
+                return false;
+            }
+
+            let Some(rect) = cx.widget_global_rect() else {
+                return false;
+            };
+
+            // INV-RESIZE-EXCLUSIVE: No local interaction while resize is active.
+            if self.core.borrow().active_resize_separator.is_some() {
+                return false;
+            }
+
+            // Check separator hit zone.
+            let local_x = pe.global_pos.0 - rect.x;
+            let root_inset = 8.0; // Approximate - exact value set by theme during paint
+
+            if self.is_in_separator_hit_zone(local_x, root_inset) {
+                // In separator zone: return false to bubble to ListView for resize arming.
+                return false;
+            }
+
+            // Outside separator: no footer-specific behavior.
+            // Return false to allow bubbling.
+            false
+        } else {
+            false
+        }
+    }
+
+    fn hit_testable(&self) -> bool {
+        // Footer is hit-testable to receive Target phase events.
+        // Events then bubble to ListView for resize handling.
+        true
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "ListViewFooter"
+    }
+}
