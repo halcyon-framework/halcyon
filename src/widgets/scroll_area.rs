@@ -1377,7 +1377,23 @@ impl Widget for ScrollArea {
                     }
                 }
 
-                // Skip Bubble phase and continue to scroll handling
+                // =========================================================================
+                // Hover Forwarding to Parent (ListView column separator support)
+                //
+                // INV-HOVER-FORWARD-NO-CAPTURE: Hover forwarding MUST NOT occur while
+                //   pointer capture is active (scrollbar drag or child drag).
+                // INV-HOVER-FORWARD-NO-OWNERSHIP: Forwarding does not grant ScrollArea
+                //   or parent any interaction authority.
+                // INV-HOVER-FORWARD-MOVE-ONLY: Only PointerMove is forwarded. No
+                //   Down / Up / Wheel.
+                // INV-HOVER-FORWARD-VISUAL-ONLY: Forwarding exists solely for hover
+                //   affordances and cursor changes.
+                // INV-HOVER-FORWARD-STABLE: Child widgets receive hover first; parent
+                //   observes only during Bubble phase.
+                // =========================================================================
+
+                // Bubble phase: allow PointerMove to bubble to parent for hover detection.
+                // Do NOT consume - parent (e.g., ListView) handles separator hover.
                 if phase == EventPhase::Bubble {
                     return false;
                 }
@@ -1400,9 +1416,18 @@ impl Widget for ScrollArea {
                         true
                     }
                     PointerEventKind::Move => {
-                        // Update hover state in Target phase
+                        // INV-HOVER-FORWARD-NO-CAPTURE: Do not forward during capture.
+                        // Scrollbar drag is checked above (line 1335); this checks child capture.
+                        if cx.has_pointer_capture() {
+                            // During capture, only update local scrollbar hover, do not bubble.
+                            self.update_scrollbar_hover(pe);
+                            return true; // Consume during capture to prevent parent hover.
+                        }
+
+                        // Target phase: update scrollbar hover, then allow bubble.
+                        // INV-HOVER-FORWARD-STABLE: ScrollArea processes first, then bubbles.
                         self.update_scrollbar_hover(pe);
-                        false
+                        false // Allow bubble to parent for separator hover.
                     }
                     _ => false,
                 }

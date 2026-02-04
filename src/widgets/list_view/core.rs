@@ -46,6 +46,12 @@ pub struct ListViewCore<S: DataSource> {
 
     /// Viewport height (cached for page size calculation).
     pub viewport_height: f32,
+
+    /// Currently hovered column separator (if any).
+    ///
+    /// INV-HOVER-SHARED-READONLY: Body observes this but never mutates it.
+    /// Set by ListView during hover detection, read by ListViewBody during paint.
+    pub hovered_separator: Option<ColumnId>,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -80,6 +86,7 @@ impl<S: DataSource> ListViewCore<S> {
             requested_scroll_y: None,
             selection_mode: SelectionMode::Multi,
             viewport_height: 0.0,
+            hovered_separator: None,
         }
     }
 

@@ -251,11 +251,23 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
         // Paint column separators in body region.
         // These are in the same coordinate space as cells, so they align.
+        //
+        // INV-HOVER-SHARED-READONLY: Body observes hover state but never mutates it.
+        // INV-HOVER-VISUAL-CONSISTENCY: Header and body render hovered separators identically.
+        // INV-HOVER-NO-INTERACTION: Hover state affects paint only.
         for slot in core.substrate.geometry_view().header_slots() {
             let sep_x = rect.x + slot.x + slot.width - 1.0;
-            let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
-            cx.scene
-                .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+
+            // Apply same hover visual as header (2px + default color when hovered).
+            let is_hovered = core.hovered_separator == Some(slot.column_id);
+            let (sep_width, sep_color) = if is_hovered {
+                (2.0, cx.theme.colors.borders.default)
+            } else {
+                (1.0, cx.theme.colors.borders.subtle)
+            };
+
+            let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
+            cx.scene.push_rect(sep_rect, sep_color, 0, None);
         }
     }
 

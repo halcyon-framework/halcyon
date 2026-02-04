@@ -74,21 +74,6 @@ pub struct ListView<S: DataSource> {
     /// Whether body widget has been taken (for tree construction).
     body_taken: bool,
 
-    // =========================================================================
-    // Separator Hover State (Visual-Only, No Resize Yet)
-    //
-    // INVARIANTS:
-    //
-    // INV-HOVER-NO-CAPTURE: Hover state does NOT capture pointer.
-    // INV-HOVER-NO-DRAG: Hover state does NOT arm drag or resize.
-    // INV-HOVER-VISUAL-ONLY: Hover affects cursor and paint only.
-    // INV-HOVER-EPHEMERAL: Cleared on pointer leave or miss.
-    //
-    // =========================================================================
-    /// Column whose separator is currently hovered (if any).
-    /// The separator is at the RIGHT edge of the column.
-    hovered_separator: Option<ColumnId>,
-
     /// Cached root_inset from theme (set during layout for event hit-testing).
     root_inset: f32,
 }
@@ -109,7 +94,6 @@ impl<S: DataSource> ListView<S> {
             footer_height: 0.0,
             body_rect: RectF::zero(),
             body_taken: false,
-            hovered_separator: None,
             root_inset: 0.0,
         }
     }
@@ -370,8 +354,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
 
             // INV-HOVER-VISUAL-ONLY: Subtle highlight when hovered.
+            // INV-HOVER-VISUAL-CONSISTENCY: Header and body render identically.
             // Hovered separator gets slightly thicker and brighter.
-            let is_hovered = self.hovered_separator == Some(slot.column_id);
+            let is_hovered = core.hovered_separator == Some(slot.column_id);
             let (sep_width, sep_color) = if is_hovered {
                 // Hovered: 2px width, stronger color (default border color).
                 (2.0, cx.theme.colors.borders.default)
@@ -386,24 +371,40 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // Only handle events at Target phase.
-        if phase != EventPhase::Target {
-            return false;
-        }
-
         match event {
             Event::Key(ke) => {
+                // Keyboard only in Target phase.
+                if phase != EventPhase::Target {
+                    return false;
+                }
                 // Keyboard navigation handled here; scroll reveal happens in post_layout phase
                 // via ListViewBody's take_requested_scroll_y() being checked in
                 // post_layout_resolve_scroll_anchors().
                 self.handle_keyboard(ke)
             }
             Event::Pointer(pe) => {
-                // Handle separator hover detection.
+                // =========================================================================
+                // Separator Hover Detection (Target + Bubble phases)
+                //
+                // Target phase: Pointer directly over ListView header region.
+                // Bubble phase: Pointer over body (bubbles from ScrollArea child).
+                //
                 // INV-HOVER-NO-CAPTURE: Detection only, no pointer capture.
                 // INV-HOVER-NO-DRAG: Does not arm drag or resize.
+                // INV-HOVER-FORWARD-STABLE: Body events arrive via Bubble from ScrollArea.
+                // =========================================================================
                 match pe.kind {
                     crate::core::event::PointerEventKind::Move => {
+                        // Handle in both Target (header) and Bubble (body) phases.
+                        if phase != EventPhase::Target && phase != EventPhase::Bubble {
+                            return false;
+                        }
+
+                        // INV-HOVER-FORWARD-NO-CAPTURE: Skip hover during capture.
+                        if cx.has_pointer_capture() {
+                            return false;
+                        }
+
                         let Some(rect) = cx.widget_global_rect() else {
                             return false;
                         };
@@ -414,8 +415,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         // Hit-test separator (no Y restriction - active along full height).
                         let hit_sep = self.hit_test_separator(local_x);
 
-                        // Update hover state.
-                        self.hovered_separator = hit_sep;
+                        // Update hover state in shared core (for ListViewBody paint).
+                        // INV-HOVER-SHARED-READONLY: Only ListView mutates; body observes.
+                        self.core.borrow_mut().hovered_separator = hit_sep;
 
                         // Request cursor if hovering separator.
                         // INV-HOVER-VISUAL-ONLY: Cursor is the primary affordance.
@@ -425,7 +427,13 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                         false // Don't consume - allow other handlers to process.
                     }
-                    _ => false,
+                    _ => {
+                        // Other pointer events only in Target phase.
+                        if phase != EventPhase::Target {
+                            return false;
+                        }
+                        false
+                    }
                 }
             }
             _ => false,
