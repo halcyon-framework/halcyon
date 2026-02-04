@@ -17,6 +17,64 @@ use crate::widgets::tabular_view::data_adapter::{DataAdapter, DataSource};
 use crate::widgets::tabular_view::intents::{FocusIntent, SelectionIntent, TabularIntent};
 pub use crate::widgets::tabular_view::row::RowId;
 
+// =============================================================================
+// Resize State Machine (RFC-HAL-192)
+// =============================================================================
+//
+// ## States
+//
+// - Idle: No resize in progress. active_resize_separator = None, no capture.
+// - Armed: PointerDown detected on separator. No width change yet, no capture.
+// - Dragging: Pointer captured, continuous delta tracking, width updates.
+//
+// ## Transitions
+//
+// - Idle → Armed: PointerDown on separator hit zone
+// - Armed → Dragging: First PointerMove after arm (captures pointer)
+// - Armed → Idle: PointerUp before any move (click, no-op)
+// - Dragging → Idle: PointerUp (commit width) or cancel (rollback)
+//
+// ## Invariants
+//
+// INV-RESIZE-OWNERSHIP: Only ListView mutates resize state or column widths.
+// INV-RESIZE-CAPTURE: Pointer capture exists only in Dragging state.
+// INV-RESIZE-EXCLUSIVE: While resize ≠ Idle, all row interaction is suppressed.
+// INV-RESIZE-DETERMINISTIC: Width deltas computed solely from pointer movement.
+// INV-RESIZE-CLEAN-EXIT: On finish or cancel, state is fully reset (no sticky flags).
+//
+// =============================================================================
+
+/// Column resize state machine state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ResizeState {
+    /// No resize in progress.
+    Idle,
+    /// PointerDown detected on separator, waiting for first move.
+    Armed {
+        /// Column being resized.
+        column_id: ColumnId,
+        /// Global X coordinate at arm (for delta calculation).
+        start_x: f32,
+        /// Column width at arm (for delta calculation).
+        initial_width: f32,
+    },
+    /// Active resize drag with pointer capture.
+    Dragging {
+        /// Column being resized.
+        column_id: ColumnId,
+        /// Global X coordinate at drag start.
+        start_x: f32,
+        /// Column width at drag start.
+        initial_width: f32,
+    },
+}
+
+impl Default for ResizeState {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
+
 /// Core state shared between ListView and ListViewBody.
 pub struct ListViewCore<S: DataSource> {
     /// Embedded TabularSubstrate (selection/focus/navigation authority).

@@ -32,7 +32,7 @@ use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::intents::{ResizeIntent, TabularIntent};
 
 use super::body::ListViewBody;
-use super::core::ListViewCore;
+use super::core::{ListViewCore, ResizeState};
 use super::footer::ListViewFooter;
 
 // =============================================================================
@@ -84,21 +84,18 @@ pub struct ListView<S: DataSource> {
     root_inset: f32,
 
     // =========================================================================
-    // Column Resize Interaction State
+    // Column Resize State Machine
     //
-    // INV-RESIZE-OWNED: ListView owns all resize interaction state.
-    // INV-RESIZE-CAPTURE: Resize requires pointer capture.
-    // INV-RESIZE-NO-ARM-DURING-CAPTURE: Cannot arm resize while capture exists.
-    // INV-RESIZE-DETERMINISTIC-CLEANUP: All fields cleared on release/cancel.
+    // States: Idle → Armed → Dragging → Idle
+    //
+    // INV-RESIZE-OWNERSHIP: Only ListView mutates resize state or column widths.
+    // INV-RESIZE-CAPTURE: Pointer capture exists only in Dragging state.
+    // INV-RESIZE-EXCLUSIVE: While resize ≠ Idle, all row interaction is suppressed.
+    // INV-RESIZE-DETERMINISTIC: Width deltas computed solely from pointer movement.
+    // INV-RESIZE-CLEAN-EXIT: On finish or cancel, state is fully reset.
     // =========================================================================
-    /// Whether resize drag is active.
-    resize_active: bool,
-    /// Column being resized (if any).
-    resize_column_id: Option<ColumnId>,
-    /// Global X coordinate at drag start.
-    resize_start_x: f32,
-    /// Column width at drag start.
-    resize_initial_width: f32,
+    /// Current resize state (Idle, Armed, or Dragging).
+    resize_state: ResizeState,
 }
 
 impl<S: DataSource> ListView<S> {
@@ -119,10 +116,7 @@ impl<S: DataSource> ListView<S> {
             body_taken: false,
             footer_taken: false,
             root_inset: 0.0,
-            resize_active: false,
-            resize_column_id: None,
-            resize_start_x: 0.0,
-            resize_initial_width: 0.0,
+            resize_state: ResizeState::Idle,
         }
     }
 
@@ -203,8 +197,23 @@ impl<S: DataSource> ListView<S> {
     // Keyboard Handling
     // =========================================================================
 
-    fn handle_keyboard(&mut self, event: &KeyEvent) -> bool {
+    fn handle_keyboard(&mut self, cx: &mut EventContext, event: &KeyEvent) -> bool {
         if !event.is_down {
+            return false;
+        }
+
+        // =====================================================================
+        // INV-RESIZE-CLEAN-EXIT: Escape cancels resize, rollback to initial width.
+        // =====================================================================
+        if event.key_code == KeyCode::Escape {
+            if self.is_resize_active() {
+                // Release capture if we have it (Dragging state).
+                if matches!(self.resize_state, ResizeState::Dragging { .. }) {
+                    cx.release_pointer();
+                }
+                self.cancel_resize();
+                return true;
+            }
             return false;
         }
 
@@ -294,19 +303,39 @@ impl<S: DataSource> ListView<S> {
 
     /// Finalize resize and clean up all resize state.
     ///
-    /// INV-RESIZE-DETERMINISTIC-CLEANUP: All fields cleared unconditionally.
+    /// INV-RESIZE-CLEAN-EXIT: All state cleared unconditionally.
     fn finalize_resize(&mut self) {
-        self.resize_active = false;
-        self.resize_column_id = None;
-        self.resize_start_x = 0.0;
-        self.resize_initial_width = 0.0;
-        // Clear shared visual state.
+        self.resize_state = ResizeState::Idle;
         self.core.borrow_mut().active_resize_separator = None;
+    }
+
+    /// Cancel resize and rollback to original width.
+    ///
+    /// INV-RESIZE-CLEAN-EXIT: On cancel, state is fully reset.
+    /// INV-RESIZE-DETERMINISTIC: Rollback restores initial width exactly.
+    fn cancel_resize(&mut self) {
+        // Rollback width if we were dragging.
+        if let ResizeState::Dragging {
+            column_id,
+            initial_width,
+            ..
+        } = self.resize_state
+        {
+            self.apply_column_width(column_id, initial_width);
+        }
+        self.finalize_resize();
+    }
+
+    /// Check if resize is active (Armed or Dragging).
+    ///
+    /// INV-RESIZE-EXCLUSIVE: Returns true when row interaction must be suppressed.
+    fn is_resize_active(&self) -> bool {
+        !matches!(self.resize_state, ResizeState::Idle)
     }
 
     /// Apply column width change via substrate intent.
     ///
-    /// INV-RESIZE-AUTHORITY: Width changes go through substrate intent pipeline.
+    /// INV-RESIZE-OWNERSHIP: Width changes go through substrate intent pipeline.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
         let mut core = self.core.borrow_mut();
         core.substrate
@@ -541,34 +570,36 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 // Keyboard navigation handled here; scroll reveal happens in post_layout phase
                 // via ListViewBody's take_requested_scroll_y() being checked in
                 // post_layout_resolve_scroll_anchors().
-                self.handle_keyboard(ke)
+                self.handle_keyboard(cx, ke)
             }
             Event::Pointer(pe) => {
                 // =========================================================================
-                // Column Resize and Separator Hover Handling
+                // Column Resize State Machine
                 //
-                // Priority:
-                // 1. Active resize drag (Capture phase) - update column width
-                // 2. Resize arm/release (Target phase) - capture/release pointer
-                // 3. Hover detection (Target + Bubble) - visual feedback only
+                // States: Idle → Armed → Dragging → Idle
                 //
-                // INV-RESIZE-CAPTURE: Resize requires pointer capture.
-                // INV-RESIZE-NO-ARM-DURING-CAPTURE: Cannot arm while another capture exists.
-                // INV-HOVER-NO-CAPTURE: Hover detection skipped during any capture.
+                // INV-RESIZE-OWNERSHIP: Only ListView mutates resize state or column widths.
+                // INV-RESIZE-CAPTURE: Pointer capture exists only in Dragging state.
+                // INV-RESIZE-EXCLUSIVE: While resize ≠ Idle, all row interaction is suppressed.
+                // INV-RESIZE-DETERMINISTIC: Width deltas computed solely from pointer movement.
+                // INV-RESIZE-CLEAN-EXIT: On finish or cancel, state is fully reset.
                 // =========================================================================
                 match pe.kind {
                     // =================================================================
-                    // Move: Resize update OR hover detection
+                    // Move: Armed → Dragging transition OR Dragging update OR hover
                     // =================================================================
                     PointerEventKind::Move => {
-                        // --- RESIZE UPDATE (Capture phase) ---
-                        // When we own capture for resize, process move updates.
-                        if self.resize_active {
-                            if phase == EventPhase::Capture {
-                                if let Some(column_id) = self.resize_column_id {
-                                    // Compute width delta from drag start.
-                                    let delta_x = pe.global_pos.0 - self.resize_start_x;
-                                    let mut new_width = self.resize_initial_width + delta_x;
+                        match self.resize_state {
+                            // --- DRAGGING: Update column width (Capture phase) ---
+                            ResizeState::Dragging {
+                                column_id,
+                                start_x,
+                                initial_width,
+                            } => {
+                                if phase == EventPhase::Capture {
+                                    // INV-RESIZE-DETERMINISTIC: Width delta from pointer movement.
+                                    let delta_x = pe.global_pos.0 - start_x;
+                                    let mut new_width = initial_width + delta_x;
 
                                     // Clamp to column constraints.
                                     if let Some((min_w, max_w)) =
@@ -584,54 +615,92 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                                     // Maintain cursor during drag.
                                     cx.request_cursor(crate::core::event::CursorIcon::ColResize);
+                                    return true; // Consume during resize.
                                 }
-                                return true; // Consume during resize.
+                                false
                             }
-                            return false;
+
+                            // --- ARMED → DRAGGING: First move after arm ---
+                            ResizeState::Armed {
+                                column_id,
+                                start_x,
+                                initial_width,
+                            } => {
+                                if phase == EventPhase::Target || phase == EventPhase::Bubble {
+                                    // Transition to Dragging and capture pointer.
+                                    // INV-RESIZE-CAPTURE: Capture only in Dragging state.
+                                    self.resize_state = ResizeState::Dragging {
+                                        column_id,
+                                        start_x,
+                                        initial_width,
+                                    };
+                                    cx.capture_pointer(PointerButton::Primary);
+
+                                    // Apply initial delta (may be non-zero if mouse moved before capture).
+                                    let delta_x = pe.global_pos.0 - start_x;
+                                    let mut new_width = initial_width + delta_x;
+                                    if let Some((min_w, max_w)) =
+                                        self.get_column_constraints(column_id)
+                                    {
+                                        new_width = new_width.max(min_w).min(max_w);
+                                    }
+                                    new_width = new_width.max(10.0);
+                                    self.apply_column_width(column_id, new_width);
+
+                                    cx.request_cursor(crate::core::event::CursorIcon::ColResize);
+                                    return true;
+                                }
+                                false
+                            }
+
+                            // --- IDLE: Hover detection ---
+                            ResizeState::Idle => {
+                                if phase != EventPhase::Target && phase != EventPhase::Bubble {
+                                    return false;
+                                }
+
+                                // INV-HOVER-NO-CAPTURE: Skip hover during any capture.
+                                if cx.has_pointer_capture() {
+                                    return false;
+                                }
+
+                                let Some(rect) = cx.widget_global_rect() else {
+                                    return false;
+                                };
+
+                                // Compute local X for hit-testing.
+                                let local_x = pe.global_pos.0 - rect.x;
+
+                                // Hit-test separator.
+                                let hit_sep = self.hit_test_separator(local_x);
+
+                                // Update hover state in shared core.
+                                self.core.borrow_mut().hovered_separator = hit_sep;
+
+                                // Request cursor if hovering separator.
+                                if hit_sep.is_some() {
+                                    cx.request_cursor(crate::core::event::CursorIcon::ColResize);
+                                }
+
+                                false // Don't consume - allow other handlers.
+                            }
                         }
-
-                        // --- HOVER DETECTION (Target + Bubble phases) ---
-                        if phase != EventPhase::Target && phase != EventPhase::Bubble {
-                            return false;
-                        }
-
-                        // INV-HOVER-NO-CAPTURE: Skip hover during any capture.
-                        if cx.has_pointer_capture() {
-                            return false;
-                        }
-
-                        let Some(rect) = cx.widget_global_rect() else {
-                            return false;
-                        };
-
-                        // Compute local X for hit-testing.
-                        let local_x = pe.global_pos.0 - rect.x;
-
-                        // Hit-test separator.
-                        let hit_sep = self.hit_test_separator(local_x);
-
-                        // Update hover state in shared core.
-                        self.core.borrow_mut().hovered_separator = hit_sep;
-
-                        // Request cursor if hovering separator.
-                        if hit_sep.is_some() {
-                            cx.request_cursor(crate::core::event::CursorIcon::ColResize);
-                        }
-
-                        false // Don't consume - allow other handlers.
                     }
 
                     // =================================================================
-                    // Down: Arm resize if on separator (Target + Bubble phases)
+                    // Down: Idle → Armed (Target + Bubble phases)
                     //
                     // INV-RESIZE-ARM-FORWARDING: PointerDown from body/footer bubbles
                     //   from ScrollArea. Handle in Bubble phase to enable resize arming
                     //   from anywhere along the column separator.
                     // =================================================================
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
+                        // Only arm from Idle state.
+                        if !matches!(self.resize_state, ResizeState::Idle) {
+                            return false;
+                        }
+
                         // Target + Bubble phases (mirrors hover detection pattern).
-                        // Target: header clicks (ListView is hit target).
-                        // Bubble: body/footer clicks (forwarded via ScrollArea).
                         if phase != EventPhase::Target && phase != EventPhase::Bubble {
                             return false;
                         }
@@ -652,44 +721,52 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             // Get initial width for delta calculation.
                             let initial_width = self.get_column_width(column_id).unwrap_or(100.0);
 
-                            // Arm resize.
-                            self.resize_active = true;
-                            self.resize_column_id = Some(column_id);
-                            self.resize_start_x = pe.global_pos.0;
-                            self.resize_initial_width = initial_width;
+                            // Transition to Armed state.
+                            // INV-RESIZE-CAPTURE: No capture yet - only in Dragging.
+                            self.resize_state = ResizeState::Armed {
+                                column_id,
+                                start_x: pe.global_pos.0,
+                                initial_width,
+                            };
 
-                            // Set shared visual state.
+                            // Set shared visual state for separator highlight.
                             self.core.borrow_mut().active_resize_separator = Some(column_id);
-
-                            // Capture pointer.
-                            cx.capture_pointer(PointerButton::Primary);
 
                             // Maintain cursor.
                             cx.request_cursor(crate::core::event::CursorIcon::ColResize);
 
-                            return true; // Consume - prevent other handlers.
+                            return true; // Consume - prevent row selection.
                         }
 
                         false
                     }
 
                     // =================================================================
-                    // Up: Release resize
+                    // Up: Commit resize and return to Idle
                     // =================================================================
                     PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
-                        // Handle in Capture phase (we own capture) or Target.
-                        if phase != EventPhase::Capture && phase != EventPhase::Target {
-                            return false;
+                        match self.resize_state {
+                            ResizeState::Dragging { .. } => {
+                                // Handle in Capture phase (we own capture).
+                                if phase == EventPhase::Capture {
+                                    // Release capture and commit (width already applied).
+                                    cx.release_pointer();
+                                    self.finalize_resize();
+                                    return true;
+                                }
+                                false
+                            }
+                            ResizeState::Armed { .. } => {
+                                // Up before any move: no-op click on separator.
+                                // No capture to release, just return to Idle.
+                                if phase == EventPhase::Target || phase == EventPhase::Bubble {
+                                    self.finalize_resize();
+                                    return true;
+                                }
+                                false
+                            }
+                            ResizeState::Idle => false,
                         }
-
-                        if self.resize_active {
-                            // Release capture and cleanup.
-                            cx.release_pointer();
-                            self.finalize_resize();
-                            return true;
-                        }
-
-                        false
                     }
 
                     _ => {
@@ -713,8 +790,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         self.core.borrow_mut().focused = true;
     }
 
-    fn on_blur(&mut self, _cx: &mut EventContext) {
+    fn on_blur(&mut self, cx: &mut EventContext) {
         self.core.borrow_mut().focused = false;
+
+        // INV-RESIZE-CLEAN-EXIT: Focus loss cancels resize.
+        if self.is_resize_active() {
+            if matches!(self.resize_state, ResizeState::Dragging { .. }) {
+                cx.release_pointer();
+            }
+            self.cancel_resize();
+        }
     }
 
     fn debug_type_name(&self) -> &'static str {

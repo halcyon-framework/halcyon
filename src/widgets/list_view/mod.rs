@@ -47,7 +47,7 @@ mod row_host;
 
 pub use body::ListViewBody;
 pub use cell_host::{CellHost, CellKey, CellWidgetState};
-pub use core::{ListViewCore, RowId};
+pub use core::{ListViewCore, ResizeState, RowId};
 pub use footer::ListViewFooter;
 pub use list_view::ListView;
 pub use row_host::{DirtyFlags, DirtyOutcome, RowHost, RowWidgetState, UpdatePhase};
