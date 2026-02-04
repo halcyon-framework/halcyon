@@ -409,4 +409,20 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     fn take_requested_scroll_y(&mut self) -> Option<f32> {
         self.core.borrow_mut().take_requested_scroll_y()
     }
+
+    /// Return separator X positions in content-local coordinates.
+    ///
+    /// Used by ScrollArea for INV-RESIZE-ARM-FORWARDING: scoped PointerDown bubbling.
+    /// ScrollArea adds its own content offset (root_inset) to convert to ScrollArea-local.
+    fn separator_hit_bands(&self) -> Option<Vec<f32>> {
+        let core = self.core.borrow();
+        let slots: Vec<f32> = core
+            .substrate
+            .geometry_view()
+            .header_slots()
+            .map(|slot| slot.x + slot.width - 1.0)
+            .collect();
+
+        if slots.is_empty() { None } else { Some(slots) }
+    }
 }

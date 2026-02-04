@@ -44,6 +44,11 @@ use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 
+/// Separator hit zone half-width for PointerDown forwarding geometry filter.
+/// Duplicated from ListView to avoid coupling.
+/// INV-RESIZE-ARM-FORWARDING: Used to scope PointerDown bubbling to separator regions.
+const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+
 /// Scrolling container for large content.
 ///
 /// RFC-HAL-131A: ScrollArea owns canonical ScrollState. No smoothing; logical_offset is visual.
@@ -117,6 +122,17 @@ pub struct ScrollArea {
     /// Whether to apply vertical inset (top/bottom padding).
     /// Default: true. Set to false for ListView body where content should touch header.
     use_vertical_inset: bool,
+
+    /// Cached separator X positions for geometry-gated PointerDown forwarding.
+    ///
+    /// INV-RESIZE-ARM-FORWARDING (HARDENED): PointerDown only bubbles to parent
+    /// if pointer X is within SEPARATOR_HIT_HALF_WIDTH of a cached separator position.
+    ///
+    /// Positions are in content-local coordinates. ScrollArea adds content_offset
+    /// when comparing against pointer position.
+    ///
+    /// Empty vec means no separators (no PointerDown forwarding for resize).
+    cached_separator_bands: Vec<f32>,
 }
 
 impl ScrollArea {
@@ -154,6 +170,7 @@ impl ScrollArea {
             container_size: Size::zero(),
             content_offset: 0.0,
             use_vertical_inset: true,
+            cached_separator_bands: Vec::new(),
         }
     }
 
@@ -233,6 +250,32 @@ impl ScrollArea {
     /// Returns the X component of the visual scroll offset.
     pub fn horizontal_scroll_offset(&self) -> f32 {
         self.smooth.visual_offset().0
+    }
+
+    /// Update cached separator hit bands from content widget.
+    ///
+    /// INV-RESIZE-ARM-FORWARDING (HARDENED): Called by post_layout_sync to
+    /// cache separator X positions from the content widget. PointerDown forwarding
+    /// uses these to filter by geometry.
+    ///
+    /// Positions are in content-local coordinates (ScrollArea adds content_offset
+    /// when comparing against pointer position).
+    pub fn set_separator_hit_bands(&mut self, bands: Vec<f32>) {
+        self.cached_separator_bands = bands;
+    }
+
+    /// Check if a pointer X coordinate is within a separator hit band.
+    ///
+    /// INV-RESIZE-ARM-FORWARDING: Returns true if X is within SEPARATOR_HIT_HALF_WIDTH
+    /// of any cached separator position.
+    fn is_in_separator_hit_band(&self, local_x: f32) -> bool {
+        // Convert from ScrollArea-local to content-local.
+        // content_offset is the root_inset offset applied to content.
+        let content_x = local_x - self.content_offset;
+
+        self.cached_separator_bands
+            .iter()
+            .any(|&sep_x| (content_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH)
     }
 
     // =========================================================================
@@ -1415,13 +1458,43 @@ impl Widget for ScrollArea {
 
                 // Bubble phase: allow events to bubble to parent for hover and resize arming.
                 // PointerMove bubbles for hover detection.
-                // PointerDown bubbles for resize arming (INV-RESIZE-ARM-FORWARDING conditions).
+                // PointerDown bubbles for resize arming ONLY if geometry conditions met.
                 if phase == EventPhase::Bubble {
-                    // INV-RESIZE-ARM-FORWARDING: Explicit check for PointerDown forwarding.
-                    // Note: Scrollbar clicks are handled in Target phase and consume the event,
-                    // so they never reach Bubble phase. Content clicks bubble naturally.
-                    // We return false to allow bubble; we do NOT capture or consume.
-                    return false;
+                    match pe.kind {
+                        // PointerMove: always allow bubble for hover detection.
+                        PointerEventKind::Move => {
+                            return false; // Allow bubble
+                        }
+                        // PointerDown: geometry-gated forwarding for resize arming.
+                        // INV-RESIZE-ARM-FORWARDING (HARDENED):
+                        // - Only forward if no capture is active
+                        // - Only for primary button
+                        // - Only if pointer X is within a separator hit band
+                        PointerEventKind::Down => {
+                            // Check all INV-RESIZE-ARM-FORWARDING conditions.
+                            let is_primary =
+                                pe.button == Some(crate::core::event::PointerButton::Primary);
+                            let no_capture = !cx.has_pointer_capture();
+
+                            // Compute local X for hit band test.
+                            // pe.local_pos is relative to this widget (ScrollArea).
+                            let local_x = pe.local_pos.0;
+                            let in_hit_band = self.is_in_separator_hit_band(local_x);
+
+                            if is_primary && no_capture && in_hit_band {
+                                // All conditions met: allow bubble for resize arming.
+                                return false;
+                            } else {
+                                // Conditions not met: consume to prevent authority leak.
+                                // This blocks PointerDown from reaching parent for non-separator clicks.
+                                return true;
+                            }
+                        }
+                        // Other events in Bubble phase: allow bubble (default behavior).
+                        _ => {
+                            return false;
+                        }
+                    }
                 }
 
                 match pe.kind {

@@ -1267,7 +1267,7 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     // Phase 2: For each ScrollArea, traverse descendants and sync Lists, TabularSubstrates, and List2s
     // We need to find all virtualizing widgets under each ScrollArea's content subtree
     // INV-SCROLL-SYNC-5: Do NOT descend into nested ScrollAreas (they own their own sync)
-    for (_scroll_id, scroll_y, content_id) in work {
+    for (scroll_id, scroll_y, content_id) in work {
         // Collect all descendant node IDs under content_id (including content_id itself)
         let mut to_visit = vec![content_id];
         let mut list_nodes = Vec::new();
@@ -1365,6 +1365,25 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
             // Mark TabularSubstrate dirty so layout() runs with new visible_range
             if changed {
                 tree.mark_layout_dirty(tabular_id);
+            }
+        }
+
+        // Phase 5: Sync separator_hit_bands from content to ScrollArea.
+        //
+        // INV-RESIZE-ARM-FORWARDING (HARDENED): ScrollArea uses cached separator positions
+        // to filter PointerDown forwarding by geometry, preventing authority leaks.
+        //
+        // Query content widget's separator_hit_bands (via Widget trait method) and
+        // cache in ScrollArea. Positions are in content-local coordinates.
+        let separator_bands: Option<Vec<f32>> = tree
+            .node(content_id)
+            .and_then(|node| node.widget.separator_hit_bands());
+
+        if let Some(bands) = separator_bands {
+            if let Some(node) = tree.node_mut(scroll_id) {
+                if let Some(scroll) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                    scroll.set_separator_hit_bands(bands);
+                }
             }
         }
     }

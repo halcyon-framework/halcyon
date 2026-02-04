@@ -1227,6 +1227,19 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
+    /// Return separator X positions for column resize hit-testing.
+    ///
+    /// Used by ScrollArea to filter PointerDown forwarding to only occur when
+    /// the pointer is near a column separator, preventing authority leaks.
+    ///
+    /// Returns None if no separators exist or the widget doesn't support this.
+    /// Returns Some(vec) with X coordinates of separator centerlines.
+    ///
+    /// INV-RESIZE-ARM-FORWARDING: ScrollArea uses this to scope PointerDown bubbling.
+    fn separator_hit_bands(&self) -> Option<Vec<f32>> {
+        None
+    }
+
     /// Layout optimization: whether this widget's height is stable under width constraint changes.
     ///
     /// When true, the Flex wrap layout can skip relayout passes for this widget if only
