@@ -252,17 +252,25 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // Paint column separators in body region.
         // These are in the same coordinate space as cells, so they align.
         //
+        // INV-RESIZE-SHARED-READONLY: Body observes resize state but never mutates it.
         // INV-HOVER-SHARED-READONLY: Body observes hover state but never mutates it.
+        // INV-RESIZE-VISUAL-CONSISTENCY: Header and body render active resize identically.
         // INV-HOVER-VISUAL-CONSISTENCY: Header and body render hovered separators identically.
-        // INV-HOVER-NO-INTERACTION: Hover state affects paint only.
         for slot in core.substrate.geometry_view().header_slots() {
             let sep_x = rect.x + slot.x + slot.width - 1.0;
 
-            // Apply same hover visual as header (2px + default color when hovered).
+            // Visual priority: active resize > hover > normal
+            let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
-            let (sep_width, sep_color) = if is_hovered {
+
+            let (sep_width, sep_color) = if is_active {
+                // Active resize: 2px width, focus color for clear feedback.
+                (2.0, cx.theme.colors.borders.focus)
+            } else if is_hovered {
+                // Hovered: 2px width, default border color.
                 (2.0, cx.theme.colors.borders.default)
             } else {
+                // Normal: 1px width, subtle color.
                 (1.0, cx.theme.colors.borders.subtle)
             };
 

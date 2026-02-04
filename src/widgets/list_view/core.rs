@@ -52,6 +52,13 @@ pub struct ListViewCore<S: DataSource> {
     /// INV-HOVER-SHARED-READONLY: Body observes this but never mutates it.
     /// Set by ListView during hover detection, read by ListViewBody during paint.
     pub hovered_separator: Option<ColumnId>,
+
+    /// Currently resizing column separator (if any).
+    ///
+    /// INV-RESIZE-SHARED-READONLY: Body observes this but never mutates it.
+    /// Set by ListView during resize drag, read by ListViewBody during paint.
+    /// Active resize visual has priority over hover visual.
+    pub active_resize_separator: Option<ColumnId>,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -87,6 +94,7 @@ impl<S: DataSource> ListViewCore<S> {
             selection_mode: SelectionMode::Multi,
             viewport_height: 0.0,
             hovered_separator: None,
+            active_resize_separator: None,
         }
     }
 
