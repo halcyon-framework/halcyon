@@ -590,13 +590,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     // =================================================================
                     PointerEventKind::Move => {
                         match self.resize_state {
-                            // --- DRAGGING: Update column width (Capture phase) ---
+                            // --- DRAGGING: Update column width ---
+                            // INV-RESIZE-CAPTURE-ROUTING: Captured events are routed directly
+                            // to the capturing widget in TARGET phase (not Capture phase).
+                            // See event_router.rs route_to_widget() which dispatches with Target.
                             ResizeState::Dragging {
                                 column_id,
                                 start_x,
                                 initial_width,
                             } => {
-                                if phase == EventPhase::Capture {
+                                if phase == EventPhase::Capture || phase == EventPhase::Target {
                                     // INV-RESIZE-DETERMINISTIC: Width delta from pointer movement.
                                     let delta_x = pe.global_pos.0 - start_x;
                                     let mut new_width = initial_width + delta_x;
@@ -746,8 +749,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
                         match self.resize_state {
                             ResizeState::Dragging { .. } => {
-                                // Handle in Capture phase (we own capture).
-                                if phase == EventPhase::Capture {
+                                // INV-RESIZE-CAPTURE-ROUTING: Captured events arrive in Target phase.
+                                if phase == EventPhase::Capture || phase == EventPhase::Target {
                                     // Release capture and commit (width already applied).
                                     cx.release_pointer();
                                     self.finalize_resize();

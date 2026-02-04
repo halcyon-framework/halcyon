@@ -627,6 +627,17 @@ impl TabularSubstrate {
     /// **INV-LIST2-REALIZATION-NONEMPTY**: This must be called during layout to ensure
     /// rows are realized before paint. Without this call, realized_rows() will be empty.
     ///
+    /// Begin a new evaluation epoch.
+    ///
+    /// This resets the geometry_resolved flag, allowing prepare_evaluation to
+    /// re-resolve column geometry with updated preferred widths.
+    ///
+    /// **MUST** be called once per frame before prepare_evaluation when column
+    /// widths may have changed (e.g., during resize drag).
+    pub fn begin_evaluation(&self) {
+        self.evaluation_guard.begin_evaluation();
+    }
+
     /// # Arguments
     /// * `available_width` - The width available for column layout
     ///

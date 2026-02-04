@@ -162,19 +162,21 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        let core = self.core.borrow();
-
-        // Body fills available width, content height from substrate.
         let available_width = constraints.max_width;
-        let content_height = core.substrate.body().content_height();
 
-        // Prepare substrate evaluation for the available width.
-        // This must happen here so realized_rows are computed.
-        drop(core);
+        // Begin new evaluation epoch and prepare substrate.
+        // INV-RESIZE-GEOMETRY-EPOCH: Column width changes via handle_intent require
+        // begin_evaluation() to reset geometry_resolved flag before prepare_evaluation
+        // can re-resolve. These MUST be called together before any geometry reads.
         {
             let mut core = self.core.borrow_mut();
+            core.substrate.begin_evaluation();
             core.substrate.prepare_evaluation(available_width);
         }
+
+        // Body fills available width, content height from substrate.
+        let core = self.core.borrow();
+        let content_height = core.substrate.body().content_height();
 
         // Return size: fill width, content height for scrolling.
         let size = Size::new(available_width, content_height);
