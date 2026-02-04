@@ -19,13 +19,11 @@
 // ListView is a closed composite with internal scroll:
 // - Header region: Fixed at top, never scrolled
 // - Body region: The ONLY scroll domain (internal scroll management)
-// - Footer region: Fixed at bottom, never scrolled (not implemented)
+// - Footer region: Fixed at bottom, never scrolled
 //
 // ListView is NOT wrapped by ScrollArea. It manages its own scroll state.
 //
 // ## What This Demo Does NOT Prove (deferred)
-//
-// - Footer rendering (not implemented)
 // - Column resizing (interaction deferred)
 // - Column sorting (interaction deferred)
 // - Horizontal scrolling (deferred)
@@ -61,6 +59,9 @@ const ROW_HEIGHT: f32 = 24.0;
 
 /// Header height.
 const HEADER_HEIGHT: f32 = 24.0;
+
+/// Footer height (matches header for visual consistency).
+const FOOTER_HEIGHT: f32 = 24.0;
 
 /// Initial window dimensions.
 const WINDOW_WIDTH: f32 = 800.0;
@@ -211,18 +212,24 @@ impl Screen for ListViewDemoScreen {
             .source_mut()
             .set_columns(col_index, col_name, col_desc);
 
-        // Create body widget BEFORE moving list_view (shares Rc state).
+        // Set footer height (visible footer region for resize completeness).
+        list_view.set_footer_height(FOOTER_HEIGHT);
+
+        // Create body and footer widgets BEFORE moving list_view (shares Rc state).
         let body_widget = list_view.create_body_widget();
+        let footer_widget = list_view.create_footer_widget();
 
         // Build widget tree:
         // Root (Flex column)
         //   └─ ListView (flexible, fills remaining space)
-        //        └─ ScrollArea (body scroll)
-        //             └─ ListViewBody (row content)
+        //        ├─ ScrollArea (body scroll) [children[0]]
+        //        │    └─ ListViewBody (row content)
+        //        └─ ListViewFooter [children[1]]
         //
-        // ListView paints header/footer directly.
+        // ListView paints header directly.
         // ScrollArea handles body scrolling (smooth scroll, scrollbar, clipping).
         // ListViewBody paints rows at layout positions (no scroll math).
+        // ListViewFooter paints footer separators (fixed at bottom).
         let tree_root = cx.tree.root.expect("Tree must have root");
         let root = cx
             .tree
@@ -252,6 +259,12 @@ impl Screen for ListViewDemoScreen {
             }
         }
 
+        // Add footer widget as child of ListView (children[1]).
+        // Footer is positioned below body, fixed at bottom.
+        let _footer_id = cx
+            .tree
+            .add_child(list_view_id, Box::new(footer_widget), None, 0);
+
         &mut self.placeholder
     }
 
@@ -276,7 +289,10 @@ impl Screen for ListViewDemoScreen {
         println!("Structural model (INV-LV-DOMAIN-1):");
         println!("  - Header: FIXED at top, never scrolls");
         println!("  - Body: Scrollable region (internal scroll management)");
-        println!("  - Footer: FIXED at bottom, never scrolls (not implemented)");
+        println!(
+            "  - Footer: FIXED at bottom, never scrolls ({}px)",
+            FOOTER_HEIGHT
+        );
         println!();
         println!("Controls:");
         println!("  - Mouse wheel: scroll body (internal to ListView)");

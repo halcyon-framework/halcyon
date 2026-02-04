@@ -77,6 +77,9 @@ pub struct ListView<S: DataSource> {
     /// Whether body widget has been taken (for tree construction).
     body_taken: bool,
 
+    /// Whether footer widget has been taken (for tree construction).
+    footer_taken: bool,
+
     /// Cached root_inset from theme (set during layout for event hit-testing).
     root_inset: f32,
 
@@ -114,6 +117,7 @@ impl<S: DataSource> ListView<S> {
             footer_height: 0.0,
             body_rect: RectF::zero(),
             body_taken: false,
+            footer_taken: false,
             root_inset: 0.0,
             resize_active: false,
             resize_column_id: None,
@@ -170,8 +174,15 @@ impl<S: DataSource> ListView<S> {
     /// ## Child Order
     ///
     /// - children[0]: ScrollArea (body, required)
-    /// - children[1]: ListViewFooter (optional, structural no-op with height 0)
-    pub fn create_footer_widget(&self) -> ListViewFooter<S> {
+    /// - children[1]: ListViewFooter (required for resize completeness)
+    ///
+    /// # Panics
+    /// Panics if called more than once.
+    pub fn create_footer_widget(&mut self) -> ListViewFooter<S> {
+        if self.footer_taken {
+            panic!("ListView::create_footer_widget() called more than once");
+        }
+        self.footer_taken = true;
         ListViewFooter::new(self.core.clone())
     }
 
