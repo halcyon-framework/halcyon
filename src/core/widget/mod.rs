@@ -671,6 +671,13 @@ pub struct EventContext<'a> {
     /// Set by widgets that need frame-driven updates (e.g., during resize).
     /// Checked by event router and propagated to app's frame scheduling.
     request_continuous_frames: bool,
+
+    /// Cursor icon request.
+    ///
+    /// INV-CURSOR-EPHEMERAL: Cursor requests are per-event, not persistent.
+    /// Widgets set this during hover to show resize/text/pointer cursors.
+    /// The event router collects the last request and applies it after dispatch.
+    cursor_requested: Option<crate::core::event::CursorIcon>,
 }
 
 impl<'a> EventContext<'a> {
@@ -709,6 +716,8 @@ impl<'a> EventContext<'a> {
             has_pointer_capture,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
+            // INV-CURSOR-EPHEMERAL: No cursor requested initially
+            cursor_requested: None,
         }
     }
 
@@ -754,6 +763,8 @@ impl<'a> EventContext<'a> {
             has_pointer_capture,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
+            // INV-CURSOR-EPHEMERAL: No cursor requested initially
+            cursor_requested: None,
         }
     }
 
@@ -927,6 +938,28 @@ impl<'a> EventContext<'a> {
     /// INV-42G-3: Event router checks this and propagates to frame scheduling.
     pub(crate) fn continuous_frames_requested(&self) -> bool {
         self.request_continuous_frames
+    }
+
+    /// Request a cursor icon for this event.
+    ///
+    /// Widgets call this during hover detection to show appropriate cursors
+    /// (e.g., ColResize when hovering a column separator).
+    ///
+    /// INV-CURSOR-EPHEMERAL: Cursor requests are per-event. The last widget
+    /// to request a cursor during event dispatch wins. If no cursor is
+    /// requested, the default arrow cursor is used.
+    ///
+    /// INV-CURSOR-NO-CAPTURE: Requesting a cursor does NOT capture the pointer.
+    /// INV-CURSOR-NO-DRAG: Cursor request is visual-only, no drag arming.
+    pub fn request_cursor(&mut self, cursor: crate::core::event::CursorIcon) {
+        self.cursor_requested = Some(cursor);
+    }
+
+    /// Check if a cursor was requested during this event.
+    ///
+    /// Called by event router after dispatch to apply cursor changes.
+    pub(crate) fn cursor_requested(&self) -> Option<crate::core::event::CursorIcon> {
+        self.cursor_requested
     }
 
     /// RFC-HAL-086 Stage 10: Get the widget's global rect (absolute_paint_rect).

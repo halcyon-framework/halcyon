@@ -4901,6 +4901,10 @@ impl App {
                                 // INV-42G-3: Widgets must re-request if still needed.
                                 event_router.reset_continuous_frames_request();
 
+                                // INV-CURSOR-EPHEMERAL: Reset cursor request at start of each frame.
+                                // Widgets must re-request cursor each frame if still hovering.
+                                event_router.reset_cursor_request();
+
                                 // SINGLE-LAYOUT-PER-FRAME: Reset layout_tree call counter
                                 frame_begin_layout_tracking();
 
@@ -5123,6 +5127,14 @@ impl App {
                                         window.request_redraw();
                                     }
                                 }
+
+                                // INV-CURSOR-EPHEMERAL: Apply cursor request from widgets.
+                                // If a widget requested a cursor during event dispatch, apply it.
+                                // If no cursor was requested, reset to default.
+                                let cursor = event_router
+                                    .take_requested_cursor()
+                                    .unwrap_or(crate::core::event::CursorIcon::Default);
+                                window.set_cursor(crate::core::event::cursor_to_winit(cursor));
 
                                 // Process navigation commands
                                 app_root.process_nav_queue();

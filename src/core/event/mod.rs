@@ -240,6 +240,63 @@ pub enum WindowEvent {
     ScaleFactorChanged { scale_factor: f32 },
 }
 
+// ============================================================================
+// Cursor Icons (for hover affordances)
+// ============================================================================
+
+/// Cursor icon for visual hover feedback.
+///
+/// Widgets request cursor changes via `EventContext::request_cursor()`.
+/// The system applies the cursor after event dispatch.
+///
+/// INV-CURSOR-EPHEMERAL: Cursor requests are ephemeral per-event.
+/// If no widget requests a cursor, the default (arrow) is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CursorIcon {
+    /// Default arrow cursor
+    #[default]
+    Default,
+    /// Text selection cursor (I-beam)
+    Text,
+    /// Pointer/hand cursor (for clickable elements)
+    Pointer,
+    /// Column resize cursor (horizontal double arrow with vertical bar)
+    ColResize,
+    /// Row resize cursor (vertical double arrow with horizontal bar)
+    RowResize,
+    /// Horizontal resize (east-west)
+    EwResize,
+    /// Vertical resize (north-south)
+    NsResize,
+    /// Move/drag cursor (four-way arrow)
+    Move,
+    /// Not allowed / forbidden
+    NotAllowed,
+    /// Crosshair
+    Crosshair,
+    /// Wait / busy
+    Wait,
+}
+
+/// Convert Halcyon CursorIcon to winit CursorIcon.
+///
+/// Used by the app to apply cursor changes from widgets.
+pub fn cursor_to_winit(cursor: CursorIcon) -> winit::window::CursorIcon {
+    match cursor {
+        CursorIcon::Default => winit::window::CursorIcon::Default,
+        CursorIcon::Text => winit::window::CursorIcon::Text,
+        CursorIcon::Pointer => winit::window::CursorIcon::Pointer,
+        CursorIcon::ColResize => winit::window::CursorIcon::ColResize,
+        CursorIcon::RowResize => winit::window::CursorIcon::RowResize,
+        CursorIcon::EwResize => winit::window::CursorIcon::EwResize,
+        CursorIcon::NsResize => winit::window::CursorIcon::NsResize,
+        CursorIcon::Move => winit::window::CursorIcon::Move,
+        CursorIcon::NotAllowed => winit::window::CursorIcon::NotAllowed,
+        CursorIcon::Crosshair => winit::window::CursorIcon::Crosshair,
+        CursorIcon::Wait => winit::window::CursorIcon::Wait,
+    }
+}
+
 /// All event types
 #[derive(Debug, Clone)]
 pub enum Event {

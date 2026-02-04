@@ -113,6 +113,28 @@ impl Window {
     pub fn update_scale_factor(&mut self, scale_factor: f32) {
         self.scale_factor = scale_factor;
     }
+
+    /// Set the cursor icon for this window.
+    ///
+    /// INV-CURSOR-EPHEMERAL: Called after event dispatch to apply cursor changes.
+    /// Widgets request cursors via EventContext::request_cursor().
+    pub fn set_cursor(&self, cursor: crate::core::event::CursorIcon) {
+        use winit::window::CursorIcon as WinitCursor;
+        let winit_cursor = match cursor {
+            crate::core::event::CursorIcon::Default => WinitCursor::Default,
+            crate::core::event::CursorIcon::Text => WinitCursor::Text,
+            crate::core::event::CursorIcon::Pointer => WinitCursor::Pointer,
+            crate::core::event::CursorIcon::ColResize => WinitCursor::ColResize,
+            crate::core::event::CursorIcon::RowResize => WinitCursor::RowResize,
+            crate::core::event::CursorIcon::EwResize => WinitCursor::EwResize,
+            crate::core::event::CursorIcon::NsResize => WinitCursor::NsResize,
+            crate::core::event::CursorIcon::Move => WinitCursor::Move,
+            crate::core::event::CursorIcon::NotAllowed => WinitCursor::NotAllowed,
+            crate::core::event::CursorIcon::Crosshair => WinitCursor::Crosshair,
+            crate::core::event::CursorIcon::Wait => WinitCursor::Wait,
+        };
+        self.winit_window.set_cursor(winit_cursor);
+    }
 }
 
 // ============================================================================

@@ -17,9 +17,9 @@
 // ============================================================================
 
 use crate::core::event::{
-    CancellationReason, Event, EventPhase, FusedInputEvent, GestureArbiter, InputPipelinePhase,
-    InteractionDomainState, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEvent,
-    PointerEventKind, PointerId, PointerType,
+    CancellationReason, CursorIcon, Event, EventPhase, FusedInputEvent, GestureArbiter,
+    InputPipelinePhase, InteractionDomainState, KeyCode, KeyEvent, Modifiers, PointerButton,
+    PointerEvent, PointerEventKind, PointerId, PointerType,
 };
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
@@ -70,6 +70,11 @@ pub struct EventRouter {
     /// Set by dispatch_to_widget when EventContext::continuous_frames_requested() is true.
     /// Checked by app after event dispatch to schedule continuous redraws.
     continuous_frames_requested: bool,
+    /// Cursor icon requested by a widget during this frame.
+    ///
+    /// INV-CURSOR-EPHEMERAL: Reset at start of each frame, last request wins.
+    /// Checked by app after event dispatch to update window cursor.
+    requested_cursor: Option<CursorIcon>,
     /// RFC-HAL-079: Current input pipeline phase.
     ///
     /// Tracks which phase the router is currently in for phase guards.
@@ -92,6 +97,8 @@ impl EventRouter {
             pending_focus_reveal: None,
             // Stage 42G: No continuous frames requested initially
             continuous_frames_requested: false,
+            // INV-CURSOR-EPHEMERAL: No cursor requested initially
+            requested_cursor: None,
             // RFC-HAL-079: No phase active initially
             current_phase: Cell::new(None),
         }
@@ -272,6 +279,24 @@ impl EventRouter {
     /// Widgets must re-request continuous frames each frame if needed.
     pub fn reset_continuous_frames_request(&mut self) {
         self.continuous_frames_requested = false;
+    }
+
+    /// Take the requested cursor icon, if any.
+    ///
+    /// INV-CURSOR-EPHEMERAL: Cursor requests are per-frame. The value is
+    /// consumed (set to None) after taking.
+    ///
+    /// Called by app after event dispatch to update window cursor.
+    pub fn take_requested_cursor(&mut self) -> Option<CursorIcon> {
+        self.requested_cursor.take()
+    }
+
+    /// Reset cursor request at start of frame.
+    ///
+    /// INV-CURSOR-EPHEMERAL: Cursor must be re-requested each frame.
+    /// Called at start of each frame alongside reset_continuous_frames_request.
+    pub fn reset_cursor_request(&mut self) {
+        self.requested_cursor = None;
     }
 
     /// RFC-HAL-056: Get clipboard pointer for EventContext
@@ -1082,6 +1107,12 @@ impl EventRouter {
                 // INV-42G-3: Propagate to event router for app frame scheduling.
                 if cx.continuous_frames_requested() {
                     self.continuous_frames_requested = true;
+                }
+
+                // INV-CURSOR-EPHEMERAL: Propagate cursor request to event router.
+                // Last widget to request wins.
+                if let Some(cursor) = cx.cursor_requested() {
+                    self.requested_cursor = Some(cursor);
                 }
 
                 return handled;

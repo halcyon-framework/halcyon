@@ -51,6 +51,9 @@ use super::core::ListViewCore;
 ///
 /// ScrollArea handles body scrolling. Header/footer are outside ScrollArea
 /// so they don't scroll.
+/// Separator hit zone half-width (±3px from separator center).
+const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+
 pub struct ListView<S: DataSource> {
     /// Widget internal ID.
     id: WidgetInternalId,
@@ -70,6 +73,21 @@ pub struct ListView<S: DataSource> {
 
     /// Whether body widget has been taken (for tree construction).
     body_taken: bool,
+
+    // =========================================================================
+    // Separator Hover State (Visual-Only, No Resize Yet)
+    //
+    // INVARIANTS:
+    //
+    // INV-HOVER-NO-CAPTURE: Hover state does NOT capture pointer.
+    // INV-HOVER-NO-DRAG: Hover state does NOT arm drag or resize.
+    // INV-HOVER-VISUAL-ONLY: Hover affects cursor and paint only.
+    // INV-HOVER-EPHEMERAL: Cleared on pointer leave or miss.
+    //
+    // =========================================================================
+    /// Column whose separator is currently hovered (if any).
+    /// The separator is at the RIGHT edge of the column.
+    hovered_separator: Option<ColumnId>,
 }
 
 impl<S: DataSource> ListView<S> {
@@ -88,6 +106,7 @@ impl<S: DataSource> ListView<S> {
             footer_height: 0.0,
             body_rect: RectF::zero(),
             body_taken: false,
+            hovered_separator: None,
         }
     }
 
@@ -177,6 +196,37 @@ impl<S: DataSource> ListView<S> {
             }
             _ => false,
         }
+    }
+
+    // =========================================================================
+    // Separator Hit Testing
+    // =========================================================================
+
+    /// Hit-test for separator hover. Returns ColumnId if pointer is over a separator.
+    ///
+    /// INV-HOVER-NO-CAPTURE: This is detection only, no capture.
+    /// INV-HOVER-NO-DRAG: This does not arm any drag state.
+    fn hit_test_separator(&self, local_x: f32, local_y: f32, rect: &RectF) -> Option<ColumnId> {
+        // Only test within header region.
+        if local_y < 0.0 || local_y > self.header_height {
+            return None;
+        }
+
+        let core = self.core.borrow();
+
+        // Check each column separator (at right edge of column).
+        for slot in core.substrate.geometry_view().header_slots() {
+            // Separator is at slot.x + slot.width (right edge).
+            // Account for root_inset if needed.
+            let sep_center = slot.x + slot.width;
+
+            // Check if within hit zone.
+            if (local_x - sep_center).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+                return Some(slot.column_id);
+            }
+        }
+
+        None
     }
 }
 
@@ -314,13 +364,24 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Body separators are painted by ListViewBody (inside ScrollArea clipping).
         for slot in core.substrate.geometry_view().header_slots() {
             let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
-            let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
-            cx.scene
-                .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+
+            // INV-HOVER-VISUAL-ONLY: Subtle highlight when hovered.
+            // Hovered separator gets slightly thicker and brighter.
+            let is_hovered = self.hovered_separator == Some(slot.column_id);
+            let (sep_width, sep_color) = if is_hovered {
+                // Hovered: 2px width, stronger color (default border color).
+                (2.0, cx.theme.colors.borders.default)
+            } else {
+                // Normal: 1px width, subtle color.
+                (1.0, cx.theme.colors.borders.subtle)
+            };
+
+            let sep_rect = RectF::new(sep_x, rect.y, sep_width, self.header_height);
+            cx.scene.push_rect(sep_rect, sep_color, 0, None);
         }
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         // Only handle events at Target phase.
         if phase != EventPhase::Target {
             return false;
@@ -332,6 +393,37 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 // via ListViewBody's take_requested_scroll_y() being checked in
                 // post_layout_resolve_scroll_anchors().
                 self.handle_keyboard(ke)
+            }
+            Event::Pointer(pe) => {
+                // Handle separator hover detection.
+                // INV-HOVER-NO-CAPTURE: Detection only, no pointer capture.
+                // INV-HOVER-NO-DRAG: Does not arm drag or resize.
+                match pe.kind {
+                    crate::core::event::PointerEventKind::Move => {
+                        let Some(rect) = cx.widget_global_rect() else {
+                            return false;
+                        };
+
+                        // Compute local coordinates for hit-testing.
+                        let local_x = pe.global_pos.0 - rect.x;
+                        let local_y = pe.global_pos.1 - rect.y;
+
+                        // Hit-test separator.
+                        let hit_sep = self.hit_test_separator(local_x, local_y, &rect);
+
+                        // Update hover state.
+                        self.hovered_separator = hit_sep;
+
+                        // Request cursor if hovering separator.
+                        // INV-HOVER-VISUAL-ONLY: Cursor is the primary affordance.
+                        if hit_sep.is_some() {
+                            cx.request_cursor(crate::core::event::CursorIcon::ColResize);
+                        }
+
+                        false // Don't consume - allow other handlers to process.
+                    }
+                    _ => false,
+                }
             }
             _ => false,
         }
