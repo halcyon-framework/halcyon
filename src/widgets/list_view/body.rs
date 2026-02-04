@@ -43,6 +43,26 @@ pub struct ListViewBody<S: DataSource> {
     // =========================================================================
     // RFC-HAL-135: Drag Selection State (mirrors List2)
     // Uses RowId (not index) for invariant-safety under reordering.
+    //
+    // INVARIANTS (P0 hardening):
+    //
+    // INV-DRAG-SHIFT: Drag-range selection ONLY occurs when Shift was held
+    //   at drag start. Plain drag is inert after click selection completes.
+    //   Enforced: Move handler checks `drag_active && drag_is_shift`.
+    //
+    // INV-ANCHOR-AUTHORITY: Substrate owns the selection anchor.
+    //   - Plain click → action_select_row() → SelectRow sets anchor
+    //   - Shift+click (no drag) → action_extend_to_row() extends FROM substrate anchor
+    //   - Shift+drag → first Move calls action_select_row(drag_anchor) to set anchor,
+    //     then action_extend_to_row() extends to current row
+    //   - Keyboard extend → uses same substrate anchor via ExtendToRow
+    //
+    // INV-CAPTURE-DISCIPLINE: Drag logic requires:
+    //   - Pointer captured (via cx.capture_pointer on Shift+Down)
+    //   - drag_active == true
+    //   - drag_is_shift == true
+    //   On finalize: all 5 drag fields cleared deterministically.
+    //
     // =========================================================================
     /// Drag selection active.
     drag_active: bool,
@@ -253,10 +273,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             match pe.kind {
                 // =============================================================
                 // Move: Drag selection update (Capture + Target phases)
+                // INV-DRAG-SHIFT: Only process if Shift was held at drag start.
                 // =============================================================
                 PointerEventKind::Move => {
                     if phase == EventPhase::Capture || phase == EventPhase::Target {
-                        if self.drag_active {
+                        if self.drag_active && self.drag_is_shift {
                             let hit_row = self.hit_test_row(local_y);
                             if let (Some(anchor), Some(current_row)) = (self.drag_anchor, hit_row) {
                                 if self.drag_last != hit_row {
