@@ -534,11 +534,17 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     }
 
                     // =================================================================
-                    // Down: Arm resize if on separator
+                    // Down: Arm resize if on separator (Target + Bubble phases)
+                    //
+                    // INV-RESIZE-ARM-FORWARDING: PointerDown from body/footer bubbles
+                    //   from ScrollArea. Handle in Bubble phase to enable resize arming
+                    //   from anywhere along the column separator.
                     // =================================================================
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
-                        // Only in Target phase.
-                        if phase != EventPhase::Target {
+                        // Target + Bubble phases (mirrors hover detection pattern).
+                        // Target: header clicks (ListView is hit target).
+                        // Bubble: body/footer clicks (forwarded via ScrollArea).
+                        if phase != EventPhase::Target && phase != EventPhase::Bubble {
                             return false;
                         }
 

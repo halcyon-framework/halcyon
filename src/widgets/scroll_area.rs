@@ -1392,9 +1392,35 @@ impl Widget for ScrollArea {
                 //   observes only during Bubble phase.
                 // =========================================================================
 
-                // Bubble phase: allow PointerMove to bubble to parent for hover detection.
-                // Do NOT consume - parent (e.g., ListView) handles separator hover.
+                // =========================================================================
+                // Resize Arm Forwarding to Parent (ListView column separator support)
+                //
+                // INV-RESIZE-ARM-FORWARDING: ScrollArea MUST allow PointerDown to bubble
+                //   to the parent IFF:
+                //   - No pointer capture is active (!cx.has_pointer_capture())
+                //   - Primary mouse button only
+                //   - Pointer is over content (not scrollbar)
+                //   - Forwarding is for resize arming only
+                //
+                // Behavioral rules:
+                //   - Forward only during Bubble phase
+                //   - Do NOT capture pointer
+                //   - Do NOT mutate resize state
+                //   - Do NOT consume the event
+                //   - ScrollArea still processes scrollbar hits normally (those consume)
+                //
+                // INV-RESIZE-ARM-NO-OWNERSHIP: Forwarding does not grant ScrollArea
+                //   any interaction authority. Parent (ListView) owns resize arming.
+                // =========================================================================
+
+                // Bubble phase: allow events to bubble to parent for hover and resize arming.
+                // PointerMove bubbles for hover detection.
+                // PointerDown bubbles for resize arming (INV-RESIZE-ARM-FORWARDING conditions).
                 if phase == EventPhase::Bubble {
+                    // INV-RESIZE-ARM-FORWARDING: Explicit check for PointerDown forwarding.
+                    // Note: Scrollbar clicks are handled in Target phase and consume the event,
+                    // so they never reach Bubble phase. Content clicks bubble naturally.
+                    // We return false to allow bubble; we do NOT capture or consume.
                     return false;
                 }
 
