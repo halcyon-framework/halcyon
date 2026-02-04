@@ -922,6 +922,20 @@ impl<'a> EventContext<'a> {
         }
     }
 
+    /// RFC-HAL-026: Mark a specific widget as needing layout by its TreeWidgetId.
+    /// Propagates dirty flag up to ancestors.
+    ///
+    /// Use when a widget needs to invalidate a descendant (e.g., ListView invalidating Body
+    /// when column widths change). For marking self dirty, use `invalidate_layout()` instead.
+    pub fn invalidate_layout_by_id(&mut self, widget_id: TreeWidgetId) {
+        // Safety: tree pointer is valid for duration of event dispatch
+        unsafe {
+            if let Some(tree) = self.tree.as_mut() {
+                tree.mark_layout_dirty_by_widget_id(widget_id);
+            }
+        }
+    }
+
     /// Stage 42G: Request continuous frame updates.
     ///
     /// INV-42G-3 (Active Resize Frame Pump): While continuous frames are requested,

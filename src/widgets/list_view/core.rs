@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 
 use crate::core::ordered_selection::SelectionMode;
+use crate::utils::id::TreeWidgetId;
 use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
 use crate::widgets::tabular_view::data_adapter::{DataAdapter, DataSource};
@@ -117,6 +118,12 @@ pub struct ListViewCore<S: DataSource> {
     /// Set by ListView during resize drag, read by ListViewBody during paint.
     /// Active resize visual has priority over hover visual.
     pub active_resize_separator: Option<ColumnId>,
+
+    /// Body widget's TreeWidgetId for layout invalidation.
+    ///
+    /// Set by ListViewBody on first event dispatch. Used by ListView to mark
+    /// Body dirty when column widths change (Body must re-resolve geometry).
+    pub body_widget_id: Option<TreeWidgetId>,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -153,6 +160,7 @@ impl<S: DataSource> ListViewCore<S> {
             viewport_height: 0.0,
             hovered_separator: None,
             active_resize_separator: None,
+            body_widget_id: None,
         }
     }
 

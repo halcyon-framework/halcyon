@@ -616,6 +616,23 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                     // Apply width change.
                                     self.apply_column_width(column_id, new_width);
 
+                                    // TEMP DEBUG: Prove drag handler is running
+                                    eprintln!(
+                                        "[DEBUG ListView.Dragging] delta_x={} new_width={} apply_column_width CALLED",
+                                        delta_x, new_width
+                                    );
+
+                                    // Mark Body dirty so it re-resolves geometry with new column width.
+                                    // INV-RESIZE-LAYOUT: Body.layout() calls begin_evaluation +
+                                    // prepare_evaluation which re-resolves geometry from preferred_width.
+                                    if let Some(body_id) = self.core.borrow().body_widget_id {
+                                        cx.invalidate_layout_by_id(body_id);
+                                    }
+
+                                    // INV-42G-3: Re-request continuous frames each frame while dragging.
+                                    // Framework resets flag at frame start; widgets must re-request.
+                                    cx.request_continuous_frames();
+
                                     // Maintain cursor during drag.
                                     cx.request_cursor(crate::core::event::CursorIcon::ColResize);
                                     return true; // Consume during resize.
@@ -650,6 +667,14 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 }
                                 new_width = new_width.max(10.0);
                                 self.apply_column_width(column_id, new_width);
+
+                                // Mark Body dirty so it re-resolves geometry with new column width.
+                                if let Some(body_id) = self.core.borrow().body_widget_id {
+                                    cx.invalidate_layout_by_id(body_id);
+                                }
+
+                                // INV-42I-SMOOTH-1: Request continuous frames for smooth drag.
+                                cx.request_continuous_frames();
 
                                 cx.request_cursor(crate::core::event::CursorIcon::ColResize);
                                 true
