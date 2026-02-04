@@ -31,6 +31,10 @@ use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, ValueSta
 
 use super::core::{ListViewCore, RowId};
 
+/// Separator hit zone half-width (±3px from separator center).
+/// Must match ListView::SEPARATOR_HIT_HALF_WIDTH for consistent behavior.
+const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+
 /// Body widget that renders rows inside ScrollArea.
 ///
 /// This widget paints at layout positions WITHOUT scroll arithmetic.
@@ -107,6 +111,21 @@ impl<S: DataSource> ListViewBody<S> {
                 core.substrate.row_model().get(row_index)
             }
         }
+    }
+
+    /// Check if a local X coordinate is within a separator hit zone.
+    ///
+    /// INV-RESIZE-EXCLUSIVE: PointerDown on separator must NOT trigger row interaction.
+    /// This check allows row interaction logic to yield to resize arming.
+    fn is_in_separator_hit_zone(&self, local_x: f32) -> bool {
+        let core = self.core.borrow();
+        for slot in core.substrate.geometry_view().header_slots() {
+            let sep_x = slot.x + slot.width - 1.0;
+            if (local_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+                return true;
+            }
+        }
+        false
     }
 
     // =========================================================================
@@ -294,9 +313,15 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 // =============================================================
                 // Move: Drag selection update (Capture + Target phases)
                 // INV-DRAG-SHIFT: Only process if Shift was held at drag start.
+                // INV-RESIZE-EXCLUSIVE: No row interaction while resize is active.
                 // =============================================================
                 PointerEventKind::Move => {
                     if phase == EventPhase::Capture || phase == EventPhase::Target {
+                        // INV-RESIZE-EXCLUSIVE: No row interaction while resize is active.
+                        if self.core.borrow().active_resize_separator.is_some() {
+                            return false;
+                        }
+
                         if self.drag_active && self.drag_is_shift {
                             let hit_row = self.hit_test_row(local_y);
                             if let (Some(anchor), Some(current_row)) = (self.drag_anchor, hit_row) {
@@ -321,9 +346,28 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
                 // =============================================================
                 // Down: Start drag session (Target phase for ListViewBody)
+                //
+                // INV-RESIZE-EXCLUSIVE: If PointerDown is in separator hit zone,
+                //   skip all row interaction. Resize arming takes precedence.
                 // =============================================================
                 PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                     if phase == EventPhase::Target {
+                        // INV-RESIZE-EXCLUSIVE: No row interaction while resize is active.
+                        // Defensive check - normally we won't receive Target events during
+                        // capture, but this ensures correctness.
+                        if self.core.borrow().active_resize_separator.is_some() {
+                            return false;
+                        }
+
+                        // Check separator hit zone BEFORE row interaction.
+                        // INV-RESIZE-EXCLUSIVE: Separator clicks must not trigger row selection.
+                        let local_x = pe.global_pos.0 - rect.x;
+                        if self.is_in_separator_hit_zone(local_x) {
+                            // In separator zone: yield to resize arming (handled by ListView).
+                            // Return false to allow event to bubble to ListView.
+                            return false;
+                        }
+
                         let hit_row = self.hit_test_row(local_y);
 
                         if let Some(row_id) = hit_row {
