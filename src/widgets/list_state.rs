@@ -285,19 +285,8 @@ impl ListInteractionModel {
 // Selection Mode (RFC-HAL-114 INV-SEL2)
 // ============================================================================
 
-/// Selection mode for a List widget.
-///
-/// Mode is immutable at runtime per RFC-HAL-114.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
-pub enum SelectionMode {
-    /// No selection allowed. Selection is always empty, focus is allowed.
-    #[default]
-    None,
-    /// At most one selected item.
-    Single,
-    /// Multiple selected items allowed.
-    Multi,
-}
+// Unified: re-exported from core::ordered_selection (single definition).
+pub use crate::core::ordered_selection::SelectionMode;
 
 // ============================================================================
 // Selection Interaction Model (RFC-HAL-136)

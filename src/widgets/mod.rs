@@ -27,7 +27,6 @@ pub mod label;
 pub mod legend;
 pub mod list;
 pub mod list2;
-pub mod list_interaction_policy;
 pub mod list_item;
 pub mod list_state;
 pub mod list_view;

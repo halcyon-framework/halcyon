@@ -52,9 +52,15 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
-// TODO(RFC-HAL-200): Replace ListInteractionPolicy with TabularIntentPolicy
-use crate::widgets::list_interaction_policy::ListInteractionPolicy;
 use crate::widgets::list_item::ListItem;
+use crate::widgets::tabular_view::intent_policy::{
+    ActivationMode, DragPolicy, IntentContext, IntentInput, RangePolicy, SubcontrolBehavior,
+    TabularIntentPolicy,
+};
+use crate::widgets::tabular_view::intents::{
+    ActivationIntent, SelectionIntent as TabSelectionIntent, TabularIntent,
+};
+use crate::widgets::tabular_view::row::RowId;
 
 // =============================================================================
 // DEMO MODULE - DEBUG/TEST ONLY
@@ -119,23 +125,6 @@ impl Default for ListPhase {
     fn default() -> Self {
         Self::ScrollCompute
     }
-}
-
-/// Selection intent for policy-driven selection resolution.
-///
-/// This enum captures the semantic intent of a selection action,
-/// independent of the gesture that triggered it.
-///
-/// INV-SELECT-INTENT-1: Intent describes WHAT, not HOW.
-/// INV-SELECT-INTENT-2: Policy + Intent → Action (in apply_selection).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SelectionIntent {
-    /// Replace current selection with the target item.
-    /// Used for: plain click, keyboard activation, programmatic selection.
-    Replace,
-    // Future variants (not yet implemented):
-    // Toggle,  // Ctrl+click in Multi mode
-    // Range,   // Shift+click
 }
 
 /// Prefetch window size for virtualized realization (item count).
@@ -630,14 +619,12 @@ pub struct List {
     id: WidgetInternalId,
     state: ListState,
     // =========================================================================
-    // Interaction Policy (declarative rules, not state)
+    // Intent Policy (RFC-HAL-200: TabularIntentPolicy)
     // =========================================================================
-    // INV-POLICY-STATELESS-1: Policy never stores state.
-    // INV-POLICY-PURE-1: Policy never mutates List directly.
-    // INV-POLICY-INTERPRET-1: Policy only interprets input intent.
-    // INV-POLICY-OWNERSHIP-1: List remains the sole owner of interaction state.
-    // TODO(RFC-HAL-200): Replace with TabularIntentPolicy
-    interaction_policy: ListInteractionPolicy,
+    // INV-INTENT-STATELESS-1: Policy contains configuration fields only.
+    // INV-INTENT-PURE-1: Policy methods are pure functions.
+    // INV-INTENT-OWNERSHIP-1: All interaction state is owned externally.
+    intent_policy: TabularIntentPolicy,
     item_count: usize,
     visible_range: Range<usize>,
     on_selection_changed: Option<Box<dyn FnMut(&HashSet<usize>)>>,
@@ -774,15 +761,11 @@ impl List {
 
     /// Internal constructor shared by builder and demo new().
     fn new_internal(selection_mode: SelectionMode) -> Self {
-        // Default policy matches selection_mode for backward compatibility
-        let interaction_policy = match selection_mode {
-            SelectionMode::None | SelectionMode::Single => ListInteractionPolicy::default_single(),
-            SelectionMode::Multi => ListInteractionPolicy::multi(),
-        };
+        let intent_policy = Self::build_intent_policy(selection_mode);
         Self {
             id: WidgetInternalId::new(),
             state: ListState::new(selection_mode),
-            interaction_policy,
+            intent_policy,
             item_count: 0,
             visible_range: 0..0, // Empty range until item_count is set
             on_selection_changed: None,
@@ -834,6 +817,43 @@ impl List {
         // RFC-HAL-131C: Copy hover/pressed state for input projection
         snapshot.hovered_index = self.hovered_index;
         snapshot.pressed_index = self.pressed_index;
+    }
+
+    /// Build TabularIntentPolicy for the given selection mode.
+    ///
+    /// RFC-HAL-200: All modes use ExplicitOnly activation (List v1 activates only via Enter).
+    /// Multi mode enables ShiftRange for Shift+Click/Shift+Nav range selection.
+    fn build_intent_policy(selection_mode: SelectionMode) -> TabularIntentPolicy {
+        match selection_mode {
+            SelectionMode::None | SelectionMode::Single => TabularIntentPolicy {
+                selection_mode,
+                activation_mode: ActivationMode::ExplicitOnly,
+                range_selection: RangePolicy::Disabled,
+                drag_selection: DragPolicy::Disabled,
+                subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
+                interaction_model:
+                    crate::core::ordered_selection::SelectionInteractionModel::Immediate,
+            },
+            SelectionMode::Multi => TabularIntentPolicy {
+                selection_mode,
+                activation_mode: ActivationMode::ExplicitOnly,
+                range_selection: RangePolicy::ShiftRange,
+                drag_selection: DragPolicy::Disabled,
+                subcontrol_behavior: SubcontrolBehavior::ClickDoesNotSelectRow,
+                interaction_model:
+                    crate::core::ordered_selection::SelectionInteractionModel::Immediate,
+            },
+        }
+    }
+
+    /// Build IntentContext from current List state.
+    fn build_intent_context(&self) -> IntentContext {
+        IntentContext {
+            focused: self.focused,
+            has_anchor: self.state.anchor_id.is_some(),
+            is_editing: false,
+            focused_row: self.state.focused_id.map(|id| RowId::from_raw(id.0)),
+        }
     }
 
     /// Set the number of logical items in the list.
@@ -1645,34 +1665,26 @@ impl List {
         self.on_activate = Some(Box::new(callback));
     }
 
-    /// Set the interaction policy.
+    /// Set the intent policy.
     ///
-    /// INV-POLICY-STATELESS-1: Policy is configuration, not state.
+    /// RFC-HAL-200: Policy is configuration, not state.
     /// Changing the policy does not change current selection/focus/hover.
-    ///
-    /// TODO(RFC-HAL-200): Replace with set_intent_policy(TabularIntentPolicy)
-    pub fn set_interaction_policy(&mut self, policy: ListInteractionPolicy) {
-        self.interaction_policy = policy;
+    pub fn set_intent_policy(&mut self, policy: TabularIntentPolicy) {
+        self.intent_policy = policy;
     }
 
     /// Set the selection mode.
     ///
-    /// Updates both the state's selection mode and the interaction policy to match.
+    /// Updates both the state's selection mode and the intent policy to match.
     /// Default is SelectionMode::Single for backward compatibility.
     pub fn set_selection_mode(&mut self, mode: SelectionMode) {
         self.state.selection_mode = mode;
-        // Keep policy in sync with selection mode
-        self.interaction_policy = match mode {
-            SelectionMode::None | SelectionMode::Single => ListInteractionPolicy::default_single(),
-            SelectionMode::Multi => ListInteractionPolicy::multi(),
-        };
+        self.intent_policy = Self::build_intent_policy(mode);
     }
 
-    /// Get the current interaction policy.
-    ///
-    /// TODO(RFC-HAL-200): Replace with intent_policy() -> &TabularIntentPolicy
-    pub fn interaction_policy(&self) -> &ListInteractionPolicy {
-        &self.interaction_policy
+    /// Get the current intent policy.
+    pub fn intent_policy(&self) -> &TabularIntentPolicy {
+        &self.intent_policy
     }
 
     /// Get immutable reference to state (for testing).
@@ -1773,53 +1785,6 @@ impl List {
         self.hit_test_item(local_y)
     }
 
-    // =========================================================================
-    // Policy-Driven Selection (Single Choke Point)
-    // =========================================================================
-    //
-    // INV-SELECT-CHOKE-1: All selection mutations MUST go through apply_selection.
-    // INV-SELECT-CHOKE-2: Policy is consulted here, never in input handlers.
-    // INV-SELECT-CHOKE-3: Policy never mutates state directly.
-    //
-    // Future expansion:
-    // - Toggle intent for Ctrl+click (Multi mode)
-    // - Range intent for Shift+click
-    // - These will be added as SelectionIntent variants
-    // =========================================================================
-
-    /// Apply a selection change through the policy layer.
-    ///
-    /// This is the ONLY function that should mutate selection state.
-    /// All click/keyboard selection events must route through here.
-    ///
-    /// RFC-HAL-136: In transactional mode, Replace intent only moves focus.
-    /// INV-SEL-TXN-POINTER-1: Plain click MUST NOT mutate working selection.
-    fn apply_selection(&mut self, index: usize, intent: SelectionIntent) {
-        // INV-SELECT-CHOKE-2: Policy consulted here
-        let _mode = self.interaction_policy.selection_mode;
-
-        // RFC-HAL-136: In transactional mode, Replace intent only moves focus
-        if self.state.is_transactional() {
-            match intent {
-                SelectionIntent::Replace => {
-                    // INV-SEL-TXN-POINTER-1: Plain click MUST NOT mutate working selection
-                    // Only move focus, no selection change
-                    self.dispatch(ListAction::FocusTo { index });
-                }
-            }
-            return;
-        }
-
-        // Immediate mode: all intents resolve to Replace behavior.
-        // Multi mode behaves identically to Single (per design).
-        // Future: Match on intent and mode to dispatch appropriate action.
-        let action = match intent {
-            SelectionIntent::Replace => ListAction::Click { index },
-        };
-
-        self.dispatch(action);
-    }
-
     fn dispatch(&mut self, action: ListAction) {
         let focus_before = self.state.focused_id;
         let result = reduce_list(&mut self.state, action, self.item_count);
@@ -1896,157 +1861,194 @@ impl List {
         }
     }
 
-    /// Handle keyboard input and map to semantic actions.
+    /// Handle keyboard input via TabularIntentPolicy.
     ///
-    /// Keyboard semantics (Immediate mode - RFC-HAL-135):
-    /// - Arrow/Home/End/PageUp/PageDown: move focus, update selection (clear and select focused)
-    /// - Shift+Arrow: extend range from anchor
-    /// - Ctrl+Arrow: move focus only, selection unchanged
-    ///
-    /// RFC-HAL-136 Transactional mode:
-    /// - INV-SEL-TXN-KBD-1: Arrow keys move focus only
-    /// - INV-SEL-TXN-KBD-2: Space toggles focused item in working selection
-    /// - INV-SEL-TXN-KBD-3: Shift + arrows extends working selection range
-    /// - INV-SEL-TXN-KBD-4: Ctrl/Cmd modifies working selection without affecting anchor semantics
-    /// - INV-SEL-TXN-KBD-5: Enter MUST NOT commit unless explicitly bound
+    /// RFC-HAL-200: All modifier interpretation delegated to intent_policy.interpret().
+    /// Policy determines intent category; widget maps to directional ListAction.
     pub fn handle_keyboard(&mut self, event: &KeyEvent) -> bool {
         if !event.is_down {
             return false;
         }
 
-        let shift = event.modifiers.shift;
-        let ctrl_or_cmd = event.modifiers.ctrl || event.modifiers.meta;
-        let is_transactional = self.state.is_transactional();
+        let policy = self.intent_policy;
+        let context = self.build_intent_context();
 
-        let action = match event.key_code {
-            KeyCode::Up => {
-                if shift {
-                    // INV-SEL-TXN-KBD-3: Shift extends working selection range
-                    Some(ListAction::ExtendUp)
-                } else if ctrl_or_cmd {
-                    // INV-SEL-TXN-KBD-4: Ctrl moves focus without selection change
-                    Some(ListAction::MoveFocusUp)
-                } else if is_transactional {
-                    // RFC-HAL-136 INV-SEL-TXN-KBD-1: Arrow keys move focus only
-                    Some(ListAction::MoveFocusUp)
+        match event.key_code {
+            KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Home
+            | KeyCode::End
+            | KeyCode::PageUp
+            | KeyCode::PageDown => {
+                let page_size = if matches!(event.key_code, KeyCode::PageUp | KeyCode::PageDown) {
+                    if self.item_height > 0.0 {
+                        ((self.cached_viewport_height / self.item_height).floor() as usize).max(1)
+                    } else {
+                        1
+                    }
                 } else {
-                    Some(ListAction::FocusUp)
-                }
-            }
-            KeyCode::Down => {
-                if shift {
-                    Some(ListAction::ExtendDown)
-                } else if ctrl_or_cmd {
-                    Some(ListAction::MoveFocusDown)
-                } else if is_transactional {
-                    // RFC-HAL-136 INV-SEL-TXN-KBD-1: Arrow keys move focus only
-                    Some(ListAction::MoveFocusDown)
-                } else {
-                    Some(ListAction::FocusDown)
-                }
-            }
-            KeyCode::Home => {
-                if shift {
-                    Some(ListAction::ExtendHome)
-                } else if ctrl_or_cmd {
-                    Some(ListAction::MoveFocusHome)
-                } else if is_transactional {
-                    // RFC-HAL-136 INV-SEL-TXN-KBD-1: Arrow keys move focus only
-                    Some(ListAction::MoveFocusHome)
-                } else {
-                    Some(ListAction::FocusHome)
-                }
-            }
-            KeyCode::End => {
-                if shift {
-                    Some(ListAction::ExtendEnd)
-                } else if ctrl_or_cmd {
-                    Some(ListAction::MoveFocusEnd)
-                } else if is_transactional {
-                    // RFC-HAL-136 INV-SEL-TXN-KBD-1: Arrow keys move focus only
-                    Some(ListAction::MoveFocusEnd)
-                } else {
-                    Some(ListAction::FocusEnd)
-                }
-            }
-            KeyCode::PageUp => {
-                let page_size = if self.item_height > 0.0 {
-                    ((self.cached_viewport_height / self.item_height).floor() as usize).max(1)
-                } else {
-                    1
+                    0
                 };
-                if shift {
-                    Some(ListAction::ExtendPageUp { page_size })
-                } else if ctrl_or_cmd {
-                    Some(ListAction::MoveFocusPageUp { page_size })
-                } else if is_transactional {
-                    // RFC-HAL-136 INV-SEL-TXN-KBD-1: Arrow keys move focus only
-                    Some(ListAction::MoveFocusPageUp { page_size })
+
+                let intents = policy.interpret(
+                    &IntentInput::KeyPress {
+                        key: event.key_code,
+                        modifiers: event.modifiers,
+                    },
+                    &context,
+                );
+
+                let has_extend = intents.iter().any(|i| {
+                    matches!(
+                        i,
+                        TabularIntent::Selection(TabSelectionIntent::ExtendToRow { .. })
+                    )
+                });
+                let has_select = intents.iter().any(|i| {
+                    matches!(
+                        i,
+                        TabularIntent::Selection(TabSelectionIntent::SelectRow { .. })
+                    )
+                });
+
+                let action = if has_extend {
+                    match event.key_code {
+                        KeyCode::Up => ListAction::ExtendUp,
+                        KeyCode::Down => ListAction::ExtendDown,
+                        KeyCode::Home => ListAction::ExtendHome,
+                        KeyCode::End => ListAction::ExtendEnd,
+                        KeyCode::PageUp => ListAction::ExtendPageUp { page_size },
+                        KeyCode::PageDown => ListAction::ExtendPageDown { page_size },
+                        _ => unreachable!(),
+                    }
+                } else if has_select && !self.state.is_transactional() {
+                    match event.key_code {
+                        KeyCode::Up => ListAction::FocusUp,
+                        KeyCode::Down => ListAction::FocusDown,
+                        KeyCode::Home => ListAction::FocusHome,
+                        KeyCode::End => ListAction::FocusEnd,
+                        KeyCode::PageUp => ListAction::FocusPageUp { page_size },
+                        KeyCode::PageDown => ListAction::FocusPageDown { page_size },
+                        _ => unreachable!(),
+                    }
                 } else {
-                    Some(ListAction::FocusPageUp { page_size })
-                }
-            }
-            KeyCode::PageDown => {
-                let page_size = if self.item_height > 0.0 {
-                    ((self.cached_viewport_height / self.item_height).floor() as usize).max(1)
-                } else {
-                    1
+                    // Ctrl, transactional plain, or SelectionMode::None → focus-only movement
+                    match event.key_code {
+                        KeyCode::Up => ListAction::MoveFocusUp,
+                        KeyCode::Down => ListAction::MoveFocusDown,
+                        KeyCode::Home => ListAction::MoveFocusHome,
+                        KeyCode::End => ListAction::MoveFocusEnd,
+                        KeyCode::PageUp => ListAction::MoveFocusPageUp { page_size },
+                        KeyCode::PageDown => ListAction::MoveFocusPageDown { page_size },
+                        _ => unreachable!(),
+                    }
                 };
-                if shift {
-                    Some(ListAction::ExtendPageDown { page_size })
-                } else if ctrl_or_cmd {
-                    Some(ListAction::MoveFocusPageDown { page_size })
-                } else if is_transactional {
-                    // RFC-HAL-136 INV-SEL-TXN-KBD-1: Arrow keys move focus only
-                    Some(ListAction::MoveFocusPageDown { page_size })
-                } else {
-                    Some(ListAction::FocusPageDown { page_size })
-                }
+
+                self.dispatch(action);
+                true
             }
-            // RFC-HAL-136 INV-SEL-TXN-KBD-2: Space toggles focused item in working selection
-            KeyCode::Space => Some(ListAction::ToggleFocused),
-            // RFC-HAL-136 INV-SEL-TXN-KBD-5: Enter MUST NOT commit unless explicitly bound
-            // Activate is handled separately - does not commit transaction
-            KeyCode::Enter => Some(ListAction::Activate),
+
+            KeyCode::Space => {
+                let intents = policy.interpret(
+                    &IntentInput::KeyPress {
+                        key: event.key_code,
+                        modifiers: event.modifiers,
+                    },
+                    &context,
+                );
+                if intents.is_empty() {
+                    return false;
+                }
+                self.dispatch(ListAction::ToggleFocused);
+                true
+            }
+
+            KeyCode::Enter => {
+                let intents = policy.interpret(
+                    &IntentInput::KeyPress {
+                        key: event.key_code,
+                        modifiers: event.modifiers,
+                    },
+                    &context,
+                );
+                for intent in &intents {
+                    if matches!(
+                        intent,
+                        TabularIntent::Activation(ActivationIntent::Activate { .. })
+                    ) {
+                        self.dispatch(ListAction::Activate);
+                        return true;
+                    }
+                }
+                false
+            }
+
             KeyCode::Escape => {
-                // RFC-HAL-135/136: ESC handling - only consume if there's work to do.
-                // If List does not handle ESC, bubble upward.
-                if is_transactional && self.state.is_transaction_active() {
-                    // RFC-HAL-136: In transactional mode, Escape cancels the transaction
-                    // INV-SEL-TXN-STATE-4: Cancel restores working to committed
+                // Transactional cancel takes priority (widget-specific, not policy-driven)
+                if self.state.is_transactional() && self.state.is_transaction_active() {
                     self.cancel_transaction();
                     return true;
                 }
-                // Immediate mode: clear selection only if there IS selection
-                if !self.state.selected_ids.is_empty() {
-                    Some(ListAction::ClearSelection)
-                } else {
-                    // No selection to clear - let ESC bubble
-                    None
+                let intents = policy.interpret(
+                    &IntentInput::KeyPress {
+                        key: event.key_code,
+                        modifiers: event.modifiers,
+                    },
+                    &context,
+                );
+                for intent in &intents {
+                    if matches!(
+                        intent,
+                        TabularIntent::Selection(TabSelectionIntent::ClearSelection)
+                    ) {
+                        if !self.state.selected_ids.is_empty() {
+                            self.dispatch(ListAction::ClearSelection);
+                            return true;
+                        }
+                    }
                 }
+                false
             }
-            _ => None,
-        };
 
-        if let Some(action) = action {
-            self.dispatch(action);
-            true
-        } else {
-            false
+            _ => false,
         }
     }
 
     /// Handle a click on an item at the given index.
+    ///
+    /// RFC-HAL-200: All modifier interpretation delegated to intent_policy.interpret().
     pub fn handle_item_click(&mut self, index: usize, modifiers: Modifiers) {
-        // INV-SELECT-CHOKE-1: Route through apply_selection for policy-driven behavior.
-        // Shift/Ctrl paths still dispatch directly (to be refactored when those intents are added).
-        if modifiers.shift {
-            self.dispatch(ListAction::ShiftClick { index });
-        } else if modifiers.ctrl || modifiers.meta {
-            self.dispatch(ListAction::CtrlClick { index });
-        } else {
-            // Plain click: route through policy-driven selection
-            self.apply_selection(index, SelectionIntent::Replace);
+        let row_id = RowId::from_raw(index as u64);
+        let context = self.build_intent_context();
+        let intents = self.intent_policy.interpret(
+            &IntentInput::Click {
+                target: row_id,
+                modifiers,
+                is_subcontrol: false,
+            },
+            &context,
+        );
+
+        for intent in &intents {
+            match intent {
+                TabularIntent::Selection(TabSelectionIntent::ToggleRow { .. }) => {
+                    self.dispatch(ListAction::CtrlClick { index });
+                    return;
+                }
+                TabularIntent::Selection(TabSelectionIntent::ExtendToRow { .. }) => {
+                    self.dispatch(ListAction::ShiftClick { index });
+                    return;
+                }
+                TabularIntent::Selection(TabSelectionIntent::SelectRow { .. }) => {
+                    if self.state.is_transactional() {
+                        self.dispatch(ListAction::FocusTo { index });
+                    } else {
+                        self.dispatch(ListAction::Click { index });
+                    }
+                    return;
+                }
+                _ => {}
+            }
         }
     }
 
@@ -2859,7 +2861,6 @@ impl Widget for List {
                             let hit_index = self.hit_test_item(list_local_y);
                             self.pressed_index = hit_index;
 
-                            // Debug: Log coordinate details for CTRL+Click diagnosis
                             tracing::debug!(
                                 "[CAPTURE] PointerDown: global_y={:.1} rect_y={:.1} list_local_y={:.1} scroll_y={:.1} hit_index={:?}",
                                 pe.global_pos.1,
@@ -2870,16 +2871,45 @@ impl Widget for List {
                             );
 
                             if let Some(idx) = hit_index {
-                                let is_ctrl_or_cmd = pe.modifiers.ctrl || pe.modifiers.meta;
-                                let is_shift = pe.modifiers.shift;
+                                // RFC-HAL-200: Route through policy for modifier interpretation
+                                let row_id = RowId::from_raw(idx as u64);
+                                let context = self.build_intent_context();
+                                let intents = self.intent_policy.interpret(
+                                    &IntentInput::Click {
+                                        target: row_id,
+                                        modifiers: pe.modifiers,
+                                        is_subcontrol: false,
+                                    },
+                                    &context,
+                                );
 
-                                // Dispatch action based on modifiers (RFC-HAL-135 Section D)
-                                // RFC-HAL-136: Transactional mode modifies plain click behavior
-                                if is_ctrl_or_cmd {
-                                    // D.2 Ctrl+Click: toggle, no drag, anchor unchanged
-                                    // RFC-HAL-136: In transactional mode, still toggles working selection
-                                    // FIX: Set flag to prevent double dispatch in projected routing,
-                                    // but DON'T consume event - let normal flow continue for repaint.
+                                let has_toggle = intents.iter().any(|i| {
+                                    matches!(
+                                        i,
+                                        TabularIntent::Selection(
+                                            TabSelectionIntent::ToggleRow { .. }
+                                        )
+                                    )
+                                });
+                                let has_extend = intents.iter().any(|i| {
+                                    matches!(
+                                        i,
+                                        TabularIntent::Selection(
+                                            TabSelectionIntent::ExtendToRow { .. }
+                                        )
+                                    )
+                                });
+                                let has_select = intents.iter().any(|i| {
+                                    matches!(
+                                        i,
+                                        TabularIntent::Selection(
+                                            TabSelectionIntent::SelectRow { .. }
+                                        )
+                                    )
+                                });
+
+                                if has_toggle {
+                                    // Ctrl+Click: toggle, no drag, anchor unchanged
                                     tracing::debug!(
                                         "[CTRL+CLICK] Capture phase: idx={} selection_before={:?}",
                                         idx,
@@ -2892,24 +2922,18 @@ impl Widget for List {
                                         idx,
                                         self.state.selected_indices()
                                     );
-                                    // Don't return true - let event continue for proper repaint
-                                } else if is_shift {
-                                    // D.4 Shift+Down: Start drag, set drag_anchor
-                                    // INV-LIST-SEL-DRAG-START-1: NO selection mutation yet
-                                    // Selection will be set on Move (DragSelect) or Up (ShiftClick)
-                                    // RFC-HAL-136: In transactional mode, still extends working selection
+                                } else if has_extend {
+                                    // Shift+Down: Start drag, set drag_anchor
                                     self.drag_active = true;
                                     self.drag_anchor = Some(idx);
                                     self.drag_last_index = Some(idx);
                                     self.drag_did_extend = false;
-                                } else if self.state.is_transactional() {
-                                    // RFC-HAL-136 INV-SEL-TXN-POINTER-1: Plain click MUST NOT mutate working selection
-                                    // RFC-HAL-136 INV-SEL-TXN-POINTER-2: Click MAY move focus
-                                    // FORBID-SEL-TXN-DESTRUCTIVE-CLICK: Click MUST NOT clear working selection
-                                    self.dispatch(ListAction::FocusTo { index: idx });
-                                } else {
-                                    // D.1 Plain Click (Immediate mode): select single, set anchor, allow activation
-                                    self.dispatch(ListAction::Click { index: idx });
+                                } else if has_select {
+                                    if self.state.is_transactional() {
+                                        self.dispatch(ListAction::FocusTo { index: idx });
+                                    } else {
+                                        self.dispatch(ListAction::Click { index: idx });
+                                    }
                                 }
                             } else {
                                 // INV-RANGE-TEARDOWN-1: Use single-authority teardown on empty space click
@@ -3041,22 +3065,54 @@ impl Widget for List {
 
         match action {
             ProjectedAction::Select { shift, ctrl_or_cmd } => {
-                // RFC-HAL-135: Selection semantics based on modifiers
-                // D.1 Plain click: select single, set anchor, allow activation
-                // D.2 Ctrl+Click: toggle, anchor unchanged, no drag
-                // D.4 Shift+Down: set drag_anchor, no selection yet
                 self.pressed_index = Some(logical_index);
                 self.hovered_index = Some(logical_index);
 
-                if ctrl_or_cmd {
-                    // D.2: Ctrl+Click toggles, no drag
-                    // FIX: Check if already handled in capture phase to prevent double dispatch.
+                // RFC-HAL-200: Route through policy for modifier interpretation
+                let row_id = RowId::from_raw(logical_index as u64);
+                let modifiers = Modifiers {
+                    shift,
+                    ctrl: ctrl_or_cmd,
+                    alt: false,
+                    meta: false,
+                };
+                let context = self.build_intent_context();
+                let intents = self.intent_policy.interpret(
+                    &IntentInput::Click {
+                        target: row_id,
+                        modifiers,
+                        is_subcontrol: false,
+                    },
+                    &context,
+                );
+
+                let has_toggle = intents.iter().any(|i| {
+                    matches!(
+                        i,
+                        TabularIntent::Selection(TabSelectionIntent::ToggleRow { .. })
+                    )
+                });
+                let has_extend = intents.iter().any(|i| {
+                    matches!(
+                        i,
+                        TabularIntent::Selection(TabSelectionIntent::ExtendToRow { .. })
+                    )
+                });
+                let has_select = intents.iter().any(|i| {
+                    matches!(
+                        i,
+                        TabularIntent::Selection(TabSelectionIntent::SelectRow { .. })
+                    )
+                });
+
+                if has_toggle {
+                    // Ctrl+Click: toggle, no drag
                     if self.ctrl_click_handled_index == Some(logical_index) {
                         tracing::debug!(
                             "[CTRL+CLICK] Projected routing: SKIPPED (already handled in capture) index={}",
                             logical_index
                         );
-                        self.ctrl_click_handled_index = None; // Clear flag
+                        self.ctrl_click_handled_index = None;
                     } else {
                         tracing::debug!(
                             "[CTRL+CLICK] Projected routing: dispatching CtrlClick for index={}",
@@ -3066,38 +3122,31 @@ impl Widget for List {
                             index: logical_index,
                         });
                     }
-                } else if shift {
-                    // D.4: Shift+Down starts drag session
-                    // INV-LIST-SEL-DRAG-START-1: NO selection mutation yet
+                } else if has_extend {
+                    // Shift+Down: starts drag session
                     self.drag_active = true;
                     self.drag_anchor = Some(logical_index);
                     self.drag_last_index = Some(logical_index);
                     self.drag_did_extend = false;
-                    // Selection will be set on Move (DragSelect) or Up (ShiftClick)
-                } else if self.state.is_transactional() {
-                    // RFC-HAL-136 INV-SEL-TXN-POINTER-1: Plain click MUST NOT mutate working selection
-                    // RFC-HAL-136 INV-SEL-TXN-POINTER-2: Click MAY move focus
-                    self.dispatch(ListAction::FocusTo {
-                        index: logical_index,
-                    });
-                } else {
-                    // D.1: Plain click (Immediate mode) - select single, set anchor
-                    self.dispatch(ListAction::Click {
-                        index: logical_index,
-                    });
+                } else if has_select {
+                    if self.state.is_transactional() {
+                        self.dispatch(ListAction::FocusTo {
+                            index: logical_index,
+                        });
+                    } else {
+                        self.dispatch(ListAction::Click {
+                            index: logical_index,
+                        });
+                    }
                 }
                 self.sync_visual_snapshot();
                 true
             }
             ProjectedAction::Focus => {
-                // Set focus to this item without changing selection
                 self.dispatch(ListAction::FocusTo {
                     index: logical_index,
                 });
 
-                // RFC-HAL-131E: Set anchor hint for projected focus move.
-                // INV-FOCUS-ANCHOR-1: Anchor hint is logical identity, not realized.
-                // INV-FOCUS-ANCHOR-4: Does NOT mutate scroll position during input.
                 #[cfg(debug_assertions)]
                 debug_assert!(
                     self.pending_focus_anchor.is_none(),
@@ -3110,8 +3159,30 @@ impl Widget for List {
                 true
             }
             ProjectedAction::Activate => {
-                // INV-SELECT-CHOKE-1: Route selection through policy layer
-                self.apply_selection(logical_index, SelectionIntent::Replace);
+                // Route click through policy for selection, then activate
+                let row_id = RowId::from_raw(logical_index as u64);
+                let context = self.build_intent_context();
+                let intents = self.intent_policy.interpret(
+                    &IntentInput::Click {
+                        target: row_id,
+                        modifiers: Modifiers::default(),
+                        is_subcontrol: false,
+                    },
+                    &context,
+                );
+                for intent in &intents {
+                    if let TabularIntent::Selection(TabSelectionIntent::SelectRow { .. }) = intent {
+                        if self.state.is_transactional() {
+                            self.dispatch(ListAction::FocusTo {
+                                index: logical_index,
+                            });
+                        } else {
+                            self.dispatch(ListAction::Click {
+                                index: logical_index,
+                            });
+                        }
+                    }
+                }
                 self.dispatch(ListAction::Activate);
                 true
             }
