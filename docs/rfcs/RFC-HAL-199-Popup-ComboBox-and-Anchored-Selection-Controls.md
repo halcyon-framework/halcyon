@@ -1,0 +1,248 @@
+# RFC-HAL-199: Popup, ComboBox, and Anchored Selection Controls
+
+**Status:** Draft (Proposed)
+**Layer:** Core UI Primitives / Interaction Infrastructure
+**Scope:** All selection-based widgets (ListView, TreeView, GridView, Settings Panels, Context Menus)
+**Depends On:** RFC-HAL-179, RFC-HAL-195, RFC-HAL-196, RFC-HAL-197, RFC-HAL-198
+**Non-Goals:** Editable/searchable ComboBox, async data sources, virtualized popup lists, multi-column popups, hierarchical/tree popups
+
+---
+
+## 0. Purpose
+
+This RFC introduces a foundational popup / overlay system and a feature-complete ComboBox control built on top of it.
+
+The goal is not to introduce a cosmetic widget, but to establish a reusable, authority-correct, composition-first infrastructure for all anchored, transient, selection-based UI interactions.
+
+This RFC deliberately avoids advanced features (search, async data, virtualization) while still being feature-complete for real-world use.
+
+---
+
+## 1. Problem Statement
+
+Halcyon currently lacks:
+
+- A general-purpose popup / overlay primitive
+- A canonical way to anchor transient UI to a widget or rect
+- A unified selection popup usable across widgets
+
+As a result, essential UI features are blocked or risk being implemented as ad-hoc logic:
+
+- Column visibility menus
+- Sorting menus
+- Pinning menus
+- Context menus
+- Settings pickers
+
+ComboBox is the forcing function that makes these deficiencies explicit.
+
+---
+
+## 2. Non-Goals (Pandora Box Guardrails)
+
+This RFC explicitly does NOT include:
+
+- Editable or searchable ComboBox input
+- Async / streaming data sources
+- Virtualized popup lists
+- Multi-column popup layouts
+- Hierarchical / tree popups
+
+These are deferred to future RFCs.
+
+---
+
+## 3. Core Architectural Insight
+
+ComboBox is not a widget.
+
+It is a composition of three orthogonal systems:
+
+1. Popup / Overlay Infrastructure (foundational)
+2. ListPopup (selection list)
+3. Control Surface (button + optional TextField)
+
+Each layer has distinct ownership and authority.
+
+---
+
+## 4. Popup / Overlay Infrastructure (Foundation)
+
+### 4.1 Popup Definition
+
+A Popup is a transient widget rendered in a higher z-layer, anchored to a widget or rect, participating fully in event routing.
+
+### 4.2 Popup Invariants
+
+### INV-POPUP-ANCHOR-1 — Anchor-Derived Position
+
+Popup position is derived from an anchor rect or widget id.
+
+### INV-POPUP-ZORDER-1 — Above Anchor
+
+Popup always renders above its anchor.
+
+### INV-POPUP-DISMISS-1 — Dismissible
+
+Popup can be dismissed by click-away, Esc, or explicit command.
+
+### INV-POPUP-FOCUS-1 — Focus Capture
+
+Popup captures focus while open.
+
+### INV-POPUP-ROUTING-1 — External Event Interception
+
+Events outside popup content are intercepted for dismissal.
+
+### 4.3 Anchor Model
+
+Supported anchor sources:
+
+- `WidgetId` (resolved to layout rect)
+- Explicit `RectF`
+- Screen-space point
+
+Placement policies:
+
+- Below
+- Above
+- Auto (viewport-aware)
+
+---
+
+## 5. ListPopup (Selection List)
+
+### 5.1 Purpose
+
+ListPopup is a menu-like, vertical selection list intended for transient use.
+
+It deliberately reuses List2 (TabularView consumer) internally.
+
+### 5.2 Why List2 Reuse Is Correct
+
+- Proven virtualization + row semantics
+- Stable selection machinery
+- Keyboard navigation already aligned with ListView
+- Avoids a parallel list implementation
+
+List2 is used in single-column mode, without headers, resizing, or pinning.
+
+### 5.3 ListPopup Invariants
+
+### INV-LP-SELECTION-1 — Single Selection
+
+Exactly one active selection (or none).
+
+### INV-LP-KEYBOARD-1 — Keyboard Navigation
+
+Up/Down navigates, Enter selects, Esc dismisses.
+
+### INV-LP-FOCUS-1 — Contained Focus
+
+Focus is fully contained while open.
+
+### INV-LP-HEIGHT-1 — Viewport Clamping
+
+Height clamps to viewport with scroll.
+
+---
+
+## 6. ComboBox Control
+
+### 6.1 Definition
+
+ComboBox is a control surface that:
+
+- Displays current selection
+- Opens a `Popup(ListPopup)` on interaction
+- Binds selection bidirectionally
+
+### 6.2 Internal Composition
+
+```
+ComboBox
+├── Control Surface (Button-like)
+│   └── Optional TextField (display-only in v1)
+└── Popup
+    └── ListPopup (List2-backed)
+```
+
+### 6.3 TextField Reuse
+
+The ComboBox display surface may reuse TextField in read-only mode:
+
+- Ensures consistent text layout
+- Enables future transition to editable ComboBox
+- Avoids bespoke text rendering
+
+### 6.4 ComboBox Invariants
+
+### INV-CB-STATE-1 — Open/Close Ownership
+
+Open/close state owned by ComboBox.
+
+### INV-CB-SELECTION-1 — External Selection Ownership
+
+Selection owned externally.
+
+### INV-CB-DISMISS-1 — Atomic Commit
+
+Selection commits and popup closes atomically.
+
+### INV-CB-FOCUS-1 — Focus Return
+
+Focus returns to control on close.
+
+---
+
+## 7. Authority Model
+
+Clear separation is mandatory:
+
+| Concern | Owner |
+|---------|-------|
+| Selection Value | Model / Adapter |
+| Popup Lifetime | Popup System |
+| Open State | ComboBox |
+| Rendering | Widget |
+| Keyboard Routing | Popup |
+
+Violations are forbidden.
+
+---
+
+## 8. Generalization Across Widgets
+
+This system directly enables:
+
+- Column visibility menus (checkbox ListPopup)
+- Sorting menus (single/multi)
+- Pinning menus
+- TreeView node menus
+- Settings pickers
+
+Without ListView-specific logic.
+
+---
+
+## 9. Future Extensions (Explicitly Deferred)
+
+- Editable ComboBox (TextField input)
+- Search-as-you-type
+- Multi-column popup lists
+- Hierarchical menus
+- Async data adapters
+
+Each requires a separate RFC.
+
+---
+
+## 10. Summary
+
+This RFC establishes:
+
+- Popup as a first-class primitive
+- ListPopup as a reusable selection surface
+- ComboBox as a thin composition layer
+
+It closes a foundational gap and reduces future architectural entropy.
