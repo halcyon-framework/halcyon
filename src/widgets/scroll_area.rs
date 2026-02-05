@@ -29,6 +29,9 @@
 // - [ ] Fast scroll → no popping, no snapping
 // - [ ] Disable virtualization → identical visual behavior
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use crate::core::deferred_wiring::{Deferred, DeferredWiring};
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -133,6 +136,11 @@ pub struct ScrollArea {
     ///
     /// Empty vec means no separators (no PointerDown forwarding for resize).
     cached_separator_bands: Vec<f32>,
+
+    /// External freeze signal for horizontal scroll (e.g., during column resize).
+    /// When set and true, delta_x is zeroed in scroll events.
+    /// INV-RESIZE-HSCROLL-2: While dragging, scroll_x is frozen.
+    horizontal_freeze: Option<Rc<Cell<bool>>>,
 }
 
 impl ScrollArea {
@@ -171,6 +179,7 @@ impl ScrollArea {
             content_offset: 0.0,
             use_vertical_inset: true,
             cached_separator_bands: Vec::new(),
+            horizontal_freeze: None,
         }
     }
 
@@ -243,6 +252,15 @@ impl ScrollArea {
     /// RFC-HAL-086 Stage N: For post-construction wiring.
     pub fn set_horizontal_scroll_link(&mut self, link: HorizontalScrollLink) {
         self.horizontal_scroll_link = Some(link);
+    }
+
+    /// Set horizontal freeze flag for external scroll freezing.
+    ///
+    /// INV-RESIZE-HSCROLL-2: When true, delta_x is zeroed in scroll events.
+    /// Used by ListView to freeze horizontal scroll during column resize.
+    pub fn with_horizontal_freeze(mut self, flag: Rc<Cell<bool>>) -> Self {
+        self.horizontal_freeze = Some(flag);
+        self
     }
 
     /// Get the current horizontal scroll visual offset.
@@ -1507,8 +1525,14 @@ impl Widget for ScrollArea {
                             return false;
                         }
 
+                        // INV-RESIZE-HSCROLL-2: Zero delta_x when horizontal scroll is frozen
+                        // (e.g., during column resize drag).
+                        let frozen = self.horizontal_freeze.as_ref().map_or(false, |f| f.get());
+                        let effective_delta_x = if frozen { 0.0 } else { delta_x };
+
                         // RFC-HAL-131A: Use scroll_by for incremental scroll
-                        self.state.scroll_by(Point::new(-delta_x, -delta_y));
+                        self.state
+                            .scroll_by(Point::new(-effective_delta_x, -delta_y));
                         // Sync target to smooth container for frame-driven convergence
                         let offset = self.state.logical_offset;
                         self.smooth.set_target_offset((offset.x, offset.y));

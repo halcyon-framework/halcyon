@@ -72,11 +72,19 @@ impl<S: DataSource> ListViewFooter<S> {
     /// Check if a local X coordinate is within a separator hit zone.
     ///
     /// INV-RESIZE-EXCLUSIVE: Used for yielding to resize arming.
+    /// INV-RESIZE-HSCROLL-3: Converts viewport-local to content-local by adding scroll_x.
     fn is_in_separator_hit_zone(&self, local_x: f32, root_inset: f32) -> bool {
         let core = self.core.borrow();
-        for slot in core.substrate.geometry_view().header_slots() {
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let content_x = local_x + scroll_x;
+        // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
+        let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
             let sep_x = root_inset + slot.x + slot.width - 1.0;
-            if (local_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+            if (content_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
                 return true;
             }
         }
@@ -125,6 +133,12 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         // Root inset matches header/body alignment.
         let root_inset = cx.theme.geometry.root_inset;
 
+        // INV-PAINT-HSCROLL-1: Read scroll_x for footer alignment with body.
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+
         // =====================================================================
         // INV-SEP-Z-PRIORITY: Active > Hovered > Border > Normal separators
         //
@@ -137,8 +151,16 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         // INV-RESIZE-VISUAL-CONSISTENCY: Same rendering as header/body.
         // =====================================================================
 
+        // INV-PAINT-HSCROLL-2: Clip footer content to prevent overflow during scroll.
+        cx.scene.begin_clip(rect, None);
+
+        // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
+        let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
+
         // Phase 1: Paint normal separators (below border).
-        for slot in core.substrate.geometry_view().header_slots() {
+        // INV-PAINT-HSCROLL-3: Separators in content space, translated by -scroll_x.
+        for slot in inter_column_slots {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
 
@@ -147,7 +169,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 continue;
             }
 
-            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
+            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
             cx.scene
                 .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -159,7 +181,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
             .push_rect(border_rect, cx.theme.colors.borders.subtle, 0, None);
 
         // Phase 3: Paint hovered/active separators (above border).
-        for slot in core.substrate.geometry_view().header_slots() {
+        for slot in inter_column_slots {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
 
@@ -168,7 +190,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 continue;
             }
 
-            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
+            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
 
             // INV-RESIZE-VISUAL-PRIORITY: Active resize overrides hover.
             let (sep_width, sep_color) = if is_active {
@@ -180,6 +202,8 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
             let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
             cx.scene.push_rect(sep_rect, sep_color, 0, None);
         }
+
+        cx.scene.end_clip();
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {

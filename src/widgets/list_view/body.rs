@@ -119,7 +119,9 @@ impl<S: DataSource> ListViewBody<S> {
     /// This check allows row interaction logic to yield to resize arming.
     fn is_in_separator_hit_zone(&self, local_x: f32) -> bool {
         let core = self.core.borrow();
-        for slot in core.substrate.geometry_view().header_slots() {
+        // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
+        let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
             let sep_x = slot.x + slot.width - 1.0;
             if (local_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
                 return true;
@@ -189,8 +191,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let content_height = core.substrate.body().content_height();
 
         // Return size: fill width, content height for scrolling.
+        // content_size reports total column width so ScrollArea knows about horizontal overflow.
+        let total_width = core.substrate.content_width();
         let size = Size::new(available_width, content_height);
-        LayoutResult::new(size, size)
+        let content_size = Size::new(total_width, content_height);
+        LayoutResult::new(size, content_size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -206,6 +211,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // Whether the ListView has keyboard focus (affects selection appearance).
         let list_focused = core.focused;
 
+        // Row backgrounds must span the wider of content or viewport so zebra
+        // stripes cover all columns when scrolled AND fill the viewport when wide.
+        let row_bg_width = core.substrate.content_width().max(rect.width);
+
         // Paint rows at their layout positions.
         // NO scroll arithmetic here - ScrollArea handles that via scroll_offset().
         // RFC-PM-002: Paint at layout-assigned positions.
@@ -213,7 +222,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             // Row position in content space (scroll applied by ScrollArea).
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
-            let row_rect = RectF::new(rect.x, row_y, rect.width, row_height);
+            let row_rect = RectF::new(rect.x, row_y, row_bg_width, row_height);
 
             // Check if row is selected.
             let is_selected = core
@@ -301,8 +310,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // INV-HOVER-VISUAL-CONSISTENCY: Header, body, footer render identically.
         // =====================================================================
 
+        // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
+        let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
+
         // Phase 1: Paint normal separators.
-        for slot in core.substrate.geometry_view().header_slots() {
+        for slot in inter_column_slots {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
 
@@ -318,7 +331,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         }
 
         // Phase 2: Paint hovered/active separators (on top of everything).
-        for slot in core.substrate.geometry_view().header_slots() {
+        for slot in inter_column_slots {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
 
@@ -503,19 +516,22 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         self.core.borrow_mut().take_requested_scroll_y()
     }
 
-    /// Return separator X positions in content-local coordinates.
+    /// Return separator X positions in content-space coordinates.
     ///
     /// Used by ScrollArea for INV-RESIZE-ARM-FORWARDING: scoped PointerDown bubbling.
     /// ScrollArea adds its own content offset (root_inset) to convert to ScrollArea-local.
+    ///
+    /// INV-HSCROLL-AUTHORITY: Body is inside ScrollArea — no scroll_x adjustment.
+    /// ScrollArea owns the viewport transform; body reports pure content geometry.
     fn separator_hit_bands(&self) -> Option<Vec<f32>> {
         let core = self.core.borrow();
-        let slots: Vec<f32> = core
-            .substrate
-            .geometry_view()
-            .header_slots()
+        // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
+        let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let bands: Vec<f32> = all_slots[..all_slots.len().saturating_sub(1)]
+            .iter()
             .map(|slot| slot.x + slot.width - 1.0)
             .collect();
 
-        if slots.is_empty() { None } else { Some(slots) }
+        if bands.is_empty() { None } else { Some(bands) }
     }
 }

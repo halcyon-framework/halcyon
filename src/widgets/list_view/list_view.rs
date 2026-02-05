@@ -17,12 +17,13 @@
 // scroll transform applied exactly once by ScrollArea.
 // =============================================================================
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -203,6 +204,20 @@ impl<S: DataSource> ListView<S> {
         self.footer_height = height;
     }
 
+    /// Wire horizontal scroll link and freeze flag for horizontal scrolling.
+    ///
+    /// INV-PAINT-HSCROLL-1: Header, body, footer use identical h-offset.
+    /// INV-RESIZE-HSCROLL-2: While dragging, scroll_x is frozen.
+    pub fn set_horizontal_scroll_link(
+        &mut self,
+        link: HorizontalScrollLink,
+        freeze: Rc<Cell<bool>>,
+    ) {
+        let mut core = self.core.borrow_mut();
+        core.horizontal_scroll_link = Some(link);
+        core.horizontal_scroll_freeze = Some(freeze);
+    }
+
     /// Get total row count.
     pub fn row_count(&self) -> usize {
         self.core.borrow().row_count()
@@ -280,13 +295,21 @@ impl<S: DataSource> ListView<S> {
 
         let core = self.core.borrow();
 
-        // Check each column separator (at right edge of column).
-        // Use same geometry as paint: root_inset + slot.x + slot.width - 1.0
-        for slot in core.substrate.geometry_view().header_slots() {
-            let sep_x_local = self.root_inset + slot.x + slot.width - 1.0;
+        // INV-RESIZE-HSCROLL-3: Convert viewport-local to content-local by adding scroll_x.
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let content_x = local_x + scroll_x;
 
-            // Check if within hit zone.
-            if (local_x - sep_x_local).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+        // INV-SEPARATOR-PLACEMENT: Column resize separators are rendered and hit-tested
+        // only between adjacent columns, never after the last column.
+        let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
+            let sep_x = self.root_inset + slot.x + slot.width - 1.0;
+
+            // Check if within hit zone (in content space).
+            if (content_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
                 return Some(slot.column_id);
             }
         }
@@ -326,6 +349,10 @@ impl<S: DataSource> ListView<S> {
         let mut core = self.core.borrow_mut();
         core.active_resize_separator = None;
         core.hovered_separator = None;
+        // INV-RESIZE-HSCROLL-2: Unfreeze horizontal scroll when resize ends.
+        if let Some(ref freeze) = core.horizontal_scroll_freeze {
+            freeze.set(false);
+        }
     }
 
     /// Cancel resize and rollback to original width.
@@ -521,16 +548,26 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         // =====================================================================
         // HEADER PAINTING (fixed at top)
+        // INV-PAINT-HSCROLL-1: Header reads scroll_x from HorizontalScrollLink.
         // =====================================================================
         let header_y = rect.y;
         let header_rect = RectF::new(rect.x, header_y, rect.width, self.header_height);
         cx.scene
             .push_rect(header_rect, cx.theme.colors.surfaces.level2, 0, None);
 
-        // Paint header cells (offset by root_inset to align with body).
+        // INV-PAINT-HSCROLL-1: Read scroll_x for header alignment with body.
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+
+        // INV-PAINT-HSCROLL-2: Clip header content to prevent overflow during scroll.
+        cx.scene.begin_clip(header_rect, None);
+
+        // Paint header cells (offset by root_inset to align with body, minus scroll_x).
         for slot in core.substrate.geometry_view().header_slots() {
             let cell_rect = RectF::new(
-                rect.x + root_inset + slot.x,
+                rect.x + root_inset + slot.x - scroll_x,
                 header_y,
                 slot.width,
                 self.header_height,
@@ -553,7 +590,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                 cx.scene.end_clip();
             }
-            // Column separators painted in paint_overlay for full height.
         }
 
         // =====================================================================
@@ -566,8 +602,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // =====================================================================
 
         // Phase 1: Paint normal separators (below border).
-        for slot in core.substrate.geometry_view().header_slots() {
-            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
+        // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
+        // INV-PAINT-HSCROLL-3: Separators in content space, then translated by -scroll_x.
+        let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        for slot in &sep_slots[..sep_slots.len().saturating_sub(1)] {
+            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
 
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
@@ -583,7 +622,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
         }
 
-        // Phase 2: Header bottom border (above normal separators).
+        // End header clip.
+        cx.scene.end_clip();
+
+        // Phase 2: Header bottom border (above normal separators, full width).
         let header_border_rect =
             RectF::new(rect.x, header_y + self.header_height - 1.0, rect.width, 1.0);
         cx.scene
@@ -615,13 +657,26 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Same root_inset offset as header painting to align separators.
         let root_inset = cx.theme.geometry.root_inset;
 
+        // INV-PAINT-HSCROLL-1: Read scroll_x for overlay separator alignment.
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+
         // =====================================================================
         // INV-SEP-Z-PRIORITY: Phase 3 - Hovered/Active separators (above border)
         //
         // Normal separators and border are painted in paint().
         // This overlay paints only hovered/active separators on top of everything.
         // =====================================================================
-        for slot in core.substrate.geometry_view().header_slots() {
+
+        // INV-PAINT-HSCROLL-2: Clip header region in overlay to prevent overflow.
+        let header_rect = RectF::new(rect.x, rect.y, rect.width, self.header_height);
+        cx.scene.begin_clip(header_rect, None);
+
+        // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
+        let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        for slot in &sep_slots[..sep_slots.len().saturating_sub(1)] {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
 
@@ -631,7 +686,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 continue;
             }
 
-            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
+            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
 
             // INV-RESIZE-VISUAL-PRIORITY: Active resize overrides hover.
             let (sep_width, sep_color) = if is_active {
@@ -645,6 +700,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             let sep_rect = RectF::new(sep_x, rect.y, sep_width, self.header_height);
             cx.scene.push_rect(sep_rect, sep_color, 0, None);
         }
+
+        cx.scene.end_clip();
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -831,7 +888,14 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             };
 
                             // Set shared visual state for separator highlight.
-                            self.core.borrow_mut().active_resize_separator = Some(column_id);
+                            // INV-RESIZE-HSCROLL-2: Freeze horizontal scroll during resize.
+                            {
+                                let mut core = self.core.borrow_mut();
+                                core.active_resize_separator = Some(column_id);
+                                if let Some(ref freeze) = core.horizontal_scroll_freeze {
+                                    freeze.set(true);
+                                }
+                            }
 
                             // Maintain cursor.
                             cx.request_cursor(crate::core::event::CursorIcon::ColResize);

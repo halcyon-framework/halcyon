@@ -5,35 +5,31 @@
 // This demo is the SOLE proof that ListView is a usable UI component.
 // It demonstrates all core functionality without abstractions or TreeView hooks.
 //
-// ## What This Demo Proves (RFC-HAL-179A §6.1)
+// ## What This Demo Proves
 //
-// 1. Multi-column rendering (3 columns: Index, Name, Description)
-// 2. Mandatory header with column titles (FIXED, never scrolls)
-// 3. Scrollable body (vertical scrolling internal to ListView)
+// 1. Multi-column rendering (5 columns exceeding window width)
+// 2. Mandatory header with column titles (scrolls horizontally with body)
+// 3. Scrollable body (vertical + horizontal scrolling via ScrollArea)
 // 4. Virtualized row rendering (10,000 rows, only ~34 realized)
 // 5. Hit-testing and selection (click selects row, selection highlighted)
-// 6. Diagnostics overlay (realized range, scroll_y, column count)
+// 6. Horizontal scrolling with header/body/footer lockstep
+// 7. Column resize works correctly under horizontal scroll
 //
 // ## Structural Model
 //
-// ListView is a closed composite with internal scroll:
-// - Header region: Fixed at top, never scrolled
-// - Body region: The ONLY scroll domain (internal scroll management)
-// - Footer region: Fixed at bottom, never scrolled
-//
-// ListView is NOT wrapped by ScrollArea. It manages its own scroll state.
-//
-// ## What This Demo Does NOT Prove (deferred)
-// - Column resizing (interaction deferred)
-// - Column sorting (interaction deferred)
-// - Horizontal scrolling (deferred)
-// - Keyboard navigation (deferred)
-// - External scrollbar (ListView manages scroll internally)
+// ListView is a closed composite:
+// - Header region: Fixed at top, scrolls horizontally via HorizontalScrollLink
+// - Body region: Inside ScrollArea (vertical + horizontal scroll)
+// - Footer region: Fixed at bottom, scrolls horizontally via HorizontalScrollLink
 //
 // =============================================================================
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::FlexParams;
+use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::widgets::flex::Flex;
@@ -71,6 +67,9 @@ const WINDOW_HEIGHT: f32 = 800.0;
 const COL_INDEX_WIDTH: f32 = 80.0;
 const COL_NAME_WIDTH: f32 = 200.0;
 const COL_DESC_WIDTH: f32 = 400.0;
+const COL_STATUS_WIDTH: f32 = 150.0;
+const COL_CATEGORY_WIDTH: f32 = 200.0;
+// Total: 80 + 200 + 400 + 150 + 200 = 1030px > 800px window → horizontal scroll triggers.
 
 // =============================================================================
 // Demo Data Source
@@ -83,6 +82,8 @@ struct DemoColumns {
     index: Option<ColumnId>,
     name: Option<ColumnId>,
     description: Option<ColumnId>,
+    status: Option<ColumnId>,
+    category: Option<ColumnId>,
 }
 
 /// In-memory data source for ListView demo.
@@ -112,10 +113,19 @@ impl DemoDataSource {
     }
 
     /// Set column IDs (called after ListView.add_column()).
-    pub fn set_columns(&mut self, index: ColumnId, name: ColumnId, description: ColumnId) {
+    pub fn set_columns(
+        &mut self,
+        index: ColumnId,
+        name: ColumnId,
+        description: ColumnId,
+        status: ColumnId,
+        category: ColumnId,
+    ) {
         self.columns.index = Some(index);
         self.columns.name = Some(name);
         self.columns.description = Some(description);
+        self.columns.status = Some(status);
+        self.columns.category = Some(category);
     }
 
     /// Get row index by RowId.
@@ -152,8 +162,22 @@ impl DataSource for DemoDataSource {
                 "Description for row {} - demo data with some extra text",
                 idx
             )))
+        } else if Some(column) == self.columns.status {
+            let status = match idx % 3 {
+                0 => "Active",
+                1 => "Pending",
+                _ => "Archived",
+            };
+            ValueState::Ready(CellValue::String(status.to_string()))
+        } else if Some(column) == self.columns.category {
+            let category = match idx % 4 {
+                0 => "Engineering",
+                1 => "Marketing",
+                2 => "Finance",
+                _ => "Operations",
+            };
+            ValueState::Ready(CellValue::String(category.to_string()))
         } else {
-            // Unknown column (shouldn't happen).
             ValueState::Missing
         }
     }
@@ -201,19 +225,29 @@ impl Screen for ListViewDemoScreen {
         // Create ListView WITHOUT columns first (we'll add them and get IDs).
         let mut list_view = ListView::new(source);
 
-        // Configure 3 columns per RFC-HAL-179A §6.1.
+        // Configure 5 columns. Total width > 800px window → horizontal scroll triggers.
         let col_index = list_view.add_column("Index", COL_INDEX_WIDTH);
         let col_name = list_view.add_column("Name", COL_NAME_WIDTH);
         let col_desc = list_view.add_column("Description", COL_DESC_WIDTH);
+        let col_status = list_view.add_column("Status", COL_STATUS_WIDTH);
+        let col_category = list_view.add_column("Category", COL_CATEGORY_WIDTH);
 
         // Set column IDs on the data source (accessed via adapter).
-        list_view
-            .adapter_mut()
-            .source_mut()
-            .set_columns(col_index, col_name, col_desc);
+        list_view.adapter_mut().source_mut().set_columns(
+            col_index,
+            col_name,
+            col_desc,
+            col_status,
+            col_category,
+        );
 
         // Set footer height (visible footer region for resize completeness).
         list_view.set_footer_height(FOOTER_HEIGHT);
+
+        // Wire horizontal scroll link for header/footer alignment with body scroll.
+        let hscroll_link = HorizontalScrollLink::new();
+        let hscroll_freeze = Rc::new(Cell::new(false));
+        list_view.set_horizontal_scroll_link(hscroll_link.clone(), hscroll_freeze.clone());
 
         // Create body and footer widgets BEFORE moving list_view (shares Rc state).
         let body_widget = list_view.create_body_widget();
@@ -222,14 +256,9 @@ impl Screen for ListViewDemoScreen {
         // Build widget tree:
         // Root (Flex column)
         //   └─ ListView (flexible, fills remaining space)
-        //        ├─ ScrollArea (body scroll) [children[0]]
+        //        ├─ ScrollArea (body scroll, h-scroll enabled) [children[0]]
         //        │    └─ ListViewBody (row content)
         //        └─ ListViewFooter [children[1]]
-        //
-        // ListView paints header directly.
-        // ScrollArea handles body scrolling (smooth scroll, scrollbar, clipping).
-        // ListViewBody paints rows at layout positions (no scroll math).
-        // ListViewFooter paints footer separators (fixed at bottom).
         let tree_root = cx.tree.root.expect("Tree must have root");
         let root = cx
             .tree
@@ -241,7 +270,12 @@ impl Screen for ListViewDemoScreen {
 
         // Add ScrollArea (unwired) as child of ListView.
         // Disable vertical inset so body content touches header directly.
-        let scroll_area = ScrollArea::new_unwired().with_vertical_inset(false);
+        // Enable horizontal scrollbar and wire scroll link + freeze.
+        let scroll_area = ScrollArea::new_unwired()
+            .with_vertical_inset(false)
+            .enable_horizontal_scrollbar(true)
+            .with_horizontal_scroll_link(hscroll_link)
+            .with_horizontal_freeze(hscroll_freeze);
         let scroll_area_id = cx
             .tree
             .add_child(list_view_id, Box::new(scroll_area), None, 0);
@@ -280,31 +314,42 @@ impl Screen for ListViewDemoScreen {
         println!("Configuration:");
         println!("  - {} rows (virtualized)", ROW_COUNT);
         println!(
-            "  - 3 columns: Index ({}px), Name ({}px), Description ({}px)",
-            COL_INDEX_WIDTH, COL_NAME_WIDTH, COL_DESC_WIDTH
+            "  - 5 columns: Index ({}px), Name ({}px), Description ({}px), Status ({}px), Category ({}px)",
+            COL_INDEX_WIDTH, COL_NAME_WIDTH, COL_DESC_WIDTH, COL_STATUS_WIDTH, COL_CATEGORY_WIDTH
+        );
+        println!(
+            "  - Total column width: {}px > {}px window → horizontal scroll",
+            COL_INDEX_WIDTH
+                + COL_NAME_WIDTH
+                + COL_DESC_WIDTH
+                + COL_STATUS_WIDTH
+                + COL_CATEGORY_WIDTH,
+            WINDOW_WIDTH
         );
         println!("  - Row height: {}px", ROW_HEIGHT);
         println!("  - Header height: {}px", HEADER_HEIGHT);
         println!();
         println!("Structural model (INV-LV-DOMAIN-1):");
-        println!("  - Header: FIXED at top, never scrolls");
-        println!("  - Body: Scrollable region (internal scroll management)");
+        println!("  - Header: FIXED at top, scrolls horizontally with body");
+        println!("  - Body: Scrollable region (vertical + horizontal)");
         println!(
-            "  - Footer: FIXED at bottom, never scrolls ({}px)",
+            "  - Footer: FIXED at bottom, scrolls horizontally with body ({}px)",
             FOOTER_HEIGHT
         );
         println!();
         println!("Controls:");
-        println!("  - Mouse wheel: scroll body (internal to ListView)");
+        println!("  - Mouse wheel: scroll body vertically and horizontally");
         println!("  - Click: select row");
+        println!("  - Drag separator: resize column");
+        println!("  - Double-click separator: auto-size column");
         println!();
-        println!("Verification checklist (RFC-HAL-179A §6.1):");
-        println!("  [ ] HEADER: 3 column titles visible at top");
-        println!("  [ ] HEADER FIXED: Header stays put when body scrolls");
-        println!("  [ ] COLUMNS: Each row shows Index, Name, Description");
-        println!("  [ ] VIRTUALIZATION: Only visible rows realized");
-        println!("  [ ] SCROLL: Mouse wheel scrolls body content");
-        println!("  [ ] HIT-TEST: Click row -> row highlights (scroll applied once)");
+        println!("Verification checklist:");
+        println!("  [ ] 5 columns visible (total > window width)");
+        println!("  [ ] Horizontal scrollbar appears");
+        println!("  [ ] Scroll horizontally: header, body, footer move in lockstep");
+        println!("  [ ] Hover separator while scrolled: correct separator highlights");
+        println!("  [ ] Drag separator while scrolled: correct column resizes");
+        println!("  [ ] Double-click separator while scrolled: auto-size works");
         println!();
         println!("Close window to exit.");
         println!("=================================================");

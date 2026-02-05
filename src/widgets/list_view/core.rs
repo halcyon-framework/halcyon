@@ -8,9 +8,12 @@
 // Shared via Rc<RefCell<ListViewCore<S>>>.
 // =============================================================================
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::core::ordered_selection::SelectionMode;
+use crate::core::scroll_container::HorizontalScrollLink;
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
@@ -124,6 +127,14 @@ pub struct ListViewCore<S: DataSource> {
     /// Set by ListViewBody on first event dispatch. Used by ListView to mark
     /// Body dirty when column widths change (Body must re-resolve geometry).
     pub body_widget_id: Option<TreeWidgetId>,
+
+    /// Horizontal scroll link for header/footer alignment with body scroll.
+    /// INV-PAINT-HSCROLL-1: Header, body, footer use identical h-offset.
+    pub horizontal_scroll_link: Option<HorizontalScrollLink>,
+
+    /// Horizontal scroll freeze flag for column resize.
+    /// INV-RESIZE-HSCROLL-2: While dragging, scroll_x is frozen.
+    pub horizontal_scroll_freeze: Option<Rc<Cell<bool>>>,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -161,6 +172,8 @@ impl<S: DataSource> ListViewCore<S> {
             hovered_separator: None,
             active_resize_separator: None,
             body_widget_id: None,
+            horizontal_scroll_link: None,
+            horizontal_scroll_freeze: None,
         }
     }
 

@@ -719,6 +719,12 @@ impl Batcher {
     /// - Stack depth must not exceed MAX_CLIP_STACK_DEPTH
     /// - New clip must shrink or equal the previous clip area
     pub fn push_clip(&mut self, rect: RectF, rounded: Option<crate::core::scene::RoundedCorners>) {
+        // RFC-HAL-086: Apply scroll offset to clip rect.
+        // Clips inside a ScrollNode are in content space; shift to screen space
+        // so they match the scroll-adjusted drawing primitives.
+        // Outside ScrollNode, current_scroll_offset is (0,0) → no-op.
+        let rect = self.apply_scroll_to_rect(rect);
+
         // Debug: validate clip rect is finite
         #[cfg(debug_assertions)]
         {
