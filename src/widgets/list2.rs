@@ -21,7 +21,9 @@ use std::any::Any;
 use std::collections::HashSet;
 use std::ops::Range;
 
-use crate::core::event::{Event, EventPhase, KeyEvent, PointerButton, PointerEventKind};
+use crate::core::event::{
+    Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEventKind,
+};
 use crate::core::input_projection::{InputProjectionProvider, LogicalItemId, ProjectedAction};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
@@ -33,7 +35,13 @@ use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::Column;
-use crate::widgets::tabular_view::intents::{FocusIntent, SelectionIntent, TabularIntent};
+use crate::widgets::tabular_view::intent_policy::{
+    ActivationMode, DragPolicy, IntentContext, IntentInput, RangePolicy, SubcontrolBehavior,
+    TabularIntentPolicy,
+};
+use crate::widgets::tabular_view::intents::{
+    ActivationIntent, FocusIntent, SelectionIntent, TabularIntent,
+};
 use crate::widgets::tabular_view::row::RowId;
 
 // =============================================================================
@@ -118,8 +126,11 @@ pub struct List2 {
     /// Whether drag extended selection (for activation suppression).
     drag_did_extend: bool,
 
-    /// Ctrl+click already handled in capture phase.
+    /// Toggle already handled in capture phase (dedup for input projection).
     ctrl_click_handled_index: Option<usize>,
+
+    /// RFC-HAL-200: Intent policy for interaction interpretation.
+    intent_policy: TabularIntentPolicy,
 
     // =========================================================================
     // Callbacks
@@ -186,6 +197,7 @@ impl List2 {
             drag_last_index: None,
             drag_did_extend: false,
             ctrl_click_handled_index: None,
+            intent_policy: Self::build_intent_policy(selection_mode),
             on_selection_changed: None,
             on_activate: None,
         }
@@ -302,6 +314,7 @@ impl List2 {
     pub fn set_selection_mode(&mut self, mode: SelectionMode) {
         self.selection_mode = mode;
         self.tabular.set_selection_mode(mode);
+        self.intent_policy = Self::build_intent_policy(mode);
     }
 
     /// Get selection mode.
@@ -498,132 +511,36 @@ impl List2 {
     }
 
     // =========================================================================
-    // Selection Operations (via TabularSubstrate intents)
-    // =========================================================================
-    //
-    // All selection outcomes are produced by reduce_ordered_selection via
-    // TabularSubstrate. List2 only interprets input and emits intents.
+    // Intent Policy (RFC-HAL-200)
     // =========================================================================
 
-    /// Clear all selection.
-    fn clear_selection(&mut self) {
-        self.tabular
-            .handle_intent(&TabularIntent::Selection(SelectionIntent::ClearSelection));
-    }
-
-    /// Select a single row (List v1: Click action).
-    fn action_click(&mut self, index: usize) {
-        if let Some(row_id) = self.index_to_row_id(index) {
-            self.tabular
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-                    row_id,
-                }));
-            self.set_focus(index);
-            self.fire_selection_changed();
+    fn build_intent_policy(mode: SelectionMode) -> TabularIntentPolicy {
+        match mode {
+            SelectionMode::None => TabularIntentPolicy {
+                selection_mode: SelectionMode::None,
+                activation_mode: ActivationMode::ExplicitOnly,
+                range_selection: RangePolicy::Disabled,
+                drag_selection: DragPolicy::Disabled,
+                subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
+                interaction_model: SelectionInteractionModel::Immediate,
+            },
+            SelectionMode::Single => TabularIntentPolicy {
+                selection_mode: SelectionMode::Single,
+                activation_mode: ActivationMode::ExplicitOnly,
+                range_selection: RangePolicy::Disabled,
+                drag_selection: DragPolicy::Disabled,
+                subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
+                interaction_model: SelectionInteractionModel::Immediate,
+            },
+            SelectionMode::Multi => TabularIntentPolicy {
+                selection_mode: SelectionMode::Multi,
+                activation_mode: ActivationMode::ExplicitOnly,
+                range_selection: RangePolicy::ShiftRange,
+                drag_selection: DragPolicy::RangeOnDrag,
+                subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
+                interaction_model: SelectionInteractionModel::Immediate,
+            },
         }
-    }
-
-    /// Toggle selection (List v1: CtrlClick action).
-    fn action_ctrl_click(&mut self, index: usize) {
-        if let Some(row_id) = self.index_to_row_id(index) {
-            self.tabular
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-                    row_id,
-                }));
-            self.set_focus(index);
-            self.fire_selection_changed();
-        }
-    }
-
-    /// Shift+click range (List v1: ShiftClick action).
-    ///
-    /// Emits ExtendToRow intent. TabularSubstrate/ordered_selection handles
-    /// anchor fallback and range computation.
-    fn action_shift_click(&mut self, index: usize) {
-        if self.selection_mode() == SelectionMode::Single {
-            self.action_click(index);
-            return;
-        }
-
-        if let Some(row_id) = self.index_to_row_id(index) {
-            self.tabular
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                    row_id,
-                }));
-            self.set_focus(index);
-            self.fire_selection_changed();
-        }
-    }
-
-    /// Drag selection (List v1: DragSelect action).
-    ///
-    /// Emits ExtendToRow intent for each drag move. TabularSubstrate/ordered_selection
-    /// handles range session management and base ∪ range computation.
-    fn action_drag_select(&mut self, _anchor: usize, index: usize) {
-        if self.selection_mode() != SelectionMode::Multi {
-            return;
-        }
-
-        if let Some(row_id) = self.index_to_row_id(index) {
-            self.tabular
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                    row_id,
-                }));
-            self.set_focus(index);
-            self.fire_selection_changed();
-        }
-    }
-
-    /// End drag (List v1: DragEnd action).
-    ///
-    /// No selection intent needed - TabularSubstrate handles range finalization.
-    fn action_drag_end(&mut self) {
-        // Drag state cleanup is handled by finalize_range_selection.
-        // Selection state is already committed by ExtendToRow intents.
-    }
-
-    /// Focus to index (List v1: FocusTo action).
-    fn action_focus_to(&mut self, index: usize) {
-        self.set_focus(index);
-    }
-
-    /// Toggle focused (List v1: ToggleFocused action).
-    fn action_toggle_focused(&mut self) {
-        if self.selection_mode() == SelectionMode::None {
-            return;
-        }
-        if let Some(idx) = self.focused_index() {
-            if let Some(row_id) = self.index_to_row_id(idx) {
-                if self.selection_mode() == SelectionMode::Multi {
-                    self.tabular.handle_intent(&TabularIntent::Selection(
-                        SelectionIntent::ToggleRow { row_id },
-                    ));
-                } else {
-                    self.tabular.handle_intent(&TabularIntent::Selection(
-                        SelectionIntent::SelectRow { row_id },
-                    ));
-                }
-                self.fire_selection_changed();
-            }
-        }
-    }
-
-    /// Activate (List v1: Activate action).
-    fn action_activate(&mut self) {
-        if let Some(idx) = self.focused_index() {
-            if let Some(callback) = &mut self.on_activate {
-                callback(idx);
-            }
-        }
-    }
-
-    /// Click empty space (List v1: ClickEmptySpace action).
-    fn action_click_empty_space(&mut self) {
-        if self.is_transactional() {
-            return;
-        }
-        self.clear_selection();
-        self.fire_selection_changed();
     }
 
     // =========================================================================
@@ -665,8 +582,6 @@ impl List2 {
         self.drag_anchor = None;
         self.drag_last_index = None;
         self.drag_did_extend = false;
-
-        self.action_drag_end();
     }
 
     // =========================================================================
@@ -707,8 +622,6 @@ impl List2 {
     // =========================================================================
 
     fn handle_keyboard(&mut self, event: &KeyEvent) -> bool {
-        use crate::core::event::KeyCode;
-
         if !event.is_down {
             return false;
         }
@@ -716,57 +629,157 @@ impl List2 {
         // Lock interaction model on first user input affecting selection/focus.
         self.tabular.lock_interaction_model();
 
-        let shift = event.modifiers.shift;
-        let ctrl_or_cmd = event.modifiers.ctrl || event.modifiers.meta;
-        let is_transactional = self.is_transactional();
-
         match event.key_code {
-            KeyCode::Up => {
-                self.handle_nav_up(shift, ctrl_or_cmd, is_transactional);
-                true
-            }
-            KeyCode::Down => {
-                self.handle_nav_down(shift, ctrl_or_cmd, is_transactional);
-                true
-            }
-            KeyCode::Home => {
-                self.handle_nav_home(shift, ctrl_or_cmd, is_transactional);
-                true
-            }
-            KeyCode::End => {
-                self.handle_nav_end(shift, ctrl_or_cmd, is_transactional);
-                true
-            }
-            KeyCode::PageUp => {
-                let page = self.page_size();
-                self.handle_nav_page_up(page, shift, ctrl_or_cmd, is_transactional);
-                true
-            }
-            KeyCode::PageDown => {
-                let page = self.page_size();
-                self.handle_nav_page_down(page, shift, ctrl_or_cmd, is_transactional);
-                true
-            }
-            KeyCode::Space => {
-                self.action_toggle_focused();
-                true
-            }
-            KeyCode::Enter => {
-                self.action_activate();
-                true
-            }
             KeyCode::Escape => {
-                if is_transactional && self.is_transaction_active() {
+                if self.is_transactional() && self.is_transaction_active() {
                     self.cancel_transaction();
                     return true;
                 }
-                if self.has_selection() {
-                    self.clear_selection();
-                    self.fire_selection_changed();
-                    return true;
+                if !self.has_selection() {
+                    return false;
                 }
-                false
+                // Route through policy → ClearSelection.
+                let context = IntentContext {
+                    focused: self.focused,
+                    has_anchor: false,
+                    is_editing: false,
+                    focused_row: self.tabular.focus_state().focused().map(|c| c.row_id),
+                };
+                let input = IntentInput::KeyPress {
+                    key: KeyCode::Escape,
+                    modifiers: event.modifiers,
+                };
+                let intents = self.intent_policy.interpret(&input, &context);
+                for intent in &intents {
+                    self.tabular.handle_intent(intent);
+                }
+                self.fire_selection_changed();
+                true
             }
+
+            KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Home
+            | KeyCode::End
+            | KeyCode::PageUp
+            | KeyCode::PageDown => {
+                // Compute navigation target index.
+                let target_index = match event.key_code {
+                    KeyCode::Up => self.compute_new_focus(-1),
+                    KeyCode::Down => self.compute_new_focus(1),
+                    KeyCode::Home => 0,
+                    KeyCode::End => self.item_count.saturating_sub(1),
+                    KeyCode::PageUp => {
+                        let page = self.page_size();
+                        let current = self
+                            .focused_index()
+                            .unwrap_or(self.item_count.saturating_sub(1));
+                        current.saturating_sub(page)
+                    }
+                    KeyCode::PageDown => {
+                        let page = self.page_size();
+                        let current = self.focused_index().unwrap_or(0);
+                        let last = self.item_count.saturating_sub(1);
+                        (current + page).min(last)
+                    }
+                    _ => unreachable!(),
+                };
+
+                // Resolve target RowId and interpret through policy.
+                if let Some(target_row_id) = self.index_to_row_id(target_index) {
+                    let context = IntentContext {
+                        focused: self.focused,
+                        has_anchor: false,
+                        is_editing: false,
+                        focused_row: Some(target_row_id),
+                    };
+                    let input = IntentInput::KeyPress {
+                        key: event.key_code,
+                        modifiers: event.modifiers,
+                    };
+                    let intents = self.intent_policy.interpret(&input, &context);
+
+                    // Transactional mode: suppress SelectRow (focus-only navigation).
+                    let suppress_select = self.is_transactional();
+                    let mut fired = false;
+                    for intent in &intents {
+                        if suppress_select
+                            && matches!(
+                                intent,
+                                TabularIntent::Selection(SelectionIntent::SelectRow { .. })
+                            )
+                        {
+                            continue;
+                        }
+                        self.tabular.handle_intent(intent);
+                        fired = true;
+                    }
+                    self.set_focus(target_index);
+                    if fired {
+                        self.fire_selection_changed();
+                    }
+                } else {
+                    self.set_focus(target_index);
+                }
+                true
+            }
+
+            KeyCode::Space => {
+                // Route through policy → ToggleRow (Multi) or SelectRow (Single).
+                if let Some(row_id) = self.tabular.focus_state().focused().map(|c| c.row_id) {
+                    let context = IntentContext {
+                        focused: self.focused,
+                        has_anchor: false,
+                        is_editing: false,
+                        focused_row: Some(row_id),
+                    };
+                    let input = IntentInput::KeyPress {
+                        key: KeyCode::Space,
+                        modifiers: event.modifiers,
+                    };
+                    let intents = self.intent_policy.interpret(&input, &context);
+                    for intent in &intents {
+                        self.tabular.handle_intent(intent);
+                    }
+                    if !intents.is_empty() {
+                        self.fire_selection_changed();
+                    }
+                }
+                true
+            }
+
+            KeyCode::Enter => {
+                // Route through policy → Activate.
+                if let Some(row_id) = self.tabular.focus_state().focused().map(|c| c.row_id) {
+                    let context = IntentContext {
+                        focused: self.focused,
+                        has_anchor: false,
+                        is_editing: false,
+                        focused_row: Some(row_id),
+                    };
+                    let input = IntentInput::KeyPress {
+                        key: KeyCode::Enter,
+                        modifiers: event.modifiers,
+                    };
+                    let intents = self.intent_policy.interpret(&input, &context);
+                    for intent in &intents {
+                        if let TabularIntent::Activation(ActivationIntent::Activate {
+                            row_id: act_id,
+                        }) = intent
+                        {
+                            if let Some(idx) = self.row_id_to_index(*act_id) {
+                                if let Some(callback) = &mut self.on_activate {
+                                    callback(idx);
+                                }
+                            }
+                        } else {
+                            self.tabular.handle_intent(intent);
+                        }
+                    }
+                }
+                true
+            }
+
             _ => false,
         }
     }
@@ -778,157 +791,6 @@ impl List2 {
             10
         }
         .max(1)
-    }
-
-    // Navigation handlers (mirror List v1 structure)
-
-    fn handle_nav_up(&mut self, shift: bool, ctrl: bool, txn: bool) {
-        if shift {
-            self.handle_extend_direction(-1);
-        } else if ctrl || txn {
-            self.handle_move_focus_direction(-1);
-        } else {
-            self.handle_focus_direction(-1);
-        }
-    }
-
-    fn handle_nav_down(&mut self, shift: bool, ctrl: bool, txn: bool) {
-        if shift {
-            self.handle_extend_direction(1);
-        } else if ctrl || txn {
-            self.handle_move_focus_direction(1);
-        } else {
-            self.handle_focus_direction(1);
-        }
-    }
-
-    fn handle_nav_home(&mut self, shift: bool, ctrl: bool, txn: bool) {
-        if shift {
-            self.handle_extend_to(0);
-        } else if ctrl || txn {
-            self.handle_move_focus_to(0);
-        } else {
-            self.handle_focus_to(0);
-        }
-    }
-
-    fn handle_nav_end(&mut self, shift: bool, ctrl: bool, txn: bool) {
-        let last = self.item_count.saturating_sub(1);
-        if shift {
-            self.handle_extend_to(last);
-        } else if ctrl || txn {
-            self.handle_move_focus_to(last);
-        } else {
-            self.handle_focus_to(last);
-        }
-    }
-
-    fn handle_nav_page_up(&mut self, page: usize, shift: bool, ctrl: bool, txn: bool) {
-        let current = self
-            .focused_index()
-            .unwrap_or(self.item_count.saturating_sub(1));
-        let target = current.saturating_sub(page);
-        if shift {
-            self.handle_extend_to(target);
-        } else if ctrl || txn {
-            self.handle_move_focus_to(target);
-        } else {
-            self.handle_focus_to(target);
-        }
-    }
-
-    fn handle_nav_page_down(&mut self, page: usize, shift: bool, ctrl: bool, txn: bool) {
-        let current = self.focused_index().unwrap_or(0);
-        let last = self.item_count.saturating_sub(1);
-        let target = (current + page).min(last);
-        if shift {
-            self.handle_extend_to(target);
-        } else if ctrl || txn {
-            self.handle_move_focus_to(target);
-        } else {
-            self.handle_focus_to(target);
-        }
-    }
-
-    fn handle_focus_direction(&mut self, delta: isize) {
-        let new_focus = self.compute_new_focus(delta);
-        self.set_focus(new_focus);
-        // Immediate mode: update selection.
-        if !self.is_transactional() && self.selection_mode() != SelectionMode::None {
-            if let Some(row_id) = self.index_to_row_id(new_focus) {
-                self.tabular
-                    .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-                        row_id,
-                    }));
-                self.fire_selection_changed();
-            }
-        }
-    }
-
-    fn handle_move_focus_direction(&mut self, delta: isize) {
-        let new_focus = self.compute_new_focus(delta);
-        self.set_focus(new_focus);
-    }
-
-    fn handle_focus_to(&mut self, target: usize) {
-        let target = target.min(self.item_count.saturating_sub(1));
-        self.set_focus(target);
-        if !self.is_transactional() && self.selection_mode() != SelectionMode::None {
-            if let Some(row_id) = self.index_to_row_id(target) {
-                self.tabular
-                    .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-                        row_id,
-                    }));
-                self.fire_selection_changed();
-            }
-        }
-    }
-
-    fn handle_move_focus_to(&mut self, target: usize) {
-        let target = target.min(self.item_count.saturating_sub(1));
-        self.set_focus(target);
-    }
-
-    /// Extend selection in direction (Shift+Arrow).
-    ///
-    /// Emits ExtendToRow intent. TabularSubstrate/ordered_selection handles
-    /// anchor fallback and range computation.
-    fn handle_extend_direction(&mut self, delta: isize) {
-        if self.selection_mode() != SelectionMode::Multi || self.item_count == 0 {
-            self.handle_focus_direction(delta);
-            return;
-        }
-
-        let new_focus = self.compute_new_focus(delta);
-        if let Some(row_id) = self.index_to_row_id(new_focus) {
-            self.tabular
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                    row_id,
-                }));
-            self.set_focus(new_focus);
-            self.fire_selection_changed();
-        }
-    }
-
-    /// Extend selection to target (Shift+Home/End/PageUp/PageDown).
-    ///
-    /// Emits ExtendToRow intent. TabularSubstrate/ordered_selection handles
-    /// anchor fallback and range computation.
-    fn handle_extend_to(&mut self, target: usize) {
-        if self.selection_mode() != SelectionMode::Multi || self.item_count == 0 {
-            self.handle_focus_to(target);
-            return;
-        }
-
-        let target = target.min(self.item_count.saturating_sub(1));
-        if let Some(row_id) = self.index_to_row_id(target) {
-            self.tabular
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                    row_id,
-                }));
-            self.set_focus(target);
-            self.fire_selection_changed();
-        }
     }
 
     fn compute_new_focus(&self, delta: isize) -> usize {
@@ -1157,13 +1019,35 @@ impl Widget for List2 {
                         if phase == EventPhase::Capture || phase == EventPhase::Target {
                             let hit_index = self.hit_test_item(viewport_local_y);
 
-                            // Drag selection.
+                            // Drag selection via policy.
                             if self.drag_active {
-                                if let (Some(anchor), Some(current)) = (self.drag_anchor, hit_index)
+                                if let (Some(_anchor), Some(current)) =
+                                    (self.drag_anchor, hit_index)
                                 {
                                     if self.drag_last_index != hit_index {
-                                        self.action_drag_select(anchor, current);
-                                        if Some(anchor) != hit_index {
+                                        if let Some(row_id) = self.index_to_row_id(current) {
+                                            let context = IntentContext {
+                                                focused: self.focused,
+                                                has_anchor: false,
+                                                is_editing: false,
+                                                focused_row: self
+                                                    .tabular
+                                                    .focus_state()
+                                                    .focused()
+                                                    .map(|c| c.row_id),
+                                            };
+                                            let input = IntentInput::DragMove { target: row_id };
+                                            let intents =
+                                                self.intent_policy.interpret(&input, &context);
+                                            if !intents.is_empty() {
+                                                for intent in &intents {
+                                                    self.tabular.handle_intent(intent);
+                                                }
+                                                self.set_focus(current);
+                                                self.fire_selection_changed();
+                                            }
+                                        }
+                                        if self.drag_anchor != hit_index {
                                             self.drag_did_extend = true;
                                         }
                                         self.drag_last_index = hit_index;
@@ -1179,7 +1063,7 @@ impl Widget for List2 {
                     }
 
                     // =========================================================
-                    // Down: Pressed tracking + Drag start
+                    // Down: Pressed tracking + Drag start (RFC-HAL-200)
                     // =========================================================
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                         if phase == EventPhase::Capture {
@@ -1190,22 +1074,63 @@ impl Widget for List2 {
                             self.pressed_index = hit_index;
 
                             if let Some(idx) = hit_index {
-                                let is_ctrl_or_cmd = pe.modifiers.ctrl || pe.modifiers.meta;
-                                let is_shift = pe.modifiers.shift;
+                                if let Some(row_id) = self.index_to_row_id(idx) {
+                                    let context = IntentContext {
+                                        focused: self.focused,
+                                        has_anchor: false,
+                                        is_editing: false,
+                                        focused_row: self
+                                            .tabular
+                                            .focus_state()
+                                            .focused()
+                                            .map(|c| c.row_id),
+                                    };
+                                    let input = IntentInput::Click {
+                                        target: row_id,
+                                        modifiers: pe.modifiers,
+                                        is_subcontrol: false,
+                                    };
+                                    let intents = self.intent_policy.interpret(&input, &context);
 
-                                if is_ctrl_or_cmd {
-                                    self.action_ctrl_click(idx);
-                                    self.ctrl_click_handled_index = Some(idx);
-                                } else if is_shift {
-                                    // Start drag session.
-                                    self.drag_active = true;
-                                    self.drag_anchor = Some(idx);
-                                    self.drag_last_index = Some(idx);
-                                    self.drag_did_extend = false;
-                                } else if self.is_transactional() {
-                                    self.action_focus_to(idx);
-                                } else {
-                                    self.action_click(idx);
+                                    let is_range = intents.iter().any(|i| {
+                                        matches!(
+                                            i,
+                                            TabularIntent::Selection(
+                                                SelectionIntent::ExtendToRow { .. }
+                                            )
+                                        )
+                                    });
+
+                                    if is_range {
+                                        // Arm drag session (deferred dispatch).
+                                        self.drag_active = true;
+                                        self.drag_anchor = Some(idx);
+                                        self.drag_last_index = Some(idx);
+                                        self.drag_did_extend = false;
+                                    } else {
+                                        let is_toggle = intents.iter().any(|i| {
+                                            matches!(
+                                                i,
+                                                TabularIntent::Selection(
+                                                    SelectionIntent::ToggleRow { .. }
+                                                )
+                                            )
+                                        });
+
+                                        if self.is_transactional() && !is_toggle {
+                                            // Transactional + non-toggle = focus only.
+                                            self.set_focus(idx);
+                                        } else {
+                                            for intent in &intents {
+                                                self.tabular.handle_intent(intent);
+                                            }
+                                            self.set_focus(idx);
+                                            self.fire_selection_changed();
+                                            if is_toggle {
+                                                self.ctrl_click_handled_index = Some(idx);
+                                            }
+                                        }
+                                    }
                                 }
                             } else {
                                 self.finalize_range_selection();
@@ -1219,7 +1144,7 @@ impl Widget for List2 {
                     }
 
                     // =========================================================
-                    // Up: Drag end + Activation
+                    // Up: Drag end + Activation (RFC-HAL-200)
                     // =========================================================
                     PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
                         if phase == EventPhase::Capture || phase == EventPhase::Target {
@@ -1235,15 +1160,42 @@ impl Widget for List2 {
                                 self.drag_did_extend = false;
 
                                 if !did_extend {
-                                    // Shift+Click (no drag).
+                                    // Deferred shift+click: re-interpret through policy.
                                     if let Some(idx) = anchor_idx {
-                                        self.action_shift_click(idx);
+                                        if let Some(row_id) = self.index_to_row_id(idx) {
+                                            let context = IntentContext {
+                                                focused: self.focused,
+                                                has_anchor: false,
+                                                is_editing: false,
+                                                focused_row: self
+                                                    .tabular
+                                                    .focus_state()
+                                                    .focused()
+                                                    .map(|c| c.row_id),
+                                            };
+                                            let input = IntentInput::Click {
+                                                target: row_id,
+                                                modifiers: Modifiers {
+                                                    shift: true,
+                                                    ctrl: false,
+                                                    alt: false,
+                                                    meta: false,
+                                                },
+                                                is_subcontrol: false,
+                                            };
+                                            let intents =
+                                                self.intent_policy.interpret(&input, &context);
+                                            for intent in &intents {
+                                                self.tabular.handle_intent(intent);
+                                            }
+                                            self.set_focus(idx);
+                                            self.fire_selection_changed();
+                                        }
                                     }
-                                } else {
-                                    self.action_drag_end();
                                 }
+                                // did_extend: drag ended, selection already committed by DragMove intents.
 
-                                // Shift gestures never activate.
+                                // Range gestures never activate.
                                 return true;
                             }
                         }
@@ -1252,7 +1204,24 @@ impl Widget for List2 {
                         if phase == EventPhase::Target {
                             if viewport_local_y >= self.layout_bounds.height || self.item_count == 0
                             {
-                                self.action_click_empty_space();
+                                if !self.is_transactional() {
+                                    // Route through policy for ClearSelection.
+                                    let context = IntentContext {
+                                        focused: self.focused,
+                                        has_anchor: false,
+                                        is_editing: false,
+                                        focused_row: None,
+                                    };
+                                    let input = IntentInput::KeyPress {
+                                        key: KeyCode::Escape,
+                                        modifiers: Modifiers::default(),
+                                    };
+                                    let intents = self.intent_policy.interpret(&input, &context);
+                                    for intent in &intents {
+                                        self.tabular.handle_intent(intent);
+                                    }
+                                    self.fire_selection_changed();
+                                }
                                 return true;
                             }
                         }
@@ -1288,7 +1257,11 @@ impl Widget for List2 {
     }
 
     fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
-        self.action_activate();
+        if let Some(idx) = self.focused_index() {
+            if let Some(callback) = &mut self.on_activate {
+                callback(idx);
+            }
+        }
     }
 
     fn handle_projected_action(
@@ -1310,31 +1283,96 @@ impl Widget for List2 {
                 self.pressed_index = Some(logical_index);
                 self.hovered_index = Some(logical_index);
 
-                if ctrl_or_cmd {
-                    if self.ctrl_click_handled_index == Some(logical_index) {
-                        self.ctrl_click_handled_index = None;
+                if let Some(row_id) = self.index_to_row_id(logical_index) {
+                    let modifiers = Modifiers {
+                        shift,
+                        ctrl: ctrl_or_cmd,
+                        alt: false,
+                        meta: false,
+                    };
+                    let context = IntentContext {
+                        focused: self.focused,
+                        has_anchor: false,
+                        is_editing: false,
+                        focused_row: self.tabular.focus_state().focused().map(|c| c.row_id),
+                    };
+                    let input = IntentInput::Click {
+                        target: row_id,
+                        modifiers,
+                        is_subcontrol: false,
+                    };
+                    let intents = self.intent_policy.interpret(&input, &context);
+
+                    let is_range = intents.iter().any(|i| {
+                        matches!(
+                            i,
+                            TabularIntent::Selection(SelectionIntent::ExtendToRow { .. })
+                        )
+                    });
+                    let is_toggle = intents.iter().any(|i| {
+                        matches!(
+                            i,
+                            TabularIntent::Selection(SelectionIntent::ToggleRow { .. })
+                        )
+                    });
+
+                    if is_range {
+                        self.drag_active = true;
+                        self.drag_anchor = Some(logical_index);
+                        self.drag_last_index = Some(logical_index);
+                        self.drag_did_extend = false;
+                    } else if is_toggle {
+                        if self.ctrl_click_handled_index == Some(logical_index) {
+                            self.ctrl_click_handled_index = None;
+                        } else {
+                            for intent in &intents {
+                                self.tabular.handle_intent(intent);
+                            }
+                            self.set_focus(logical_index);
+                            self.fire_selection_changed();
+                        }
+                    } else if self.is_transactional() {
+                        self.set_focus(logical_index);
                     } else {
-                        self.action_ctrl_click(logical_index);
+                        for intent in &intents {
+                            self.tabular.handle_intent(intent);
+                        }
+                        self.set_focus(logical_index);
+                        self.fire_selection_changed();
                     }
-                } else if shift {
-                    self.drag_active = true;
-                    self.drag_anchor = Some(logical_index);
-                    self.drag_last_index = Some(logical_index);
-                    self.drag_did_extend = false;
-                } else if self.is_transactional() {
-                    self.action_focus_to(logical_index);
-                } else {
-                    self.action_click(logical_index);
                 }
                 true
             }
             ProjectedAction::Focus => {
-                self.action_focus_to(logical_index);
+                self.set_focus(logical_index);
                 true
             }
             ProjectedAction::Activate => {
-                self.action_click(logical_index);
-                self.action_activate();
+                if let Some(row_id) = self.index_to_row_id(logical_index) {
+                    let context = IntentContext {
+                        focused: self.focused,
+                        has_anchor: false,
+                        is_editing: false,
+                        focused_row: self.tabular.focus_state().focused().map(|c| c.row_id),
+                    };
+                    let input = IntentInput::Click {
+                        target: row_id,
+                        modifiers: Modifiers::default(),
+                        is_subcontrol: false,
+                    };
+                    let intents = self.intent_policy.interpret(&input, &context);
+                    for intent in &intents {
+                        self.tabular.handle_intent(intent);
+                    }
+                    self.set_focus(logical_index);
+                    self.fire_selection_changed();
+                }
+                // Fire activation callback.
+                if let Some(idx) = self.focused_index() {
+                    if let Some(callback) = &mut self.on_activate {
+                        callback(idx);
+                    }
+                }
                 true
             }
         }
