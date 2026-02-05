@@ -28,6 +28,8 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, ValueState};
+use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
+use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
 
 use super::core::{ListViewCore, RowId};
 
@@ -50,21 +52,22 @@ pub struct ListViewBody<S: DataSource> {
     //
     // INVARIANTS (P0 hardening):
     //
-    // INV-DRAG-SHIFT: Drag-range selection ONLY occurs when Shift was held
-    //   at drag start. Plain drag is inert after click selection completes.
-    //   Enforced: Move handler checks `drag_active && drag_is_shift`.
+    // INV-DRAG-RANGE: Drag-range selection ONLY occurs when the policy
+    //   interprets the click as a range operation (ExtendToRow).
+    //   Plain drag is inert after click selection completes.
+    //   Enforced: Move handler checks `drag_active && drag_is_range`.
     //
     // INV-ANCHOR-AUTHORITY: Substrate owns the selection anchor.
     //   - Plain click → action_select_row() → SelectRow sets anchor
-    //   - Shift+click (no drag) → action_extend_to_row() extends FROM substrate anchor
-    //   - Shift+drag → first Move calls action_select_row(drag_anchor) to set anchor,
+    //   - Range click (no drag) → action_extend_to_row() extends FROM substrate anchor
+    //   - Range drag → first Move calls action_select_row(drag_anchor) to set anchor,
     //     then action_extend_to_row() extends to current row
     //   - Keyboard extend → uses same substrate anchor via ExtendToRow
     //
     // INV-CAPTURE-DISCIPLINE: Drag logic requires:
-    //   - Pointer captured (via cx.capture_pointer on Shift+Down)
+    //   - Pointer captured (via cx.capture_pointer on range Down)
     //   - drag_active == true
-    //   - drag_is_shift == true
+    //   - drag_is_range == true
     //   On finalize: all 5 drag fields cleared deterministically.
     //
     // =========================================================================
@@ -76,8 +79,8 @@ pub struct ListViewBody<S: DataSource> {
     drag_last: Option<RowId>,
     /// Whether drag extended selection (moved to different row).
     drag_did_extend: bool,
-    /// Whether this drag started with Shift modifier.
-    drag_is_shift: bool,
+    /// Whether this drag is a range operation (policy returned ExtendToRow).
+    drag_is_range: bool,
 }
 
 impl<S: DataSource> ListViewBody<S> {
@@ -89,7 +92,7 @@ impl<S: DataSource> ListViewBody<S> {
             drag_anchor: None,
             drag_last: None,
             drag_did_extend: false,
-            drag_is_shift: false,
+            drag_is_range: false,
         }
     }
 
@@ -140,7 +143,7 @@ impl<S: DataSource> ListViewBody<S> {
         self.drag_anchor = None;
         self.drag_last = None;
         self.drag_did_extend = false;
-        self.drag_is_shift = false;
+        self.drag_is_range = false;
     }
 }
 
@@ -374,7 +377,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             match pe.kind {
                 // =============================================================
                 // Move: Drag selection update (Capture + Target phases)
-                // INV-DRAG-SHIFT: Only process if Shift was held at drag start.
+                // INV-DRAG-RANGE: Only process if policy indicated range at drag start.
                 // INV-RESIZE-EXCLUSIVE: No row interaction while resize is active.
                 // =============================================================
                 PointerEventKind::Move => {
@@ -384,7 +387,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                             return false;
                         }
 
-                        if self.drag_active && self.drag_is_shift {
+                        if self.drag_active && self.drag_is_range {
                             let hit_row = self.hit_test_row(local_y);
                             if let (Some(anchor), Some(current_row)) = (self.drag_anchor, hit_row) {
                                 if self.drag_last != hit_row {
@@ -433,26 +436,53 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         let hit_row = self.hit_test_row(local_y);
 
                         if let Some(row_id) = hit_row {
-                            let is_ctrl_or_cmd = pe.modifiers.ctrl || pe.modifiers.meta;
-                            let is_shift = pe.modifiers.shift;
+                            // RFC-HAL-200: Interpret click through policy (no modifier checks).
+                            let (policy, context) = {
+                                let core = self.core.borrow();
+                                let policy = core.intent_policy;
+                                let context = IntentContext {
+                                    focused: core.focused,
+                                    has_anchor: false,
+                                    is_editing: false,
+                                    focused_row: core
+                                        .substrate
+                                        .focus_state()
+                                        .focused()
+                                        .map(|c| c.row_id),
+                                };
+                                (policy, context)
+                            };
+                            let input = IntentInput::Click {
+                                target: row_id,
+                                modifiers: pe.modifiers,
+                                is_subcontrol: false,
+                            };
+                            let intents = policy.interpret(&input, &context);
 
-                            if is_ctrl_or_cmd {
-                                // Ctrl+click: toggle selection, no drag.
-                                let mut core = self.core.borrow_mut();
-                                core.action_toggle_row(row_id);
-                            } else if is_shift {
-                                // Shift+click: capture pointer for potential drag.
+                            // Check if policy indicates a range operation (arm drag).
+                            let is_range = intents.iter().any(|i| {
+                                matches!(
+                                    i,
+                                    TabularIntent::Selection(SelectionIntent::ExtendToRow { .. })
+                                )
+                            });
+
+                            if is_range {
+                                // Range operation: capture pointer for potential drag.
                                 // Don't change selection until Move (preserves anchor for click-only).
                                 cx.capture_pointer(PointerButton::Primary);
                                 self.drag_active = true;
                                 self.drag_anchor = Some(row_id);
                                 self.drag_last = Some(row_id);
                                 self.drag_did_extend = false;
-                                self.drag_is_shift = true;
+                                self.drag_is_range = true;
                             } else {
-                                // Plain click: select row only, no drag range selection.
+                                // Non-range: dispatch intents immediately.
                                 let mut core = self.core.borrow_mut();
-                                core.action_select_row(row_id);
+                                for intent in &intents {
+                                    core.substrate.handle_intent(intent);
+                                }
+                                core.set_focus_by_row_id(row_id);
                             }
                         } else {
                             // Clicked empty space - finalize any drag session.
@@ -470,21 +500,21 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         if self.drag_active {
                             let did_extend = self.drag_did_extend;
                             let anchor_row = self.drag_anchor;
-                            let was_shift = self.drag_is_shift;
+                            let was_range = self.drag_is_range;
 
                             // Clear drag state.
                             self.finalize_drag();
 
-                            if was_shift && !did_extend {
-                                // Shift+click with no drag movement: extend from ORIGINAL anchor.
-                                // This preserves standard shift+click behavior (extend selection).
+                            if was_range && !did_extend {
+                                // Range click with no drag movement: extend from ORIGINAL anchor.
+                                // This preserves standard range-click behavior (extend selection).
                                 if let Some(row_id) = anchor_row {
                                     let mut core = self.core.borrow_mut();
                                     core.action_extend_to_row(row_id);
                                 }
                             }
-                            // Shift gestures never activate, return consumed.
-                            if was_shift {
+                            // Range gestures never activate, return consumed.
+                            if was_range {
                                 return true;
                             }
                         }

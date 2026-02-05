@@ -18,6 +18,7 @@ use crate::utils::id::TreeWidgetId;
 use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
 use crate::widgets::tabular_view::data_adapter::{DataAdapter, DataSource};
+use crate::widgets::tabular_view::intent_policy::TabularIntentPolicy;
 use crate::widgets::tabular_view::intents::{FocusIntent, SelectionIntent, TabularIntent};
 pub use crate::widgets::tabular_view::row::RowId;
 
@@ -135,6 +136,10 @@ pub struct ListViewCore<S: DataSource> {
     /// Horizontal scroll freeze flag for column resize.
     /// INV-RESIZE-HSCROLL-2: While dragging, scroll_x is frozen.
     pub horizontal_scroll_freeze: Option<Rc<Cell<bool>>>,
+
+    /// RFC-HAL-200: Declarative intent policy for interaction interpretation.
+    /// INV-INTENT-SINGLE-1: Exactly one policy per substrate.
+    pub intent_policy: TabularIntentPolicy,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -174,6 +179,7 @@ impl<S: DataSource> ListViewCore<S> {
             body_widget_id: None,
             horizontal_scroll_link: None,
             horizontal_scroll_freeze: None,
+            intent_policy: TabularIntentPolicy::multi(),
         }
     }
 
@@ -380,7 +386,7 @@ impl<S: DataSource> ListViewCore<S> {
     // Keyboard Navigation
     // =========================================================================
 
-    fn page_size(&self) -> usize {
+    pub fn page_size(&self) -> usize {
         if self.item_height > 0.0 && self.viewport_height > 0.0 {
             (self.viewport_height / self.item_height).floor() as usize
         } else {
@@ -389,7 +395,7 @@ impl<S: DataSource> ListViewCore<S> {
         .max(1)
     }
 
-    fn compute_new_focus(&self, delta: isize) -> usize {
+    pub fn compute_new_focus(&self, delta: isize) -> usize {
         let last = self.row_count().saturating_sub(1);
         match self.focused_index() {
             Some(idx) => {

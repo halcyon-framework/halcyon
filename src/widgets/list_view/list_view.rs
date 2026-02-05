@@ -30,6 +30,7 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::tabular_view::data_adapter::DataSource;
+use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{ResizeIntent, TabularIntent};
 
 use super::body::ListViewBody;
@@ -247,38 +248,71 @@ impl<S: DataSource> ListView<S> {
             return false;
         }
 
-        let shift = event.modifiers.shift;
-        let ctrl_or_cmd = event.modifiers.ctrl || event.modifiers.meta;
+        // RFC-HAL-200: Compute navigation target index, then interpret through policy.
+        // Widget resolves target; policy decides selection semantics.
+        let target_index = {
+            let core = self.core.borrow();
+            match event.key_code {
+                KeyCode::Up => Some(core.compute_new_focus(-1)),
+                KeyCode::Down => Some(core.compute_new_focus(1)),
+                KeyCode::Home => Some(0usize),
+                KeyCode::End => Some(core.row_count().saturating_sub(1)),
+                KeyCode::PageUp => {
+                    let page = core.page_size();
+                    let current = core
+                        .focused_index()
+                        .unwrap_or(core.row_count().saturating_sub(1));
+                    Some(current.saturating_sub(page))
+                }
+                KeyCode::PageDown => {
+                    let page = core.page_size();
+                    let current = core.focused_index().unwrap_or(0);
+                    let last = core.row_count().saturating_sub(1);
+                    Some((current + page).min(last))
+                }
+                _ => None,
+            }
+        };
 
-        let mut core = self.core.borrow_mut();
+        let Some(target_index) = target_index else {
+            return false;
+        };
 
-        match event.key_code {
-            KeyCode::Up => {
-                core.handle_nav_up(shift, ctrl_or_cmd);
-                true
+        // Extract policy (Copy) and build context with pre-resolved target.
+        let (policy, target_row_id, focused) = {
+            let core = self.core.borrow();
+            let policy = core.intent_policy;
+            let target_row_id = core.index_to_row_id(target_index);
+            let focused = core.focused;
+            (policy, target_row_id, focused)
+        };
+
+        if let Some(target_row_id) = target_row_id {
+            // Interpret key through policy with pre-resolved target as focused_row.
+            let context = IntentContext {
+                focused,
+                has_anchor: false,
+                is_editing: false,
+                focused_row: Some(target_row_id),
+            };
+            let input = IntentInput::KeyPress {
+                key: event.key_code,
+                modifiers: event.modifiers,
+            };
+            let intents = policy.interpret(&input, &context);
+
+            // Dispatch intents and set focus.
+            let mut core = self.core.borrow_mut();
+            for intent in &intents {
+                core.substrate.handle_intent(intent);
             }
-            KeyCode::Down => {
-                core.handle_nav_down(shift, ctrl_or_cmd);
-                true
-            }
-            KeyCode::Home => {
-                core.handle_nav_home(shift, ctrl_or_cmd);
-                true
-            }
-            KeyCode::End => {
-                core.handle_nav_end(shift, ctrl_or_cmd);
-                true
-            }
-            KeyCode::PageUp => {
-                core.handle_nav_page_up(shift, ctrl_or_cmd);
-                true
-            }
-            KeyCode::PageDown => {
-                core.handle_nav_page_down(shift, ctrl_or_cmd);
-                true
-            }
-            _ => false,
+            core.set_focus(target_index);
+        } else {
+            // No valid target (empty list). set_focus is a no-op but preserves behavior.
+            self.core.borrow_mut().set_focus(target_index);
         }
+
+        true
     }
 
     // =========================================================================
