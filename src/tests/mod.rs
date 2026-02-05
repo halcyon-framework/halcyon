@@ -27,7 +27,6 @@
 //! - `authority_projection`: RFC-HAL-190 authority projection unit tests
 //! - `focus_scroll_neutrality`: first focus does not trigger scroll reveal
 //! - `linked_scroll_engine`: private linked scroll intent processing
-//! - `list_item_rebind`: transient state clearing on rebind
 //! - `interaction_domain_isolation`: per-window domain isolation
 //! - `tabular_substrate`: 10k-row scroll/hit-test/navigation/selection invariants
 //! - `listview_smoke`: ListView skeleton rendering, invalidation, substrate authority
@@ -45,7 +44,6 @@ mod authority_projection;
 mod focus_scroll_neutrality;
 mod interaction_domain_isolation;
 mod linked_scroll_engine;
-mod list_item_rebind;
 mod listview_closed_composite_lock;
 mod listview_data_contract;
 mod listview_dirty_enforcement;

@@ -3676,22 +3676,6 @@ impl EventRouter {
                                         {
                                             item_count = Some(provider.logical_item_count());
                                         }
-
-                                        // Get page_size via List downcast
-                                        if let Some(list) =
-                                            node.widget
-                                                .as_any()
-                                                .downcast_ref::<crate::widgets::list::List>()
-                                        {
-                                            let vh = list.viewport_height();
-                                            let ih = list.item_height();
-                                            if ih > 0.0 && vh > 0.0 {
-                                                page_size = (vh / ih).floor() as usize;
-                                                if page_size < 1 {
-                                                    page_size = 1;
-                                                }
-                                            }
-                                        }
                                     }
                                 }
 
