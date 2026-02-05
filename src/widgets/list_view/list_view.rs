@@ -56,6 +56,13 @@ use super::footer::ListViewFooter;
 /// Separator hit zone half-width (±3px from separator center).
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
+/// Minimum column width (absolute floor).
+///
+/// Enforced in apply_column_width. This ensures columns cannot collapse to
+/// widths that break cell layout (2x padding + room for a few characters).
+/// Per-column min_width constraints are checked first; this is the failsafe.
+const MIN_COLUMN_WIDTH: f32 = 40.0;
+
 pub struct ListView<S: DataSource> {
     /// Widget internal ID.
     id: WidgetInternalId,
@@ -82,6 +89,12 @@ pub struct ListView<S: DataSource> {
 
     /// Cached root_inset from theme (set during layout for event hit-testing).
     root_inset: f32,
+
+    /// Cached font_size from theme (for auto-size text measurement).
+    font_size: f32,
+
+    /// Cached text_padding from theme (for auto-size calculation).
+    text_padding: f32,
 
     // =========================================================================
     // Column Resize State Machine
@@ -116,6 +129,8 @@ impl<S: DataSource> ListView<S> {
             body_taken: false,
             footer_taken: false,
             root_inset: 0.0,
+            font_size: 14.0,   // Default; updated from theme in layout
+            text_padding: 6.0, // Default; updated from theme in layout
             resize_state: ResizeState::Idle,
         }
     }
@@ -304,9 +319,13 @@ impl<S: DataSource> ListView<S> {
     /// Finalize resize and clean up all resize state.
     ///
     /// INV-RESIZE-CLEAN-EXIT: All state cleared unconditionally.
+    /// INV-HOVER-CLEAR-ON-FINALIZE: Clear hover to avoid stale visual state
+    /// after pointer capture is released outside the hit zone.
     fn finalize_resize(&mut self) {
         self.resize_state = ResizeState::Idle;
-        self.core.borrow_mut().active_resize_separator = None;
+        let mut core = self.core.borrow_mut();
+        core.active_resize_separator = None;
+        core.hovered_separator = None;
     }
 
     /// Cancel resize and rollback to original width.
@@ -336,13 +355,73 @@ impl<S: DataSource> ListView<S> {
     /// Apply column width change via substrate intent.
     ///
     /// INV-RESIZE-OWNERSHIP: Width changes go through substrate intent pipeline.
+    /// INV-MIN-WIDTH: Enforces MIN_COLUMN_WIDTH as absolute floor. Also respects
+    /// per-column constraints if defined.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
+        // Get per-column constraints, then clamp.
+        let clamped_width = if let Some((min_w, max_w)) = self.get_column_constraints(column_id) {
+            width.max(min_w).min(max_w)
+        } else {
+            width
+        };
+        // Absolute floor: no column can go below MIN_COLUMN_WIDTH.
+        let final_width = clamped_width.max(MIN_COLUMN_WIDTH);
+
         let mut core = self.core.borrow_mut();
         core.substrate
             .handle_intent(&TabularIntent::Resize(ResizeIntent::Commit {
                 column_id,
-                final_width: width,
+                final_width,
             }));
+    }
+
+    /// Compute auto-size width for a column based on visible content.
+    ///
+    /// INV-AUTOSIZE-VISIBLE: Only measures visible realized rows (no full scan).
+    /// INV-AUTOSIZE-HEADER: Includes header text width.
+    /// Returns optimal width = max(header_width, max_cell_width) + 2*padding.
+    fn compute_auto_size_width(
+        &self,
+        column_id: ColumnId,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) -> f32 {
+        let core = self.core.borrow();
+
+        // Start with header text width.
+        let mut max_width: f32 = 0.0;
+        if let Some(title) = core.column_titles.get(&column_id) {
+            let run = text_engine.shape(title, self.font_size);
+            max_width = run.width;
+        }
+
+        // Measure visible cell content.
+        let realized_rows = core.substrate.body().realized_rows();
+        for row_projection in realized_rows {
+            let cell_value = core.adapter.read_cell(row_projection.row_id, column_id);
+            let text = match cell_value {
+                crate::widgets::tabular_view::data_adapter::ValueState::Ready(
+                    crate::widgets::tabular_view::data_adapter::CellValue::String(s),
+                ) => s,
+                crate::widgets::tabular_view::data_adapter::ValueState::Ready(
+                    crate::widgets::tabular_view::data_adapter::CellValue::Int(n),
+                ) => format!("{}", n),
+                crate::widgets::tabular_view::data_adapter::ValueState::Ready(
+                    crate::widgets::tabular_view::data_adapter::CellValue::Float(f),
+                ) => format!("{:.2}", f),
+                crate::widgets::tabular_view::data_adapter::ValueState::Ready(
+                    crate::widgets::tabular_view::data_adapter::CellValue::Bool(b),
+                ) => format!("{}", b),
+                _ => String::new(),
+            };
+
+            if !text.is_empty() {
+                let run = text_engine.shape(&text, self.font_size);
+                max_width = max_width.max(run.width);
+            }
+        }
+
+        // Add padding on both sides.
+        max_width + self.text_padding * 2.0
     }
 }
 
@@ -372,8 +451,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Get header height from substrate.
         self.header_height = self.core.borrow().substrate.header().height();
 
-        // Cache root_inset for event hit-testing (must match paint coordinates).
+        // Cache theme values for event handling (auto-size uses these).
         self.root_inset = cx.theme.geometry.root_inset;
+        self.font_size = cx.theme.typography.font_size;
+        self.text_padding = cx.theme.list_geom.padding_x;
 
         // Body height: remaining space after header and footer.
         let body_height = (available_height - self.header_height - self.footer_height).max(0.0);
@@ -456,6 +537,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             );
 
             if let Some(title) = core.column_titles.get(&slot.column_id) {
+                // INV-CLIP-RESOLVED-GEOMETRY: Clip uses slot.width from resolved geometry.
+                // Clip must track live during drag (no frame lag).
+                cx.scene.begin_clip(cell_rect, None);
+
                 let run = cx.text_engine.shape(title, font_size);
                 let text_y = header_y + (self.header_height - run.height) / 2.0;
                 cx.text_engine.draw(
@@ -465,6 +550,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     cx.theme.colors.typography.secondary,
                     cx.scene,
                 );
+
+                cx.scene.end_clip();
             }
             // Column separators painted in paint_overlay for full height.
         }
@@ -602,18 +689,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 if phase == EventPhase::Capture || phase == EventPhase::Target {
                                     // INV-RESIZE-DETERMINISTIC: Width delta from pointer movement.
                                     let delta_x = pe.global_pos.0 - start_x;
-                                    let mut new_width = initial_width + delta_x;
+                                    let new_width = initial_width + delta_x;
 
-                                    // Clamp to column constraints.
-                                    if let Some((min_w, max_w)) =
-                                        self.get_column_constraints(column_id)
-                                    {
-                                        new_width = new_width.max(min_w).min(max_w);
-                                    }
-                                    // Minimum 10px to avoid collapsing.
-                                    new_width = new_width.max(10.0);
-
-                                    // Apply width change.
+                                    // INV-MIN-WIDTH: apply_column_width handles all clamping.
                                     self.apply_column_width(column_id, new_width);
 
                                     // TEMP DEBUG: Prove drag handler is running
@@ -659,13 +737,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 cx.capture_pointer(PointerButton::Primary);
 
                                 // Apply initial delta (may be non-zero if mouse moved before capture).
+                                // INV-MIN-WIDTH: apply_column_width handles all clamping.
                                 let delta_x = pe.global_pos.0 - start_x;
-                                let mut new_width = initial_width + delta_x;
-                                if let Some((min_w, max_w)) = self.get_column_constraints(column_id)
-                                {
-                                    new_width = new_width.max(min_w).min(max_w);
-                                }
-                                new_width = new_width.max(10.0);
+                                let new_width = initial_width + delta_x;
                                 self.apply_column_width(column_id, new_width);
 
                                 // Mark Body dirty so it re-resolves geometry with new column width.
@@ -763,6 +837,52 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             cx.request_cursor(crate::core::event::CursorIcon::ColResize);
 
                             return true; // Consume - prevent row selection.
+                        }
+
+                        false
+                    }
+
+                    // =================================================================
+                    // DoubleClick: Auto-size column to content
+                    //
+                    // INV-AUTOSIZE-VISIBLE: Only measures visible realized rows.
+                    // INV-AUTOSIZE-SAME-PATH: Uses same apply_column_width path as drag.
+                    // =================================================================
+                    PointerEventKind::DoubleClick if pe.button == Some(PointerButton::Primary) => {
+                        // Only auto-size from Idle or Armed state (not during drag).
+                        if matches!(self.resize_state, ResizeState::Dragging { .. }) {
+                            return false;
+                        }
+
+                        // Target + Bubble phases (same as Down handler).
+                        if phase != EventPhase::Target && phase != EventPhase::Bubble {
+                            return false;
+                        }
+
+                        let Some(rect) = cx.widget_global_rect() else {
+                            return false;
+                        };
+
+                        let local_x = pe.global_pos.0 - rect.x;
+                        let hit_sep = self.hit_test_separator(local_x);
+
+                        if let Some(column_id) = hit_sep {
+                            // Compute auto-size width from visible content.
+                            let auto_width =
+                                self.compute_auto_size_width(column_id, cx.text_engine());
+
+                            // Apply via same path as drag resize.
+                            self.apply_column_width(column_id, auto_width);
+
+                            // Clear any armed state (double-click may arrive after single-click armed).
+                            self.finalize_resize();
+
+                            // Mark Body dirty for layout update.
+                            if let Some(body_id) = self.core.borrow().body_widget_id {
+                                cx.invalidate_layout_by_id(body_id);
+                            }
+
+                            return true; // Consume.
                         }
 
                         false

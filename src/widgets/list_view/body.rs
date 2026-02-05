@@ -271,12 +271,19 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     ValueState::Error { .. } => "[error]".to_string(),
                 };
 
+                // INV-CLIP-RESOLVED-GEOMETRY: Clip uses slot.width from resolved geometry.
+                // Clip must track live during drag (no frame lag).
+                let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
+                cx.scene.begin_clip(cell_rect, None);
+
                 // Vertically center text.
                 let run = cx.text_engine.shape(&text, font_size);
                 let text_y = row_y + (row_height - run.height) / 2.0;
 
                 cx.text_engine
                     .draw(&run, cell_x + text_padding, text_y, text_color, cx.scene);
+
+                cx.scene.end_clip();
             }
         }
 
