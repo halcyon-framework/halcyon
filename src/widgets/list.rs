@@ -52,6 +52,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
+// TODO(RFC-HAL-200): Replace ListInteractionPolicy with TabularIntentPolicy
 use crate::widgets::list_interaction_policy::ListInteractionPolicy;
 use crate::widgets::list_item::ListItem;
 
@@ -635,6 +636,7 @@ pub struct List {
     // INV-POLICY-PURE-1: Policy never mutates List directly.
     // INV-POLICY-INTERPRET-1: Policy only interprets input intent.
     // INV-POLICY-OWNERSHIP-1: List remains the sole owner of interaction state.
+    // TODO(RFC-HAL-200): Replace with TabularIntentPolicy
     interaction_policy: ListInteractionPolicy,
     item_count: usize,
     visible_range: Range<usize>,
@@ -1647,6 +1649,8 @@ impl List {
     ///
     /// INV-POLICY-STATELESS-1: Policy is configuration, not state.
     /// Changing the policy does not change current selection/focus/hover.
+    ///
+    /// TODO(RFC-HAL-200): Replace with set_intent_policy(TabularIntentPolicy)
     pub fn set_interaction_policy(&mut self, policy: ListInteractionPolicy) {
         self.interaction_policy = policy;
     }
@@ -1665,6 +1669,8 @@ impl List {
     }
 
     /// Get the current interaction policy.
+    ///
+    /// TODO(RFC-HAL-200): Replace with intent_policy() -> &TabularIntentPolicy
     pub fn interaction_policy(&self) -> &ListInteractionPolicy {
         &self.interaction_policy
     }

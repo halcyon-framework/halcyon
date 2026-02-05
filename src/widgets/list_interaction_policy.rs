@@ -1,5 +1,10 @@
 // List Interaction Policy
 //
+// DEPRECATED: RFC-HAL-200 supersedes this module with TabularIntentPolicy.
+// TabularIntentPolicy (in tabular_view::intent_policy) is the sole interaction
+// policy for all tabular consumers. This module will be deleted once all
+// consumers are migrated.
+//
 // Declarative interaction policy layer for List, modeled after TextEditingPolicy.
 // This struct describes rules, not state.
 //
@@ -28,6 +33,9 @@
 use crate::widgets::list_state::SelectionMode;
 
 /// Declarative interaction policy for List.
+///
+/// **DEPRECATED:** RFC-HAL-200 supersedes this with `TabularIntentPolicy`.
+/// TODO(RFC-HAL-200): Migrate List (v1) to TabularIntentPolicy, then delete this struct.
 ///
 /// Describes rules for how input events translate to selection, activation,
 /// and other interactions. Policy is configuration, not state.

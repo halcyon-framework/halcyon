@@ -48,6 +48,7 @@ pub mod data_adapter;
 pub mod geometry;
 pub mod guards;
 pub mod header;
+pub mod intent_policy;
 pub mod intents;
 pub mod row;
 pub mod separators;
@@ -1765,6 +1766,12 @@ impl TabularSubstrate {
                 }
                 self.handle_selection_intent(sel);
             }
+            TabularIntent::Activation(_) => {
+                // RFC-HAL-200: Activation intents are forwarded to the consumer
+                // (ListView, List2, etc.) via callback. The substrate does not
+                // handle activation directly — it has no knowledge of what
+                // "activate" means for a given row.
+            }
         }
     }
 
@@ -2257,9 +2264,13 @@ pub use cell_content::{CellContentProjection, project_from_cell};
 pub use column::{Column, ColumnId, ColumnModel};
 pub use geometry::{ColumnGeometryTable, ColumnSlot, GeometryView, ResolvedColumnGeometry};
 pub use header::{HeaderCell, HeaderDomain, HeaderHitResult};
+pub use intent_policy::{
+    ActivationMode, DragPolicy, IntentContext, IntentInput, RangePolicy, SubcontrolBehavior,
+    TabularIntentPolicy,
+};
 pub use intents::{
-    EditIntent, EditPayload, FocusIntent, NavigationDirection, ResizeIntent, SelectionIntent,
-    SortDirection, SortIntent, TabularIntent, TreeIntent,
+    ActivationIntent, EditIntent, EditPayload, FocusIntent, NavigationDirection, ResizeIntent,
+    SelectionIntent, SortDirection, SortIntent, TabularIntent, TreeIntent,
 };
 pub use row::{CellId, CellProjection, RowId, RowModel, RowProjection, RowRealizationState};
 pub use separators::{

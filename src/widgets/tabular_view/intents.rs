@@ -328,6 +328,20 @@ pub enum SelectionIntent {
 }
 
 // =============================================================================
+// RFC-HAL-200: Activation Intents
+// =============================================================================
+
+/// Activation intent directive.
+///
+/// RFC-HAL-200: Activation is semantically distinct from selection.
+/// Selection marks; activation opens, runs, or invokes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActivationIntent {
+    /// Activate the target row (open, run, invoke).
+    Activate { row_id: RowId },
+}
+
+// =============================================================================
 // Unified Intent Enum
 // =============================================================================
 
@@ -342,6 +356,8 @@ pub enum TabularIntent {
     Focus(FocusIntent),
     Tree(TreeIntent),
     Selection(SelectionIntent),
+    /// RFC-HAL-200: Activation intent (open, run, invoke).
+    Activation(ActivationIntent),
 }
 
 impl From<ResizeIntent> for TabularIntent {
@@ -377,5 +393,11 @@ impl From<TreeIntent> for TabularIntent {
 impl From<SelectionIntent> for TabularIntent {
     fn from(intent: SelectionIntent) -> Self {
         TabularIntent::Selection(intent)
+    }
+}
+
+impl From<ActivationIntent> for TabularIntent {
+    fn from(intent: ActivationIntent) -> Self {
+        TabularIntent::Activation(intent)
     }
 }
