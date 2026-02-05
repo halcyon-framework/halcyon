@@ -3,329 +3,597 @@
 **Status:** Draft (Binding upon adoption)
 **Layer:** Interaction Semantics / Intent Interpretation
 **Scope:** TabularSubstrate and all tabular consumers
-**Applies To:** ListView, List2, TreeView, Grid, Dropdown (ComboBox popup), PropertyEditor
-**Related:** RFC-HAL-164, RFC-HAL-179, RFC-HAL-187, RFC-HAL-188
-**Supersedes:** ListInteractionPolicy (widget-scoped, deprecated upon adoption)
+**Applies To:** ListView, List2, List (v1), TreeView, Grid, Dropdown (ComboBox popup)
+**Depends On:** RFC-HAL-169, RFC-HAL-171, RFC-HAL-174, RFC-HAL-175, RFC-HAL-178, RFC-HAL-179
+**Supersedes:** `ListInteractionPolicy` (widget-scoped, deleted upon adoption)
 
 ---
 
 ## 1. Purpose
 
-This RFC defines a **stateless, declarative intent interpretation layer** for tabular UI components.
+This RFC defines a **substrate-level, declarative intent policy** that governs interaction semantics for all tabular widgets.
 
-Tabular widgets must interpret user input (pointer, keyboard, modifiers) into **semantic intents**, without:
-
-- owning state,
-- mutating data,
-- depending on geometry,
-- depending on widget-specific behavior.
-
-This RFC establishes **TabularIntentPolicy** as the single, reusable mechanism for interpreting interaction intent across all tabular widgets.
+The policy interprets raw input events (pointer, keyboard, modifiers) into semantic intents. It does not own state, mutate data, or depend on geometry. Widgets forward events to the policy; the substrate executes the resulting intents.
 
 ---
 
-## 2. Problem Statement
+## 2. Non-Goals
 
-Current state:
+This RFC does NOT define:
 
-- `TextEditingPolicy` exists and is correctly reused by TextField and TextArea.
-- `ListInteractionPolicy` exists but is:
-    - widget-scoped,
-    - unused by List2 and ListView,
-    - semantically narrow,
-    - non-integrated with TabularSubstrate.
-
-This causes:
-
-- duplicated interaction logic,
-- inconsistent behavior across widgets,
-- no shared semantic language for "what the user meant".
+- ComboBox widget design (see RFC-HAL-199)
+- TreeView-specific disclosure mechanics (see RFC-HAL-172)
+- Column pinning or visibility interaction (see RFC-HAL-196, RFC-HAL-197)
+- Visual feedback or rendering rules
+- Async or data-layer changes
+- Inline edit lifecycle (see RFC-HAL-174)
 
 ---
 
-## 3. Core Principle (Binding)
+## 3. Problem Statement
+
+Interaction semantics are currently fragmented across three independent implementations:
+
+| Consumer | Modifier interpretation | Policy struct | Intent routing |
+|----------|----------------------|---------------|----------------|
+| List (v1) | `list.rs` | `ListInteractionPolicy` | Direct mutation |
+| List2 | `list2.rs` lines 1184-1260 | None (hardcoded) | `action_ctrl_click`, `action_click` |
+| ListView | `body.rs` lines 435-456 | None (hardcoded) | `core.action_toggle_row`, `core.action_select_row` |
+
+Consequences:
+
+- **Split authority.** Each widget independently decides what Ctrl+click or Shift+click means.
+- **Duplicated logic.** Modifier-to-intent mapping is copy-pasted across `body.rs` and `list2.rs`.
+- **Blocked convergence.** TreeView, Grid, and ComboBox dropdown would require yet another copy.
+- **Untestable.** Intent interpretation cannot be unit-tested without instantiating a widget.
+- **`ListInteractionPolicy` is dead weight.** It exists only for List v1, is unused by List2 and ListView, and is not integrated with `TabularSubstrate`.
+
+---
+
+## 4. Core Principle (Binding)
 
 **Interaction interpretation must be centralized, stateless, and semantic.**
 
-> Widgets own state.
-> Substrate owns structure.
+> Widgets forward events.
 > Policy interprets intent.
+> Substrate executes intent.
+
+No widget interprets modifier keys. No widget decides what a click means. The policy is the single source of truth for input-to-intent mapping.
 
 ---
 
-## 4. Definitions (Normative)
-
-### 4.1 Intent
-
-An **intent** is a semantic meaning derived from input, independent of execution.
-
-Examples:
-
-- "select this row"
-- "toggle selection"
-- "activate item"
-- "begin edit"
-- "expand node"
-- "commit selection"
-
-An intent is **not**:
-
-- a command,
-- a mutation,
-- a state change.
-
----
-
-## 5. Invariants (Binding)
+## 5. Binding Invariants
 
 ### INV-INTENT-STATELESS-1 — No Runtime State
 
-Policy stores no runtime state.
+The policy struct contains configuration fields only. It stores no runtime state: no selection, no focus, no anchor, no hover, no drag state.
 
 ### INV-INTENT-PURE-1 — No Mutations
 
-Policy performs no mutations.
+Policy methods are pure functions. They read input and context, return an intent, and mutate nothing.
 
 ### INV-INTENT-SEMANTIC-1 — Semantic Context Only
 
-Policy operates only on semantic context, never geometry.
+Policy operates on semantic context (`SelectionMode`, `is_focused`, `has_anchor`, modifier flags). It never receives or inspects geometry, pixel coordinates, widget rects, or scroll offsets.
 
 ### INV-INTENT-OWNERSHIP-1 — External State Ownership
 
-All interaction state (selection, focus, anchor, hover) is owned by TabularSubstrate or widget.
+All interaction state (selection, focus, anchor, hover, drag) is owned by `TabularSubstrate` or the widget. The policy does not own, cache, or shadow any state.
 
-### INV-INTENT-INDEX-FREE-1 — Identity-Based Only
+### INV-INTENT-IDENTITY-1 — Identity-Based Only
 
-Policy never reasons about indices. Only `RowId` / `ColumnId` / `CellId`.
+Policy reasons about `RowId`, never about indices. Widgets resolve hit-test coordinates to `RowId` before consulting the policy.
+
+### INV-INTENT-SINGLE-1 — Single Policy Instance
+
+There is exactly one `TabularIntentPolicy` per substrate instance. No per-widget overrides. No shadow policies.
 
 ---
 
-## 6. TabularIntentPolicy (Normative)
+## 6. Intent Model
+
+### 6.1 Existing Intent Infrastructure
+
+`TabularIntent` already exists in `src/widgets/tabular_view/intents.rs` (RFC-HAL-169, 171, 174, 175, 178):
+
+```rust
+pub enum TabularIntent {
+    Resize(ResizeIntent),
+    Sort(SortIntent),
+    Edit(EditIntent),
+    Focus(FocusIntent),
+    Tree(TreeIntent),
+    Selection(SelectionIntent),
+}
+```
+
+`SelectionIntent` already defines the canonical selection vocabulary:
+
+```rust
+pub enum SelectionIntent {
+    SelectRow { row_id: RowId },
+    ExtendToRow { row_id: RowId },
+    ToggleRow { row_id: RowId },
+    ClearSelection,
+    SetSelection { rows: Vec<RowId>, anchor: Option<RowId> },
+}
+```
+
+This RFC does not replace or extend these enums. It defines the **policy that maps input events to them**.
+
+### 6.2 Activation Intent (New)
+
+Activation is semantically distinct from selection. Selection marks; activation opens, runs, or invokes.
+
+```rust
+pub enum ActivationIntent {
+    /// Activate the target row (open, run, invoke).
+    Activate { row_id: RowId },
+}
+```
+
+This is a new variant added to `TabularIntent`:
+
+```rust
+pub enum TabularIntent {
+    Resize(ResizeIntent),
+    Sort(SortIntent),
+    Edit(EditIntent),
+    Focus(FocusIntent),
+    Tree(TreeIntent),
+    Selection(SelectionIntent),
+    Activation(ActivationIntent),  // NEW
+}
+```
+
+### 6.3 Composite Intents
+
+A single input event may produce multiple intents. For example, a plain click in single-selection mode produces both `SelectionIntent::SelectRow` and `FocusIntent::RequestFocus`. The policy returns a `Vec<TabularIntent>`, not a single intent.
+
+---
+
+## 7. TabularIntentPolicy (Normative)
 
 ```rust
 pub struct TabularIntentPolicy {
-    pub selection: SelectionIntentPolicy,
-    pub activation: ActivationIntentPolicy,
-    pub navigation: NavigationIntentPolicy,
-    pub editing: EditingIntentPolicy,
-    pub disclosure: DisclosureIntentPolicy,
+    /// How many items may be selected simultaneously.
+    pub selection_mode: SelectionMode,
+
+    /// When activation callbacks fire.
+    pub activation_mode: ActivationMode,
+
+    /// Whether Shift+click/Shift+nav performs range selection.
+    pub range_selection: RangePolicy,
+
+    /// Whether pointer drag performs range selection.
+    pub drag_selection: DragPolicy,
+
+    /// Whether clicking a subcontrol (checkbox, button) selects the parent row.
+    pub subcontrol_behavior: SubcontrolBehavior,
+
+    /// Immediate vs transactional selection model.
+    pub interaction_model: SelectionInteractionModel,
 }
 ```
 
-Policy fields are configuration, not state.
+All fields are configuration values set at construction time. None are mutated at runtime.
 
----
+### 7.1 SelectionMode
 
-## 7. Intent Categories
-
-### 7.1 Selection Intents
+Reuses the existing enum from `core::ordered_selection`:
 
 ```rust
-enum SelectionIntent {
-    Set,
-    Toggle,
-    ExtendRange,
-    Clear,
+pub enum SelectionMode {
+    None,    // No selection allowed; focus only
+    Single,  // At most one selected row
+    Multi,   // Arbitrary number of selected rows
 }
 ```
 
-Policy controls:
-
-- single vs multi,
-- modifier behavior (Shift, Ctrl),
-- drag semantics.
-
-### 7.2 Activation Intents
+### 7.2 ActivationMode
 
 ```rust
-enum ActivationIntent {
-    Activate,
+pub enum ActivationMode {
+    /// Activate on single click (typical for single-selection lists).
+    OnClick,
+    /// Activate on double-click (typical for multi-selection lists).
+    OnDoubleClick,
+    /// Activation only via explicit keyboard (Enter) or programmatic call.
     ExplicitOnly,
 }
 ```
 
-Policy controls:
-
-- click vs double-click,
-- keyboard-only activation.
-
-### 7.3 Navigation Intents
+### 7.3 RangePolicy
 
 ```rust
-enum NavigationIntent {
-    MoveUp,
-    MoveDown,
-    MoveLeft,
-    MoveRight,
-    PageUp,
-    PageDown,
-    Home,
-    End,
+pub enum RangePolicy {
+    /// Shift has no special behavior.
+    Disabled,
+    /// Shift+click/Shift+nav selects all rows from anchor to target.
+    ShiftRange,
 }
 ```
 
-Policy defines allowed navigation, not execution.
-
-### 7.4 Editing Intents
+### 7.4 DragPolicy
 
 ```rust
-enum EditingIntent {
-    BeginEdit,
-    CommitEdit,
-    CancelEdit,
+pub enum DragPolicy {
+    /// Drag has no selection effect.
+    Disabled,
+    /// Drag from press point selects range continuously.
+    RangeOnDrag,
 }
 ```
 
-Policy determines:
-
-- whether editing may start,
-- which gestures trigger edit.
-
-### 7.5 Disclosure / Structure Intents
+### 7.5 SubcontrolBehavior
 
 ```rust
-enum DisclosureIntent {
-    Expand,
-    Collapse,
-    Toggle,
+pub enum SubcontrolBehavior {
+    /// Clicking anywhere in the row (including subcontrols) selects it.
+    ClickSelectsRow,
+    /// Clicking subcontrols does not select the row.
+    ClickDoesNotSelectRow,
 }
 ```
 
-Used by TreeView and hierarchical consumers.
+### 7.6 Factory Methods
+
+```rust
+impl TabularIntentPolicy {
+    /// Single selection, click-to-activate, no range, no drag.
+    pub fn single() -> Self { ... }
+
+    /// Multi selection, double-click-to-activate, Shift range, no drag.
+    pub fn multi() -> Self { ... }
+
+    /// No selection allowed (focus-only navigation).
+    pub fn focus_only() -> Self { ... }
+}
+```
 
 ---
 
-## 8. Intent Resolution Contract
+## 8. Intent Interpretation Rules
+
+The policy exposes a single interpretation entry point:
 
 ```rust
-trait TabularIntentResolver {
-    fn interpret(
+impl TabularIntentPolicy {
+    pub fn interpret(
         &self,
-        event: &InputEvent,
-        context: IntentContext,
-    ) -> Option<TabularIntent>;
+        event: &IntentInput,
+        context: &IntentContext,
+    ) -> Vec<TabularIntent>;
 }
 ```
 
-### 8.1 IntentContext (Normative)
+### 8.1 IntentInput
+
+Semantic input abstraction. Widgets translate raw `PointerEvent` / `KeyEvent` into this before consulting the policy:
 
 ```rust
-struct IntentContext {
-    focused: bool,
-    selection_mode: SelectionMode,
-    is_editing: bool,
-    target: IntentTarget,
-}
-
-enum IntentTarget {
-    Row(RowId),
-    Cell(RowId, ColumnId),
-    Header(ColumnId),
-    Empty,
+pub enum IntentInput {
+    Click {
+        target: RowId,
+        modifiers: Modifiers,
+        is_subcontrol: bool,
+    },
+    DoubleClick {
+        target: RowId,
+    },
+    DragStart {
+        target: RowId,
+        modifiers: Modifiers,
+    },
+    DragMove {
+        target: RowId,
+    },
+    DragEnd,
+    KeyPress {
+        key: KeyCode,
+        modifiers: Modifiers,
+    },
 }
 ```
 
+Widgets are responsible for:
+
+- Hit-testing pointer coordinates to `RowId` (geometry layer)
+- Detecting click vs double-click vs drag (event layer)
+- Classifying subcontrol hits (widget layer)
+
+Widgets are NOT responsible for interpreting what these inputs mean.
+
+### 8.2 IntentContext
+
+State snapshot provided by the substrate/widget at interpretation time:
+
+```rust
+pub struct IntentContext {
+    /// Whether the widget is focused.
+    pub focused: bool,
+    /// Whether a selection anchor exists.
+    pub has_anchor: bool,
+    /// Whether inline editing is active.
+    pub is_editing: bool,
+    /// Current focused row, if any.
+    pub focused_row: Option<RowId>,
+}
+```
+
+Context is read-only. The policy never writes to it.
+
+### 8.3 Pointer Interpretation Rules (Normative)
+
+These rules define the canonical modifier-to-intent mapping. They replace the hardcoded logic currently in `body.rs:435-456` and `list2.rs:1193-1209`.
+
+#### Plain Click (no modifiers)
+
+| SelectionMode | Result |
+|---------------|--------|
+| `None` | `FocusIntent::RequestFocus` only |
+| `Single` | `SelectionIntent::SelectRow` + `FocusIntent::RequestFocus` |
+| `Multi` | `SelectionIntent::SelectRow` + `FocusIntent::RequestFocus` |
+
+If `activation_mode == OnClick`: also emit `ActivationIntent::Activate`.
+
+#### Ctrl/Cmd+Click
+
+| SelectionMode | Result |
+|---------------|--------|
+| `None` | No effect |
+| `Single` | `SelectionIntent::ToggleRow` + `FocusIntent::RequestFocus` |
+| `Multi` | `SelectionIntent::ToggleRow` + `FocusIntent::RequestFocus` |
+
+#### Shift+Click
+
+| RangePolicy | SelectionMode | Result |
+|-------------|---------------|--------|
+| `Disabled` | Any | Same as plain click |
+| `ShiftRange` | `None` | No effect |
+| `ShiftRange` | `Single` | `SelectionIntent::SelectRow` (range not meaningful for single) |
+| `ShiftRange` | `Multi` | `SelectionIntent::ExtendToRow` + `FocusIntent::RequestFocus` |
+
+#### Double-Click
+
+If `activation_mode == OnDoubleClick`: emit `ActivationIntent::Activate`.
+
+Otherwise: no additional effect beyond the click that preceded it.
+
+#### Subcontrol Click
+
+If `subcontrol_behavior == ClickDoesNotSelectRow`: suppress selection intents, forward only to the subcontrol.
+
+If `subcontrol_behavior == ClickSelectsRow`: treat as plain click plus subcontrol action.
+
+### 8.4 Keyboard Interpretation Rules (Normative)
+
+These rules replace the hardcoded logic in `list_view.rs:230-282` and `list2.rs:709-851`.
+
+#### Arrow Keys (Up/Down)
+
+| Modifiers | SelectionMode | Result |
+|-----------|---------------|--------|
+| None | Any | `SelectionIntent::SelectRow` (next/prev) + `FocusIntent::RequestNavigate` |
+| Shift | `Multi` + `ShiftRange` | `SelectionIntent::ExtendToRow` (next/prev) + `FocusIntent::RequestNavigate` |
+| Ctrl/Cmd | Any | `FocusIntent::RequestNavigate` only (move focus without selecting) |
+| Shift | `Single` or `Disabled` | Same as no modifiers |
+
+#### Home / End
+
+Same modifier logic as Arrow Keys, targeting first/last row.
+
+#### Page Up / Page Down
+
+Same modifier logic as Arrow Keys, targeting row one viewport-height away.
+
+#### Enter
+
+Emit `ActivationIntent::Activate` for the focused row, regardless of `activation_mode`.
+
+#### Escape
+
+If `is_editing`: emit `EditIntent::RequestCancelEdit`.
+Otherwise: emit `SelectionIntent::ClearSelection`.
+
+#### Space
+
+| SelectionMode | Result |
+|---------------|--------|
+| `Multi` | `SelectionIntent::ToggleRow` for focused row |
+| `Single` | `SelectionIntent::SelectRow` for focused row |
+| `None` | No effect |
+
+### 8.5 Drag Interpretation Rules (Normative)
+
+| DragPolicy | Modifiers | Result |
+|------------|-----------|--------|
+| `Disabled` | Any | No selection effect from drag |
+| `RangeOnDrag` | None | `SelectionIntent::ExtendToRow` on each DragMove |
+| `RangeOnDrag` | Shift | `SelectionIntent::ExtendToRow` on each DragMove (same as above) |
+
+Drag state (active, anchor) is owned by the widget. The policy only interprets intent per DragMove event.
+
 ---
 
-## 9. Authority Boundary (Binding)
+## 9. Authority Boundaries (Binding)
 
-| Layer | Responsibility |
-|-------|---------------|
-| Policy | Interpret input into intent |
-| TabularSubstrate | Execute intent |
-| Widget | Visual feedback |
-| Data Layer | Accept / reject mutations |
+| Layer | Responsibility | Forbidden |
+|-------|---------------|-----------|
+| **Widget** | Hit-test to `RowId`; detect click/double-click/drag; classify subcontrols; construct `IntentInput`; own transient drag state; visual feedback | Interpret modifiers; decide selection semantics; mutate selection directly |
+| **Policy** | Map `IntentInput` + `IntentContext` → `Vec<TabularIntent>` | Own state; mutate anything; inspect geometry; access widget internals |
+| **Substrate** | Execute intents; own selection, focus, anchor; validate against mode constraints; notify data layer | Interpret input events; know about pointer/keyboard/modifiers |
+| **Data Layer** | Accept or reject mutations; own model data | Know about input, policy, or widget |
 
-Policy never:
+### INV-INTENT-AUTH-1 — Widget Event Forwarding
 
-- changes selection,
-- moves focus,
-- edits data,
-- queries geometry.
+Widgets MUST forward input to the policy via `IntentInput`. Widgets MUST NOT contain `if is_ctrl_or_cmd { ... } else if is_shift { ... }` logic. All such logic is centralized in the policy.
 
----
+### INV-INTENT-AUTH-2 — Substrate Intent Execution
 
-## 10. Relationship to TabularSubstrate
+The substrate executes intents received from the policy. The substrate MUST NOT interpret raw input events. The substrate MAY reject an intent if it violates mode constraints (e.g., `ExtendToRow` in `SelectionMode::Single`).
 
-TabularSubstrate:
+### INV-INTENT-AUTH-3 — No Direct Mutation
 
-- owns selection model,
-- owns focus & anchor,
-- executes intents.
-
-Policy:
-
-- tells what the user meant,
-- substrate decides what happens.
+No code path from pointer/keyboard event to selection mutation may bypass the policy. The chain is always: `event → widget → IntentInput → policy → TabularIntent → substrate`.
 
 ---
 
-## 11. Widget Consumption
+## 10. Integration Rules
 
-**ListView / List2** — Consume full intent set.
+### 10.1 ListView
 
-**TreeView** — Uses `DisclosureIntent` + `SelectionIntent`.
+**Current state:** `ListViewBody` (body.rs:435-456) contains hardcoded modifier interpretation. `ListViewCore` (core.rs) has `action_select_row`, `action_toggle_row`, `action_extend_to_row` which construct `SelectionIntent` and call `substrate.handle_intent()`.
 
-**Grid** — Uses Navigation + Editing + Selection.
+**Migration:**
 
-**Dropdown (ComboBox popup)** — Uses restricted subset:
+1. `ListViewBody` replaces its `if is_ctrl_or_cmd / is_shift / else` block with construction of `IntentInput::Click { target, modifiers, is_subcontrol }`.
+2. Calls `policy.interpret(&input, &context)` to obtain `Vec<TabularIntent>`.
+3. Forwards each intent to `substrate.handle_intent()`.
+4. `action_select_row`, `action_toggle_row`, `action_extend_to_row` remain as convenience methods on `ListViewCore` but are only called by the policy-driven dispatch, not by hardcoded modifier logic.
 
-- `SelectionIntent::Set`
-- `ActivationIntent::Activate`
-- `NavigationIntent`
-- No disclosure.
-- No multi-selection (by default).
+Keyboard handling in `list_view.rs:230-282` follows the same pattern: construct `IntentInput::KeyPress`, interpret, dispatch.
+
+### 10.2 List2
+
+**Current state:** `list2.rs:1193-1209` contains hardcoded modifier interpretation. Selection actions use widget-local methods (`action_ctrl_click`, `action_click`).
+
+**Migration:**
+
+1. Modifier interpretation replaced by `IntentInput` construction + `policy.interpret()`.
+2. Widget-local action methods (`action_ctrl_click`, etc.) are replaced by generic `dispatch_intents(Vec<TabularIntent>)`.
+3. Keyboard handling in `list2.rs:709-851` follows the same pattern.
+
+### 10.3 List (v1)
+
+**Current state:** Uses `ListInteractionPolicy` (declared in `list_interaction_policy.rs`). Policy fields (`selection_mode`, `activation_mode`, `range_selection`, `drag_selection`, `subcontrol_policy`) are structurally identical to `TabularIntentPolicy` fields.
+
+**Migration:**
+
+1. Replace `ListInteractionPolicy` field with `TabularIntentPolicy`.
+2. Factory methods `default_single()` and `multi()` map to `TabularIntentPolicy::single()` and `TabularIntentPolicy::multi()`.
+3. Modifier interpretation logic (wherever it lives in `list.rs`) routes through `policy.interpret()`.
+
+### 10.4 Future Consumers
+
+TreeView, Grid, and Dropdown (ComboBox popup) consume the same `TabularIntentPolicy` with appropriate factory presets:
+
+- **TreeView:** `TabularIntentPolicy::single()` with `DisclosureIntent` handled separately (RFC-HAL-172).
+- **Grid:** `TabularIntentPolicy::single()` with cell-level navigation and editing.
+- **Dropdown:** `TabularIntentPolicy::single()` with `ActivationMode::OnClick`, no range, no drag, no multi-selection.
 
 ---
 
-## 12. Deprecation: ListInteractionPolicy
+## 11. Deletion Plan
+
+### 11.1 `ListInteractionPolicy` (Immediate Deletion)
+
+Upon adoption of this RFC:
+
+- `src/widgets/list_interaction_policy.rs` is deleted entirely.
+- `pub mod list_interaction_policy;` is removed from `src/widgets/mod.rs`.
+- All imports of `ListInteractionPolicy`, `ActivationMode`, `RangeSelectionPolicy`, `DragSelectionPolicy`, `SubcontrolPolicy` from this module are removed.
+- `List` struct field `interaction_policy: ListInteractionPolicy` is replaced with `intent_policy: TabularIntentPolicy`.
+- Methods `set_interaction_policy()` and `interaction_policy()` are replaced with `set_intent_policy()` and `intent_policy()`.
+
+### 11.2 Widget-Local Modifier Logic (Immediate Deletion)
 
 Upon adoption:
 
-- `ListInteractionPolicy` is deprecated.
-- Its semantics are subsumed by `TabularIntentPolicy`.
-- No widget-specific interaction policies remain.
+- `body.rs:435-456` (ListViewBody modifier interpretation) is replaced with policy dispatch.
+- `list2.rs:1193-1209` (List2 modifier interpretation) is replaced with policy dispatch.
+- `list_view.rs:230-282` (ListView keyboard handling) is replaced with policy dispatch.
+- `list2.rs:709-851` (List2 keyboard handling) is replaced with policy dispatch.
+
+### 11.3 Duplicate SelectionMode
+
+`SelectionMode` is currently defined in both `list_state.rs:292-300` and `core::ordered_selection::mod.rs:91-100`. Upon adoption, the canonical definition is `core::ordered_selection::SelectionMode`. The `list_state.rs` duplicate is deleted.
 
 ---
 
-## 13. Forbidden Patterns (Binding)
+## 12. Forbidden Patterns (Binding)
 
-- Widget-scoped interaction policies.
-- Policy storing selection state.
-- Geometry-based intent inference.
-- Index-based logic.
-- Executing mutations inside policy.
+### FORBID-INTENT-1 — Widget-Side Modifier Interpretation
+
+No widget may contain `if modifiers.ctrl { ... } else if modifiers.shift { ... }` for selection/activation semantics. All modifier interpretation lives in `TabularIntentPolicy::interpret()`.
+
+### FORBID-INTENT-2 — Widget-Scoped Interaction Policies
+
+No widget-specific policy struct may exist. `ListInteractionPolicy`, or any future `TreeViewInteractionPolicy` / `GridInteractionPolicy`, is forbidden. One policy type serves all consumers.
+
+### FORBID-INTENT-3 — Policy State Storage
+
+The policy struct MUST NOT contain `Cell`, `RefCell`, `Rc`, `Arc`, or any interior mutability. All fields are `Copy` or `Clone` configuration values.
+
+### FORBID-INTENT-4 — Index-Based Logic in Policy
+
+The policy MUST NOT reason about row indices, column indices, or position integers. Only `RowId` identity types are permitted in intent output.
+
+### FORBID-INTENT-5 — Geometry in Policy
+
+The policy MUST NOT receive, inspect, or depend on pixel coordinates, widget rects, scroll offsets, or any geometric quantity.
+
+### FORBID-INTENT-6 — Bypassing the Chain
+
+No code path may produce a `SelectionIntent` or `ActivationIntent` without going through `TabularIntentPolicy::interpret()`. Direct construction of selection intents in widget event handlers is forbidden after adoption.
 
 ---
 
-## 14. Test Oracle Requirement
+## 13. Test Oracle Requirement
 
-A reference oracle must exist that:
+A reference oracle MUST exist that:
 
-- feeds synthetic input events,
-- validates resolved intents,
-- is independent of widget implementation.
+- Constructs `IntentInput` values synthetically (no widget, no rendering).
+- Constructs `IntentContext` values synthetically.
+- Calls `TabularIntentPolicy::interpret()`.
+- Asserts exact intent output.
 
-Intent resolution must be testable without rendering.
+Minimum test matrix:
+
+| Input | SelectionMode | Modifiers | Expected Intent |
+|-------|---------------|-----------|-----------------|
+| Click | Single | None | `SelectRow` + `Activate` (if OnClick) |
+| Click | Multi | None | `SelectRow` |
+| Click | Multi | Ctrl | `ToggleRow` |
+| Click | Multi | Shift | `ExtendToRow` |
+| Click | None | Any | Focus only |
+| DoubleClick | Multi | None | `Activate` (if OnDoubleClick) |
+| KeyPress(Down) | Single | None | `SelectRow` (next) |
+| KeyPress(Down) | Multi | Shift | `ExtendToRow` (next) |
+| KeyPress(Down) | Any | Ctrl | Focus only |
+| KeyPress(Enter) | Any | None | `Activate` |
+| KeyPress(Esc) | Any | None | `ClearSelection` |
+| KeyPress(Space) | Multi | None | `ToggleRow` |
+| DragMove | Multi | None | `ExtendToRow` (if RangeOnDrag) |
+
+All tests run without instantiating any widget, substrate, or renderer.
 
 ---
 
-## 15. Acceptance Criteria
+## 14. Acceptance Criteria
 
 This RFC is accepted when:
 
-- Intent categories are explicit and complete.
-- Authority boundaries are enforced.
-- `ListInteractionPolicy` is formally deprecated.
-- Dropdown, ListView, TreeView can share the same policy.
-- No widget contains hardcoded interaction semantics.
+- `TabularIntentPolicy` is the sole policy struct for all tabular consumers.
+- `TabularIntentPolicy::interpret()` is the sole entry point for input-to-intent mapping.
+- `ListInteractionPolicy` is deleted.
+- No widget contains hardcoded modifier-to-selection logic.
+- ListView, List2, and List (v1) all route through the same policy.
+- The test oracle passes the minimum test matrix without rendering.
+- TreeView, Grid, and Dropdown can consume the same policy type with appropriate presets.
 
 ---
 
-## 16. Strategic Note (Non-Normative)
+## 15. Migration Sequence (Non-Normative)
 
-This RFC defines the language of interaction.
+Recommended implementation order:
 
-Without it, every widget invents its own dialect. With it, behavior becomes predictable, composable, and testable.
-
-This is a foundation. Not optional.
+1. Define `TabularIntentPolicy` struct, `IntentInput`, `IntentContext`, `ActivationIntent`.
+2. Implement `TabularIntentPolicy::interpret()` with full interpretation rules.
+3. Write test oracle covering the minimum test matrix.
+4. Migrate ListView: replace body.rs modifier logic + keyboard logic with policy dispatch.
+5. Migrate List2: replace list2.rs modifier logic + keyboard logic with policy dispatch.
+6. Migrate List (v1): replace `ListInteractionPolicy` with `TabularIntentPolicy`.
+7. Delete `src/widgets/list_interaction_policy.rs`.
+8. Delete duplicate `SelectionMode` from `list_state.rs`.
+9. Verify all consumers compile and pass tests.
