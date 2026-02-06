@@ -5,7 +5,7 @@
 **Layer:** Meta-Architecture / Failure Law
 **Owner:** Core Architecture
 **Audience:** Engine, Widget, Interaction
-**Applies To:** ScrollArea, List, ListView, List2, TreeView, any scrollable container
+**Applies To:** ScrollArea, List, ListView, List, TreeView, any scrollable container
 
 ---
 
@@ -35,7 +35,7 @@ Both are the same root cause: **no clear contract about which coordinate space e
 
 This bug has appeared in:
 - Original List implementation
-- List2 rewrite
+- List rewrite
 - Multiple ListView implementation attempts
 - Each time "fixed" locally, then reintroduced
 
@@ -182,10 +182,10 @@ If you find yourself adding scroll compensation "because it's off by scroll_y", 
 ### PM-002-R6: Reference Implementation Parity
 
 When implementing a new scrollable widget:
-- Find a working reference (List2, ScrollArea children)
+- Find a working reference (List, ScrollArea children)
 - Match coordinate handling EXACTLY
 - Do not "improve" or "simplify" the pattern
-- If List2 uses `global_pos - rect.y`, so must you
+- If List uses `global_pos - rect.y`, so must you
 
 ---
 
@@ -194,7 +194,7 @@ When implementing a new scrollable widget:
 This pathology applies to:
 
 - ScrollArea (as transform owner)
-- List / List2
+- List / List
 - ListView
 - TreeView
 - Any widget that is a child of ScrollArea
@@ -256,10 +256,10 @@ To verify correct implementation:
 This bug has appeared in:
 
 1. **Original List**: Paint subtracted scroll, broke when ScrollArea integrated
-2. **List2**: Hit-test used wrong coordinate space, "fixed" multiple times
+2. **List**: Hit-test used wrong coordinate space, "fixed" multiple times
 3. **ListView attempt 1**: Paint correct, hit-test double-applied scroll
 4. **ListView attempt 2**: Hit-test fixed, paint broke
-5. **ListView final**: Both fixed by matching List2 patterns exactly
+5. **ListView final**: Both fixed by matching List patterns exactly
 
 Each instance consumed debugging time that could have been avoided with this document.
 

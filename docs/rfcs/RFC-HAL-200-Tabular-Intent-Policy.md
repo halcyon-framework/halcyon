@@ -3,7 +3,7 @@
 **Status:** Draft (Binding upon adoption)
 **Layer:** Interaction Semantics / Intent Interpretation
 **Scope:** TabularSubstrate and all tabular consumers
-**Applies To:** ListView, List2, List (v1), TreeView, Grid, Dropdown (ComboBox popup)
+**Applies To:** ListView, List, TreeView, Grid, Dropdown (ComboBox popup)
 **Depends On:** RFC-HAL-169, RFC-HAL-171, RFC-HAL-174, RFC-HAL-175, RFC-HAL-178, RFC-HAL-179
 **Supersedes:** `ListInteractionPolicy` (widget-scoped, deleted upon adoption)
 
@@ -36,17 +36,10 @@ Interaction semantics are currently fragmented across three independent implemen
 
 | Consumer | Modifier interpretation | Policy struct | Intent routing |
 |----------|----------------------|---------------|----------------|
-| List (v1) | `list.rs` | `ListInteractionPolicy` | Direct mutation |
-| List2 | `list2.rs` lines 1184-1260 | None (hardcoded) | `action_ctrl_click`, `action_click` |
-| ListView | `body.rs` lines 435-456 | None (hardcoded) | `core.action_toggle_row`, `core.action_select_row` |
+| List | `list.rs` | `TabularIntentPolicy` | Policy dispatch via `interpret()` |
+| ListView | `body.rs` | `TabularIntentPolicy` | Policy dispatch via `interpret()` |
 
-Consequences:
-
-- **Split authority.** Each widget independently decides what Ctrl+click or Shift+click means.
-- **Duplicated logic.** Modifier-to-intent mapping is copy-pasted across `body.rs` and `list2.rs`.
-- **Blocked convergence.** TreeView, Grid, and ComboBox dropdown would require yet another copy.
-- **Untestable.** Intent interpretation cannot be unit-tested without instantiating a widget.
-- **`ListInteractionPolicy` is dead weight.** It exists only for List v1, is unused by List2 and ListView, and is not integrated with `TabularSubstrate`.
+**Resolution:** All tabular consumers now use `TabularIntentPolicy` for consistent intent interpretation. The policy is stateless, testable, and centralized.
 
 ---
 
@@ -325,7 +318,7 @@ Context is read-only. The policy never writes to it.
 
 ### 8.3 Pointer Interpretation Rules (Normative)
 
-These rules define the canonical modifier-to-intent mapping. They replace the hardcoded logic currently in `body.rs:435-456` and `list2.rs:1193-1209`.
+These rules define the canonical modifier-to-intent mapping. They replace the hardcoded logic currently in `body.rs:435-456` and `list.rs:1193-1209`.
 
 #### Plain Click (no modifiers)
 
@@ -368,7 +361,7 @@ If `subcontrol_behavior == ClickSelectsRow`: treat as plain click plus subcontro
 
 ### 8.4 Keyboard Interpretation Rules (Normative)
 
-These rules replace the hardcoded logic in `list_view.rs:230-282` and `list2.rs:709-851`.
+These rules replace the hardcoded logic in `list_view.rs:230-282` and `list.rs:709-851`.
 
 #### Arrow Keys (Up/Down)
 
@@ -454,15 +447,15 @@ No code path from pointer/keyboard event to selection mutation may bypass the po
 
 Keyboard handling in `list_view.rs:230-282` follows the same pattern: construct `IntentInput::KeyPress`, interpret, dispatch.
 
-### 10.2 List2
+### 10.2 List
 
-**Current state:** `list2.rs:1193-1209` contains hardcoded modifier interpretation. Selection actions use widget-local methods (`action_ctrl_click`, `action_click`).
+**Current state:** `list.rs:1193-1209` contains hardcoded modifier interpretation. Selection actions use widget-local methods (`action_ctrl_click`, `action_click`).
 
 **Migration:**
 
 1. Modifier interpretation replaced by `IntentInput` construction + `policy.interpret()`.
 2. Widget-local action methods (`action_ctrl_click`, etc.) are replaced by generic `dispatch_intents(Vec<TabularIntent>)`.
-3. Keyboard handling in `list2.rs:709-851` follows the same pattern.
+3. Keyboard handling in `list.rs:709-851` follows the same pattern.
 
 ### 10.3 List (v1)
 
@@ -501,9 +494,9 @@ Upon adoption of this RFC:
 Upon adoption:
 
 - `body.rs:435-456` (ListViewBody modifier interpretation) is replaced with policy dispatch.
-- `list2.rs:1193-1209` (List2 modifier interpretation) is replaced with policy dispatch.
+- `list.rs:1193-1209` (List modifier interpretation) is replaced with policy dispatch.
 - `list_view.rs:230-282` (ListView keyboard handling) is replaced with policy dispatch.
-- `list2.rs:709-851` (List2 keyboard handling) is replaced with policy dispatch.
+- `list.rs:709-851` (List keyboard handling) is replaced with policy dispatch.
 
 ### 11.3 Duplicate SelectionMode
 
@@ -578,7 +571,7 @@ This RFC is accepted when:
 - `TabularIntentPolicy::interpret()` is the sole entry point for input-to-intent mapping.
 - `ListInteractionPolicy` is deleted.
 - No widget contains hardcoded modifier-to-selection logic.
-- ListView, List2, and List (v1) all route through the same policy.
+- ListView, List, and List (v1) all route through the same policy.
 - The test oracle passes the minimum test matrix without rendering.
 - TreeView, Grid, and Dropdown can consume the same policy type with appropriate presets.
 
@@ -592,7 +585,7 @@ Recommended implementation order:
 2. Implement `TabularIntentPolicy::interpret()` with full interpretation rules.
 3. Write test oracle covering the minimum test matrix.
 4. Migrate ListView: replace body.rs modifier logic + keyboard logic with policy dispatch.
-5. Migrate List2: replace list2.rs modifier logic + keyboard logic with policy dispatch.
+5. Migrate List: replace list.rs modifier logic + keyboard logic with policy dispatch.
 6. Migrate List (v1): replace `ListInteractionPolicy` with `TabularIntentPolicy`.
 7. Delete `src/widgets/list_interaction_policy.rs`.
 8. Delete duplicate `SelectionMode` from `list_state.rs`.

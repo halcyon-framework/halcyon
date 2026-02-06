@@ -1,7 +1,8 @@
-# Audit Report: List v1 vs List2 Semantic Comparison
+# Audit Report: List v1 vs List2 Semantic Comparison (Historical)
 
 **Date:** 2026-01-27
 **Scope:** Fact-based audit of List v1 and List2 semantic behavior
+**Status:** HISTORICAL — List v1 deleted, List2 renamed to List (2026-02-06)
 **Authority:** RFC-HAL-001, RFC-HAL-002, RFC-HAL-118/118A, RFC-HAL-131/131A/131B/131C/131D, RFC-HAL-135/135A/135B, RFC-HAL-136, RFC-HAL-164-178
 
 ---

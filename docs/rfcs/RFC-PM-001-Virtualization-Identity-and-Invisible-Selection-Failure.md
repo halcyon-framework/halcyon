@@ -5,7 +5,7 @@
 **Layer:** Meta-Architecture / Failure Law  
 **Owner:** Core Architecture  
 **Audience:** Engine, Widget, Interaction  
-**Applies To:** List, ListView, List2, TreeView, Grid, PropertyEditor, any virtualized collection
+**Applies To:** List, ListView, TreeView, Grid, PropertyEditor, any virtualized collection
 
 ---
 
@@ -177,7 +177,6 @@ This pathology applies to:
 
 - List
 - ListView
-- List2
 - TreeView
 - Grid / Table
 - PropertyEditor

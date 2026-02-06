@@ -116,16 +116,16 @@ Placement policies:
 
 ListPopup is a menu-like, vertical selection list intended for transient use.
 
-It deliberately reuses List2 (TabularView consumer) internally.
+It deliberately reuses List (TabularView consumer) internally.
 
-### 5.2 Why List2 Reuse Is Correct
+### 5.2 Why List Reuse Is Correct
 
 - Proven virtualization + row semantics
 - Stable selection machinery
 - Keyboard navigation already aligned with ListView
 - Avoids a parallel list implementation
 
-List2 is used in single-column mode, without headers, resizing, or pinning.
+List is used in single-column mode, without headers, resizing, or pinning.
 
 ### 5.3 ListPopup Invariants
 
@@ -164,7 +164,7 @@ ComboBox
 ├── Control Surface (Button-like)
 │   └── Optional TextField (display-only in v1)
 └── Popup
-    └── ListPopup (List2-backed)
+    └── ListPopup (List-backed)
 ```
 
 ### 6.3 TextField Reuse
