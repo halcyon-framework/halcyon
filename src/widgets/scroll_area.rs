@@ -1717,7 +1717,8 @@ impl ScrollArea {
         // content_offset (from root_inset) insets the List within ScrollArea. The scrollbar
         // track should span only the visible content area, not extend into the inset margins.
         let inset = self.content_offset;
-        let inset_height = (rect.height - 2.0 * inset).max(0.0);
+        let v_inset = if self.use_vertical_inset { inset } else { 0.0 };
+        let inset_height = (rect.height - 2.0 * v_inset).max(0.0);
         let inset_width = (rect.width - 2.0 * inset).max(0.0);
         let local_rect = RectF::new(0.0, 0.0, rect.width, inset_height);
 
@@ -1737,10 +1738,10 @@ impl ScrollArea {
                 scroll_y,
             );
 
-            // Hit rect for overlay - offset by inset to align with content
+            // Hit rect for overlay - offset by v_inset to align with content
             let abs_hit = RectF::new(
                 rect.x + layout.hit_rect.x,
-                rect.y + inset + layout.hit_rect.y,
+                rect.y + v_inset + layout.hit_rect.y,
                 layout.hit_rect.width,
                 layout.hit_rect.height,
             );
@@ -1751,10 +1752,10 @@ impl ScrollArea {
                 widget_id: tree_widget_id,
             });
 
-            // Convert thumb to absolute coords for rendering - offset by inset
+            // Convert thumb to absolute coords for rendering - offset by v_inset
             let abs_thumb = RectF::new(
                 rect.x + layout.thumb.x,
-                rect.y + inset + layout.thumb.y,
+                rect.y + v_inset + layout.thumb.y,
                 layout.thumb.width,
                 layout.thumb.height,
             );
@@ -1787,10 +1788,10 @@ impl ScrollArea {
                 scroll_x,
             );
 
-            // Hit rect for overlay - offset by inset to align with content
+            // Hit rect for overlay - offset by inset (X) and v_inset (Y)
             let abs_hit = RectF::new(
                 rect.x + inset + layout.hit_rect.x,
-                rect.y + inset + layout.hit_rect.y,
+                rect.y + v_inset + layout.hit_rect.y,
                 layout.hit_rect.width,
                 layout.hit_rect.height,
             );
@@ -1801,10 +1802,10 @@ impl ScrollArea {
                 widget_id: tree_widget_id,
             });
 
-            // Convert thumb to absolute coords for rendering - offset by inset
+            // Convert thumb to absolute coords for rendering - offset by inset (X) and v_inset (Y)
             let abs_thumb = RectF::new(
                 rect.x + inset + layout.thumb.x,
-                rect.y + inset + layout.thumb.y,
+                rect.y + v_inset + layout.thumb.y,
                 layout.thumb.width,
                 layout.thumb.height,
             );
@@ -1867,7 +1868,8 @@ impl ScrollArea {
         // INV-SCROLLBAR-INSET: Scrollbar aligned with content area, offset by content_offset.
         let container = self.container_size;
         let inset = self.content_offset;
-        let inset_height = (container.height - 2.0 * inset).max(0.0);
+        let v_inset = if self.use_vertical_inset { inset } else { 0.0 };
+        let inset_height = (container.height - 2.0 * v_inset).max(0.0);
         let inset_width = (container.width - 2.0 * inset).max(0.0);
         let v_visible =
             self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height);
@@ -1875,7 +1877,7 @@ impl ScrollArea {
             self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width);
         let local_rect = RectF::new(0.0, 0.0, container.width, inset_height);
         // Adjust point to inset-relative coordinates for hit-testing
-        let point = Point::new(container_x, container_y - inset);
+        let point = Point::new(container_x, container_y - v_inset);
 
         #[cfg(debug_assertions)]
         tracing::debug!(
@@ -1994,8 +1996,8 @@ impl ScrollArea {
                 scroll_x,
             );
 
-            // Adjust point for horizontal: x is inset-relative, y is also inset-relative
-            let point_h = Point::new(container_x - inset, container_y - inset);
+            // Adjust point for horizontal: x is inset-relative, y is v_inset-relative
+            let point_h = Point::new(container_x - inset, container_y - v_inset);
             let thumb_hit = layout.thumb.contains(point_h);
             let hit_area_contains = layout.hit_rect.contains(point_h);
 
@@ -2102,7 +2104,8 @@ impl ScrollArea {
         // INV-SCROLLBAR-INSET: Scrollbar aligned with content area, offset by content_offset.
         let container = self.container_size;
         let inset = self.content_offset;
-        let inset_height = (container.height - 2.0 * inset).max(0.0);
+        let v_inset = if self.use_vertical_inset { inset } else { 0.0 };
+        let inset_height = (container.height - 2.0 * v_inset).max(0.0);
         let inset_width = (container.width - 2.0 * inset).max(0.0);
         let v_visible =
             self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height);
@@ -2110,7 +2113,7 @@ impl ScrollArea {
             self.enable_scrollbar_h && self.scrollbar_h.is_visible(content.width, viewport.width);
         let local_rect = RectF::new(0.0, 0.0, container.width, inset_height);
         // Adjust point to inset-relative coordinates for hover testing
-        let point = Point::new(container_x, container_y - inset);
+        let point = Point::new(container_x, container_y - v_inset);
 
         let mut hovered_v = false;
         let mut hovered_h = false;
@@ -2147,8 +2150,8 @@ impl ScrollArea {
                 viewport.width,
                 scroll_x,
             );
-            // Adjust point for horizontal: x is inset-relative, y is also inset-relative
-            let point_h = Point::new(container_x - inset, container_y - inset);
+            // Adjust point for horizontal: x is inset-relative, y is v_inset-relative
+            let point_h = Point::new(container_x - inset, container_y - v_inset);
             hovered_h = layout.thumb.contains(point_h);
         }
 
