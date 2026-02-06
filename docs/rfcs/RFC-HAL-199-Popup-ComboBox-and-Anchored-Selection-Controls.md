@@ -4,6 +4,7 @@
 **Layer:** Core UI Primitives / Interaction Infrastructure
 **Scope:** All selection-based widgets (ListView, TreeView, GridView, Settings Panels, Context Menus)
 **Depends On:** RFC-HAL-179, RFC-HAL-195, RFC-HAL-196, RFC-HAL-197, RFC-HAL-198
+**Bound By:** RFC-HAL-002 §3.11 (No Interpretive Intent Resolution), §4.11 (Explicit Commit Authority)
 **Non-Goals:** Widget-owned search logic, widget-owned async fetching, hierarchical popup structures, multi-column popup layouts
 
 ---
@@ -196,9 +197,9 @@ Focus returns to control on close.
 
 ComboBox MAY include an optional text input surface.
 
-Typing does NOT constitute widget-owned search. Typing emits intent signals routed to the data layer.
+Typing emits input and search signals routed to the data adapter. Search semantics — filtering, matching, ranking — are exclusively adapter-owned.
 
-The widget never filters, fetches, or ranks items itself.
+The widget never filters, normalizes, ranks, or matches items itself. The widget renders adapter-provided results and forwards user actions.
 
 ### INV-CB-INPUT-1 — Input Is Intent, Not Search
 
@@ -218,6 +219,65 @@ If disallowed, Enter on unmatched input is rejected. If allowed, Enter commits t
 
 Auto-completion is optional and adapter-driven. The widget may display suggestions but never generates them.
 
+### 6.6 Commit Source Rules
+
+Only two commit sources exist:
+
+1. **Explicit selection** — clicking a list item, or keyboard navigation (Up/Down) followed by confirm (Enter)
+2. **Explicit confirm of raw input** — Enter pressed with typed text
+
+Clicking a list item is a direct, final commit of that item. The widget forwards the committed value immediately.
+
+Reopening the popup after a commit begins a new interaction. It is not retroactive modification of the previous commit.
+
+### INV-CB-COMMIT-1 — Explicit Commit Only
+
+All commits MUST originate from an explicit user action (pointer activation or keyboard confirm). No implicit, timed, or focus-loss commits.
+
+### INV-CB-COMMIT-2 — Click Is Final
+
+Clicking a list item commits that item immediately and atomically. No post-click matching, normalization, or substitution.
+
+### 6.7 Ambiguity Resolution
+
+If typed input and list selection diverge, the widget MUST NOT infer which the user intended.
+
+The adapter decides what Enter means when input text does not match the highlighted selection. The widget only forwards the raw input and the current selection state to the adapter.
+
+### INV-CB-AMBIGUITY-1 — No Widget-Side Disambiguation
+
+When typed input conflicts with list selection, the widget forwards both signals to the adapter without choosing between them. The adapter's resolution policy governs the outcome.
+
+### 6.8 Default Resolver
+
+Halcyon MAY ship a default adapter-level resolver providing common matching strategies (case-insensitive exact match, prefix match, etc.).
+
+The default resolver is replaceable. Applications may substitute any resolver that satisfies the adapter interface.
+
+Widgets remain oblivious to resolver implementation. No widget behavior changes based on which resolver is active.
+
+### 6.9 Explicit Prohibitions
+
+The following widget-side behaviors are permanently forbidden:
+
+- Auto-matching typed input to existing values at commit time
+- Case folding or normalization for commit decisions
+- Choosing between typed value and selected value
+- "Helpful" substitution or smart defaults at commit
+- Inferring commit intent from partial input
+
+Widgets MAY assist intent formation (highlighting matches, displaying suggestions, scrolling to candidates), but all assistance MUST remain reversible. Only explicit user actions produce commits.
+
+This section enforces RFC-HAL-002 §3.11 (No Interpretive Intent Resolution) and §4.11 (Explicit Commit Authority) within the ComboBox domain.
+
+### 6.10 Terminology
+
+| Term | Definition |
+|------|------------|
+| Resolver / Adapter | Owns matching, search, filtering, ranking, and commit resolution rules |
+| Widget | Renders UI, routes input, forwards intents to adapter |
+| Commit | Irreversible action originating from explicit user command only |
+
 ---
 
 ## 7. Authority Model
@@ -227,9 +287,12 @@ Clear separation is mandatory:
 | Concern | Owner |
 |---------|-------|
 | Selection Value | Model / Adapter |
+| Matching / Resolution | Resolver / Adapter |
+| Commit Policy | Resolver / Adapter |
 | Popup Lifetime | Popup System |
 | Open State | ComboBox |
 | Rendering | Widget |
+| Input Forwarding | Widget |
 | Keyboard Routing | Popup |
 
 Violations are forbidden.
@@ -252,13 +315,13 @@ Without ListView-specific logic.
 
 ## 9. Future Extensions (Explicitly Deferred)
 
-- Editable ComboBox (TextField input)
-- Search-as-you-type
 - Multi-column popup lists
 - Hierarchical menus
 - Async data adapters
 
 Each requires a separate RFC.
+
+Note: Input-driven selection and search-as-you-type are now architecturally permitted via §6.5-6.8. They are adapter-driven features, not widget features, and do not require a separate RFC.
 
 ---
 
