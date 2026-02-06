@@ -41,9 +41,10 @@ fn main() {
     let button1_node_id = nodes.btn1;
 
     let (button_abs_x, button_abs_y, button_width, button_height) = {
-        let column = tree.node(column_node_id).unwrap();
-        let row = tree.node(row_node_id).unwrap();
-        let button = tree.node(button1_node_id).unwrap();
+        // Use tree accessor methods for private rect field (RFC-HAL-141)
+        let column_rect = tree.get_rect(column_node_id).unwrap();
+        let row_rect = tree.get_rect(row_node_id).unwrap();
+        let button_rect = tree.get_rect(button1_node_id).unwrap();
 
         // Accumulate absolute positions exactly as hit-test does:
         // Column is root at (0, 0)
@@ -51,17 +52,17 @@ fn main() {
         let column_abs_y = 0.0;
 
         // Row absolute = column_abs + row.rect
-        let row_abs_x = column_abs_x + row.rect.x;
-        let row_abs_y = column_abs_y + row.rect.y;
+        let row_abs_x = column_abs_x + row_rect.x;
+        let row_abs_y = column_abs_y + row_rect.y;
 
         // Button absolute = row_abs + button.rect
-        let button_abs_x = row_abs_x + button.rect.x;
-        let button_abs_y = row_abs_y + button.rect.y;
+        let button_abs_x = row_abs_x + button_rect.x;
+        let button_abs_y = row_abs_y + button_rect.y;
 
         println!("FlexColumn (root):");
         println!(
             "  Relative rect: ({:.1}, {:.1}, {:.1}x{:.1})",
-            column.rect.x, column.rect.y, column.rect.width, column.rect.height
+            column_rect.x, column_rect.y, column_rect.width, column_rect.height
         );
         println!(
             "  Absolute position: ({:.1}, {:.1})",
@@ -72,7 +73,7 @@ fn main() {
         println!("FlexRow:");
         println!(
             "  Relative rect: ({:.1}, {:.1}, {:.1}x{:.1})",
-            row.rect.x, row.rect.y, row.rect.width, row.rect.height
+            row_rect.x, row_rect.y, row_rect.width, row_rect.height
         );
         println!("  Absolute position: ({:.1}, {:.1})", row_abs_x, row_abs_y);
         println!();
@@ -80,21 +81,21 @@ fn main() {
         println!("Button-1:");
         println!(
             "  Relative rect: ({:.1}, {:.1}, {:.1}x{:.1})",
-            button.rect.x, button.rect.y, button.rect.width, button.rect.height
+            button_rect.x, button_rect.y, button_rect.width, button_rect.height
         );
         println!(
             "  Absolute position: ({:.1}, {:.1})",
             button_abs_x, button_abs_y
         );
-        println!("  Absolute width: {:.1}", button.rect.width);
-        println!("  Absolute height: {:.1}", button.rect.height);
+        println!("  Absolute width: {:.1}", button_rect.width);
+        println!("  Absolute height: {:.1}", button_rect.height);
         println!();
 
         (
             button_abs_x,
             button_abs_y,
-            button.rect.width,
-            button.rect.height,
+            button_rect.width,
+            button_rect.height,
         )
     };
 
@@ -291,8 +292,19 @@ impl halcyon::core::text_engine::TextEngine for StubTextEngine {
         _run: &halcyon::core::text_engine::GlyphRun,
         _x: f32,
         _y: f32,
-        _color: halcyon::core::scene::Color,
-        _builder: &mut halcyon::core::scene::SceneBuilder,
+        _color: halcyon::core::paint::Color,
+        _sink: &mut dyn halcyon::core::paint::PaintSink,
+    ) {
+    }
+
+    fn draw_with_backgrounds(
+        &mut self,
+        _run: &halcyon::core::text_engine::GlyphRun,
+        _x: f32,
+        _y: f32,
+        _color: halcyon::core::paint::Color,
+        _backgrounds: Vec<halcyon::core::paint::TextBackgroundSpan>,
+        _sink: &mut dyn halcyon::core::paint::PaintSink,
     ) {
     }
 }

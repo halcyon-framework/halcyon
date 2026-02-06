@@ -8,11 +8,11 @@
 
 use halcyon::core::app::layout_tree;
 use halcyon::core::layout::Constraints;
-use halcyon::core::math::Size;
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::theme::Theme;
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::core::widget_tree::WidgetTree;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
-use halcyon::widgets::container::Container;
+use halcyon::widgets::fixed_spacer::FixedSpacer;
 use halcyon::widgets::flex::Flex;
 
 /// Test that wrapped Flex positions children correctly beyond viewport bounds.
@@ -47,22 +47,16 @@ fn test_flex_wrap_reports_full_content_size() {
     // Total height: 5 * 30 + 4 * 10 = 150 + 40 = 190px
     let mut children = Vec::new();
     for _ in 0..10 {
-        let child = tree.add_child(
-            flex_node,
-            Box::new(
-                Container::new(NodeId(9999), 0.0)
-                    .with_width(80.0)
-                    .with_height(30.0),
-            ),
-            None,
-            0,
-        );
+        let child = tree.add_child(flex_node, Box::new(FixedSpacer::new(80.0, 30.0)), None, 0);
         children.push(child);
     }
 
     // Layout Flex with constrained height (100px viewport, but content is 190px)
     let constraints = Constraints::new(0.0, 200.0, 0.0, 100.0);
-    layout_tree(&mut tree, flex_node, constraints, &theme, &mut text_engine);
+    {
+        let _guard = LayoutAuthorityGuard::enter();
+        layout_tree(&mut tree, flex_node, constraints, &theme, &mut text_engine);
+    }
 
     // Verify: children are positioned correctly
     let first_child_rect = tree.get_rect(children[0]).unwrap();
@@ -108,25 +102,19 @@ fn test_flex_no_wrap_unchanged() {
         0,
     );
 
-    // Add 3 containers that fit in one row
+    // Add 3 spacers that fit in one row
     let mut children = Vec::new();
     for _ in 0..3 {
-        let child = tree.add_child(
-            flex_node,
-            Box::new(
-                Container::new(NodeId(9999), 0.0)
-                    .with_width(50.0)
-                    .with_height(30.0),
-            ),
-            None,
-            0,
-        );
+        let child = tree.add_child(flex_node, Box::new(FixedSpacer::new(50.0, 30.0)), None, 0);
         children.push(child);
     }
 
     // Layout with plenty of space
     let constraints = Constraints::new(0.0, 500.0, 0.0, 100.0);
-    layout_tree(&mut tree, flex_node, constraints, &theme, &mut text_engine);
+    {
+        let _guard = LayoutAuthorityGuard::enter();
+        layout_tree(&mut tree, flex_node, constraints, &theme, &mut text_engine);
+    }
 
     // Verify: all children on same row (y=0)
     for (i, &child) in children.iter().enumerate() {

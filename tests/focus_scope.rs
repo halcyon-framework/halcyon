@@ -1,12 +1,17 @@
 // RFC-HAL-038 Stage 3: Focus Scope Tests
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::{FusedInputEvent, KeyCode, Modifiers, PointerButton, PointerDevice};
+use halcyon::core::event::{
+    FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice,
+    WindowId,
+};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -209,6 +214,7 @@ impl Widget for ScopeWidget {
 
 fn tab_key_event(shift: bool) -> FusedInputEvent {
     FusedInputEvent::KeyDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Tab,
         modifiers: Modifiers {
@@ -325,36 +331,61 @@ fn setup_scope_test() -> ScopeTestSetup {
 
 #[test]
 fn test_scope_traps_tab_forward() {
+    let _guard = LayoutAuthorityGuard::enter();
     let setup = setup_scope_test();
     let mut tree = setup.tree;
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Push the scope (simulating modal open)
-    router.push_focus_scope(setup.scope_node);
+    router.push_focus_scope(setup.scope_node, &mut domain_state);
 
     // Click on scope_a to focus it
     let click_scope_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(10.0, 110.0), // Inside scope_a (0,100) + (0,0) to (80,40)
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_scope_a, Some(setup.root), None);
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
+    router.route_input_event(
+        &mut tree,
+        click_scope_a,
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 
     // Tab: scope_a → scope_b (within scope)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.id_scope_b),
         "Tab should move to scope_b"
     );
 
     // Tab: scope_b → scope_a (wrap within scope, not to global)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.id_scope_a),
         "Tab should wrap to scope_a, not escape to global"
     );
@@ -366,36 +397,61 @@ fn test_scope_traps_tab_forward() {
 
 #[test]
 fn test_scope_traps_tab_backward() {
+    let _guard = LayoutAuthorityGuard::enter();
     let setup = setup_scope_test();
     let mut tree = setup.tree;
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Push the scope
-    router.push_focus_scope(setup.scope_node);
+    router.push_focus_scope(setup.scope_node, &mut domain_state);
 
     // Focus scope_a first
     let click_scope_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(10.0, 110.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_scope_a, Some(setup.root), None);
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
+    router.route_input_event(
+        &mut tree,
+        click_scope_a,
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 
     // Shift+Tab: scope_a → scope_b (wrap backward within scope)
-    router.route_input_event(&mut tree, tab_key_event(true), Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(true),
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.id_scope_b),
         "Shift+Tab should wrap to scope_b"
     );
 
     // Shift+Tab: scope_b → scope_a (backward within scope)
-    router.route_input_event(&mut tree, tab_key_event(true), Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(true),
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.id_scope_a),
         "Shift+Tab should move to scope_a"
     );
@@ -407,44 +463,82 @@ fn test_scope_traps_tab_backward() {
 
 #[test]
 fn test_scope_release_restores_global_tab_order() {
+    let _guard = LayoutAuthorityGuard::enter();
     let setup = setup_scope_test();
     let mut tree = setup.tree;
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // First, verify global Tab works without scope
     let click_global_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_global_a, Some(setup.root), None);
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_global_a));
+    router.route_input_event(
+        &mut tree,
+        click_global_a,
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(
+        domain_state.focus_manager.focused(),
+        Some(setup.id_global_a)
+    );
 
     // Tab should go to global_b, then scope_a, then scope_b, then wrap to global_a
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_global_b));
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(
+        domain_state.focus_manager.focused(),
+        Some(setup.id_global_b)
+    );
 
     // Now push scope, do some Tab navigation, then pop
-    router.push_focus_scope(setup.scope_node);
+    router.push_focus_scope(setup.scope_node, &mut domain_state);
 
     // Tab within scope (focus should move to first focusable in scope)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 
     // Pop scope (focus was inside scope, so it should be cleared)
-    router.pop_focus_scope(&mut tree);
+    router.pop_focus_scope(&mut tree, &mut domain_state);
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         None,
         "Focus should be cleared when scope is popped"
     );
 
     // Tab should now work globally again (first focusable)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.id_global_a),
         "After scope pop, Tab should work globally"
     );
@@ -456,6 +550,7 @@ fn test_scope_release_restores_global_tab_order() {
 
 #[test]
 fn test_nested_scopes_select_innermost() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -506,43 +601,74 @@ fn test_nested_scopes_select_innermost() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Push both scopes (outer first, then inner)
-    router.push_focus_scope(outer_scope);
-    router.push_focus_scope(inner_scope);
+    router.push_focus_scope(outer_scope, &mut domain_state);
+    router.push_focus_scope(inner_scope, &mut domain_state);
 
     // Focus inner_a
     let click_inner_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(10.0, 60.0), // Inside inner_a
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_inner_a, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_inner_a));
+    router.route_input_event(
+        &mut tree,
+        click_inner_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_inner_a));
 
     // Tab should only cycle within inner scope (inner_a → inner_b → inner_a)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_inner_b));
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_inner_b));
 
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_inner_a),
         "Tab should wrap within inner scope, not go to outer_a"
     );
 
     // Pop inner scope - Tab should now cycle in outer scope
-    router.pop_focus_scope(&mut tree);
+    router.pop_focus_scope(&mut tree, &mut domain_state);
 
     // Focus should be cleared (was in inner scope)
-    assert_eq!(router.focus_manager.focused(), None);
+    assert_eq!(domain_state.focus_manager.focused(), None);
 
     // Tab should now focus outer_a (first in outer scope)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_outer_a),
         "After inner scope pop, Tab should work in outer scope"
     );
@@ -554,27 +680,38 @@ fn test_nested_scopes_select_innermost() {
 
 #[test]
 fn test_focus_clears_when_scope_popped() {
+    let _guard = LayoutAuthorityGuard::enter();
     let setup = setup_scope_test();
     let mut tree = setup.tree;
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Push scope and focus a widget inside it
-    router.push_focus_scope(setup.scope_node);
+    router.push_focus_scope(setup.scope_node, &mut domain_state);
 
     let click_scope_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(10.0, 110.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_scope_a, Some(setup.root), None);
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
+    router.route_input_event(
+        &mut tree,
+        click_scope_a,
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 
     // Pop scope - focus was inside, should be cleared
-    router.pop_focus_scope(&mut tree);
+    router.pop_focus_scope(&mut tree, &mut domain_state);
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         None,
         "Focus should be cleared when scope containing focused widget is popped"
     );
@@ -586,37 +723,59 @@ fn test_focus_clears_when_scope_popped() {
 
 #[test]
 fn test_click_moves_focus_into_scope() {
+    let _guard = LayoutAuthorityGuard::enter();
     let setup = setup_scope_test();
     let mut tree = setup.tree;
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Focus global_a first
     let click_global = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_global, Some(setup.root), None);
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_global_a));
+    router.route_input_event(
+        &mut tree,
+        click_global,
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(
+        domain_state.focus_manager.focused(),
+        Some(setup.id_global_a)
+    );
 
     // Push scope (simulating modal open)
-    router.push_focus_scope(setup.scope_node);
+    router.push_focus_scope(setup.scope_node, &mut domain_state);
 
     // Click on scope_b
     let click_scope_b = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(140.0, 110.0), // Inside scope_b at (90,100)
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_scope_b, Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        click_scope_b,
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Focus should have moved to scope_b
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.id_scope_b),
         "Click should move focus into scope widget"
     );
@@ -624,8 +783,15 @@ fn test_click_moves_focus_into_scope() {
     setup.events.borrow_mut().clear();
 
     // Tab should cycle within scope
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 }
 
 // ============================================================================
@@ -634,46 +800,75 @@ fn test_click_moves_focus_into_scope() {
 
 #[test]
 fn test_click_outside_scope_does_not_break_scope_navigation() {
+    let _guard = LayoutAuthorityGuard::enter();
     let setup = setup_scope_test();
     let mut tree = setup.tree;
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Push scope and focus scope_a
-    router.push_focus_scope(setup.scope_node);
+    router.push_focus_scope(setup.scope_node, &mut domain_state);
 
     let click_scope_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(10.0, 110.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_scope_a, Some(setup.root), None);
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
+    router.route_input_event(
+        &mut tree,
+        click_scope_a,
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 
     // Click on global_a (outside scope)
     // Note: In a real modal scenario, this would be blocked by modal shielding.
     // But for focus scope testing, we verify Tab still works within scope.
     let click_global = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_global, Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        click_global,
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Focus moved to global_a
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_global_a));
+    assert_eq!(
+        domain_state.focus_manager.focused(),
+        Some(setup.id_global_a)
+    );
 
     // Tab should still cycle within scope (because scope is still active)
     // This tests that clicking outside doesn't break the scope stack
-    router.route_input_event(&mut tree, tab_key_event(false), Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Tab should find the first focusable in scope chain (scope_a)
     // because the scope is still pushed on the stack
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.id_scope_a),
         "Tab should navigate within active scope even after click outside"
     );
@@ -745,6 +940,7 @@ impl Widget for NonScopeModalWidget {
 
 #[test]
 fn test_modal_scope_respects_is_focus_scope() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -794,35 +990,63 @@ fn test_modal_scope_respects_is_focus_scope() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Sync with BOTH modal nodes - only scope_modal should become a scope
-    router.sync_focus_scopes(&mut tree, &[non_scope_modal, scope_modal]);
+    router.sync_focus_scopes(
+        &mut tree,
+        &[non_scope_modal, scope_modal],
+        &mut domain_state,
+    );
 
     // Verify only scope_modal is active scope
     assert_eq!(
-        router.focus_manager.active_scope(),
+        domain_state.focus_manager.active_scope(),
         Some(scope_modal),
         "Only is_focus_scope=true node should become active scope"
     );
 
     // Focus scope_child_a
     let click = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(10.0, 160.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_scope_child_a));
+    router.route_input_event(
+        &mut tree,
+        click,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_scope_child_a));
 
     // Tab should cycle within scope_modal only
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_scope_child_b));
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_scope_child_b));
 
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_scope_child_a),
         "Tab should wrap within scope, not leak to non_scope_modal"
     );
@@ -834,6 +1058,7 @@ fn test_modal_scope_respects_is_focus_scope() {
 
 #[test]
 fn test_action_palette_modal_is_focus_scope() {
+    let _guard = LayoutAuthorityGuard::enter();
     use halcyon::widgets::ActionPalette;
 
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -890,46 +1115,77 @@ fn test_action_palette_modal_is_focus_scope() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Simulate palette modal open - sync with palette node
-    router.sync_focus_scopes(&mut tree, &[palette_node]);
+    router.sync_focus_scopes(&mut tree, &[palette_node], &mut domain_state);
     assert_eq!(
-        router.focus_manager.active_scope(),
+        domain_state.focus_manager.active_scope(),
         Some(palette_node),
         "ActionPalette should become active scope"
     );
 
     // Focus palette_child_a
     let click = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(120.0, 120.0), // Inside palette_child_a at (110,110)
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_palette_a));
+    router.route_input_event(
+        &mut tree,
+        click,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_palette_a));
 
     // Tab should stay inside palette
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_palette_b));
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_palette_b));
 
     // Shift+Tab should wrap within palette
-    router.route_input_event(&mut tree, tab_key_event(true), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_palette_a));
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(true),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_palette_a));
 
     // Simulate palette closing - empty modal list
-    router.sync_focus_scopes(&mut tree, &[]);
+    router.sync_focus_scopes(&mut tree, &[], &mut domain_state);
     assert_eq!(
-        router.focus_manager.active_scope(),
+        domain_state.focus_manager.active_scope(),
         None,
         "No scope after palette closes"
     );
 
     // Tab should now work globally
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_base),
         "After palette close, Tab should work globally"
     );
@@ -941,6 +1197,7 @@ fn test_action_palette_modal_is_focus_scope() {
 
 #[test]
 fn test_sync_focus_scopes_filters_non_scope_nodes() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
 
     // Root container
@@ -960,20 +1217,21 @@ fn test_sync_focus_scopes_filters_non_scope_nodes() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Pass both nodes to sync_focus_scopes
-    router.sync_focus_scopes(&mut tree, &[node_a, node_b]);
+    router.sync_focus_scopes(&mut tree, &[node_a, node_b], &mut domain_state);
 
     // Only node_b should be in the scope stack
     assert_eq!(
-        router.focus_manager.active_scope(),
+        domain_state.focus_manager.active_scope(),
         Some(node_b),
         "Only is_focus_scope=true node should be active scope"
     );
 
     // Verify scope depth is 1 (only one scope)
     assert_eq!(
-        router.focus_manager.scope_depth(),
+        domain_state.focus_manager.scope_depth(),
         1,
         "Only one scope should be pushed"
     );
@@ -995,6 +1253,7 @@ fn test_sync_focus_scopes_filters_non_scope_nodes() {
 /// Helper: Create arrow key event
 fn arrow_key_event(key_code: KeyCode) -> FusedInputEvent {
     FusedInputEvent::KeyDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code,
         modifiers: Modifiers::default(),
@@ -1005,6 +1264,7 @@ fn arrow_key_event(key_code: KeyCode) -> FusedInputEvent {
 /// Helper: Create ESC key event
 fn esc_key_event() -> FusedInputEvent {
     FusedInputEvent::KeyDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Escape,
         modifiers: Modifiers::default(),
@@ -1014,23 +1274,32 @@ fn esc_key_event() -> FusedInputEvent {
 
 /// Helper: Send a complete click (PointerDown + PointerUp) to properly end gesture session.
 /// RFC-HAL-128 requires PointerUp to end gesture sessions before ESC can clear focus.
-fn send_click(router: &mut EventRouter, tree: &mut WidgetTree, pos: Point, root: Option<NodeId>) {
+fn send_click(
+    router: &mut EventRouter,
+    tree: &mut WidgetTree,
+    pos: Point,
+    root: Option<NodeId>,
+    text_engine: &mut FontManagerTextEngine,
+    domain_state: &mut InteractionDomainState,
+) {
     let down = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos,
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(tree, down, root, None);
+    router.route_input_event(tree, down, root, text_engine, None, domain_state);
 
     let up = FusedInputEvent::PointerUp {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos,
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
     };
-    router.route_input_event(tree, up, root, None);
+    router.route_input_event(tree, up, root, text_engine, None, domain_state);
 }
 
 /// Setup for directional navigation tests:
@@ -1087,21 +1356,32 @@ fn setup_directional_test() -> DirectionalTestSetup {
 // Test 11: Arrow keys move focus correctly
 #[test]
 fn test_arrow_keys_move_focus() {
+    let _guard = LayoutAuthorityGuard::enter();
     let setup = setup_directional_test();
     let mut tree = setup.tree;
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Click on E (center) to start
     let click_e = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(160.0, 160.0), // Center of E at (110,110)
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_e, Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        click_e,
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.ids[4]),
         "Should focus E"
     );
@@ -1111,10 +1391,12 @@ fn test_arrow_keys_move_focus() {
         &mut tree,
         arrow_key_event(KeyCode::Up),
         Some(setup.root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.ids[1]),
         "Up should move to B"
     );
@@ -1124,10 +1406,12 @@ fn test_arrow_keys_move_focus() {
         &mut tree,
         arrow_key_event(KeyCode::Down),
         Some(setup.root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.ids[4]),
         "Down should move to E"
     );
@@ -1137,10 +1421,12 @@ fn test_arrow_keys_move_focus() {
         &mut tree,
         arrow_key_event(KeyCode::Left),
         Some(setup.root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.ids[3]),
         "Left should move to D"
     );
@@ -1150,10 +1436,12 @@ fn test_arrow_keys_move_focus() {
         &mut tree,
         arrow_key_event(KeyCode::Right),
         Some(setup.root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.ids[4]),
         "Right should move to E"
     );
@@ -1162,21 +1450,32 @@ fn test_arrow_keys_move_focus() {
 // Test 12: No movement when no widget in direction
 #[test]
 fn test_arrow_no_movement_at_edge() {
+    let _guard = LayoutAuthorityGuard::enter();
     let setup = setup_directional_test();
     let mut tree = setup.tree;
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Click on A (top-left corner)
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 50.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.ids[0]),
         "Should focus A"
     );
@@ -1186,10 +1485,12 @@ fn test_arrow_no_movement_at_edge() {
         &mut tree,
         arrow_key_event(KeyCode::Up),
         Some(setup.root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.ids[0]),
         "Up from A should stay on A"
     );
@@ -1199,25 +1500,35 @@ fn test_arrow_no_movement_at_edge() {
         &mut tree,
         arrow_key_event(KeyCode::Left),
         Some(setup.root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.ids[0]),
         "Left from A should stay on A"
     );
 
     // Now test bottom-right corner (I)
     let click_i = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(270.0, 270.0), // Center of I at (220,220)
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_i, Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        click_i,
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.ids[8]),
         "Should focus I"
     );
@@ -1227,10 +1538,12 @@ fn test_arrow_no_movement_at_edge() {
         &mut tree,
         arrow_key_event(KeyCode::Down),
         Some(setup.root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.ids[8]),
         "Down from I should stay on I"
     );
@@ -1240,10 +1553,12 @@ fn test_arrow_no_movement_at_edge() {
         &mut tree,
         arrow_key_event(KeyCode::Right),
         Some(setup.root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.ids[8]),
         "Right from I should stay on I"
     );
@@ -1252,33 +1567,46 @@ fn test_arrow_no_movement_at_edge() {
 // Test 13: Directional keys stay within scope
 #[test]
 fn test_directional_keys_stay_within_scope() {
+    let _guard = LayoutAuthorityGuard::enter();
     let setup = setup_scope_test();
     let mut tree = setup.tree;
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Push scope
-    router.push_focus_scope(setup.scope_node);
+    router.push_focus_scope(setup.scope_node, &mut domain_state);
 
     // Click on scope_a
     let click_scope_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(10.0, 110.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_scope_a, Some(setup.root), None);
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
+    router.route_input_event(
+        &mut tree,
+        click_scope_a,
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 
     // Arrow Up: Should not move to global widgets
     router.route_input_event(
         &mut tree,
         arrow_key_event(KeyCode::Up),
         Some(setup.root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.id_scope_a),
         "Up should not escape scope to global widgets"
     );
@@ -1288,10 +1616,12 @@ fn test_directional_keys_stay_within_scope() {
         &mut tree,
         arrow_key_event(KeyCode::Right),
         Some(setup.root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.id_scope_b),
         "Right should move to scope_b within scope"
     );
@@ -1301,10 +1631,12 @@ fn test_directional_keys_stay_within_scope() {
         &mut tree,
         arrow_key_event(KeyCode::Left),
         Some(setup.root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(setup.id_scope_a),
         "Left should move back to scope_a"
     );
@@ -1317,12 +1649,15 @@ fn test_directional_keys_stay_within_scope() {
 // Test 14: ESC pops focus scope
 #[test]
 fn test_esc_pops_focus_scope() {
+    let _guard = LayoutAuthorityGuard::enter();
     let setup = setup_scope_test();
     let mut tree = setup.tree;
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Push scope and focus scope_a
-    router.push_focus_scope(setup.scope_node);
+    router.push_focus_scope(setup.scope_node, &mut domain_state);
 
     // RFC-HAL-128: Use complete click (Down+Up) to end gesture session before ESC
     send_click(
@@ -1330,20 +1665,29 @@ fn test_esc_pops_focus_scope() {
         &mut tree,
         Point::new(10.0, 110.0),
         Some(setup.root),
+        &mut text_engine,
+        &mut domain_state,
     );
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_scope_a));
-    assert!(router.focus_manager.active_scope().is_some());
+    assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
+    assert!(domain_state.focus_manager.active_scope().is_some());
 
     // ESC should pop the scope
-    router.route_input_event(&mut tree, esc_key_event(), Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        esc_key_event(),
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     assert_eq!(
-        router.focus_manager.active_scope(),
+        domain_state.focus_manager.active_scope(),
         None,
         "ESC should pop the focus scope"
     );
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         None,
         "Focus should be cleared when scope is popped"
     );
@@ -1352,6 +1696,7 @@ fn test_esc_pops_focus_scope() {
 // Test 15: ESC pops only top scope in nested scopes
 #[test]
 fn test_esc_pops_only_top_scope() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -1380,27 +1725,43 @@ fn test_esc_pops_only_top_scope() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Push both scopes
-    router.push_focus_scope(outer_scope);
-    router.push_focus_scope(inner_scope);
-    assert_eq!(router.focus_manager.scope_depth(), 2);
-    assert_eq!(router.focus_manager.active_scope(), Some(inner_scope));
+    router.push_focus_scope(outer_scope, &mut domain_state);
+    router.push_focus_scope(inner_scope, &mut domain_state);
+    assert_eq!(domain_state.focus_manager.scope_depth(), 2);
+    assert_eq!(domain_state.focus_manager.active_scope(), Some(inner_scope));
 
     // First ESC pops inner scope
-    router.route_input_event(&mut tree, esc_key_event(), Some(root), None);
-    assert_eq!(router.focus_manager.scope_depth(), 1);
+    router.route_input_event(
+        &mut tree,
+        esc_key_event(),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.scope_depth(), 1);
     assert_eq!(
-        router.focus_manager.active_scope(),
+        domain_state.focus_manager.active_scope(),
         Some(outer_scope),
         "First ESC should leave outer scope active"
     );
 
     // Second ESC pops outer scope
-    router.route_input_event(&mut tree, esc_key_event(), Some(root), None);
-    assert_eq!(router.focus_manager.scope_depth(), 0);
+    router.route_input_event(
+        &mut tree,
+        esc_key_event(),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.scope_depth(), 0);
     assert_eq!(
-        router.focus_manager.active_scope(),
+        domain_state.focus_manager.active_scope(),
         None,
         "Second ESC should clear all scopes"
     );
@@ -1409,9 +1770,12 @@ fn test_esc_pops_only_top_scope() {
 // Test 16: ESC clears focus when no scope is active
 #[test]
 fn test_esc_clears_focus_when_no_scope() {
+    let _guard = LayoutAuthorityGuard::enter();
     let setup = setup_scope_test();
     let mut tree = setup.tree;
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Focus global_a (no scope active)
     // RFC-HAL-128: Use complete click (Down+Up) to end gesture session before ESC
@@ -1420,15 +1784,27 @@ fn test_esc_clears_focus_when_no_scope() {
         &mut tree,
         Point::new(50.0, 25.0),
         Some(setup.root),
+        &mut text_engine,
+        &mut domain_state,
     );
-    assert_eq!(router.focus_manager.focused(), Some(setup.id_global_a));
-    assert!(router.focus_manager.active_scope().is_none());
+    assert_eq!(
+        domain_state.focus_manager.focused(),
+        Some(setup.id_global_a)
+    );
+    assert!(domain_state.focus_manager.active_scope().is_none());
 
     // ESC should clear focus
-    router.route_input_event(&mut tree, esc_key_event(), Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        esc_key_event(),
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         None,
         "ESC should clear focus when no scope is active"
     );
@@ -1437,20 +1813,30 @@ fn test_esc_clears_focus_when_no_scope() {
 // Test 17: ESC does nothing when no focus and no scope
 #[test]
 fn test_esc_does_nothing_when_no_focus_or_scope() {
+    let _guard = LayoutAuthorityGuard::enter();
     let setup = setup_scope_test();
     let mut tree = setup.tree;
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // No focus, no scope
-    assert!(router.focus_manager.focused().is_none());
-    assert!(router.focus_manager.active_scope().is_none());
+    assert!(domain_state.focus_manager.focused().is_none());
+    assert!(domain_state.focus_manager.active_scope().is_none());
 
     // ESC should do nothing (not panic, return false internally)
-    router.route_input_event(&mut tree, esc_key_event(), Some(setup.root), None);
+    router.route_input_event(
+        &mut tree,
+        esc_key_event(),
+        Some(setup.root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Still no focus, no scope
-    assert!(router.focus_manager.focused().is_none());
-    assert!(router.focus_manager.active_scope().is_none());
+    assert!(domain_state.focus_manager.focused().is_none());
+    assert!(domain_state.focus_manager.active_scope().is_none());
 }
 
 // ============================================================================
@@ -1589,6 +1975,7 @@ impl Widget for NonActivatableWidget {
 /// Helper: Create Enter key event
 fn enter_key_event(repeat: bool) -> FusedInputEvent {
     FusedInputEvent::KeyDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Enter,
         modifiers: Modifiers::default(),
@@ -1599,6 +1986,7 @@ fn enter_key_event(repeat: bool) -> FusedInputEvent {
 /// Helper: Create Space key event
 fn space_key_event(repeat: bool) -> FusedInputEvent {
     FusedInputEvent::KeyDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Space,
         modifiers: Modifiers::default(),
@@ -1609,6 +1997,7 @@ fn space_key_event(repeat: bool) -> FusedInputEvent {
 // Test 18: Space activates focused widget
 #[test]
 fn test_space_activates_focused_widget() {
+    let _guard = LayoutAuthorityGuard::enter();
     let activations = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -1629,20 +2018,37 @@ fn test_space_activates_focused_widget() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Click to focus widget A
     let click = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        click,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Press Space
-    router.route_input_event(&mut tree, space_key_event(false), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        space_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Widget A should have been activated
     let activations = activations.borrow();
@@ -1653,6 +2059,7 @@ fn test_space_activates_focused_widget() {
 // Test 19: Enter activates focused widget
 #[test]
 fn test_enter_activates_focused_widget() {
+    let _guard = LayoutAuthorityGuard::enter();
     let activations = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -1673,20 +2080,37 @@ fn test_enter_activates_focused_widget() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Click to focus widget A
     let click = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        click,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Press Enter
-    router.route_input_event(&mut tree, enter_key_event(false), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        enter_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Widget A should have been activated
     let activations = activations.borrow();
@@ -1697,6 +2121,7 @@ fn test_enter_activates_focused_widget() {
 // Test 20: No activation when widget doesn't accept keyboard activation
 #[test]
 fn test_no_activation_when_not_accepting() {
+    let _guard = LayoutAuthorityGuard::enter();
     let activations = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -1718,21 +2143,45 @@ fn test_no_activation_when_not_accepting() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Click to focus widget A
     let click = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        click,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Press Enter and Space
-    router.route_input_event(&mut tree, enter_key_event(false), Some(root), None);
-    router.route_input_event(&mut tree, space_key_event(false), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        enter_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    router.route_input_event(
+        &mut tree,
+        space_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // No activations should have occurred
     let activations = activations.borrow();
@@ -1746,6 +2195,7 @@ fn test_no_activation_when_not_accepting() {
 // Test 21: Keyboard activation respects scope
 #[test]
 fn test_keyboard_activation_respects_scope() {
+    let _guard = LayoutAuthorityGuard::enter();
     let activations = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -1781,21 +2231,38 @@ fn test_keyboard_activation_respects_scope() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Push scope and focus B
-    router.push_focus_scope(scope_node);
+    router.push_focus_scope(scope_node, &mut domain_state);
     let click_b = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(40.0, 120.0), // Inside scope_b
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_b, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_scope_b));
+    router.route_input_event(
+        &mut tree,
+        click_b,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_scope_b));
 
     // Press Enter - should activate B
-    router.route_input_event(&mut tree, enter_key_event(false), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        enter_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     {
         let acts = activations.borrow();
@@ -1804,22 +2271,37 @@ fn test_keyboard_activation_respects_scope() {
     }
 
     // Pop scope (focus cleared)
-    router.pop_focus_scope(&mut tree);
-    assert!(router.focus_manager.focused().is_none());
+    router.pop_focus_scope(&mut tree, &mut domain_state);
+    assert!(domain_state.focus_manager.focused().is_none());
 
     // Focus global_a
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_global_a));
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_global_a));
 
     // Press Space - should activate A
-    router.route_input_event(&mut tree, space_key_event(false), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        space_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     {
         let acts = activations.borrow();
@@ -1834,6 +2316,7 @@ fn test_keyboard_activation_respects_scope() {
 // Test 22: No activation on key repeat
 #[test]
 fn test_no_repeat_activation() {
+    let _guard = LayoutAuthorityGuard::enter();
     let activations = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -1854,25 +2337,63 @@ fn test_no_repeat_activation() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Click to focus widget A
     let click = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        click,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Initial press (repeat=false) - should activate
-    router.route_input_event(&mut tree, enter_key_event(false), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        enter_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Repeat presses (repeat=true) - should NOT activate
-    router.route_input_event(&mut tree, enter_key_event(true), Some(root), None);
-    router.route_input_event(&mut tree, enter_key_event(true), Some(root), None);
-    router.route_input_event(&mut tree, enter_key_event(true), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        enter_key_event(true),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    router.route_input_event(
+        &mut tree,
+        enter_key_event(true),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    router.route_input_event(
+        &mut tree,
+        enter_key_event(true),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Only one activation should have occurred
     let activations = activations.borrow();
@@ -1886,6 +2407,7 @@ fn test_no_repeat_activation() {
 // Test 23: ESC and activation separation
 #[test]
 fn test_esc_and_activation_separation() {
+    let _guard = LayoutAuthorityGuard::enter();
     let activations = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -1910,21 +2432,51 @@ fn test_esc_and_activation_separation() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Push scope and focus widget
-    router.push_focus_scope(scope_node);
+    router.push_focus_scope(scope_node, &mut domain_state);
     // RFC-HAL-128: Use complete click (Down+Up) to end gesture session before ESC
-    send_click(&mut router, &mut tree, Point::new(40.0, 120.0), Some(root));
-    assert_eq!(router.focus_manager.focused(), Some(id_scope_a));
+    send_click(
+        &mut router,
+        &mut tree,
+        Point::new(40.0, 120.0),
+        Some(root),
+        &mut text_engine,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_scope_a));
 
     // ESC pops scope and clears focus
-    router.route_input_event(&mut tree, esc_key_event(), Some(root), None);
-    assert!(router.focus_manager.focused().is_none());
-    assert!(router.focus_manager.active_scope().is_none());
+    router.route_input_event(
+        &mut tree,
+        esc_key_event(),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert!(domain_state.focus_manager.focused().is_none());
+    assert!(domain_state.focus_manager.active_scope().is_none());
 
     // Now Enter/Space should not activate anything (no focus)
-    router.route_input_event(&mut tree, enter_key_event(false), Some(root), None);
-    router.route_input_event(&mut tree, space_key_event(false), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        enter_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    router.route_input_event(
+        &mut tree,
+        space_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // No activations should have occurred
     let activations = activations.borrow();

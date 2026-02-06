@@ -1,12 +1,17 @@
 // RFC-HAL-038 Stage 1: Basic Focus System Tests
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::{FusedInputEvent, KeyCode, Modifiers, PointerButton, PointerDevice};
+use halcyon::core::event::{
+    FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice,
+    WindowId,
+};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -232,27 +237,38 @@ fn setup_two_focusable_widgets(
 
 #[test]
 fn test_click_focus_switch() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let (mut tree, root, id_a, id_b) = setup_two_focusable_widgets(events.clone());
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Initially no focus
-    assert_eq!(router.focus_manager.focused(), None);
+    assert_eq!(domain_state.focus_manager.focused(), None);
 
     // Click on widget A
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0), // Center of A
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // A should now be focused
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
-    assert!(router.focus_manager.is_focused(id_a));
-    assert!(!router.focus_manager.is_focused(id_b));
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
+    assert!(domain_state.focus_manager.is_focused(id_a));
+    assert!(!domain_state.focus_manager.is_focused(id_b));
 
     // Check that on_focus was called for A
     {
@@ -269,18 +285,26 @@ fn test_click_focus_switch() {
 
     // Click on widget B
     let click_b = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(200.0, 25.0), // Center of B
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_b, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_b,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // B should now be focused
-    assert_eq!(router.focus_manager.focused(), Some(id_b));
-    assert!(!router.focus_manager.is_focused(id_a));
-    assert!(router.focus_manager.is_focused(id_b));
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_b));
+    assert!(!domain_state.focus_manager.is_focused(id_a));
+    assert!(domain_state.focus_manager.is_focused(id_b));
 
     // Check that on_blur was called for A and on_focus for B
     {
@@ -304,32 +328,51 @@ fn test_click_focus_switch() {
 
 #[test]
 fn test_keyboard_routing_to_focused() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let (mut tree, root, id_a, _id_b) = setup_two_focusable_widgets(events.clone());
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Focus widget A via click
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Clear events from focus change
     events.borrow_mut().clear();
 
     // Send key event
     let key_event = FusedInputEvent::KeyDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Character('X'),
         modifiers: Modifiers::default(),
         repeat: false,
     };
-    router.route_input_event(&mut tree, key_event, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        key_event,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Only widget A should receive the key event
     {
@@ -349,21 +392,32 @@ fn test_keyboard_routing_to_focused() {
 
 #[test]
 fn test_keyboard_not_routed_without_focus() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let (mut tree, root, _id_a, _id_b) = setup_two_focusable_widgets(events.clone());
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // No focus initially
-    assert_eq!(router.focus_manager.focused(), None);
+    assert_eq!(domain_state.focus_manager.focused(), None);
 
     // Send key event
     let key_event = FusedInputEvent::KeyDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Character('Y'),
         modifiers: Modifiers::default(),
         repeat: false,
     };
-    router.route_input_event(&mut tree, key_event, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        key_event,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Neither widget should receive the key event
     {
@@ -382,29 +436,40 @@ fn test_keyboard_not_routed_without_focus() {
 
 #[test]
 fn test_focus_clear() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let (mut tree, root, id_a, _id_b) = setup_two_focusable_widgets(events.clone());
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Clear events from focus
     events.borrow_mut().clear();
 
     // Clear focus
-    router.clear_focus(&mut tree);
+    router.clear_focus(&mut tree, &mut domain_state);
 
     // No widget should be focused
-    assert_eq!(router.focus_manager.focused(), None);
+    assert_eq!(domain_state.focus_manager.focused(), None);
 
     // on_blur should have been called for A
     {
@@ -423,6 +488,7 @@ fn test_focus_clear() {
 
 #[test]
 fn test_click_nonfocusable_keeps_focus() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -458,17 +524,27 @@ fn test_click_nonfocusable_keeps_focus() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     events.borrow_mut().clear();
 
@@ -476,16 +552,24 @@ fn test_click_nonfocusable_keeps_focus() {
     // Per RFC-HAL-038 Stage 1: "Do NOT clear focus when clicking empty space yet."
     // Clicking a non-focusable widget should NOT change focus.
     let click_c = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(200.0, 25.0), // Center of C
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_c, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_c,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // A should still be focused (clicking non-focusable doesn't clear focus)
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // No blur event should have been triggered
     {
@@ -503,29 +587,47 @@ fn test_click_nonfocusable_keeps_focus() {
 
 #[test]
 fn test_click_already_focused_no_retrigger() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let (mut tree, root, id_a, _id_b) = setup_two_focusable_widgets(events.clone());
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a.clone(), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        click_a.clone(),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Clear events
     events.borrow_mut().clear();
 
     // Click A again
-    router.route_input_event(&mut tree, click_a, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Still focused on A
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // No focus events should have been triggered (already focused)
     {

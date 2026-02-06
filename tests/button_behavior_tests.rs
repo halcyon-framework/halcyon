@@ -4,7 +4,8 @@
 // ignoring Secondary (right) and other buttons.
 
 use halcyon::core::event::{
-    Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerType,
+    Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
+    PointerType,
 };
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
@@ -109,6 +110,7 @@ fn pointer_event(
     local_pos: (f32, f32),
 ) -> Event {
     Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: local_pos,
         local_pos,
         kind,
@@ -567,10 +569,13 @@ fn regression_keyboard_activation_emits_exactly_once() {
 
 #[test]
 fn test_paint_does_not_emit_callback() {
+    use halcyon::core::rect_authority::{enter_paint_authority, exit_paint_authority};
     use halcyon::core::scene::SceneBuilder;
     use halcyon::core::theme::Theme;
     use halcyon::core::widget::PaintContext;
+    use halcyon::core::widget_tree::OverlayHitRegion;
     use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+    use std::collections::HashMap;
 
     let click_count = Rc::new(RefCell::new(0u32));
     let (button, tree) = setup_button_test(click_count.clone());
@@ -580,8 +585,8 @@ fn test_paint_does_not_emit_callback() {
     let mut text_engine = FontManagerTextEngine::new();
     let mut scene = SceneBuilder::new();
     let timeline = halcyon::core::animation::Timeline::new();
-    let active_layout_transitions =
-        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let interpolated_rects = HashMap::new();
+    let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
@@ -589,11 +594,15 @@ fn test_paint_does_not_emit_callback() {
         &mut text_engine,
         0,
         &timeline,
-        &active_layout_transitions,
+        &interpolated_rects,
+        &mut overlay_hit_regions,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 40.0);
 
+    // RFC-HAL-146: Enter paint authority before calling paint
+    enter_paint_authority();
     button.paint(&mut cx, rect, &[]);
+    exit_paint_authority();
 
     // Callback should NOT have been called
     assert_eq!(*click_count.borrow(), 0, "Paint should never emit callback");
@@ -759,7 +768,7 @@ fn test_pressed_visual_clears_on_leave_during_press() {
     let root = tree.root.unwrap();
 
     // Set non-zero bounds for proper inside/outside detection
-    button.bounds = Size::new(100.0, 40.0);
+    button.layout_bounds = Size::new(100.0, 40.0);
 
     // Press inside
     let down = pointer_event(
@@ -830,7 +839,7 @@ fn test_pressed_visual_does_not_affect_click_semantics() {
     let root = tree.root.unwrap();
 
     // Set bounds for proper hit testing
-    button.bounds = Size::new(100.0, 40.0);
+    button.layout_bounds = Size::new(100.0, 40.0);
 
     // Press inside
     let down = pointer_event(
@@ -1059,7 +1068,7 @@ fn regression_ghost_button_pressed_release_without_animation() {
     let root = tree.root.unwrap();
 
     // Set bounds for hit testing
-    button.bounds = Size::new(100.0, 40.0);
+    button.layout_bounds = Size::new(100.0, 40.0);
 
     // Press button (PointerDown)
     let down = pointer_event(

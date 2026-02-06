@@ -2,17 +2,20 @@
 // Tests for pointer and keyboard event handling.
 
 use halcyon::core::event::{
-    Event, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerType,
+    Event, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
+    PointerType,
 };
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::RectF;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
-use halcyon::core::widget_tree::WidgetTree;
+use halcyon::core::widget_tree::{OverlayHitRegion, WidgetTree};
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+use halcyon::utils::id::TreeWidgetId;
 use halcyon::widgets::radio_group::{RadioGroupEvent, RadioId};
 use halcyon::widgets::radio_group_widget::RadioGroup;
+use std::collections::HashMap;
 
 // ============================================================================
 // Test Helpers
@@ -20,6 +23,7 @@ use halcyon::widgets::radio_group_widget::RadioGroup;
 
 fn make_pointer_down(local_y: f32) -> Event {
     Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (0.0, local_y),
         local_pos: (0.0, local_y),
         kind: PointerEventKind::Down,
@@ -31,6 +35,7 @@ fn make_pointer_down(local_y: f32) -> Event {
 
 fn make_pointer_up(local_y: f32) -> Event {
     Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (0.0, local_y),
         local_pos: (0.0, local_y),
         kind: PointerEventKind::Up,
@@ -390,8 +395,8 @@ fn paint_unaffected_by_input() {
     let mut text_engine = FontManagerTextEngine::new();
     let mut scene = SceneBuilder::new();
     let timeline = halcyon::core::animation::Timeline::new();
-    let active_layout_transitions =
-        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
+    let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
     let mut paint_cx = PaintContext::new(
         &tree,
         &mut scene,
@@ -399,7 +404,8 @@ fn paint_unaffected_by_input() {
         &mut text_engine,
         0,
         &timeline,
-        &active_layout_transitions,
+        &interpolated_rects,
+        &mut overlay_hit_regions,
     );
     group.paint(&mut paint_cx, rect, &[]);
 

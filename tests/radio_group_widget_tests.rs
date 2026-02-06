@@ -5,10 +5,12 @@ use halcyon::core::math::RectF;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{PaintContext, Widget};
-use halcyon::core::widget_tree::WidgetTree;
+use halcyon::core::widget_tree::{OverlayHitRegion, WidgetTree};
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+use halcyon::utils::id::TreeWidgetId;
 use halcyon::widgets::radio_group::{RadioGroupEvent, RadioId};
 use halcyon::widgets::radio_group_widget::RadioGroup;
+use std::collections::HashMap;
 
 // ============================================================================
 // Test 1: Initial state correct
@@ -188,8 +190,8 @@ fn paint_uses_shared_state() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let active_layout_transitions =
-        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
+    let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
@@ -197,7 +199,8 @@ fn paint_uses_shared_state() {
         &mut text_engine,
         0,
         &timeline,
-        &active_layout_transitions,
+        &interpolated_rects,
+        &mut overlay_hit_regions,
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
@@ -229,8 +232,8 @@ fn paint_does_not_mutate_state() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let active_layout_transitions =
-        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
+    let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
@@ -238,7 +241,8 @@ fn paint_does_not_mutate_state() {
         &mut text_engine,
         0,
         &timeline,
-        &active_layout_transitions,
+        &interpolated_rects,
+        &mut overlay_hit_regions,
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
@@ -263,8 +267,8 @@ fn paint_does_not_mutate_members() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let active_layout_transitions =
-        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
+    let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
@@ -272,7 +276,8 @@ fn paint_does_not_mutate_members() {
         &mut text_engine,
         0,
         &timeline,
-        &active_layout_transitions,
+        &interpolated_rects,
+        &mut overlay_hit_regions,
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 

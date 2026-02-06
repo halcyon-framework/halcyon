@@ -10,13 +10,16 @@
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::{
-    Event, EventPhase, FusedInputEvent, KeyCode, Modifiers, PointerButton, PointerDevice,
+    Event, EventPhase, FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton,
+    PointerDevice, WindowId,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::WidgetInternalId;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -278,13 +281,7 @@ impl Widget for ScopeContainerWidget {
 // Helper: Setup tree with focusable widget
 // ============================================================================
 
-fn setup_focus_test() -> (
-    WidgetTree,
-    EventRouter,
-    NodeId,
-    NodeId,
-    Rc<RefCell<Vec<String>>>,
-) {
+fn setup_focus_test() -> (WidgetTree, NodeId, NodeId, Rc<RefCell<Vec<String>>>) {
     let mut tree = WidgetTree::new();
     let events = Rc::new(RefCell::new(Vec::new()));
 
@@ -305,29 +302,37 @@ fn setup_focus_test() -> (
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
     tree.compute_viewports(root);
 
-    let router = EventRouter::new();
-    (tree, router, root, widget_a, events)
+    (tree, root, widget_a, events)
 }
 
 /// Helper: Send a complete click (PointerDown + PointerUp) to properly end gesture session.
 /// RFC-HAL-128 requires PointerUp to end gesture sessions before ESC can clear focus.
-fn send_click(router: &mut EventRouter, tree: &mut WidgetTree, pos: Point, root: Option<NodeId>) {
+fn send_click(
+    router: &mut EventRouter,
+    tree: &mut WidgetTree,
+    pos: Point,
+    root: Option<NodeId>,
+    text_engine: &mut FontManagerTextEngine,
+    domain_state: &mut InteractionDomainState,
+) {
     let down = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos,
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(tree, down, root, None);
+    router.route_input_event(tree, down, root, text_engine, None, domain_state);
 
     let up = FusedInputEvent::PointerUp {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos,
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
     };
-    router.route_input_event(tree, up, root, None);
+    router.route_input_event(tree, up, root, text_engine, None, domain_state);
 }
 
 // ============================================================================
@@ -336,21 +341,34 @@ fn send_click(router: &mut EventRouter, tree: &mut WidgetTree, pos: Point, root:
 
 #[test]
 fn test_focus_blurs_on_window_deactivate() {
-    let (mut tree, mut router, root, widget_a, events) = setup_focus_test();
+    let _guard = LayoutAuthorityGuard::enter();
+    let (mut tree, root, widget_a, events) = setup_focus_test();
     let id_a = tree.node(widget_a).unwrap().id;
+
+    let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Focus widget A via left-click
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 30.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_a),
         "Widget A should have focus"
     );
@@ -362,14 +380,22 @@ fn test_focus_blurs_on_window_deactivate() {
 
     // Simulate window losing focus
     let focus_lost = FusedInputEvent::FocusChanged {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         focused: false,
     };
-    router.route_input_event(&mut tree, focus_lost, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        focus_lost,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Widget A should no longer have focus
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         None,
         "Focus should be cleared after window deactivation"
     );
@@ -388,40 +414,69 @@ fn test_focus_blurs_on_window_deactivate() {
 
 #[test]
 fn test_focus_restored_on_window_activate() {
-    let (mut tree, mut router, root, widget_a, events) = setup_focus_test();
+    let _guard = LayoutAuthorityGuard::enter();
+    let (mut tree, root, widget_a, events) = setup_focus_test();
     let id_a = tree.node(widget_a).unwrap().id;
+
+    let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 30.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Lose focus (window deactivate)
     let focus_lost = FusedInputEvent::FocusChanged {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         focused: false,
     };
-    router.route_input_event(&mut tree, focus_lost, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), None);
+    router.route_input_event(
+        &mut tree,
+        focus_lost,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), None);
 
     events.borrow_mut().clear();
 
     // Gain focus (window activate)
     let focus_gained = FusedInputEvent::FocusChanged {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         focused: true,
     };
-    router.route_input_event(&mut tree, focus_gained, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        focus_gained,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // RFC-HAL-038 Stage 10: Focus should be auto-restored
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_a),
         "Focus should be auto-restored on window activation"
     );
@@ -438,26 +493,46 @@ fn test_focus_restored_on_window_activate() {
 
 #[test]
 fn test_esc_blurs_focused_widget() {
-    let (mut tree, mut router, root, widget_a, events) = setup_focus_test();
+    let _guard = LayoutAuthorityGuard::enter();
+    let (mut tree, root, widget_a, events) = setup_focus_test();
     let id_a = tree.node(widget_a).unwrap().id;
 
+    let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
+
     // Focus widget A - RFC-HAL-128: Use complete click (Down+Up) to end gesture session
-    send_click(&mut router, &mut tree, Point::new(50.0, 30.0), Some(root));
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    send_click(
+        &mut router,
+        &mut tree,
+        Point::new(50.0, 30.0),
+        Some(root),
+        &mut text_engine,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
     events.borrow_mut().clear();
 
     // Press ESC
     let esc_down = FusedInputEvent::KeyDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Escape,
         modifiers: Modifiers::default(),
         repeat: false,
     };
-    router.route_input_event(&mut tree, esc_down, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        esc_down,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Focus should be cleared
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         None,
         "ESC should clear focus"
     );
@@ -476,23 +551,36 @@ fn test_esc_blurs_focused_widget() {
 
 #[test]
 fn test_esc_does_not_clear_when_no_focus() {
-    let (mut tree, mut router, root, _widget_a, events) = setup_focus_test();
+    let _guard = LayoutAuthorityGuard::enter();
+    let (mut tree, root, _widget_a, events) = setup_focus_test();
+
+    let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Verify no focus initially
-    assert_eq!(router.focus_manager.focused(), None);
+    assert_eq!(domain_state.focus_manager.focused(), None);
 
     // Press ESC
     let esc_down = FusedInputEvent::KeyDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Escape,
         modifiers: Modifiers::default(),
         repeat: false,
     };
-    router.route_input_event(&mut tree, esc_down, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        esc_down,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Still no focus (nothing happened)
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         None,
         "ESC should do nothing when no widget is focused"
     );
@@ -511,6 +599,7 @@ fn test_esc_does_not_clear_when_no_focus() {
 
 #[test]
 fn test_esc_pops_scope_preserves_outside_focus() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let events = Rc::new(RefCell::new(Vec::new()));
 
@@ -545,36 +634,53 @@ fn test_esc_pops_scope_preserves_outside_focus() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
     let id_a = tree.node(widget_a).unwrap().id;
 
     // Focus widget A (outside scope) - RFC-HAL-128: Use complete click (Down+Up) to end gesture session
-    send_click(&mut router, &mut tree, Point::new(50.0, 30.0), Some(root));
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    send_click(
+        &mut router,
+        &mut tree,
+        Point::new(50.0, 30.0),
+        Some(root),
+        &mut text_engine,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Push the scope (simulating modal open)
-    router.push_focus_scope(scope);
-    assert!(router.focus_manager.active_scope().is_some());
+    router.push_focus_scope(scope, &mut domain_state);
+    assert!(domain_state.focus_manager.active_scope().is_some());
 
     events.borrow_mut().clear();
 
     // Press ESC - should pop scope, but preserve focus on A (which is outside scope)
     let esc_down = FusedInputEvent::KeyDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Escape,
         modifiers: Modifiers::default(),
         repeat: false,
     };
-    router.route_input_event(&mut tree, esc_down, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        esc_down,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Scope should be popped
     assert!(
-        router.focus_manager.active_scope().is_none(),
+        domain_state.focus_manager.active_scope().is_none(),
         "ESC should pop the scope"
     );
 
     // Focus should STILL be on A (not cleared because A was outside the popped scope)
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_a),
         "Focus on widget outside scope should be preserved after ESC pops scope"
     );
@@ -593,6 +699,7 @@ fn test_esc_pops_scope_preserves_outside_focus() {
 
 #[test]
 fn test_capture_release_does_not_blur() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let events = Rc::new(RefCell::new(Vec::new()));
 
@@ -614,25 +721,35 @@ fn test_capture_release_does_not_blur() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
     let id_a = tree.node(widget_a).unwrap().id;
 
     // Click to focus and capture
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 30.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_a),
         "Widget A should have focus"
     );
     assert!(
-        router.pointer_capture.is_captured(),
+        domain_state.pointer_capture.is_captured(),
         "Widget A should have capture"
     );
     assert!(
@@ -647,22 +764,30 @@ fn test_capture_release_does_not_blur() {
 
     // Release capture via pointer up
     let release = FusedInputEvent::PointerUp {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 30.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
     };
-    router.route_input_event(&mut tree, release, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        release,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Capture should be released
     assert!(
-        !router.pointer_capture.is_captured(),
+        !domain_state.pointer_capture.is_captured(),
         "Capture should be released after pointer up"
     );
 
     // Focus should STILL be on A
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_a),
         "Focus should remain after capture release"
     );

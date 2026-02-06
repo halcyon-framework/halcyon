@@ -13,17 +13,21 @@
 // Stage 8 scope: declarative surfaces, commit/cancel callbacks.
 
 use halcyon::core::event::{
-    Event, EventPhase, GestureKind, Modifiers, PointerButton, PointerEvent, PointerEventKind,
-    PointerId, PointerType,
+    Event, EventPhase, FusedInputEvent, GestureKind, InteractionDomainState, Modifiers,
+    PointerButton, PointerButtonsState, PointerDevice, PointerEvent, PointerEventKind, PointerId,
+    PointerType, WindowId,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
 
 // ============================================================================
 // Test Widget State
@@ -36,8 +40,10 @@ struct DeclarativeTestState {
     /// Track cancel callbacks received
     cancel_callbacks: Vec<GestureKind>,
     /// Track pre-commit state changes (should be empty for INV-GS6)
+    #[allow(dead_code)]
     pre_commit_mutations: Vec<String>,
     /// Track post-cancel state restoration
+    #[allow(dead_code)]
     was_restored: bool,
 }
 
@@ -47,6 +53,7 @@ struct DeclarativeTestState {
 
 struct DeclarativeTestWidget {
     internal_id: WidgetInternalId,
+    #[allow(dead_code)]
     name: &'static str,
     state: Rc<RefCell<DeclarativeTestState>>,
     /// Static gesture kinds this widget declares
@@ -193,33 +200,55 @@ fn setup_single_widget(
     (tree, root, id)
 }
 
-fn send_pointer_down(router: &mut EventRouter, tree: &mut WidgetTree, x: f32, y: f32) {
-    #[allow(deprecated)]
-    router.route_pointer_event(
+fn send_pointer_down(
+    router: &mut EventRouter,
+    tree: &mut WidgetTree,
+    root: NodeId,
+    text_engine: &mut FontManagerTextEngine,
+    domain_state: &mut InteractionDomainState,
+    x: f32,
+    y: f32,
+) {
+    router.route_input_event(
         tree,
-        PointerEvent {
-            global_pos: (x, y),
-            local_pos: (x, y),
-            kind: PointerEventKind::Down,
-            button: Some(PointerButton::Primary),
-            modifiers: Modifiers::default(),
-            pointer_type: PointerType::Mouse,
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(x, y),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
         },
+        Some(root),
+        text_engine,
+        None,
+        domain_state,
     );
 }
 
-fn send_pointer_move(router: &mut EventRouter, tree: &mut WidgetTree, x: f32, y: f32) {
-    #[allow(deprecated)]
-    router.route_pointer_event(
+fn send_pointer_move(
+    router: &mut EventRouter,
+    tree: &mut WidgetTree,
+    root: NodeId,
+    text_engine: &mut FontManagerTextEngine,
+    domain_state: &mut InteractionDomainState,
+    x: f32,
+    y: f32,
+) {
+    router.route_input_event(
         tree,
-        PointerEvent {
-            global_pos: (x, y),
-            local_pos: (x, y),
-            kind: PointerEventKind::Move,
-            button: None,
-            modifiers: Modifiers::default(),
-            pointer_type: PointerType::Mouse,
+        FusedInputEvent::PointerMove {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(x, y),
+            delta: (0.0, 0.0),
+            device: PointerDevice::Mouse,
+            buttons: PointerButtonsState::new(),
         },
+        Some(root),
+        text_engine,
+        None,
+        domain_state,
     );
 }
 
@@ -233,24 +262,37 @@ fn send_pointer_move(router: &mut EventRouter, tree: &mut WidgetTree, x: f32, y:
 /// Candidates are registered by the system based on gesture_surface(), not by widget code.
 #[test]
 fn registration_from_declaration_only() {
+    let _guard = LayoutAuthorityGuard::enter();
     let state = Rc::new(RefCell::new(DeclarativeTestState::default()));
     static GESTURES: &[GestureKind] = &[GestureKind::Drag, GestureKind::Scroll];
 
-    let (mut tree, _root, widget_id) = setup_single_widget(state.clone(), GESTURES, false, 5.0);
+    let (mut tree, root, widget_id) = setup_single_widget(state.clone(), GESTURES, false, 5.0);
 
     let mut router = EventRouter::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Before pointer down: no candidates
     assert!(
-        !router.gesture_registry.has_candidates(PointerId::MOUSE),
+        !domain_state
+            .gesture_registry
+            .has_candidates(PointerId::MOUSE),
         "Should have no candidates before pointer down"
     );
 
     // Pointer down: system registers candidates from gesture_surface
-    send_pointer_down(&mut router, &mut tree, 50.0, 50.0);
+    send_pointer_down(
+        &mut router,
+        &mut tree,
+        root,
+        &mut text_engine,
+        &mut domain_state,
+        50.0,
+        50.0,
+    );
 
     // Verify candidates were registered BY THE SYSTEM from declaration
-    let candidates = router.gesture_registry.candidates(PointerId::MOUSE);
+    let candidates = domain_state.gesture_registry.candidates(PointerId::MOUSE);
     assert_eq!(
         candidates.len(),
         2,
@@ -284,15 +326,26 @@ fn registration_from_declaration_only() {
 /// INV-GS8: Widget receives on_gesture_commit callback when it wins arbitration.
 #[test]
 fn commit_callback_received() {
+    let _guard = LayoutAuthorityGuard::enter();
     let state = Rc::new(RefCell::new(DeclarativeTestState::default()));
     static GESTURES: &[GestureKind] = &[GestureKind::Drag];
 
-    let (mut tree, _root, _widget_id) = setup_single_widget(state.clone(), GESTURES, true, 5.0);
+    let (mut tree, root, _widget_id) = setup_single_widget(state.clone(), GESTURES, true, 5.0);
 
     let mut router = EventRouter::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Pointer down
-    send_pointer_down(&mut router, &mut tree, 50.0, 50.0);
+    send_pointer_down(
+        &mut router,
+        &mut tree,
+        root,
+        &mut text_engine,
+        &mut domain_state,
+        50.0,
+        50.0,
+    );
 
     // No commit callback yet
     assert!(
@@ -301,7 +354,15 @@ fn commit_callback_received() {
     );
 
     // Move beyond threshold - triggers commit
-    send_pointer_move(&mut router, &mut tree, 60.0, 60.0);
+    send_pointer_move(
+        &mut router,
+        &mut tree,
+        root,
+        &mut text_engine,
+        &mut domain_state,
+        60.0,
+        60.0,
+    );
 
     // INV-GS8: Widget should have received commit callback
     let callbacks = &state.borrow().commit_callbacks;
@@ -324,6 +385,7 @@ fn commit_callback_received() {
 /// INV-GS9: Widget receives on_gesture_cancel callback when it loses arbitration.
 #[test]
 fn cancel_callback_received() {
+    let _guard = LayoutAuthorityGuard::enter();
     // Create two widgets: one with Drag (priority 0), one with Scroll (priority 3)
     let state_drag = Rc::new(RefCell::new(DeclarativeTestState::default()));
     let state_scroll = Rc::new(RefCell::new(DeclarativeTestState::default()));
@@ -382,16 +444,34 @@ fn cancel_callback_received() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Pointer down - both widgets register candidates
-    send_pointer_down(&mut router, &mut tree, 50.0, 50.0);
+    send_pointer_down(
+        &mut router,
+        &mut tree,
+        root,
+        &mut text_engine,
+        &mut domain_state,
+        50.0,
+        50.0,
+    );
 
     // Both should have registered candidates
-    let candidates = router.gesture_registry.candidates(PointerId::MOUSE);
+    let candidates = domain_state.gesture_registry.candidates(PointerId::MOUSE);
     assert_eq!(candidates.len(), 2, "Both widgets should have candidates");
 
     // Move beyond threshold - both request commit, Drag wins
-    send_pointer_move(&mut router, &mut tree, 60.0, 60.0);
+    send_pointer_move(
+        &mut router,
+        &mut tree,
+        root,
+        &mut text_engine,
+        &mut domain_state,
+        60.0,
+        60.0,
+    );
 
     // INV-GS8: Drag widget should have received commit callback
     assert_eq!(
@@ -448,19 +528,32 @@ fn gesture_surface_is_static() {
 /// INV-GS1: Widget that declares no gestures should have no candidates registered.
 #[test]
 fn empty_declaration_no_candidates() {
+    let _guard = LayoutAuthorityGuard::enter();
     let state = Rc::new(RefCell::new(DeclarativeTestState::default()));
     static EMPTY: &[GestureKind] = &[];
 
-    let (mut tree, _root, _widget_id) = setup_single_widget(state.clone(), EMPTY, false, 5.0);
+    let (mut tree, root, _widget_id) = setup_single_widget(state.clone(), EMPTY, false, 5.0);
 
     let mut router = EventRouter::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Pointer down on widget with empty gesture_surface
-    send_pointer_down(&mut router, &mut tree, 50.0, 50.0);
+    send_pointer_down(
+        &mut router,
+        &mut tree,
+        root,
+        &mut text_engine,
+        &mut domain_state,
+        50.0,
+        50.0,
+    );
 
     // No candidates should be registered
     assert!(
-        !router.gesture_registry.has_candidates(PointerId::MOUSE),
+        !domain_state
+            .gesture_registry
+            .has_candidates(PointerId::MOUSE),
         "Empty declaration should result in no candidates"
     );
 }
@@ -473,19 +566,30 @@ fn empty_declaration_no_candidates() {
 /// Pinch is illegal for Mouse, so it should be filtered out.
 #[test]
 fn illegal_gestures_filtered_from_declaration() {
+    let _guard = LayoutAuthorityGuard::enter();
     let state = Rc::new(RefCell::new(DeclarativeTestState::default()));
     // Drag is legal for Mouse, Pinch is NOT legal for Mouse
     static GESTURES: &[GestureKind] = &[GestureKind::Drag, GestureKind::Pinch];
 
-    let (mut tree, _root, _widget_id) = setup_single_widget(state.clone(), GESTURES, false, 5.0);
+    let (mut tree, root, _widget_id) = setup_single_widget(state.clone(), GESTURES, false, 5.0);
 
     let mut router = EventRouter::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Pointer down (Mouse)
-    send_pointer_down(&mut router, &mut tree, 50.0, 50.0);
+    send_pointer_down(
+        &mut router,
+        &mut tree,
+        root,
+        &mut text_engine,
+        &mut domain_state,
+        50.0,
+        50.0,
+    );
 
     // Only Drag should be registered (Pinch is illegal for Mouse)
-    let candidates = router.gesture_registry.candidates(PointerId::MOUSE);
+    let candidates = domain_state.gesture_registry.candidates(PointerId::MOUSE);
     assert_eq!(
         candidates.len(),
         1,

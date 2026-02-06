@@ -9,16 +9,19 @@
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::{
-    Event, EventPhase, InteractionDomainState, Modifiers, PointerButton, PointerEvent,
-    PointerEventKind, PointerId, PointerType,
+    Event, EventPhase, FusedInputEvent, InteractionDomainState, PointerButton, PointerButtonsState,
+    PointerDevice, PointerEventKind, WindowId,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::WidgetInternalId;
 use std::cell::RefCell;
+use std::time::Instant;
 
 // ============================================================================
 // Test Widget: A simple scroll container that provides scroll_offset
@@ -112,6 +115,7 @@ impl TrackingWidget {
         self.received_events.borrow().len()
     }
 
+    #[allow(dead_code)]
     fn clear(&self) {
         *self.received_local_pos.borrow_mut() = None;
         self.received_events.borrow_mut().clear();
@@ -175,9 +179,11 @@ impl Widget for TrackingWidget {
 /// - local_pos.y should be 50 + 250 = 300 (scroll-projected to content coords)
 #[test]
 fn test_scrolled_widget_receives_correct_local_pos() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Create scroll container as root (200x100 viewport)
     let scroll_container = Box::new(ScrollContainer::new(200.0, 100.0));
@@ -209,18 +215,23 @@ fn test_scrolled_widget_receives_correct_local_pos() {
 
     // Send click at screen position (100, 50)
     // Content y = screen_y + scroll_offset = 50 + 250 = 300
-    let event = PointerEvent {
-        id: PointerId::MOUSE,
-        global_pos: (100.0, 50.0),
-        local_pos: (100.0, 50.0),
-        kind: PointerEventKind::Down,
-        button: Some(PointerButton::Primary),
-        modifiers: Modifiers::default(),
-        pointer_type: PointerType::Mouse,
+    let event = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: Point::new(100.0, 50.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
     };
 
-    #[allow(deprecated)]
-    router.route_pointer_event(&mut tree, event, &mut domain_state);
+    router.route_input_event(
+        &mut tree,
+        event,
+        Some(scroll_node),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Verify the tracking widget received the event
     let tracking_data = tree.node(tracking_node).unwrap();
@@ -262,9 +273,11 @@ fn test_scrolled_widget_receives_correct_local_pos() {
 /// Same setup as click test, but verifies Move events work correctly.
 #[test]
 fn test_scrolled_widget_hover() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Create scroll container
     let scroll_container = Box::new(ScrollContainer::new(200.0, 100.0));
@@ -294,18 +307,23 @@ fn test_scrolled_widget_hover() {
     }
 
     // Send hover at screen y=80
-    let event = PointerEvent {
-        id: PointerId::MOUSE,
-        global_pos: (50.0, 80.0),
-        local_pos: (50.0, 80.0),
-        kind: PointerEventKind::Move,
-        button: None,
-        modifiers: Modifiers::default(),
-        pointer_type: PointerType::Mouse,
+    let event = FusedInputEvent::PointerMove {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: Point::new(50.0, 80.0),
+        delta: (0.0, 0.0),
+        device: PointerDevice::Mouse,
+        buttons: PointerButtonsState::new(),
     };
 
-    #[allow(deprecated)]
-    router.route_pointer_event(&mut tree, event, &mut domain_state);
+    router.route_input_event(
+        &mut tree,
+        event,
+        Some(scroll_node),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Verify event received with correct local_pos
     let tracking_data = tree.node(tracking_node).unwrap();
@@ -337,9 +355,11 @@ fn test_scrolled_widget_hover() {
 /// Test: Zero scroll offset works correctly (no regression).
 #[test]
 fn test_unscrolled_widget() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Create scroll container (no scroll)
     let scroll_container = Box::new(ScrollContainer::new(200.0, 100.0));
@@ -358,18 +378,23 @@ fn test_unscrolled_widget() {
     tree.compute_viewports(scroll_node);
 
     // No scroll - click at screen y=30
-    let event = PointerEvent {
-        id: PointerId::MOUSE,
-        global_pos: (100.0, 30.0),
-        local_pos: (100.0, 30.0),
-        kind: PointerEventKind::Down,
-        button: Some(PointerButton::Primary),
-        modifiers: Modifiers::default(),
-        pointer_type: PointerType::Mouse,
+    let event = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: Point::new(100.0, 30.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
     };
 
-    #[allow(deprecated)]
-    router.route_pointer_event(&mut tree, event, &mut domain_state);
+    router.route_input_event(
+        &mut tree,
+        event,
+        Some(scroll_node),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     let tracking_data = tree.node(tracking_node).unwrap();
     let tracking = tracking_data
@@ -400,9 +425,11 @@ fn test_unscrolled_widget() {
 /// Test: Small scroll offset (5-20px) doesn't break interactivity.
 #[test]
 fn test_small_scroll_offset() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     let scroll_container = Box::new(ScrollContainer::new(200.0, 100.0));
     let scroll_node = tree.create_root(scroll_container, None, 0);
@@ -429,18 +456,23 @@ fn test_small_scroll_offset() {
     }
 
     // Click at screen y=50
-    let event = PointerEvent {
-        id: PointerId::MOUSE,
-        global_pos: (100.0, 50.0),
-        local_pos: (100.0, 50.0),
-        kind: PointerEventKind::Down,
-        button: Some(PointerButton::Primary),
-        modifiers: Modifiers::default(),
-        pointer_type: PointerType::Mouse,
+    let event = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: Point::new(100.0, 50.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
     };
 
-    #[allow(deprecated)]
-    router.route_pointer_event(&mut tree, event, &mut domain_state);
+    router.route_input_event(
+        &mut tree,
+        event,
+        Some(scroll_node),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     let tracking_data = tree.node(tracking_node).unwrap();
     let tracking = tracking_data

@@ -233,7 +233,11 @@ fn main() {
                             // Black windows are EXPECTED — see docs/MWA-AUDIT-REPORT.md § 4.
                             // To render UI: create WidgetTree + run_single_frame() per window.
                             let scene = halcyon::core::scene::SceneGraph::new();
-                            let draw_plan = draw_plan_builder.build_multi(&scene, snapshot);
+                            // RFC-HAL-163: Create per-surface scene map
+                            let surface_scenes: HashMap<_, _> =
+                                snapshot.iter().map(|s| (s.id, scene.clone())).collect();
+                            let draw_plan =
+                                draw_plan_builder.build_multi(&surface_scenes, snapshot);
 
                             // Render via compile_multi/render_multi
                             match renderer.compile_multi(&draw_plan) {

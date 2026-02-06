@@ -9,8 +9,8 @@
 // Stage 1 scope: capture manager logic only, no gesture arbitration.
 
 use halcyon::core::event::{
-    CaptureError, EventPhase, PointerButton, PointerCaptureManager, PointerEvent, PointerEventKind,
-    PointerId, PointerType,
+    CaptureError, EventPhase, InteractionDomainState, PointerButton, PointerCaptureManager,
+    PointerEvent, PointerEventKind, PointerId, PointerType,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
@@ -99,6 +99,7 @@ impl Widget for CaptureTestWidget {
                 PointerEventKind::Scroll { .. } => "scroll",
                 PointerEventKind::DoubleClick => "double",
                 PointerEventKind::TripleClick => "triple",
+                PointerEventKind::DragStart => "dragstart",
             };
             self.received_events
                 .borrow_mut()
@@ -238,6 +239,7 @@ fn capture_blocks_other_widgets() {
     );
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // 1. Press down on Widget A (x=50, y=50) - A receives and captures
     #[allow(deprecated)]
@@ -250,11 +252,15 @@ fn capture_blocks_other_widgets() {
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
             pointer_type: PointerType::Mouse,
+            id: PointerId::MOUSE,
         },
+        &mut domain_state,
     );
 
     assert!(
-        router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        domain_state
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE),
         "A should have capture after down"
     );
 
@@ -273,7 +279,9 @@ fn capture_blocks_other_widgets() {
             button: None,
             modifiers: Default::default(),
             pointer_type: PointerType::Mouse,
+            id: PointerId::MOUSE,
         },
+        &mut domain_state,
     );
 
     // Widget A should receive the move event (routing bypass)
@@ -317,6 +325,7 @@ fn pointer_up_delivered_after_leave() {
     );
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // 1. Press down on Widget A - captures
     #[allow(deprecated)]
@@ -329,10 +338,16 @@ fn pointer_up_delivered_after_leave() {
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
             pointer_type: PointerType::Mouse,
+            id: PointerId::MOUSE,
         },
+        &mut domain_state,
     );
 
-    assert!(router.pointer_capture_manager.is_captured(PointerId::MOUSE));
+    assert!(
+        domain_state
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE)
+    );
 
     events_a.borrow_mut().clear();
 
@@ -348,7 +363,9 @@ fn pointer_up_delivered_after_leave() {
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
             pointer_type: PointerType::Mouse,
+            id: PointerId::MOUSE,
         },
+        &mut domain_state,
     );
 
     // INV-PC6: Widget A must receive pointer-up
@@ -377,6 +394,7 @@ fn capture_released_on_up() {
     );
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // 1. Press down on Widget A - captures
     #[allow(deprecated)]
@@ -389,11 +407,15 @@ fn capture_released_on_up() {
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
             pointer_type: PointerType::Mouse,
+            id: PointerId::MOUSE,
         },
+        &mut domain_state,
     );
 
     assert!(
-        router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        domain_state
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE),
         "Should have capture after down"
     );
 
@@ -408,15 +430,19 @@ fn capture_released_on_up() {
             button: Some(PointerButton::Primary),
             modifiers: Default::default(),
             pointer_type: PointerType::Mouse,
+            id: PointerId::MOUSE,
         },
+        &mut domain_state,
     );
 
     assert!(
-        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        !domain_state
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE),
         "Capture should be released after pointer up"
     );
     assert_eq!(
-        router
+        domain_state
             .pointer_capture_manager
             .current_capture(PointerId::MOUSE),
         None

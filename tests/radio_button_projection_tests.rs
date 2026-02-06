@@ -1,12 +1,15 @@
 // RFC-HAL-131 Stage 1: RadioButton Projection Tests
 // Tests for the projection widget (not reducer — see radio_group_reducer_tests.rs).
 
+use std::collections::HashMap;
+
 use halcyon::core::math::RectF;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::PaintContext;
 use halcyon::core::widget_tree::WidgetTree;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+use halcyon::utils::id::TreeWidgetId;
 use halcyon::widgets::radio_button::RadioButton;
 use halcyon::widgets::radio_group::{RadioGroupState, RadioId};
 
@@ -279,8 +282,8 @@ fn paint_does_not_mutate_button() {
     };
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let active_layout_transitions =
-        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
+    let mut overlay_hit_regions = Vec::new();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
@@ -288,7 +291,8 @@ fn paint_does_not_mutate_button() {
         &mut text_engine,
         0,
         &timeline,
-        &active_layout_transitions,
+        &interpolated_rects,
+        &mut overlay_hit_regions,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
@@ -320,8 +324,8 @@ fn paint_does_not_mutate_group_state() {
     let group_snapshot = group.clone();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let active_layout_transitions =
-        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
+    let mut overlay_hit_regions = Vec::new();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
@@ -329,7 +333,8 @@ fn paint_does_not_mutate_group_state() {
         &mut text_engine,
         0,
         &timeline,
-        &active_layout_transitions,
+        &interpolated_rects,
+        &mut overlay_hit_regions,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 

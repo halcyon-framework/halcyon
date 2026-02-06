@@ -10,17 +10,21 @@
 // Stage 3 scope: arbitration and commit, no axis locking or gesture mechanics.
 
 use halcyon::core::event::{
-    EventPhase, GestureArbiter, GestureCommitError, GestureKind, GestureRegistry, PointerButton,
-    PointerEvent, PointerEventKind, PointerId, PointerType,
+    EventPhase, FusedInputEvent, GestureArbiter, GestureCommitError, GestureKind, GestureRegistry,
+    InteractionDomainState, PointerButton, PointerDevice, PointerEvent, PointerEventKind,
+    PointerId, PointerType, WindowId,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
 
 // ============================================================================
 // Test Widget: Registers candidates and requests commit
@@ -131,6 +135,7 @@ impl Widget for CommitTestWidget {
                 PointerEventKind::Scroll { .. } => "scroll",
                 PointerEventKind::DoubleClick => "double",
                 PointerEventKind::TripleClick => "triple",
+                PointerEventKind::DragStart => "dragstart",
             };
             self.state
                 .borrow_mut()
@@ -399,9 +404,10 @@ fn priority_resolution_is_deterministic() {
 /// No commit request = no commit, even if candidates exist.
 #[test]
 fn commit_requires_explicit_request() {
+    let _guard = LayoutAuthorityGuard::enter();
     let state = Rc::new(RefCell::new(CommitTestState::default()));
 
-    let (mut tree, _root, _id) = setup_single_widget(
+    let (mut tree, root, _id) = setup_single_widget(
         state.clone(),
         Some(GestureKind::Drag), // Registers candidate
         false,                   // Does NOT request commit on move
@@ -409,48 +415,60 @@ fn commit_requires_explicit_request() {
     );
 
     let mut router = EventRouter::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Pointer down - registers candidate
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    router.route_input_event(
         &mut tree,
-        PointerEvent {
-            global_pos: (50.0, 50.0),
-            local_pos: (50.0, 50.0),
-            kind: PointerEventKind::Down,
-            button: Some(PointerButton::Primary),
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(50.0, 50.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
         },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
     );
 
     // Verify candidate registered
     assert!(
-        router.gesture_registry.has_candidates(PointerId::MOUSE),
+        domain_state
+            .gesture_registry
+            .has_candidates(PointerId::MOUSE),
         "Candidate should be registered"
     );
 
     // Move beyond threshold - but widget does NOT request commit
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    router.route_input_event(
         &mut tree,
-        PointerEvent {
-            global_pos: (60.0, 60.0),
-            local_pos: (60.0, 60.0),
-            kind: PointerEventKind::Move,
-            button: None,
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
+        FusedInputEvent::PointerMove {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(60.0, 60.0),
+            delta: (10.0, 10.0),
+            device: PointerDevice::Mouse,
+            buttons: halcyon::core::event::PointerButtonsState::default(),
         },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
     );
 
     // No commit should have happened
     assert!(
-        !router.gesture_registry.is_committed(PointerId::MOUSE),
+        !domain_state.gesture_registry.is_committed(PointerId::MOUSE),
         "No commit without explicit request"
     );
     assert!(
-        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        !domain_state
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE),
         "No capture without commit"
     );
     assert!(
@@ -466,9 +484,10 @@ fn commit_requires_explicit_request() {
 /// INV-GA6: On commit, pointer is captured for the winning widget.
 #[test]
 fn commit_triggers_capture() {
+    let _guard = LayoutAuthorityGuard::enter();
     let state = Rc::new(RefCell::new(CommitTestState::default()));
 
-    let (mut tree, _root, widget_id) = setup_single_widget(
+    let (mut tree, root, widget_id) = setup_single_widget(
         state.clone(),
         Some(GestureKind::Drag), // Registers candidate
         true,                    // Requests commit on move
@@ -476,54 +495,68 @@ fn commit_triggers_capture() {
     );
 
     let mut router = EventRouter::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Verify no capture initially
     assert!(
-        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        !domain_state
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE),
         "No capture before commit"
     );
 
     // Pointer down - registers candidate
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    router.route_input_event(
         &mut tree,
-        PointerEvent {
-            global_pos: (50.0, 50.0),
-            local_pos: (50.0, 50.0),
-            kind: PointerEventKind::Down,
-            button: Some(PointerButton::Primary),
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(50.0, 50.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
         },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
     );
 
     // Still no capture (registration doesn't capture)
     assert!(
-        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        !domain_state
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE),
         "No capture from registration"
     );
 
     // Move beyond threshold - widget requests commit
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    router.route_input_event(
         &mut tree,
-        PointerEvent {
-            global_pos: (60.0, 60.0),
-            local_pos: (60.0, 60.0),
-            kind: PointerEventKind::Move,
-            button: None,
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
+        FusedInputEvent::PointerMove {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(60.0, 60.0),
+            delta: (10.0, 10.0),
+            device: PointerDevice::Mouse,
+            buttons: halcyon::core::event::PointerButtonsState::default(),
         },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
     );
 
     // INV-GA6: Capture should now be active
     assert!(
-        router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        domain_state
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE),
         "Pointer should be captured after commit"
     );
     assert!(
-        router
+        domain_state
             .pointer_capture_manager
             .is_captured_by(PointerId::MOUSE, widget_id),
         "Capture should be held by the committing widget"
@@ -585,10 +618,11 @@ fn losers_are_cancelled() {
 /// No commit means no capture - candidates alone don't trigger capture.
 #[test]
 fn no_commit_no_capture() {
+    let _guard = LayoutAuthorityGuard::enter();
     let state_a = Rc::new(RefCell::new(CommitTestState::default()));
     let state_b = Rc::new(RefCell::new(CommitTestState::default()));
 
-    let (mut tree, _root, _id_a, _id_b) = setup_two_widgets(
+    let (mut tree, root, _id_a, _id_b) = setup_two_widgets(
         state_a.clone(),
         state_b.clone(),
         Some(GestureKind::Drag),   // A registers Drag
@@ -598,52 +632,66 @@ fn no_commit_no_capture() {
     );
 
     let mut router = EventRouter::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Pointer down on A
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    router.route_input_event(
         &mut tree,
-        PointerEvent {
-            global_pos: (50.0, 50.0),
-            local_pos: (50.0, 50.0),
-            kind: PointerEventKind::Down,
-            button: Some(PointerButton::Primary),
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(50.0, 50.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
         },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
     );
 
     // Candidates registered, but no capture
     assert!(
-        router.gesture_registry.has_candidates(PointerId::MOUSE),
+        domain_state
+            .gesture_registry
+            .has_candidates(PointerId::MOUSE),
         "Candidates should exist"
     );
     assert!(
-        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        !domain_state
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE),
         "No capture without commit"
     );
 
     // Move around (no commit request)
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    router.route_input_event(
         &mut tree,
-        PointerEvent {
-            global_pos: (100.0, 50.0),
-            local_pos: (100.0, 50.0),
-            kind: PointerEventKind::Move,
-            button: None,
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
+        FusedInputEvent::PointerMove {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(100.0, 50.0),
+            delta: (50.0, 0.0),
+            device: PointerDevice::Mouse,
+            buttons: halcyon::core::event::PointerButtonsState::default(),
         },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
     );
 
     // Still no capture
     assert!(
-        !router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        !domain_state
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE),
         "No capture without explicit commit request"
     );
     assert!(
-        !router.gesture_registry.is_committed(PointerId::MOUSE),
+        !domain_state.gesture_registry.is_committed(PointerId::MOUSE),
         "No commit without explicit request"
     );
 }
@@ -818,6 +866,7 @@ impl Widget for PriorityTestWidget {
                 PointerEventKind::Scroll { .. } => "scroll",
                 PointerEventKind::DoubleClick => "double",
                 PointerEventKind::TripleClick => "triple",
+                PointerEventKind::DragStart => "dragstart",
             };
             self.state
                 .borrow_mut()
@@ -864,6 +913,7 @@ impl Widget for PriorityTestWidget {
 /// the priority-based arbitration must select Resize as the winner.
 #[test]
 fn commit_priority_wins_even_if_lower_priority_requests_first() {
+    let _guard = LayoutAuthorityGuard::enter();
     let state_outer = Rc::new(RefCell::new(CommitTestState::default()));
     let state_inner = Rc::new(RefCell::new(CommitTestState::default()));
 
@@ -918,23 +968,28 @@ fn commit_priority_wins_even_if_lower_priority_requests_first() {
     let inner_widget_id = tree.node(inner).unwrap().id;
 
     let mut router = EventRouter::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Pointer down at (50, 50) - hits Inner, but Outer sees it in Capture/Bubble
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    router.route_input_event(
         &mut tree,
-        PointerEvent {
-            global_pos: (50.0, 50.0),
-            local_pos: (50.0, 50.0),
-            kind: PointerEventKind::Down,
-            button: Some(PointerButton::Primary),
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(50.0, 50.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
         },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
     );
 
     // Both widgets should have registered candidates
-    let candidates = router.gesture_registry.candidates(PointerId::MOUSE);
+    let candidates = domain_state.gesture_registry.candidates(PointerId::MOUSE);
     assert_eq!(
         candidates.len(),
         2,
@@ -950,27 +1005,30 @@ fn commit_priority_wins_even_if_lower_priority_requests_first() {
     );
 
     // Move pointer beyond threshold - both widgets request commit
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    router.route_input_event(
         &mut tree,
-        PointerEvent {
-            global_pos: (60.0, 60.0),
-            local_pos: (60.0, 60.0),
-            kind: PointerEventKind::Move,
-            button: None,
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
+        FusedInputEvent::PointerMove {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(60.0, 60.0),
+            delta: (10.0, 10.0),
+            device: PointerDevice::Mouse,
+            buttons: halcyon::core::event::PointerButtonsState::default(),
         },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
     );
 
     // INV-GA4: Resize (priority 0) must win over Scroll (priority 2)
     assert!(
-        router.gesture_registry.is_committed(PointerId::MOUSE),
+        domain_state.gesture_registry.is_committed(PointerId::MOUSE),
         "A gesture should have committed"
     );
 
     // INV-GA7: Losers are structurally removed - only winner remains
-    let remaining = router.gesture_registry.candidates(PointerId::MOUSE);
+    let remaining = domain_state.gesture_registry.candidates(PointerId::MOUSE);
     assert_eq!(
         remaining.len(),
         1,
@@ -984,11 +1042,13 @@ fn commit_priority_wins_even_if_lower_priority_requests_first() {
 
     // INV-GA6: Pointer capture should be held by the Resize widget (inner)
     assert!(
-        router.pointer_capture_manager.is_captured(PointerId::MOUSE),
+        domain_state
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE),
         "Pointer should be captured after commit"
     );
     assert!(
-        router
+        domain_state
             .pointer_capture_manager
             .is_captured_by(PointerId::MOUSE, inner_widget_id),
         "Capture should be held by the Resize widget (inner)"

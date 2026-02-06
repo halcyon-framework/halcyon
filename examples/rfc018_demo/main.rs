@@ -18,6 +18,7 @@ use halcyon::prelude::*;
 use halcyon::renderer::DrawPlanBuilder;
 use halcyon::widgets::screen_host::ScreenHost;
 use screens::MainScreen;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc;
 use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};
@@ -210,8 +211,14 @@ fn main() {
 
                                 // RFC-HAL-084: Build phase
                                 // RFC-HAL-081B: Use frame's surface_stack (MultiSurfaceContract)
+                                // RFC-HAL-163: Create per-surface scene map
+                                let surface_scenes: HashMap<_, _> = frame
+                                    .surface_stack
+                                    .iter()
+                                    .filter_map(|s| Some((s.id, frame.scene.clone())))
+                                    .collect();
                                 let draw_plan = draw_plan_builder
-                                    .build_multi(&frame.scene, frame.surface_stack.clone());
+                                    .build_multi(&surface_scenes, frame.surface_stack.clone());
                                 // RFC-HAL-084: Compile phase (multi-target)
                                 match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {

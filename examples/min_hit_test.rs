@@ -4,8 +4,11 @@
 // No GUI - pure layout/paint/hit-test verification
 
 use halcyon::core::animation::Timeline;
+use halcyon::core::math::RectF;
 use halcyon::prelude::*;
 use halcyon::replace_widget;
+use halcyon::utils::id::TreeWidgetId;
+use std::collections::HashMap;
 
 fn main() {
     // Enable logging
@@ -48,9 +51,8 @@ fn main() {
     // Paint traversal (logs will show absolute coordinate computation)
     // RFC-HAL-021 Stage 3: Create a timeline for paint (no animations in this example)
     let timeline = Timeline::new();
-    // RFC-HAL-078 Stage 3: Empty ActiveLayoutTransitions for single-frame paint
-    let active_layout_transitions =
-        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    // RFC-HAL-078 Stage 3: Empty interpolated rects for single-frame paint
+    let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
     let _scene = paint_tree(
         &tree,
         root,
@@ -58,7 +60,7 @@ fn main() {
         &mut text_engine_stub,
         0,
         &timeline,
-        &active_layout_transitions,
+        &interpolated_rects,
     );
     println!("Paint complete\n");
 
@@ -151,9 +153,10 @@ fn build_extended_tree() -> WidgetTree {
 fn print_tree_rects(tree: &WidgetTree, node_id: NodeId, depth: usize) {
     if let Some(node) = tree.node(node_id) {
         let indent = "  ".repeat(depth);
+        let rect = tree.get_rect(node_id).unwrap_or_default();
         println!(
             "{}WidgetId({}) rect=({:.1}, {:.1}, {:.1}x{:.1})",
-            indent, node.id.0, node.rect.x, node.rect.y, node.rect.width, node.rect.height
+            indent, node.id.0, rect.x, rect.y, rect.width, rect.height
         );
 
         let children = tree.children(node_id);
@@ -201,8 +204,20 @@ impl halcyon::core::text_engine::TextEngine for StubTextEngine {
         _run: &halcyon::core::text_engine::GlyphRun,
         _x: f32,
         _y: f32,
-        _color: halcyon::core::scene::Color,
-        _builder: &mut halcyon::core::scene::SceneBuilder,
+        _color: halcyon::core::paint::Color,
+        _sink: &mut dyn halcyon::core::paint::PaintSink,
+    ) {
+        // No-op for testing
+    }
+
+    fn draw_with_backgrounds(
+        &mut self,
+        _run: &halcyon::core::text_engine::GlyphRun,
+        _x: f32,
+        _y: f32,
+        _color: halcyon::core::paint::Color,
+        _backgrounds: Vec<halcyon::core::paint::TextBackgroundSpan>,
+        _sink: &mut dyn halcyon::core::paint::PaintSink,
     ) {
         // No-op for testing
     }

@@ -9,8 +9,7 @@
 // Stage 6 scope: Multi-pointer independence, isolation, and explicit cancellation.
 
 use halcyon::core::event::{
-    CancellationReason, GestureAxis, GestureKind, GestureRegistry, PointerCaptureManager,
-    PointerId, PointerType,
+    GestureAxis, GestureKind, GestureRegistry, PointerCaptureManager, PointerId, PointerType,
 };
 use halcyon::utils::id::TreeWidgetId;
 

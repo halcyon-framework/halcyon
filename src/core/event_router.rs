@@ -1872,6 +1872,15 @@ impl EventRouter {
             return;
         }
 
+        // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY: When entering focus (old_focus == None),
+        // ensure any stale pending_focus_reveal is cleared. This can happen when:
+        // 1. Focus was cleared explicitly (via clear_focus)
+        // 2. Focus was cleared implicitly (via rebuild_focus_chain when widget left scope)
+        // In both cases, the pending reveal is no longer valid.
+        if old_focus.is_none() {
+            self.pending_focus_reveal = None;
+        }
+
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
 
@@ -1981,6 +1990,9 @@ impl EventRouter {
                     );
                 }
             }
+            // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY: Clear pending focus reveal when focus is cleared.
+            // The reveal target is no longer valid since focus has been cleared.
+            self.pending_focus_reveal = None;
         }
     }
 

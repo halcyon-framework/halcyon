@@ -4,6 +4,7 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::layout::FlexParams;
+use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::replace_widget;

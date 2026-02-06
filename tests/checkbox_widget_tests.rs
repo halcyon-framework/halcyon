@@ -5,7 +5,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use halcyon::core::event::{
-    Event, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerType,
+    Event, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
+    PointerType,
 };
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::RectF;
@@ -199,8 +200,9 @@ fn paint_does_not_mutate_state() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let active_layout_transitions =
-        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> =
+        std::collections::HashMap::new();
+    let mut overlay_hit_regions = Vec::new();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
@@ -208,7 +210,8 @@ fn paint_does_not_mutate_state() {
         &mut text_engine,
         0,
         &timeline,
-        &active_layout_transitions,
+        &interpolated_rects,
+        &mut overlay_hit_regions,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
@@ -232,8 +235,9 @@ fn paint_does_not_mutate_state_with_focus() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let active_layout_transitions =
-        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> =
+        std::collections::HashMap::new();
+    let mut overlay_hit_regions = Vec::new();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
@@ -241,7 +245,8 @@ fn paint_does_not_mutate_state_with_focus() {
         &mut text_engine,
         0,
         &timeline,
-        &active_layout_transitions,
+        &interpolated_rects,
+        &mut overlay_hit_regions,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
@@ -283,6 +288,7 @@ fn emission_path_only_on_toggle() {
 
 fn make_pointer_down(x: f32, y: f32) -> Event {
     Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (x, y),
         local_pos: (x, y),
         kind: PointerEventKind::Down,
@@ -294,6 +300,7 @@ fn make_pointer_down(x: f32, y: f32) -> Event {
 
 fn make_pointer_up(x: f32, y: f32) -> Event {
     Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (x, y),
         local_pos: (x, y),
         kind: PointerEventKind::Up,
@@ -668,8 +675,9 @@ fn paint_does_not_emit() {
     let mut text_engine = FontManagerTextEngine::new();
 
     let timeline = halcyon::core::animation::Timeline::new();
-    let active_layout_transitions =
-        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> =
+        std::collections::HashMap::new();
+    let mut overlay_hit_regions = Vec::new();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
@@ -677,7 +685,8 @@ fn paint_does_not_emit() {
         &mut text_engine,
         0,
         &timeline,
-        &active_layout_transitions,
+        &interpolated_rects,
+        &mut overlay_hit_regions,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
     checkbox.paint(&mut cx, rect, &[]);

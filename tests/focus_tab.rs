@@ -1,12 +1,17 @@
 // RFC-HAL-038 Stage 2: Tab Navigation Tests
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::{FusedInputEvent, KeyCode, Modifiers, PointerButton, PointerDevice};
+use halcyon::core::event::{
+    FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice,
+    WindowId,
+};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -150,6 +155,7 @@ impl Widget for ContainerWidget {
 
 fn tab_key_event(shift: bool) -> FusedInputEvent {
     FusedInputEvent::KeyDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Tab,
         modifiers: Modifiers {
@@ -218,34 +224,66 @@ fn setup_three_focusable_widgets(
 
 #[test]
 fn test_tab_focus_forward() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let (mut tree, root, id_a, id_b, id_c) = setup_three_focusable_widgets(events.clone());
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Focus on A via click
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     events.borrow_mut().clear();
 
-    // Tab: A → B
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_b));
+    // Tab: A -> B
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_b));
 
-    // Tab: B → C
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_c));
+    // Tab: B -> C
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_c));
 
-    // Tab: C → A (wrap around)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    // Tab: C -> A (wrap around)
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Verify lifecycle events
     {
@@ -280,34 +318,66 @@ fn test_tab_focus_forward() {
 
 #[test]
 fn test_tab_focus_backward() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let (mut tree, root, id_a, id_b, id_c) = setup_three_focusable_widgets(events.clone());
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Focus on C via click
     let click_c = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(270.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_c, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_c));
+    router.route_input_event(
+        &mut tree,
+        click_c,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_c));
 
     events.borrow_mut().clear();
 
-    // Shift+Tab: C → B
-    router.route_input_event(&mut tree, tab_key_event(true), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_b));
+    // Shift+Tab: C -> B
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(true),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_b));
 
-    // Shift+Tab: B → A
-    router.route_input_event(&mut tree, tab_key_event(true), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    // Shift+Tab: B -> A
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(true),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
-    // Shift+Tab: A → C (wrap around)
-    router.route_input_event(&mut tree, tab_key_event(true), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_c));
+    // Shift+Tab: A -> C (wrap around)
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(true),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_c));
 }
 
 // ============================================================================
@@ -316,26 +386,43 @@ fn test_tab_focus_backward() {
 
 #[test]
 fn test_tab_when_none_focused() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let (mut tree, root, id_a, _id_b, id_c) = setup_three_focusable_widgets(events.clone());
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // No focus initially
-    assert_eq!(router.focus_manager.focused(), None);
+    assert_eq!(domain_state.focus_manager.focused(), None);
 
-    // Tab with no focus → first focusable (A)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    // Tab with no focus -> first focusable (A)
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Clear focus
-    router.clear_focus(&mut tree);
-    assert_eq!(router.focus_manager.focused(), None);
+    router.clear_focus(&mut tree, &mut domain_state);
+    assert_eq!(domain_state.focus_manager.focused(), None);
 
     events.borrow_mut().clear();
 
-    // Shift+Tab with no focus → last focusable (C)
-    router.route_input_event(&mut tree, tab_key_event(true), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_c));
+    // Shift+Tab with no focus -> last focusable (C)
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(true),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_c));
 }
 
 // ============================================================================
@@ -344,6 +431,7 @@ fn test_tab_when_none_focused() {
 
 #[test]
 fn test_tab_single_focusable() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -366,23 +454,40 @@ fn test_tab_single_focusable() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Focus A
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     events.borrow_mut().clear();
 
-    // Tab on single focusable → stays on A (no-op, but still valid)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    // Tab on single focusable -> stays on A (no-op, but still valid)
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // No blur/focus events because we're moving to the same widget
     // (request_focus detects same widget and returns (None, None))
@@ -402,20 +507,31 @@ fn test_tab_single_focusable() {
 
 #[test]
 fn test_focus_removed_node() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let (mut tree, root, id_a, id_b, _id_c) = setup_three_focusable_widgets(events.clone());
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Focus on B
     let click_b = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(160.0, 25.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_b, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_b));
+    router.route_input_event(
+        &mut tree,
+        click_b,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_b));
 
     // Find B's NodeId
     let b_node_id = tree.find_node_by_widget_id(id_b).unwrap();
@@ -424,16 +540,23 @@ fn test_focus_removed_node() {
     tree.remove_node(b_node_id);
 
     // Rebuild focus chain - should detect B is gone and clear focus
-    router.focus_manager.rebuild_focus_chain(&tree, root);
+    domain_state.focus_manager.rebuild_focus_chain(&tree, root);
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         None,
         "Focus should be cleared when focused widget is removed"
     );
 
     // Tab should now focus first available (A)
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 }
 
 // ============================================================================
@@ -442,6 +565,7 @@ fn test_focus_removed_node() {
 
 #[test]
 fn test_tab_empty_focus_chain() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
 
     // Root container only (non-focusable)
@@ -453,12 +577,28 @@ fn test_tab_empty_focus_chain() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
-    // Tab with no focusable widgets → nothing happens
-    router.route_input_event(&mut tree, tab_key_event(false), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), None);
+    // Tab with no focusable widgets -> nothing happens
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(false),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), None);
 
-    // Shift+Tab with no focusable widgets → nothing happens
-    router.route_input_event(&mut tree, tab_key_event(true), Some(root), None);
-    assert_eq!(router.focus_manager.focused(), None);
+    // Shift+Tab with no focusable widgets -> nothing happens
+    router.route_input_event(
+        &mut tree,
+        tab_key_event(true),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), None);
 }

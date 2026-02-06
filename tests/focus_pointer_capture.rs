@@ -9,12 +9,13 @@
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::{
-    Event, EventPhase, FusedInputEvent, InteractionDomainState, Modifiers, PointerButton,
-    PointerDevice, PointerEvent, PointerEventKind, WindowId,
+    Event, EventPhase, FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice,
+    PointerEventKind, WindowId,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
@@ -242,6 +243,7 @@ fn setup_capture_test() -> (
 
 #[test]
 fn test_primary_press_captures_and_focuses() {
+    let _guard = LayoutAuthorityGuard::enter();
     let (
         mut tree,
         mut router,
@@ -312,6 +314,7 @@ fn test_primary_press_captures_and_focuses() {
 
 #[test]
 fn test_capture_prevents_focus_steal() {
+    let _guard = LayoutAuthorityGuard::enter();
     let (
         mut tree,
         mut router,
@@ -392,6 +395,7 @@ fn test_capture_prevents_focus_steal() {
 
 #[test]
 fn test_right_click_during_capture_does_nothing() {
+    let _guard = LayoutAuthorityGuard::enter();
     let (
         mut tree,
         mut router,
@@ -467,6 +471,7 @@ fn test_right_click_during_capture_does_nothing() {
 
 #[test]
 fn test_drag_outside_does_not_blur() {
+    let _guard = LayoutAuthorityGuard::enter();
     let (
         mut tree,
         mut router,
@@ -540,6 +545,7 @@ fn test_drag_outside_does_not_blur() {
 
 #[test]
 fn test_release_ends_capture_but_keeps_focus() {
+    let _guard = LayoutAuthorityGuard::enter();
     let (
         mut tree,
         mut router,

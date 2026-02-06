@@ -299,8 +299,9 @@ fn paint_emits_nothing() {
     let mut text_engine = FontManagerTextEngine::new();
     let mut scene = SceneBuilder::new();
     let timeline = halcyon::core::animation::Timeline::new();
-    let active_layout_transitions =
-        halcyon::core::layout_transition::ActiveLayoutTransitions::new();
+    let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> =
+        std::collections::HashMap::new();
+    let mut overlay_hit_regions = Vec::new();
     let mut paint_cx = PaintContext::new(
         &tree,
         &mut scene,
@@ -308,7 +309,8 @@ fn paint_emits_nothing() {
         &mut text_engine,
         0,
         &timeline,
-        &active_layout_transitions,
+        &interpolated_rects,
+        &mut overlay_hit_regions,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 60.0);
     group.paint(&mut paint_cx, rect, &[]);

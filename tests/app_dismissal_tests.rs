@@ -13,7 +13,9 @@
 // ============================================================================
 
 use halcyon::core::app::{AppContext, AppRoot, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode, Modifiers, PointerButton, PointerDevice};
+use halcyon::core::event::{
+    FusedInputEvent, KeyCode, Modifiers, PointerButton, PointerDevice, WindowId,
+};
 use halcyon::core::math::{Point, RectF};
 use halcyon::core::overlay_root::DismissPolicy;
 use halcyon::core::theme::Theme;
@@ -104,6 +106,7 @@ fn create_app_root() -> (AppRoot, WidgetTree) {
 
 fn make_esc_event() -> FusedInputEvent {
     FusedInputEvent::KeyDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Escape,
         modifiers: Modifiers::default(),
@@ -113,6 +116,7 @@ fn make_esc_event() -> FusedInputEvent {
 
 fn make_pointer_down(pos: Point) -> FusedInputEvent {
     FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos,
         device: PointerDevice::Mouse,
@@ -372,6 +376,7 @@ fn s41_outside_click_only_on_pointer_down() {
 
     // Send PointerMove outside - should NOT dismiss
     let move_event = FusedInputEvent::PointerMove {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(100.0, 100.0),
         delta: (0.0, 0.0),
@@ -388,6 +393,7 @@ fn s41_outside_click_only_on_pointer_down() {
 
     // Send PointerUp outside - should NOT dismiss
     let up_event = FusedInputEvent::PointerUp {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(100.0, 100.0),
         device: PointerDevice::Mouse,

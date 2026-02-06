@@ -1,12 +1,17 @@
 // RFC-HAL-038 Stage 7: Hover Lifecycle Tests
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::{FusedInputEvent, PointerButton, PointerButtonsState, PointerDevice};
+use halcyon::core::event::{
+    FusedInputEvent, InteractionDomainState, PointerButton, PointerButtonsState, PointerDevice,
+    WindowId,
+};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::WidgetInternalId;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -170,6 +175,7 @@ impl Widget for ScopeWidget {
 
 fn pointer_move_event(x: f32, y: f32) -> FusedInputEvent {
     FusedInputEvent::PointerMove {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(x, y),
         delta: (0.0, 0.0),
@@ -180,6 +186,7 @@ fn pointer_move_event(x: f32, y: f32) -> FusedInputEvent {
 
 fn pointer_down_event(x: f32, y: f32) -> FusedInputEvent {
     FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(x, y),
         device: PointerDevice::Mouse,
@@ -190,6 +197,7 @@ fn pointer_down_event(x: f32, y: f32) -> FusedInputEvent {
 
 fn pointer_up_event(x: f32, y: f32) -> FusedInputEvent {
     FusedInputEvent::PointerUp {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(x, y),
         device: PointerDevice::Mouse,
@@ -203,6 +211,7 @@ fn pointer_up_event(x: f32, y: f32) -> FusedInputEvent {
 
 #[test]
 fn test_hover_enter_and_leave_basic() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -225,12 +234,21 @@ fn test_hover_enter_and_leave_basic() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Initially no hover
-    assert!(router.hovered().is_none());
+    assert!(router.hovered(&domain_state).is_none());
 
     // Move into widget_a
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(50.0, 30.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Should have hover enter
     let evts = events.borrow();
@@ -239,14 +257,16 @@ fn test_hover_enter_and_leave_basic() {
     drop(evts);
 
     // Verify router tracks hover
-    assert!(router.hovered().is_some());
+    assert!(router.hovered(&domain_state).is_some());
 
     // Move outside all widgets (but still in root container area)
     router.route_input_event(
         &mut tree,
         pointer_move_event(200.0, 200.0),
         Some(root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
 
     // Should have hover leave
@@ -261,6 +281,7 @@ fn test_hover_enter_and_leave_basic() {
 
 #[test]
 fn test_hover_changes_between_siblings() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -290,12 +311,28 @@ fn test_hover_changes_between_siblings() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Move into widget_a
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(50.0, 30.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Move directly to widget_b (no gap)
-    router.route_input_event(&mut tree, pointer_move_event(180.0, 30.0), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(180.0, 30.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Should see: enter_a, leave_a, enter_b
     let evts = events.borrow();
@@ -311,6 +348,7 @@ fn test_hover_changes_between_siblings() {
 
 #[test]
 fn test_hover_respects_scope_boundaries() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -344,15 +382,31 @@ fn test_hover_respects_scope_boundaries() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Push scope (simulating modal open)
-    router.push_focus_scope(scope_node);
+    router.push_focus_scope(scope_node, &mut domain_state);
 
     // First hover over scoped widget (inside scope)
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 120.0), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(50.0, 120.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Now try to hover over global widget (outside scope)
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(50.0, 30.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Should see: enter_scoped, leave_scoped (hover clears, global is outside scope)
     let evts = events.borrow();
@@ -361,7 +415,7 @@ fn test_hover_respects_scope_boundaries() {
     assert_eq!(evts[1], HoverTestEvent::HoverLeave("scoped"));
 
     // Hover should be cleared (global was outside scope)
-    assert!(router.hovered().is_none());
+    assert!(router.hovered(&domain_state).is_none());
 }
 
 // ============================================================================
@@ -370,6 +424,7 @@ fn test_hover_respects_scope_boundaries() {
 
 #[test]
 fn test_hover_clears_on_scope_pop() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -394,19 +449,28 @@ fn test_hover_clears_on_scope_pop() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Push scope
-    router.push_focus_scope(scope_node);
+    router.push_focus_scope(scope_node, &mut domain_state);
 
     // Hover over scoped widget
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 120.0), Some(root), None);
-    assert!(router.hovered().is_some());
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(50.0, 120.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert!(router.hovered(&domain_state).is_some());
 
     // Pop scope (simulating modal close)
-    router.pop_focus_scope(&mut tree);
+    router.pop_focus_scope(&mut tree, &mut domain_state);
 
     // Hover should be cleared (widget was inside popped scope)
-    assert!(router.hovered().is_none());
+    assert!(router.hovered(&domain_state).is_none());
 
     // Should have leave event
     let evts = events.borrow();
@@ -422,6 +486,7 @@ fn test_hover_clears_on_scope_pop() {
 
 #[test]
 fn test_hover_clears_on_move_outside() {
+    let _guard = LayoutAuthorityGuard::enter();
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut tree = WidgetTree::new();
 
@@ -442,17 +507,28 @@ fn test_hover_clears_on_move_outside() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Hover over widget
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root), None);
-    assert!(router.hovered().is_some());
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(50.0, 30.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert!(router.hovered(&domain_state).is_some());
 
     // Move to empty area (only root container, no child widgets)
     router.route_input_event(
         &mut tree,
         pointer_move_event(300.0, 200.0),
         Some(root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
 
     // Hover is now on root (container), which did fire leave on widget
@@ -464,15 +540,16 @@ fn test_hover_clears_on_move_outside() {
 
 // ============================================================================
 // Test 6: Button Visual Hover Correctness
-// Move in → state=Hovered
-// Move out → state=Normal
-// Press → Pressed
-// Move out while pressed → stay Pressed
-// Release → Normal
+// Move in -> state=Hovered
+// Move out -> state=Normal
+// Press -> Pressed
+// Move out while pressed -> stay Pressed
+// Release -> Normal
 // ============================================================================
 
 #[test]
 fn test_button_visual_hover_correctness() {
+    let _guard = LayoutAuthorityGuard::enter();
     use halcyon::widgets::button::{Button, ButtonState};
     use halcyon::widgets::label::Label;
 
@@ -495,6 +572,8 @@ fn test_button_visual_hover_correctness() {
     tree.compute_viewports(root);
 
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Helper to get button state
     let get_state = |tree: &WidgetTree| -> ButtonState {
@@ -506,34 +585,59 @@ fn test_button_visual_hover_correctness() {
     // Initially Normal
     assert_eq!(get_state(&tree), ButtonState::Normal);
 
-    // Move into button → Hovered
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root), None);
+    // Move into button -> Hovered
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(50.0, 30.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(get_state(&tree), ButtonState::Hovered);
 
-    // Move out → Normal
+    // Move out -> Normal
     router.route_input_event(
         &mut tree,
         pointer_move_event(200.0, 200.0),
         Some(root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     assert_eq!(get_state(&tree), ButtonState::Normal);
 
-    // Move back in → Hovered
-    router.route_input_event(&mut tree, pointer_move_event(50.0, 30.0), Some(root), None);
+    // Move back in -> Hovered
+    router.route_input_event(
+        &mut tree,
+        pointer_move_event(50.0, 30.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(get_state(&tree), ButtonState::Hovered);
 
-    // Press → Pressed
-    router.route_input_event(&mut tree, pointer_down_event(50.0, 30.0), Some(root), None);
+    // Press -> Pressed
+    router.route_input_event(
+        &mut tree,
+        pointer_down_event(50.0, 30.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(get_state(&tree), ButtonState::Pressed);
 
-    // Move out while pressed → stays Pressed (per spec)
+    // Move out while pressed -> stays Pressed (per spec)
     // Note: Button's on_hover_leave respects pressed state
     router.route_input_event(
         &mut tree,
         pointer_move_event(200.0, 200.0),
         Some(root),
+        &mut text_engine,
         None,
+        &mut domain_state,
     );
     // The button internal logic handles this via PointerMove during capture
     // For this test, we verify the hover leave doesn't reset pressed state
@@ -546,7 +650,14 @@ fn test_button_visual_hover_correctness() {
         state
     );
 
-    // Release outside → Normal
-    router.route_input_event(&mut tree, pointer_up_event(200.0, 200.0), Some(root), None);
+    // Release outside -> Normal
+    router.route_input_event(
+        &mut tree,
+        pointer_up_event(200.0, 200.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
     assert_eq!(get_state(&tree), ButtonState::Normal);
 }

@@ -3,12 +3,19 @@
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::*;
+use halcyon::core::event::{
+    FusedInputEvent, InteractionDomainState, Modifiers, PointerButton, PointerDevice,
+    PointerEventKind, WindowId,
+};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::WidgetTree;
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::WidgetInternalId;
+use std::time::Instant;
 
 // ============================================================================
 // Test Widget
@@ -116,6 +123,7 @@ impl Widget for TestWidget {
 
 #[test]
 fn test_hit_testing_nested() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
 
     // Create root widget at (0, 0, 100, 100)
@@ -161,8 +169,10 @@ fn test_hit_testing_nested() {
 
 #[test]
 fn test_pointer_capture() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Create two widgets
     let widget1 = Box::new(TestWidget::new(true, false)); // Captures on down
@@ -183,6 +193,7 @@ fn test_pointer_capture() {
 
     // Click on widget1 (should capture)
     let down_event = PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (25.0, 25.0),
         local_pos: (25.0, 25.0),
         kind: PointerEventKind::Down,
@@ -190,14 +201,18 @@ fn test_pointer_capture() {
         modifiers: Modifiers::default(),
         pointer_type: PointerType::Mouse,
     };
-    router.route_pointer_event(&mut tree, down_event);
+    router.route_pointer_event(&mut tree, down_event, &mut domain_state);
 
     // Verify widget1 is captured
-    assert!(router.pointer_capture.is_captured());
-    assert_eq!(router.pointer_capture.captured_widget, Some(root_tree_id));
+    assert!(domain_state.pointer_capture.is_captured());
+    assert_eq!(
+        domain_state.pointer_capture.captured_widget,
+        Some(root_tree_id)
+    );
 
     // Now move pointer over widget2 - should still go to widget1 due to capture
     let move_event = PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (75.0, 25.0), // Over widget2
         local_pos: (75.0, 25.0),
         kind: PointerEventKind::Move,
@@ -205,13 +220,14 @@ fn test_pointer_capture() {
         modifiers: Modifiers::default(),
         pointer_type: PointerType::Mouse,
     };
-    router.route_pointer_event(&mut tree, move_event);
+    router.route_pointer_event(&mut tree, move_event, &mut domain_state);
 
     // Widget1 should receive the move event due to capture
     // (We'd need to inspect widget1's events_received to verify)
 
     // Release
     let up_event = PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (75.0, 25.0),
         local_pos: (75.0, 25.0),
         kind: PointerEventKind::Up,
@@ -219,10 +235,10 @@ fn test_pointer_capture() {
         modifiers: Modifiers::default(),
         pointer_type: PointerType::Mouse,
     };
-    router.route_pointer_event(&mut tree, up_event);
+    router.route_pointer_event(&mut tree, up_event, &mut domain_state);
 
     // Capture should be released
-    assert!(!router.pointer_capture.is_captured());
+    assert!(!domain_state.pointer_capture.is_captured());
 }
 
 // ============================================================================
@@ -232,7 +248,7 @@ fn test_pointer_capture() {
 #[test]
 fn test_focus_switching() {
     let mut tree = WidgetTree::new();
-    let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Create widgets to get TreeWidgetIds
     let widget1 = Box::new(TestWidget::new(false, false));
@@ -244,19 +260,19 @@ fn test_focus_switching() {
     let widget2_tree_id = tree.node(child).unwrap().id;
 
     // No widget focused initially
-    assert_eq!(router.focus_manager.focused(), None);
+    assert_eq!(domain_state.focus_manager.focused(), None);
 
     // Set focus to widget 1
-    router.focus_manager.set_focus(Some(widget1_tree_id));
-    assert_eq!(router.focus_manager.focused(), Some(widget1_tree_id));
+    domain_state.focus_manager.set_focus(Some(widget1_tree_id));
+    assert_eq!(domain_state.focus_manager.focused(), Some(widget1_tree_id));
 
     // Switch focus to widget 2
-    router.focus_manager.set_focus(Some(widget2_tree_id));
-    assert_eq!(router.focus_manager.focused(), Some(widget2_tree_id));
+    domain_state.focus_manager.set_focus(Some(widget2_tree_id));
+    assert_eq!(domain_state.focus_manager.focused(), Some(widget2_tree_id));
 
     // Clear focus
-    router.focus_manager.set_focus(None);
-    assert_eq!(router.focus_manager.focused(), None);
+    domain_state.focus_manager.set_focus(None);
+    assert_eq!(domain_state.focus_manager.focused(), None);
 }
 
 // ============================================================================
@@ -298,8 +314,11 @@ fn test_double_click_detection() {
 
 #[test]
 fn test_event_phases() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // Create parent and child
     let parent = Box::new(TestWidget::new(false, false));
@@ -313,17 +332,25 @@ fn test_event_phases() {
     // RFC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
 
-    // Send event to child
-    let event = PointerEvent {
-        global_pos: (30.0, 30.0), // Inside child
-        local_pos: (30.0, 30.0),
-        kind: PointerEventKind::Down,
-        button: Some(PointerButton::Primary),
-        modifiers: Modifiers::default(),
-        pointer_type: PointerType::Mouse,
+    // Send event to child using FusedInputEvent
+    let event = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: Point::new(30.0, 30.0), // Inside child
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
     };
-    router.route_pointer_event(&mut tree, event);
+    router.route_input_event(
+        &mut tree,
+        event,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Both widgets should have received events
     // Parent: Capture phase, then Bubble phase (if not consumed)

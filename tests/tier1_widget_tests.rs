@@ -2,10 +2,12 @@
 
 use halcyon::core::app::layout_tree;
 use halcyon::core::event::{
-    Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerType,
+    Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
+    PointerType,
 };
 use halcyon::core::layout::{Alignment, Constraints, FlexParams};
 use halcyon::core::math::Size;
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{EventContext, Widget};
 use halcyon::core::widget_tree::WidgetTree;
@@ -23,6 +25,7 @@ use halcyon::widgets::scroll_area::ScrollArea;
 
 #[test]
 fn test_flex_row_spacing() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -76,6 +79,7 @@ fn test_flex_row_spacing() {
 
 #[test]
 fn test_flex_column_alignment() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -117,6 +121,7 @@ fn test_flex_column_alignment() {
 
 #[test]
 fn test_fixed_spacer_size() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -155,6 +160,7 @@ fn test_fixed_spacer_size() {
 
 #[test]
 fn test_flex_spacer_absorbs_space() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -212,6 +218,7 @@ fn test_flex_spacer_absorbs_space() {
 
 #[test]
 fn test_button_state_machine() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
 
     // Create root container
@@ -239,6 +246,7 @@ fn test_button_state_machine() {
         false, // has_pointer_capture
     );
     let down_event = Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
         kind: PointerEventKind::Down,
@@ -262,6 +270,7 @@ fn test_button_state_machine() {
         false, // has_pointer_capture
     );
     let up_event = Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (50.0, 50.0),
         local_pos: (50.0, 50.0),
         kind: PointerEventKind::Up,
@@ -280,6 +289,7 @@ fn test_button_state_machine() {
 
 #[test]
 fn test_scroll_area_bounds() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -293,7 +303,7 @@ fn test_scroll_area_bounds() {
 
     // RFC-HAL-087: Add a dummy widget to tree just to get a valid TreeWidgetId
     let dummy = tree.add_child(root, Box::new(Label::new("dummy")), None, 1);
-    let dummy_tree_id = tree.node(dummy).unwrap().id;
+    let _dummy_tree_id = tree.node(dummy).unwrap().id;
 
     // Layout with viewport smaller than content
     let constraints = Constraints::new(0.0, 100.0, 0.0, 100.0);
@@ -325,6 +335,7 @@ fn test_scroll_area_bounds() {
 
 #[test]
 fn test_flex_row_vertical_alignment() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -373,6 +384,7 @@ fn test_flex_row_vertical_alignment() {
 
 #[test]
 fn test_fixed_spacer_horizontal() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -416,6 +428,7 @@ fn test_fixed_spacer_horizontal() {
 
 #[test]
 fn test_alignment_start_row() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -441,6 +454,7 @@ fn test_alignment_start_row() {
 
 #[test]
 fn test_alignment_center_row() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -468,6 +482,7 @@ fn test_alignment_center_row() {
 
 #[test]
 fn test_alignment_end_row() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -494,6 +509,7 @@ fn test_alignment_end_row() {
 
 #[test]
 fn test_alignment_stretch_row() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -530,6 +546,7 @@ fn test_alignment_stretch_row() {
 
 #[test]
 fn test_grow_proportional_distribution() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -573,6 +590,7 @@ fn test_grow_proportional_distribution() {
 
 #[test]
 fn test_shrink_proportional_distribution() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -625,6 +643,7 @@ fn test_shrink_proportional_distribution() {
 
 #[test]
 fn test_spacer_in_row_with_fixed_height() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -664,6 +683,7 @@ fn test_spacer_in_row_with_fixed_height() {
 
 #[test]
 fn test_fixed_spacer_does_not_collapse() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -693,6 +713,7 @@ fn test_fixed_spacer_does_not_collapse() {
 
 #[test]
 fn test_nested_flex_no_cross_pollution() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -730,6 +751,7 @@ fn test_nested_flex_no_cross_pollution() {
 
 #[test]
 fn test_nested_flex_preserves_natural_height() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -775,6 +797,7 @@ fn test_nested_flex_preserves_natural_height() {
 
 #[test]
 fn test_wrap_basic_line_break() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
@@ -829,6 +852,7 @@ fn test_wrap_basic_line_break() {
 
 #[test]
 fn test_wrap_items_grow_to_fill_line() {
+    let _guard = LayoutAuthorityGuard::enter();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
