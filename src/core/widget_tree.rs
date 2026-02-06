@@ -1824,7 +1824,7 @@ impl WidgetTree {
         //   For this specific node, skip Y check since abs_rect.height is artificially limited.
         //   All other nodes use strict containment - their abs_rect reflects actual bounds.
         //
-        // INV-HITTEST-VIRTUALIZING-LEAF: Virtualizing widgets (List2, etc.) have no tree
+        // INV-HITTEST-VIRTUALIZING-LEAF: Virtualizing widgets (List, etc.) have no tree
         // children but DO have viewport-clamped height/width. Detect via content_size overflow:
         // if content_size.height > cached_size.height, the widget has vertical scrollable content.
         // if content_size.width > cached_size.width, the widget has horizontal scrollable content.

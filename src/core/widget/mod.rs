@@ -1224,7 +1224,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Sync scroll offset from ScrollArea (for virtualizing widgets).
     ///
     /// Called by post_layout_sync_scroll_to_lists() to propagate scroll offset
-    /// to widgets that need it for virtualization (List, List2, ListView, etc.).
+    /// to widgets that need it for virtualization (List, ListView, etc.).
     ///
     /// Returns true if the visible range changed (caller may mark layout dirty).
     ///
@@ -1235,7 +1235,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
 
     /// Take and return any pending scroll Y request.
     /// Used by post_layout_resolve_scroll_anchors to handle focus-driven auto-scroll.
-    /// Widgets like List2 and ListViewBody implement this to request scroll reveal
+    /// Widgets like List and ListViewBody implement this to request scroll reveal
     /// after focus changes from keyboard navigation.
     fn take_requested_scroll_y(&mut self) -> Option<f32> {
         None

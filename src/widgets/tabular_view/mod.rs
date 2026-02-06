@@ -616,7 +616,7 @@ impl TabularSubstrate {
 
     /// Set the body viewport.
     ///
-    /// **INV-ROW-GEOM-SINGLE-SOURCE**: Allows external widgets (like List2)
+    /// **INV-ROW-GEOM-SINGLE-SOURCE**: Allows external widgets (like List)
     /// to configure the body viewport for correct hit-testing geometry.
     /// The viewport defines where the body starts (after header) and its size.
     pub fn set_body_viewport(&mut self, viewport: RectF) {
@@ -740,7 +740,7 @@ impl TabularSubstrate {
     /// **INV-TV-ORDERING-PERMUTATION**: `indices` must be a permutation of `0..row_count`.
     /// No duplicates, no out-of-range values. Caller owns ordering policy.
     ///
-    /// For widgets like List2 that don't support sorting, this is identity order `(0..item_count)`.
+    /// For widgets like List that don't support sorting, this is identity order `(0..item_count)`.
     /// For sorted views, this reflects the current sort order.
     pub fn set_sorted_indices(&mut self, indices: Vec<usize>) {
         // INV-TV-ORDERING-PERMUTATION:
@@ -1097,7 +1097,7 @@ impl TabularSubstrate {
     /// Set selection mode.
     ///
     /// Configures how many items can be selected (None/Single/Multi).
-    /// This is the authoritative configuration - List2 and other consumers
+    /// This is the authoritative configuration - List and other consumers
     /// should forward their configuration here.
     pub fn set_selection_mode(&mut self, mode: SelectionMode) {
         self.ordered_selection_state.selection_mode = mode;
@@ -1111,7 +1111,7 @@ impl TabularSubstrate {
     /// Set interaction model.
     ///
     /// Configures whether selection is immediate or transactional.
-    /// This is the authoritative configuration - List2 and other consumers
+    /// This is the authoritative configuration - List and other consumers
     /// should forward their configuration here.
     ///
     /// Note: Cannot be changed after first input event (locked via lock_interaction_model).
@@ -1672,7 +1672,7 @@ impl TabularSubstrate {
     /// caller forgetting to precompute. Postcondition asserts epoch correctness.
     ///
     /// Performance: When tree projection is NOT active, this clones sorted_indices (O(N)).
-    /// For List2's common case (no tree), this is acceptable for typical list sizes.
+    /// For List's common case (no tree), this is acceptable for typical list sizes.
     /// Tree projection case also allocates but must filter/reorder anyway.
     pub(crate) fn effective_row_order(&mut self) -> Vec<usize> {
         // Fast-path validity check: recompute if needed
@@ -1704,7 +1704,7 @@ impl TabularSubstrate {
             indices
         } else {
             // INV-TS-ORDERING-SINGLE-SOURCE: Return sorted_indices — the authoritative ordering.
-            // No inline (0..row_count) generation. List2 or other owners set sorted_indices.
+            // No inline (0..row_count) generation. List or other owners set sorted_indices.
             self.sorted_indices.clone()
         }
     }
@@ -1735,7 +1735,7 @@ impl TabularSubstrate {
     /// then apply the intent normally. Resize passes through.
     pub fn handle_intent(&mut self, intent: &TabularIntent) {
         // NOTE: Interaction model locking is NOT done here.
-        // Locking happens at the input-driven entrypoints (List2::handle_event,
+        // Locking happens at the input-driven entrypoints (List::handle_event,
         // handle_keyboard, handle_projected_action) so that programmatic
         // selection/focus changes do not lock the model.
 
@@ -1768,7 +1768,7 @@ impl TabularSubstrate {
             }
             TabularIntent::Activation(_) => {
                 // RFC-HAL-200: Activation intents are forwarded to the consumer
-                // (ListView, List2, etc.) via callback. The substrate does not
+                // (ListView, List, etc.) via callback. The substrate does not
                 // handle activation directly — it has no knowledge of what
                 // "activate" means for a given row.
             }

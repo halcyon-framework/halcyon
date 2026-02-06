@@ -47,7 +47,7 @@ pub struct ListViewBody<S: DataSource> {
     core: Rc<RefCell<ListViewCore<S>>>,
 
     // =========================================================================
-    // RFC-HAL-135: Drag Selection State (mirrors List2)
+    // RFC-HAL-135: Drag Selection State (mirrors List)
     // Uses RowId (not index) for invariant-safety under reordering.
     //
     // INVARIANTS (P0 hardening):
@@ -236,7 +236,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             // Check if row is focused.
             let is_focused = core.is_row_focused(row_projection.row_id);
 
-            // Background color (matches List2 priority).
+            // Background color (matches List priority).
             let bg_color = if is_selected {
                 if list_focused {
                     list_colors.row_selected

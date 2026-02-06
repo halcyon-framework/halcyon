@@ -1,14 +1,14 @@
 // =============================================================================
-// List2: TabularSubstrate-backed List Widget
+// List: TabularSubstrate-backed List Widget
 // =============================================================================
 //
-// List2 is a real Widget that mirrors List v1's interaction logic structure
+// List is a real Widget that mirrors List v1's interaction logic structure
 // while using TabularSubstrate as the selection/focus authority.
 //
 // Architecture:
 // - TabularSubstrate owns selection/focus state (single source of truth)
-// - List2 owns transient interaction state (drag, hover, pressed, range session)
-// - List2 translates interactions into TabularSubstrate intents
+// - List owns transient interaction state (drag, hover, pressed, range session)
+// - List translates interactions into TabularSubstrate intents
 // - Range union uses SetSelection intent (one batch operation)
 //
 // Event handling mirrors List v1:
@@ -45,11 +45,11 @@ use crate::widgets::tabular_view::intents::{
 use crate::widgets::tabular_view::row::RowId;
 
 // =============================================================================
-// List2 Widget
+// List Widget
 // =============================================================================
 
-/// List2: TabularSubstrate-backed list widget with List v1 interaction semantics.
-pub struct List2 {
+/// List: TabularSubstrate-backed list widget with List v1 interaction semantics.
+pub struct List {
     id: WidgetInternalId,
 
     /// Embedded TabularSubstrate (selection/focus authority).
@@ -103,7 +103,7 @@ pub struct List2 {
     zebra_enabled: bool,
 
     // =========================================================================
-    // Transient Interaction State (List2-owned, NOT authoritative)
+    // Transient Interaction State (List-owned, NOT authoritative)
     // =========================================================================
     /// Hovered item index.
     hovered_index: Option<usize>,
@@ -142,8 +142,8 @@ pub struct List2 {
     on_activate: Option<Box<dyn FnMut(usize)>>,
 }
 
-impl List2 {
-    /// Create a new List2 with the specified selection mode.
+impl List {
+    /// Create a new List with the specified selection mode.
     pub fn new(selection_mode: SelectionMode) -> Self {
         Self::new_with_config(selection_mode, 0, 24.0)
     }
@@ -168,9 +168,9 @@ impl List2 {
             tabular.add_row_with_height(id, item_height);
         }
 
-        // INV-LIST2-ROW-ORDERING: List2 owns row ordering for its embedded TabularSubstrate.
+        // INV-LIST2-ROW-ORDERING: List owns row ordering for its embedded TabularSubstrate.
         // TabularSubstrate requires non-empty sorted_indices for virtualization to work.
-        // List2 uses natural order (identity mapping) since it doesn't support sorting.
+        // List uses natural order (identity mapping) since it doesn't support sorting.
         tabular.set_sorted_indices((0..item_count).collect());
 
         Self {
@@ -238,11 +238,11 @@ impl List2 {
 
     /// Set item height.
     ///
-    /// **INV-TV-ROW-HEIGHT-CONSISTENCY**: Updates both List2's cached item_height
+    /// **INV-TV-ROW-HEIGHT-CONSISTENCY**: Updates both List's cached item_height
     /// and TabularSubstrate's RowModel to ensure paint and hit-test use the same geometry.
     ///
     /// **RFC-HAL-094/096C**: Explicit call disables theme-driven row height.
-    /// After calling this, List2 uses the specified height instead of theme token.
+    /// After calling this, List uses the specified height instead of theme token.
     pub fn set_item_height(&mut self, height: f32) {
         // Explicit override disables theme-driven row height.
         self.use_theme_row_height = false;
@@ -270,7 +270,7 @@ impl List2 {
     ///
     /// **INV-SCROLL-SINGLE-SOURCE**: Forwards scroll to TabularSubstrate.
     /// TabularSubstrate is the authority for scroll state during hit-testing.
-    /// List2 maintains a local copy for backward compatibility only.
+    /// List maintains a local copy for backward compatibility only.
     pub fn set_scroll_y(&mut self, scroll_y: f32) {
         self.scroll_y = scroll_y;
         // INV-SCROLL-SINGLE-SOURCE: Forward to TabularSubstrate.
@@ -299,7 +299,7 @@ impl List2 {
     /// Update visible range from external scroll offset (scroll sync entry point).
     ///
     /// Called by the engine's scroll sync mechanism to propagate ScrollArea's
-    /// scroll offset to List2's embedded TabularSubstrate.
+    /// scroll offset to List's embedded TabularSubstrate.
     ///
     /// Returns true if the visible range changed (caller should mark layout dirty).
     pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
@@ -561,7 +561,7 @@ impl List2 {
                 }));
 
             // Request scroll to reveal the focused row.
-            // List2 uses natural order, so index == visual position.
+            // List uses natural order, so index == visual position.
             if let Some(scroll_y) = self.tabular.compute_scroll_to_reveal_index(index) {
                 self.requested_scroll_y = Some(scroll_y);
             }
@@ -602,11 +602,11 @@ impl List2 {
     /// Hit-test to find the row index at a given viewport-local Y coordinate.
     ///
     /// **INV-ROW-GEOM-SINGLE-SOURCE**: Delegates to TabularSubstrate for row geometry.
-    /// List2 does NOT compute row indices from `item_height`. TabularSubstrate is the
+    /// List does NOT compute row indices from `item_height`. TabularSubstrate is the
     /// single source of truth for row heights, offsets, and scroll state.
     ///
     /// # Arguments
-    /// * `viewport_y` - Y coordinate relative to the List2 widget's viewport top.
+    /// * `viewport_y` - Y coordinate relative to the List widget's viewport top.
     ///   Computed as `global_pos.y - rect.y`. TabularSubstrate adds scroll internally.
     fn hit_test_item(&self, viewport_y: f32) -> Option<usize> {
         // INV-ROW-GEOM-SINGLE-SOURCE: Delegate to TabularSubstrate.
@@ -818,7 +818,7 @@ impl List2 {
 // Widget Implementation
 // =============================================================================
 
-impl WidgetDowncast for List2 {
+impl WidgetDowncast for List {
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -827,7 +827,7 @@ impl WidgetDowncast for List2 {
     }
 }
 
-impl Widget for List2 {
+impl Widget for List {
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
@@ -865,7 +865,7 @@ impl Widget for List2 {
 
         // INV-LIST2-VIEWPORT-SIZED: layout_bounds = viewport size.
         // ScrollArea uses content_size (not layout_bounds) for scroll extent.
-        // List2 is viewport-sized; ScrollArea owns scroll transform.
+        // List is viewport-sized; ScrollArea owns scroll transform.
         self.layout_bounds = Size::new(width, self.viewport_height);
 
         // INV-REALIZATION-DRIVEN-BY-SCROLLAREA: Set viewport for realization.
@@ -1395,7 +1395,7 @@ impl Widget for List2 {
     }
 }
 
-impl AnchorResolver for List2 {
+impl AnchorResolver for List {
     fn resolve_anchor(&self, anchor: &ScrollAnchor) -> Option<Point> {
         let index = anchor.target_id.0 as usize;
         if index >= self.item_count || self.item_height <= 0.0 {
@@ -1422,7 +1422,7 @@ impl AnchorResolver for List2 {
     }
 }
 
-impl InputProjectionProvider for List2 {
+impl InputProjectionProvider for List {
     fn logical_item_count(&self) -> usize {
         self.item_count
     }
@@ -1449,7 +1449,7 @@ impl InputProjectionProvider for List2 {
     }
 
     fn realized_widget_for_item(&self, _index: usize) -> Option<crate::utils::id::TreeWidgetId> {
-        // List2 delegates to TabularSubstrate; no direct realized widgets.
+        // List delegates to TabularSubstrate; no direct realized widgets.
         None
     }
 

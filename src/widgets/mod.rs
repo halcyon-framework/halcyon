@@ -25,8 +25,7 @@ pub mod flex_spacer;
 pub mod flow_grid;
 pub mod label;
 pub mod legend;
-pub mod list2;
-
+pub mod list;
 pub mod list_view;
 pub mod panel;
 pub mod radio_button;

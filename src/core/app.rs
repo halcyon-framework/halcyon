@@ -892,7 +892,7 @@ pub(crate) fn process_linked_scroll_intents(
 /// - Matches concrete ScrollArea type via downcast
 /// - Calls ScrollArea::post_layout_resolve_anchors directly
 pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
-    use crate::widgets::list2::List2;
+    use crate::widgets::list::List;
 
     // RFC-HAL-131A Stage 16: Set anchor resolution phase flag
     // INV-SCROLL-DIRTY-3: Realization code checks this flag and panics if true
@@ -910,13 +910,13 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
         }
     }
 
-    // List2 scroll-follow-active: Collect requested scroll positions from List2 nodes.
-    // List2 uses direct scroll_y values instead of anchor-based resolution.
+    // List scroll-follow-active: Collect requested scroll positions from List nodes.
+    // List uses direct scroll_y values instead of anchor-based resolution.
     let mut direct_scroll_requests: Vec<(NodeId, f32)> = Vec::new();
     for &(scroll_id, content_id) in &work {
         if let Some(content_node) = tree.node_mut(content_id) {
-            if let Some(list2) = content_node.widget.as_any_mut().downcast_mut::<List2>() {
-                if let Some(scroll_y) = list2.take_requested_scroll_y() {
+            if let Some(list) = content_node.widget.as_any_mut().downcast_mut::<List>() {
+                if let Some(scroll_y) = list.take_requested_scroll_y() {
                     direct_scroll_requests.push((scroll_id, scroll_y));
                 }
             }
@@ -997,15 +997,15 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
 
 /// PRE-LAYOUT scroll→virtualizing widget sync.
 ///
-/// Called BEFORE layout_tree() to ensure List2.visible_range and TabularSubstrate visible range
+/// Called BEFORE layout_tree() to ensure List.visible_range and TabularSubstrate visible range
 /// match current scroll_y. This prevents the "1-frame lag" where children are positioned
 /// at old visible_range, then scroll transform (-scroll_y) moves them off-screen, causing black gaps.
 ///
 /// INV-PRE-SYNC-1: Uses current scroll_y from ScrollArea state (from input events).
 /// INV-PRE-SYNC-2: Lists must be in ScrollCompute phase (default state between frames).
-/// INV-PRE-SYNC-3: TabularSubstrate follows same sync pattern as List2.
+/// INV-PRE-SYNC-3: TabularSubstrate follows same sync pattern as List.
 pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
-    use crate::widgets::list2::List2;
+    use crate::widgets::list::List;
     use crate::widgets::tabular_view::TabularSubstrate;
 
     // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
@@ -1023,17 +1023,17 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         }
     }
 
-    // Phase 2: For each ScrollArea, traverse descendants and sync List2s and TabularSubstrates
+    // Phase 2: For each ScrollArea, traverse descendants and sync Lists and TabularSubstrates
     for (_scroll_id, scroll_y, content_id) in work {
         let mut to_visit = vec![content_id];
-        let mut list2_nodes = Vec::new();
+        let mut list_nodes = Vec::new();
         let mut tabular_nodes = Vec::new();
 
         while let Some(current_id) = to_visit.pop() {
             if let Some(node) = tree.node(current_id) {
-                // List2 wraps TabularSubstrate internally - detect it separately
-                if node.widget.as_any().downcast_ref::<List2>().is_some() {
-                    list2_nodes.push(current_id);
+                // List wraps TabularSubstrate internally - detect it separately
+                if node.widget.as_any().downcast_ref::<List>().is_some() {
+                    list_nodes.push(current_id);
                 }
                 if node
                     .widget
@@ -1053,11 +1053,11 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
             }
         }
 
-        // Phase 3: Update each List2's visible range from scroll offset
-        for list2_id in list2_nodes {
-            let changed = if let Some(node) = tree.node_mut(list2_id) {
-                if let Some(list2) = node.widget.as_any_mut().downcast_mut::<List2>() {
-                    list2.update_visible_range_from_scroll(scroll_y)
+        // Phase 3: Update each List's visible range from scroll offset
+        for list_id in list_nodes {
+            let changed = if let Some(node) = tree.node_mut(list_id) {
+                if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
+                    list.update_visible_range_from_scroll(scroll_y)
                 } else {
                     false
                 }
@@ -1066,7 +1066,7 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
             };
 
             if changed {
-                tree.mark_layout_dirty(list2_id);
+                tree.mark_layout_dirty(list_id);
             }
         }
 
@@ -1116,7 +1116,7 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
 }
 
 pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
-    use crate::widgets::list2::List2;
+    use crate::widgets::list::List;
     use crate::widgets::tabular_view::TabularSubstrate;
 
     // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
@@ -1135,20 +1135,20 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         }
     }
 
-    // Phase 2: For each ScrollArea, traverse descendants and sync List2s and TabularSubstrates
+    // Phase 2: For each ScrollArea, traverse descendants and sync Lists and TabularSubstrates
     // We need to find all virtualizing widgets under each ScrollArea's content subtree
     // INV-SCROLL-SYNC-5: Do NOT descend into nested ScrollAreas (they own their own sync)
     for (scroll_id, scroll_y, content_id) in work {
         // Collect all descendant node IDs under content_id (including content_id itself)
         let mut to_visit = vec![content_id];
-        let mut list2_nodes = Vec::new();
+        let mut list_nodes = Vec::new();
         let mut tabular_nodes = Vec::new();
 
         while let Some(current_id) = to_visit.pop() {
             if let Some(node) = tree.node(current_id) {
-                // List2 wraps TabularSubstrate internally - detect it separately
-                if node.widget.as_any().downcast_ref::<List2>().is_some() {
-                    list2_nodes.push(current_id);
+                // List wraps TabularSubstrate internally - detect it separately
+                if node.widget.as_any().downcast_ref::<List>().is_some() {
+                    list_nodes.push(current_id);
                 }
                 if node
                     .widget
@@ -1171,11 +1171,11 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
             }
         }
 
-        // Phase 3: Update each List2's visible range from scroll offset
-        for list2_id in list2_nodes {
-            if let Some(node) = tree.node_mut(list2_id) {
-                if let Some(list2) = node.widget.as_any_mut().downcast_mut::<List2>() {
-                    list2.update_visible_range_from_scroll(scroll_y);
+        // Phase 3: Update each List's visible range from scroll offset
+        for list_id in list_nodes {
+            if let Some(node) = tree.node_mut(list_id) {
+                if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
+                    list.update_visible_range_from_scroll(scroll_y);
                 }
             }
         }

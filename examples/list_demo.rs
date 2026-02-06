@@ -1,6 +1,6 @@
-// List2 Demo
+// List Demo
 //
-// Demonstrates List2 widget as a TabularSubstrate-backed list with List v1 interaction semantics.
+// Demonstrates List widget as a TabularSubstrate-backed list with List v1 interaction semantics.
 // Shows: selection, Shift+drag range selection, focus tracking, activation callback.
 
 use halcyon::core::event::FusedInputEvent;
@@ -9,13 +9,13 @@ use halcyon::core::ordered_selection::SelectionMode;
 use halcyon::prelude::*;
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
-use halcyon::widgets::list2::List2;
+use halcyon::widgets::list::List;
 use halcyon::widgets::scroll_area::ScrollArea;
 
 /// Number of items in the list.
 const ITEM_COUNT: usize = 100;
 // RFC-HAL-094/096C: Row height is now theme-token-driven.
-// Do NOT hardcode row height — List2 reads from cx.theme.list_geom.row_height.
+// Do NOT hardcode row height — List reads from cx.theme.list_geom.row_height.
 // Compact density = 24px, Regular = 28px, Comfortable = 32px.
 
 fn main() {
@@ -23,7 +23,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== List2 Demo ===");
+    println!("=== List Demo ===");
     println!("  - {} items", ITEM_COUNT);
     println!("  - Click for single selection");
     println!("  - Shift+click/drag for range selection (base union)");
@@ -34,16 +34,16 @@ fn main() {
     println!("  - Escape to clear selection");
     println!("==================\n");
 
-    let app = App::new(AppConfig::new("List2 Demo").with_size(400.0, 600.0));
-    app.run(List2DemoScreen::new());
+    let app = App::new(AppConfig::new("List Demo").with_size(400.0, 600.0));
+    app.run(ListDemoScreen::new());
 }
 
-struct List2DemoScreen {
+struct ListDemoScreen {
     needs_rebuild: bool,
     placeholder: Label,
 }
 
-impl List2DemoScreen {
+impl ListDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
@@ -52,15 +52,15 @@ impl List2DemoScreen {
     }
 }
 
-impl Screen for List2DemoScreen {
+impl Screen for ListDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        // Build List2 with multi-selection mode.
-        // RFC-HAL-094/096C: Do NOT call set_item_height() — let List2 use theme tokens.
+        // Build List with multi-selection mode.
+        // RFC-HAL-094/096C: Do NOT call set_item_height() — let List use theme tokens.
         // Theme (Compact density) provides row_height=24.0.
-        let mut list2 = List2::new(SelectionMode::Multi);
-        list2.set_item_count(ITEM_COUNT);
+        let mut list = List::new(SelectionMode::Multi);
+        list.set_item_count(ITEM_COUNT);
 
-        list2.set_on_selection_changed(|selection| {
+        list.set_on_selection_changed(|selection| {
             println!(
                 "[SELECTION] {} items: {:?}",
                 selection.len(),
@@ -68,14 +68,14 @@ impl Screen for List2DemoScreen {
             );
         });
 
-        list2.set_on_activate(|index| {
+        list.set_on_activate(|index| {
             println!("[ACTIVATE] Item {}", index);
         });
 
         // Create the tree structure:
         // Root (Flex column)
         //   └─ ScrollArea (flexible, fills remaining space)
-        //        └─ List2
+        //        └─ List
         let tree_root = cx.tree.root.expect("Tree must have root");
         let root = cx
             .tree
@@ -83,20 +83,20 @@ impl Screen for List2DemoScreen {
 
         // ScrollArea with deferred wiring
         // RFC-HAL-094: Use theme's Compact row_height (24.0) for content size estimate.
-        // List2's layout will provide the authoritative content_size.
+        // List's layout will provide the authoritative content_size.
         let expected_row_height = 24.0; // theme.list_geom.row_height for Compact
         let content_height = ITEM_COUNT as f32 * expected_row_height;
         let scroll_area = ScrollArea::new_unwired().with_content_size(380.0, content_height);
         let scroll_area_id = cx.tree.add_child(root, Box::new(scroll_area), None, 0);
         cx.tree.set_flex(scroll_area_id, FlexParams::flexible(1.0));
 
-        // Add List2 as child of ScrollArea
-        let list2_id = cx.tree.add_child(scroll_area_id, Box::new(list2), None, 0);
+        // Add List as child of ScrollArea
+        let list_id = cx.tree.add_child(scroll_area_id, Box::new(list), None, 0);
 
-        // Wire ScrollArea content to List2
+        // Wire ScrollArea content to List
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
             if let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                scroll_area.wire_content(list2_id);
+                scroll_area.wire_content(list_id);
             }
         }
 
@@ -104,7 +104,7 @@ impl Screen for List2DemoScreen {
     }
 
     fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
-        // Let all input pass through to the List2 widget
+        // Let all input pass through to the List widget
         false
     }
 
