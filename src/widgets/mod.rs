@@ -17,6 +17,7 @@
 pub mod action_palette;
 pub mod button;
 pub mod checkbox;
+pub mod combo_box;
 pub mod container;
 pub mod divider;
 pub mod fixed_spacer;
@@ -49,6 +50,9 @@ pub use action_palette::ActionPalette;
 
 // RFC-HAL-130/131: RadioGroup
 pub use radio_group_widget::RadioGroupId;
+
+// RFC-HAL-201: ComboBox (Resolver-Driven, Zero Semantics)
+pub use combo_box::ComboBox;
 
 // RFC-HAL-187/188: ListView (TabularSubstrate consumer)
 pub use list_view::ListView;
