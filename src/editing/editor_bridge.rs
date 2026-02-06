@@ -66,6 +66,11 @@ impl EditorBridge {
     pub fn column_id(&self) -> ColumnId {
         self.column_id
     }
+
+    /// Consume the bridge and return the owned editor widget.
+    pub fn into_editor(self) -> Box<dyn Widget> {
+        self.editor
+    }
 }
 
 /// Convert `CommittedValue` to `EditPayload`.
