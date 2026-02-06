@@ -1,0 +1,249 @@
+# RFC-HAL-201: ComboBox Widget (Resolver-Driven, Zero Semantics)
+
+**Status:** Binding
+**Layer:** Widget / Interaction
+**Scope:** ComboBox widget structure, input forwarding, popup lifecycle
+**Depends On:** RFC-HAL-199, RFC-HAL-002
+**Bound By:** RFC-HAL-002 §3.11 (No Interpretive Intent Resolution), §4.11 (Explicit Commit Authority); RFC-HAL-199 §6.5–6.9 (Adapter-Owned Search & Commit Policy)
+**Non-Goals:** Matching, filtering, ranking, commit inference, normalization, default resolver creation, async data, virtualization, hierarchy
+
+---
+
+## 1. Purpose
+
+ComboBox is a pure interaction shell over a resolver-driven data model.
+
+It renders a control surface, manages a popup, tracks highlight state, and forwards user actions verbatim to a `ResolverHandle`. It never decides what the user meant.
+
+The widget owns presentation and interaction mechanics. The resolver owns commit semantics. This boundary is permanent.
+
+---
+
+## 2. Widget Responsibilities
+
+ComboBox is responsible for exactly the following:
+
+- Render a control surface (current selection label, optional text input field)
+- Manage popup open/close state
+- Track the currently highlighted option by `OptionId`
+- Emit explicit commit actions only (never synthesized, never inferred)
+- Forward signals verbatim to the `ResolverHandle`
+
+ComboBox is NOT responsible for:
+
+- Deciding what the user meant
+- Matching input text against option labels
+- Filtering, ranking, or sorting options
+- Normalizing, case-folding, or transforming input
+- Choosing between typed input and list selection
+- Providing fallback behavior when the resolver rejects
+
+---
+
+## 3. Inputs to Widget
+
+### 3.1 ResolverHandle
+
+The widget holds an opaque `ResolverHandle`. It calls `resolve()` on explicit commit actions and acts on the returned `ResolverDecision`. It never inspects the resolver's internals.
+
+### 3.2 Option List
+
+The widget receives the option list as borrowed `&[OptionEntry<'a>]` from the adapter. The widget renders these options in the popup list. The widget does not own, filter, reorder, or modify this list.
+
+### 3.3 Presentation-Only Policy Flags
+
+The widget may accept flags that affect presentation only:
+
+- Whether the text input field is visible
+- Placeholder text
+- Display formatting for the selected value
+
+These flags must not affect commit semantics, matching behavior, or resolver input construction.
+
+---
+
+## 4. Signals Forwarded to Resolver
+
+On an explicit commit action, the widget constructs a `ResolverInput` from the current UI state and forwards it to the resolver. The signals are:
+
+| Signal | Type | Source |
+|--------|------|--------|
+| `input_text` | `Option<&str>` | Current text input buffer (None if no text field) |
+| `highlighted_id` | `Option<OptionId>` | Currently highlighted option in popup list |
+| `commit_source` | `CommitSource` | `Selection` (click/keyboard select) or `InputConfirm` (Enter on text) |
+| `options` | `&[OptionEntry<'_>]` | Full option list (borrowed, adapter-owned) |
+
+### 4.1 Signal Construction Rules
+
+- `input_text` is the verbatim text buffer contents. No trimming, no normalization, no transformation.
+- `highlighted_id` is the `OptionId` of the currently highlighted option, or `None` if nothing is highlighted. The widget does not resolve this ID to a label or value.
+- `commit_source` is determined by the input event that triggered the commit, not by widget-side analysis of state.
+- `options` is the same slice the widget received from the adapter. Passed through, not copied or filtered.
+
+---
+
+## 5. Commit Handling
+
+### 5.1 On ResolverDecision::Commit
+
+The widget emits an application-level event carrying the `CommittedValue`. The popup closes. Focus returns to the control surface. The interaction is complete.
+
+The widget does not inspect, validate, or transform the committed value.
+
+### 5.2 On ResolverDecision::Reject
+
+The widget does nothing. No mutation. No fallback. No retry. No error correction. No alternative suggestion.
+
+The widget MAY surface the rejection reason to the user as passive feedback (e.g., a transient visual indicator). The widget MUST NOT use the rejection to alter its own behavior, retry the commit, or attempt a different commit source.
+
+### 5.3 No Widget-Side Disambiguation
+
+If `input_text` and `highlighted_id` both have values, the widget forwards both signals to the resolver without choosing between them. The resolver decides. The widget never decides.
+
+---
+
+## 6. Popup Lifecycle
+
+### 6.1 Open
+
+The popup opens on explicit user action:
+
+- Click on the control surface
+- Keyboard activation (e.g., Alt+Down, Space)
+
+Enter key behavior depends on focus target and popup state:
+
+- **Control surface focused, popup closed:** Enter opens the popup. This is activation, not commit.
+- **Text field focused, popup open:** Enter is a commit attempt (`CommitSource::InputConfirm`). Not an open action.
+- **Popup list focused, popup open:** Enter on a highlighted option is a commit attempt (`CommitSource::Selection`). Not an open action.
+
+Opening the popup does not constitute a commit or selection.
+
+### 6.2 Close Without Commit
+
+The popup closes without commit on:
+
+- Escape key
+- Click outside the popup
+- Focus loss
+
+Closing without commit discards popup-transient state only:
+
+- **Highlight state resets.** The currently highlighted `OptionId` in the popup list is cleared.
+- **Text buffer is preserved.** If the control has a text input field, its contents survive popup close. The text buffer is control-surface state, not popup-transient state. Discarding user-typed text on mere popup close would violate user expectation without explicit action.
+
+No implicit commit. No auto-accept on blur.
+
+### 6.3 Close With Commit
+
+The popup closes with commit only when the resolver returns `ResolverDecision::Commit`. The widget closes the popup and emits the committed value atomically.
+
+### 6.4 Reopening
+
+Reopening the popup after a commit begins a new interaction. It is not retroactive modification of the previous commit. Highlight and input state reset to initial values.
+
+---
+
+## 7. Explicit Prohibitions
+
+The following widget-side behaviors are permanently forbidden:
+
+### 7.1 No Label Inspection
+
+The widget must not inspect option labels for equality, substring matching, prefix matching, or any form of comparison. Labels are for rendering only.
+
+### 7.2 No String Comparison
+
+The widget must not compare input text against option labels, option values, or any adapter-provided data. All comparison logic belongs to the resolver.
+
+### 7.3 No Intent Guessing
+
+The widget must not infer which option the user "meant" based on partial input, proximity, frequency, recency, or any heuristic. If intent is ambiguous, the resolver decides.
+
+### 7.4 No Commit Synthesis
+
+The widget must not synthesize commits from:
+
+- Focus loss
+- Timer expiration
+- Popup close
+- Input blur
+- Partial input state
+- "Best guess" selection
+
+All commits originate from explicit user actions routed through the resolver.
+
+### 7.5 No Filtering or Reordering
+
+The widget must not filter, hide, reorder, or modify the option list. The adapter provides the list; the widget renders it verbatim.
+
+### 7.6 Constitutional Enforcement
+
+These prohibitions enforce RFC-HAL-002 §3.11 (No Interpretive Intent Resolution) and §4.11 (Explicit Commit Authority) within the ComboBox domain.
+
+---
+
+## 8. Failure Modes
+
+All failure modes are handled passively. The widget does not attempt recovery, correction, or alternative action.
+
+### 8.1 Empty Input
+
+User presses Enter with empty text field. Widget constructs `ResolverInput` with `input_text: Some("")` and `commit_source: InputConfirm`. Resolver decides. Widget acts on decision.
+
+### 8.2 No Match
+
+User types text that matches no option. Widget constructs `ResolverInput` with the verbatim text. Resolver decides (reject or accept as custom value per policy). Widget acts on decision.
+
+### 8.3 Resolver Rejection
+
+Resolver returns `ResolverDecision::Reject`. Widget does nothing. No retry. No fallback. No error correction. Optionally surfaces rejection reason as passive visual feedback.
+
+### 8.4 No Highlighted Option
+
+User triggers commit with no option highlighted. Widget constructs `ResolverInput` with `highlighted_id: None`. Resolver decides. Widget acts on decision.
+
+---
+
+## 9. Non-Goals
+
+The following are permanently out of scope for this RFC:
+
+- "Smart" UX that anticipates user intent
+- Implicit commits (auto-accept on blur, timer-based commits)
+- Auto-accept on blur or focus loss
+- Search logic of any kind (filtering, matching, ranking, fuzzy search)
+- Autocomplete behavior
+- Multi-column popup layouts
+- Hierarchical popup structures
+- Async data loading
+- Virtualized popup lists
+
+Any of these require a separate RFC and must not be implemented by extending ComboBox widget logic.
+
+---
+
+## 10. Authority Model
+
+| Concern | Owner |
+|---------|-------|
+| Selection Value | Adapter / Model |
+| Matching / Resolution | Resolver / Adapter |
+| Commit Policy | Resolver / Adapter |
+| Option List Content | Adapter |
+| Popup Open/Close | ComboBox Widget |
+| Highlight Tracking | ComboBox Widget |
+| Input Text Buffer | ComboBox Widget |
+| Signal Construction | ComboBox Widget |
+| Rendering | ComboBox Widget |
+| Keyboard Routing (popup) | Popup System |
+
+Violations are forbidden.
+
+---
+
+## 11. Summary
+
+ComboBox is an interaction shell. It renders, tracks, and forwards. It never decides.
+
+The resolver is the sole authority on commit meaning. The widget can be audited line-by-line for semantic emptiness. If the widget contains a string comparison, a label inspection, or a conditional based on option content, it is in violation.
