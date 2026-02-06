@@ -13,11 +13,12 @@ use crate::core::math::{RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, RoundedCorners};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::{NodeId, OverlayHitRegion, TreeWidgetId};
+use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::selection_resolver::{
     CommitSource, CommittedValue, OptionEntry, OptionId, ResolverDecision, ResolverHandle,
     ResolverInput,
 };
+use crate::utils::id::TreeWidgetId;
 use crate::utils::id::WidgetInternalId;
 
 // INV-COMBOBOX-GEO-1: Geometry constants, unmapped (no theme tokens in this task).
