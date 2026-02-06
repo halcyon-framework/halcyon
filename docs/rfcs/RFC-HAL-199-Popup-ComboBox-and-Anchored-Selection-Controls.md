@@ -4,7 +4,7 @@
 **Layer:** Core UI Primitives / Interaction Infrastructure
 **Scope:** All selection-based widgets (ListView, TreeView, GridView, Settings Panels, Context Menus)
 **Depends On:** RFC-HAL-179, RFC-HAL-195, RFC-HAL-196, RFC-HAL-197, RFC-HAL-198
-**Non-Goals:** Editable/searchable ComboBox, async data sources, virtualized popup lists, multi-column popups, hierarchical/tree popups
+**Non-Goals:** Widget-owned search logic, widget-owned async fetching, hierarchical popup structures, multi-column popup layouts
 
 ---
 
@@ -42,11 +42,10 @@ ComboBox is the forcing function that makes these deficiencies explicit.
 
 This RFC explicitly does NOT include:
 
-- Editable or searchable ComboBox input
-- Async / streaming data sources
-- Virtualized popup lists
+- Widget-owned search logic
+- Widget-owned async fetching
+- Hierarchical popup structures
 - Multi-column popup layouts
-- Hierarchical / tree popups
 
 These are deferred to future RFCs.
 
@@ -192,6 +191,32 @@ Selection commits and popup closes atomically.
 ### INV-CB-FOCUS-1 — Focus Return
 
 Focus returns to control on close.
+
+### 6.5 Input-Driven Selection Semantics
+
+ComboBox MAY include an optional text input surface.
+
+Typing does NOT constitute widget-owned search. Typing emits intent signals routed to the data layer.
+
+The widget never filters, fetches, or ranks items itself.
+
+### INV-CB-INPUT-1 — Input Is Intent, Not Search
+
+Text input is treated as intent signaling. ComboBox never performs filtering or matching internally.
+
+### INV-CB-DATA-1 — Data Layer Ownership
+
+All search, filtering, ranking, and fetching logic lives in the data adapter / model layer.
+
+### INV-CB-CUSTOM-1 — Custom Value Policy
+
+Acceptance of values not present in the list is governed by an explicit policy flag.
+
+If disallowed, Enter on unmatched input is rejected. If allowed, Enter commits the custom value atomically.
+
+### INV-CB-AUTOCOMPLETE-OPTIONAL — Auto-Completion (Optional)
+
+Auto-completion is optional and adapter-driven. The widget may display suggestions but never generates them.
 
 ---
 
