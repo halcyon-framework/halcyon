@@ -9,12 +9,16 @@
 // - Restoration memory consumed (only restores once)
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
-use halcyon::core::event::{Event, EventPhase, FusedInputEvent, PointerButton, PointerDevice};
+use halcyon::core::event::{
+    Event, EventPhase, FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice,
+    WindowId,
+};
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::WidgetInternalId;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -212,6 +216,8 @@ impl Widget for ScopeContainerWidget {
 fn setup_focus_test() -> (
     WidgetTree,
     EventRouter,
+    InteractionDomainState,
+    FontManagerTextEngine,
     NodeId,
     NodeId,
     Rc<RefCell<Vec<String>>>,
@@ -237,7 +243,17 @@ fn setup_focus_test() -> (
     tree.compute_viewports(root);
 
     let router = EventRouter::new();
-    (tree, router, root, widget_a, events)
+    let domain_state = InteractionDomainState::new();
+    let text_engine = FontManagerTextEngine::new();
+    (
+        tree,
+        router,
+        domain_state,
+        text_engine,
+        root,
+        widget_a,
+        events,
+    )
 }
 
 // ============================================================================
@@ -246,32 +262,49 @@ fn setup_focus_test() -> (
 
 #[test]
 fn test_restore_after_window_reactivate() {
-    let (mut tree, mut router, root, widget_a, events) = setup_focus_test();
+    let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, events) =
+        setup_focus_test();
     let id_a = tree.node(widget_a).unwrap().id;
 
     // Focus widget A via click
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 30.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
     assert!(events.borrow().contains(&"A: focus".to_string()));
     events.borrow_mut().clear();
 
     // Window deactivates
     let focus_lost = FusedInputEvent::FocusChanged {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         focused: false,
     };
-    router.route_input_event(&mut tree, focus_lost, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        focus_lost,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Focus cleared, blur fired
-    assert_eq!(router.focus_manager.focused(), None);
+    assert_eq!(domain_state.focus_manager.focused(), None);
     assert!(
         events.borrow().contains(&"A: blur".to_string()),
         "Expected blur on deactivation: {:?}",
@@ -281,14 +314,22 @@ fn test_restore_after_window_reactivate() {
 
     // Window reactivates
     let focus_gained = FusedInputEvent::FocusChanged {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         focused: true,
     };
-    router.route_input_event(&mut tree, focus_gained, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        focus_gained,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Focus restored to A
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_a),
         "Focus should be restored after window reactivation"
     );
@@ -305,41 +346,66 @@ fn test_restore_after_window_reactivate() {
 
 #[test]
 fn test_restore_fails_if_widget_deleted() {
-    let (mut tree, mut router, root, widget_a, _events) = setup_focus_test();
+    let (mut tree, mut router, mut domain_state, mut text_engine, root, widget_a, _events) =
+        setup_focus_test();
     let id_a = tree.node(widget_a).unwrap().id;
 
     // Focus widget A
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 30.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
     // Window deactivates
     let focus_lost = FusedInputEvent::FocusChanged {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         focused: false,
     };
-    router.route_input_event(&mut tree, focus_lost, Some(root), None);
-    assert_eq!(router.focus_manager.focused(), None);
+    router.route_input_event(
+        &mut tree,
+        focus_lost,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
+    assert_eq!(domain_state.focus_manager.focused(), None);
 
     // Delete widget A from tree
     tree.remove_node(widget_a);
 
     // Window reactivates
     let focus_gained = FusedInputEvent::FocusChanged {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         focused: true,
     };
-    router.route_input_event(&mut tree, focus_gained, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        focus_gained,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Focus should NOT be restored (widget deleted)
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         None,
         "Focus should not be restored when widget was deleted"
     );

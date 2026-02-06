@@ -9,14 +9,15 @@
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::{
-    Event, EventPhase, FusedInputEvent, Modifiers, PointerButton, PointerDevice, PointerEvent,
-    PointerEventKind,
+    Event, EventPhase, FusedInputEvent, InteractionDomainState, Modifiers, PointerButton,
+    PointerDevice, PointerEvent, PointerEventKind, WindowId,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::WidgetInternalId;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -184,6 +185,8 @@ impl Widget for ContainerWidget {
 fn setup_capture_test() -> (
     WidgetTree,
     EventRouter,
+    InteractionDomainState,
+    FontManagerTextEngine,
     NodeId,
     NodeId,
     NodeId,
@@ -219,7 +222,18 @@ fn setup_capture_test() -> (
     tree.compute_viewports(root);
 
     let router = EventRouter::new();
-    (tree, router, root, widget_a, widget_b, events)
+    let domain_state = InteractionDomainState::new();
+    let text_engine = FontManagerTextEngine::new();
+    (
+        tree,
+        router,
+        domain_state,
+        text_engine,
+        root,
+        widget_a,
+        widget_b,
+        events,
+    )
 }
 
 // ============================================================================
@@ -228,37 +242,54 @@ fn setup_capture_test() -> (
 
 #[test]
 fn test_primary_press_captures_and_focuses() {
-    let (mut tree, mut router, root, widget_a, _widget_b, events) = setup_capture_test();
+    let (
+        mut tree,
+        mut router,
+        mut domain_state,
+        mut text_engine,
+        root,
+        widget_a,
+        _widget_b,
+        events,
+    ) = setup_capture_test();
     let id_a = tree.node(widget_a).unwrap().id;
 
     // Initially no focus, no capture
-    assert_eq!(router.focus_manager.focused(), None);
-    assert!(!router.pointer_capture.is_captured());
+    assert_eq!(domain_state.focus_manager.focused(), None);
+    assert!(!domain_state.pointer_capture.is_captured());
 
     // Primary click on widget A
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 30.0), // Inside A
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Widget A should have focus
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_a),
         "Primary press should assign focus"
     );
 
     // Widget A should have capture
     assert!(
-        router.pointer_capture.is_captured(),
+        domain_state.pointer_capture.is_captured(),
         "Primary press should trigger capture"
     );
     assert_eq!(
-        router.pointer_capture.captured_widget,
+        domain_state.pointer_capture.captured_widget,
         Some(id_a),
         "Capture should be on widget A"
     );
@@ -281,50 +312,75 @@ fn test_primary_press_captures_and_focuses() {
 
 #[test]
 fn test_capture_prevents_focus_steal() {
-    let (mut tree, mut router, root, widget_a, widget_b, _events) = setup_capture_test();
+    let (
+        mut tree,
+        mut router,
+        mut domain_state,
+        mut text_engine,
+        root,
+        widget_a,
+        widget_b,
+        _events,
+    ) = setup_capture_test();
     let id_a = tree.node(widget_a).unwrap().id;
     let id_b = tree.node(widget_b).unwrap().id;
 
     // Primary click on A to capture
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 30.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
-    assert!(router.pointer_capture.is_captured());
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
+    assert!(domain_state.pointer_capture.is_captured());
 
     // Now try to click on B while A has capture
     let click_b = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(200.0, 30.0), // Inside B
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_b, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_b,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Focus should STILL be on A (capture prevents focus-steal)
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_a),
         "Focus should stay on A while it has capture"
     );
 
     // Capture should still be on A
     assert_eq!(
-        router.pointer_capture.captured_widget,
+        domain_state.pointer_capture.captured_widget,
         Some(id_a),
         "Capture should remain on A"
     );
 
     // B should NOT have focus
     assert_ne!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_b),
         "B should not steal focus during A's capture"
     );
@@ -336,35 +392,60 @@ fn test_capture_prevents_focus_steal() {
 
 #[test]
 fn test_right_click_during_capture_does_nothing() {
-    let (mut tree, mut router, root, widget_a, widget_b, events) = setup_capture_test();
+    let (
+        mut tree,
+        mut router,
+        mut domain_state,
+        mut text_engine,
+        root,
+        widget_a,
+        _widget_b,
+        events,
+    ) = setup_capture_test();
     let id_a = tree.node(widget_a).unwrap().id;
 
     // Primary click on A to capture
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 30.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
     events.borrow_mut().clear();
 
     // Right-click on B while A has capture
     let right_click_b = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(200.0, 30.0), // Inside B
         device: PointerDevice::Mouse,
         button: PointerButton::Secondary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, right_click_b, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        right_click_b,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Focus still on A
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_a),
         "Right-click should not change focus during capture"
     );
@@ -386,35 +467,60 @@ fn test_right_click_during_capture_does_nothing() {
 
 #[test]
 fn test_drag_outside_does_not_blur() {
-    let (mut tree, mut router, root, widget_a, _widget_b, events) = setup_capture_test();
+    let (
+        mut tree,
+        mut router,
+        mut domain_state,
+        mut text_engine,
+        root,
+        widget_a,
+        _widget_b,
+        events,
+    ) = setup_capture_test();
     let id_a = tree.node(widget_a).unwrap().id;
 
     // Primary click on A to capture
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 30.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
     events.borrow_mut().clear();
 
     // Drag to outside A's bounds (but still inside container)
     let drag_outside = FusedInputEvent::DragUpdate {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         origin: Point::new(50.0, 30.0),
         current: Point::new(300.0, 100.0), // Far outside A
         delta: (250.0, 70.0),
         button: PointerButton::Primary,
     };
-    router.route_input_event(&mut tree, drag_outside, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        drag_outside,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Focus should still be on A
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_a),
         "Focus should stay on A during drag outside"
     );
@@ -434,41 +540,66 @@ fn test_drag_outside_does_not_blur() {
 
 #[test]
 fn test_release_ends_capture_but_keeps_focus() {
-    let (mut tree, mut router, root, widget_a, _widget_b, events) = setup_capture_test();
+    let (
+        mut tree,
+        mut router,
+        mut domain_state,
+        mut text_engine,
+        root,
+        widget_a,
+        _widget_b,
+        events,
+    ) = setup_capture_test();
     let id_a = tree.node(widget_a).unwrap().id;
 
     // Primary click on A to capture
     let click_a = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 30.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(&mut tree, click_a, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        click_a,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
-    assert_eq!(router.focus_manager.focused(), Some(id_a));
-    assert!(router.pointer_capture.is_captured());
+    assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
+    assert!(domain_state.pointer_capture.is_captured());
     events.borrow_mut().clear();
 
     // Release the mouse button
     let release = FusedInputEvent::PointerUp {
+        window_id: WindowId::PRIMARY,
         time: Instant::now(),
         pos: Point::new(50.0, 30.0),
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
     };
-    router.route_input_event(&mut tree, release, Some(root), None);
+    router.route_input_event(
+        &mut tree,
+        release,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+    );
 
     // Capture should be released
     assert!(
-        !router.pointer_capture.is_captured(),
+        !domain_state.pointer_capture.is_captured(),
         "Capture should be released after pointer up"
     );
 
     // Focus should STILL be on A
     assert_eq!(
-        router.focus_manager.focused(),
+        domain_state.focus_manager.focused(),
         Some(id_a),
         "Focus should remain on A after capture release"
     );

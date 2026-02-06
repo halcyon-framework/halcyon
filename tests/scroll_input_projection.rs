@@ -9,7 +9,8 @@
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::{
-    Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerType,
+    Event, EventPhase, InteractionDomainState, Modifiers, PointerButton, PointerEvent,
+    PointerEventKind, PointerId, PointerType,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
@@ -176,6 +177,7 @@ impl Widget for TrackingWidget {
 fn test_scrolled_widget_receives_correct_local_pos() {
     let mut tree = WidgetTree::new();
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Create scroll container as root (200x100 viewport)
     let scroll_container = Box::new(ScrollContainer::new(200.0, 100.0));
@@ -208,6 +210,7 @@ fn test_scrolled_widget_receives_correct_local_pos() {
     // Send click at screen position (100, 50)
     // Content y = screen_y + scroll_offset = 50 + 250 = 300
     let event = PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (100.0, 50.0),
         local_pos: (100.0, 50.0),
         kind: PointerEventKind::Down,
@@ -217,7 +220,7 @@ fn test_scrolled_widget_receives_correct_local_pos() {
     };
 
     #[allow(deprecated)]
-    router.route_pointer_event(&mut tree, event);
+    router.route_pointer_event(&mut tree, event, &mut domain_state);
 
     // Verify the tracking widget received the event
     let tracking_data = tree.node(tracking_node).unwrap();
@@ -261,6 +264,7 @@ fn test_scrolled_widget_receives_correct_local_pos() {
 fn test_scrolled_widget_hover() {
     let mut tree = WidgetTree::new();
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Create scroll container
     let scroll_container = Box::new(ScrollContainer::new(200.0, 100.0));
@@ -291,6 +295,7 @@ fn test_scrolled_widget_hover() {
 
     // Send hover at screen y=80
     let event = PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (50.0, 80.0),
         local_pos: (50.0, 80.0),
         kind: PointerEventKind::Move,
@@ -300,7 +305,7 @@ fn test_scrolled_widget_hover() {
     };
 
     #[allow(deprecated)]
-    router.route_pointer_event(&mut tree, event);
+    router.route_pointer_event(&mut tree, event, &mut domain_state);
 
     // Verify event received with correct local_pos
     let tracking_data = tree.node(tracking_node).unwrap();
@@ -334,6 +339,7 @@ fn test_scrolled_widget_hover() {
 fn test_unscrolled_widget() {
     let mut tree = WidgetTree::new();
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
 
     // Create scroll container (no scroll)
     let scroll_container = Box::new(ScrollContainer::new(200.0, 100.0));
@@ -353,6 +359,7 @@ fn test_unscrolled_widget() {
 
     // No scroll - click at screen y=30
     let event = PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (100.0, 30.0),
         local_pos: (100.0, 30.0),
         kind: PointerEventKind::Down,
@@ -362,7 +369,7 @@ fn test_unscrolled_widget() {
     };
 
     #[allow(deprecated)]
-    router.route_pointer_event(&mut tree, event);
+    router.route_pointer_event(&mut tree, event, &mut domain_state);
 
     let tracking_data = tree.node(tracking_node).unwrap();
     let tracking = tracking_data
@@ -395,6 +402,7 @@ fn test_unscrolled_widget() {
 fn test_small_scroll_offset() {
     let mut tree = WidgetTree::new();
     let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
 
     let scroll_container = Box::new(ScrollContainer::new(200.0, 100.0));
     let scroll_node = tree.create_root(scroll_container, None, 0);
@@ -422,6 +430,7 @@ fn test_small_scroll_offset() {
 
     // Click at screen y=50
     let event = PointerEvent {
+        id: PointerId::MOUSE,
         global_pos: (100.0, 50.0),
         local_pos: (100.0, 50.0),
         kind: PointerEventKind::Down,
@@ -431,7 +440,7 @@ fn test_small_scroll_offset() {
     };
 
     #[allow(deprecated)]
-    router.route_pointer_event(&mut tree, event);
+    router.route_pointer_event(&mut tree, event, &mut domain_state);
 
     let tracking_data = tree.node(tracking_node).unwrap();
     let tracking = tracking_data

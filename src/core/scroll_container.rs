@@ -512,6 +512,7 @@ impl ScrollContainer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::rect_authority::UpdateAuthorityGuard;
 
     #[test]
     fn test_new() {
@@ -576,6 +577,7 @@ mod tests {
 
     #[test]
     fn test_update_visual_smoothing() {
+        let _guard = UpdateAuthorityGuard::enter();
         // RFC-HAL-086 Stage 12: Normal mode uses NORMAL_LERP = 0.25
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
@@ -652,6 +654,7 @@ mod tests {
 
     #[test]
     fn test_drag_mode_smoothed_visual() {
+        let _guard = UpdateAuthorityGuard::enter();
         // RFC-HAL-086 Stage 12: Drag mode uses DRAG_LERP (0.5) smoothing
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
@@ -744,6 +747,7 @@ mod tests {
 
     #[test]
     fn test_wheel_drag_wheel_transition() {
+        let _guard = UpdateAuthorityGuard::enter();
         // RFC-HAL-086 Stage 12: Both wheel and drag use smoothing (different factors)
         // Simulates: wheel scroll -> thumb drag -> wheel scroll
         let mut sc = ScrollContainer::new();
@@ -799,6 +803,7 @@ mod tests {
 
     #[test]
     fn test_pending_drag_api_exists() {
+        let _guard = UpdateAuthorityGuard::enter();
         // Stage 9 deprecated the pending API but it still exists.
         // It just doesn't get consumed by update_visual anymore.
         let mut sc = ScrollContainer::new();
@@ -819,6 +824,7 @@ mod tests {
 
     #[test]
     fn test_pending_drag_cleared_on_end_drag() {
+        let _guard = UpdateAuthorityGuard::enter();
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
@@ -839,6 +845,7 @@ mod tests {
 
     #[test]
     fn test_pending_drag_not_consumed_in_normal_mode() {
+        let _guard = UpdateAuthorityGuard::enter();
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
@@ -854,6 +861,7 @@ mod tests {
 
     #[test]
     fn test_push_drag_sample_api_exists() {
+        let _guard = UpdateAuthorityGuard::enter();
         // Stage 8 push_drag_sample_* API still exists for backward compat
         // but update_visual uses velocity integration (Stage 9) instead
         let mut sc = ScrollContainer::new();
@@ -871,6 +879,7 @@ mod tests {
 
     #[test]
     fn test_push_drag_sample_ignored_in_normal_mode() {
+        let _guard = UpdateAuthorityGuard::enter();
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
@@ -890,6 +899,7 @@ mod tests {
 
     #[test]
     fn test_push_drag_raw_sets_target_only() {
+        let _guard = UpdateAuthorityGuard::enter();
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
@@ -912,6 +922,7 @@ mod tests {
 
     #[test]
     fn test_drag_smoothing_multiple_frames() {
+        let _guard = UpdateAuthorityGuard::enter();
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
@@ -934,6 +945,7 @@ mod tests {
 
     #[test]
     fn test_drag_clamping_still_applies() {
+        let _guard = UpdateAuthorityGuard::enter();
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
@@ -956,6 +968,7 @@ mod tests {
 
     #[test]
     fn test_end_drag_preserves_position() {
+        let _guard = UpdateAuthorityGuard::enter();
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
@@ -973,6 +986,7 @@ mod tests {
 
     #[test]
     fn test_push_drag_raw_ignored_in_normal_mode() {
+        let _guard = UpdateAuthorityGuard::enter();
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
