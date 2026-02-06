@@ -122,3 +122,9 @@ This RFC exists because ListView failed twice when these rules were implicit.
 If these are not frozen now, ListView will grow "just one helper" and rot again.
 
 There will not be a third attempt without this contract.
+
+---
+
+## 8. Cross-References
+
+See RFC-HAL-202 for derived composition analysis verifying virtualization and destabilization behavior for editor widgets inside tabular consumers.

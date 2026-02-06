@@ -247,3 +247,9 @@ Violations are forbidden.
 ComboBox is an interaction shell. It renders, tracks, and forwards. It never decides.
 
 The resolver is the sole authority on commit meaning. The widget can be audited line-by-line for semantic emptiness. If the widget contains a string comparison, a label inspection, or a conditional based on option content, it is in violation.
+
+---
+
+## 12. Cross-References
+
+See RFC-HAL-202 for derived composition analysis when ComboBox is embedded as an editor widget inside ListView, TreeView, or PropertyEditor.

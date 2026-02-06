@@ -185,3 +185,9 @@ This RFC is satisfied when it:
 - Preserves adapter authority and keeps widgets out of data contracts.
 - Enumerates explicit prohibitions preventing semantics from creeping into widgets.
 - Aligns with RFC-HAL-002 §3.11 and §4.11 and does not contradict RFC-HAL-188.
+
+---
+
+## 11. Cross-References
+
+See RFC-HAL-202 for derived composition analysis documenting how snapshot ownership composes inside editor widgets embedded in tabular consumers.

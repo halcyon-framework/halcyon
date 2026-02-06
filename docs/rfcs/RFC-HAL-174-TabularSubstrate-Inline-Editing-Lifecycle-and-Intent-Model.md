@@ -199,3 +199,9 @@ Enforcement:
 Integration tests in `edit_focus_separation.rs` and `edit_lifecycle.rs`.
 
 Future changes to edit lifecycle, multi-cell editing, or editor widget embedding require a new RFC.
+
+---
+
+## 14. Cross-References
+
+See RFC-HAL-202 for derived composition analysis tracing edit-session behavior when editor widgets (ComboBox) are embedded in tabular consumers.
