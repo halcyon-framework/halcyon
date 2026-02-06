@@ -327,6 +327,30 @@ All must be explicit or passed through context.
 
 ---
 
+### 3.11 **No Interpretive Intent Resolution**
+
+Widgets MUST NOT reinterpret, normalize, infer, or reconcile user intent.
+
+User intent is defined solely by explicit user actions.
+The widget's role is to surface options and accept commands — not to decide
+which command the user "meant".
+
+Forbidden behaviors include (but are not limited to):
+
+- Auto-matching typed input to existing values at commit time
+- Case normalization or equivalence collapsing without explicit user action
+- Silent substitution of a selected value for typed input
+- Choosing between multiple intent sources based on heuristics
+- "Smart defaults" applied at the moment of commit
+
+If multiple intent sources exist (e.g. typed input and list selection),
+the widget MUST require an explicit user action to disambiguate.
+
+If intent is ambiguous, the widget MUST block or defer.
+If intent is explicit, the widget MUST obey verbatim.
+
+---
+
 # 4. Required Antidotes (Permanent Remediation Rules)
 
 For every poison listed above, here is the enforced antidote.
@@ -472,6 +496,21 @@ During `paint` → `scene build`:
 * All scene graph nodes are immutable once built for the frame
 
 GPU submission is read-only.
+
+---
+
+## 4.11 Explicit Commit Authority
+
+All commits MUST originate from an explicit user command:
+
+- Pointer activation (click / tap)
+- Keyboard activation (Enter, Confirm)
+- Programmatic command routed through Context
+
+Widgets MAY assist intent formation (highlighting, filtering, suggestions),
+but assistance MUST remain reversible.
+
+Commits are irreversible and must never be inferred.
 
 ---
 
