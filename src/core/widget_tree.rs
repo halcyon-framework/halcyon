@@ -1825,17 +1825,22 @@ impl WidgetTree {
         //   All other nodes use strict containment - their abs_rect reflects actual bounds.
         //
         // INV-HITTEST-VIRTUALIZING-LEAF: Virtualizing widgets (List2, etc.) have no tree
-        // children but DO have viewport-clamped height. Detect via content_size overflow:
-        // if content_size.height > cached_size.height, the widget has scrollable content.
-        let has_overflow_content = node.content_size.height > node.cached_size.height + 0.5;
-        let uses_relaxed =
-            parent_is_scroll_provider && inside_scroll && (has_children || has_overflow_content);
+        // children but DO have viewport-clamped height/width. Detect via content_size overflow:
+        // if content_size.height > cached_size.height, the widget has vertical scrollable content.
+        // if content_size.width > cached_size.width, the widget has horizontal scrollable content.
+        let has_v_overflow = node.content_size.height > node.cached_size.height + 0.5;
+        let has_h_overflow = node.content_size.width > node.cached_size.width + 0.5;
+        let relax_y =
+            parent_is_scroll_provider && inside_scroll && (has_children || has_v_overflow);
+        let relax_x =
+            parent_is_scroll_provider && inside_scroll && (has_children || has_h_overflow);
 
         // Containment check: relaxed for scroll content, strict for all others
-        let passes_containment = if uses_relaxed {
-            x_in_bounds
-        } else {
-            x_in_bounds && y_in_bounds
+        let passes_containment = match (relax_x, relax_y) {
+            (true, true) => true,         // Both relaxed: always pass (pointer in content)
+            (true, false) => y_in_bounds, // Relax X only: check Y
+            (false, true) => x_in_bounds, // Relax Y only: check X
+            (false, false) => x_in_bounds && y_in_bounds, // Strict: check both
         };
 
         if !passes_containment {
