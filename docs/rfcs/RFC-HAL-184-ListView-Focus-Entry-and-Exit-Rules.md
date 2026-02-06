@@ -2,7 +2,7 @@
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Interaction / Focus Law
-**Scope:** ListView v2, TabularView-backed row-centric views, TreeView projection
+**Scope:** ListView, TabularView-backed row-centric views, TreeView projection
 **Depends on:** RFC-HAL-179, RFC-HAL-175, RFC-HAL-038, RFC-HAL-181, RFC-HAL-183
 **Non-Goals:** Styling, visual focus indicators, accessibility policy, platform IME specifics
 

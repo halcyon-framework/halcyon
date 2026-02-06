@@ -2,7 +2,7 @@
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** TabularSubstrate Column System / Interaction Law
-**Scope:** ListView v2, TabularView, TreeView projections
+**Scope:** ListView, TabularView, TreeView projections
 **Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
 **Depends on:** RFC-HAL-164, RFC-HAL-165, RFC-HAL-168, RFC-HAL-169, RFC-HAL-177, RFC-HAL-180, RFC-HAL-181
 **Non-Goals:** Persistence format, animation, UX polish, rendering effects

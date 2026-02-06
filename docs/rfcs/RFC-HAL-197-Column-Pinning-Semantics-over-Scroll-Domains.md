@@ -4,7 +4,7 @@
 **Layer:** TabularSubstrate Column Model / Scroll Semantics
 **Owner:** TabularSubstrate (state), ScrollArea (scroll domains), ListView (presentation semantics)
 **Audience:** Engine, Widget, Interaction, Layout
-**Scope:** ListView v2, TreeView projection over TabularSubstrate, Grid-like views
+**Scope:** ListView, TreeView projection over TabularSubstrate, Grid-like views
 **Depends On:** RFC-HAL-196 (Column Visibility), RFC-HAL-195 (Authority), RFC-HAL-179A
 **Non-Goals:** Column grouping, multi-level headers, spanning, frozen rows, spreadsheet-style panes
 

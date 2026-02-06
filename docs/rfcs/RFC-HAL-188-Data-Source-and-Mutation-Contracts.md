@@ -2,7 +2,7 @@
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Presentation / Data Boundary
-**Scope:** TabularSubstrate consumers (ListView v2, TreeView, Grid, PropertyEditor)
+**Scope:** TabularSubstrate consumers (ListView, TreeView, Grid, PropertyEditor)
 **Parent:** RFC-HAL-164, RFC-HAL-187
 **Non-Goals:** Storage model, transport, caching strategy, backend architecture
 

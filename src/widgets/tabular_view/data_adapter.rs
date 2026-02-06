@@ -1,7 +1,7 @@
 //! RFC-HAL-188 Data Adapter — Integration Seam
 //!
 //! This module defines the ONLY boundary where TabularSubstrate interacts with
-//! RFC-HAL-188 data contracts. ListView v2 (and future TreeView/Grid/PropertyEditor)
+//! RFC-HAL-188 data contracts. ListView (and future TreeView/Grid/PropertyEditor)
 //! MUST NOT call data contracts directly.
 //!
 //! ## Authority Boundary (RFC-HAL-188 §10)

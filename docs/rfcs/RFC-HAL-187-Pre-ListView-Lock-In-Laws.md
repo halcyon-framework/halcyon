@@ -2,7 +2,7 @@
 
 **Status:** Binding
 **Layer:** TabularSubstrate / ListView Authority Boundary
-**Scope:** ListView v2, TreeView, adapters, demos, tests
+**Scope:** ListView, TreeView, adapters, demos, tests
 **Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
 **Depends on:** RFC-HAL-164, RFC-HAL-179, RFC-HAL-180, RFC-PM-001
 **Non-Goals:** Implementation details, rendering, animation, UX polish

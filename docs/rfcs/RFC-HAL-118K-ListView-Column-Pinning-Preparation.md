@@ -11,7 +11,7 @@
 
 ## Changelog
 
-- 2026-01 — Marked as preparation RFC. Actual pinning deferred to ListView v2.
+- 2026-01 — Marked as preparation RFC. Actual pinning deferred to ListView.
 
 ---
 **Layer:** Column layout / future interaction preparation

@@ -2,7 +2,7 @@
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Widget Subsystems / Layout Consumer
-**Scope:** ListView v2, TabularView, TreeView, all row-based tabular views
+**Scope:** ListView, TabularView, TreeView, all row-based tabular views
 **Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
 **Restates:** RFC-HAL-165 (Column Model), RFC-HAL-168 (Horizontal Geometry Resolution)
 **Depends on:** RFC-HAL-141, RFC-HAL-158, RFC-HAL-038, RFC-HAL-079

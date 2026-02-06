@@ -11,7 +11,7 @@
 
 ## Changelog
 
-- 2026-01 — Marked partially implemented. Sort intent signaling deferred to ListView v2.
+- 2026-01 — Marked partially implemented. Sort intent signaling deferred to ListView.
 
 ---
 **Scope:** Sort affordances and signaling for ListView columns

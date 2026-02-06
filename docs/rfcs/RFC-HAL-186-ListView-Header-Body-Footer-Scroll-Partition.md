@@ -2,7 +2,7 @@
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Core Widget / Layout Subsystems
-**Scope:** ListView v2
+**Scope:** ListView
 **Depends on:** RFC-HAL-158, RFC-HAL-168, RFC-HAL-179, RFC-HAL-179A, RFC-HAL-180
 **Non-Goals:** Rendering style, visuals, interaction semantics beyond scroll and layout law
 

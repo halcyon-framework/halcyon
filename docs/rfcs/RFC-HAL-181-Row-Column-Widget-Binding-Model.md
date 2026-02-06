@@ -2,7 +2,7 @@
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Core Widget / Interaction Subsystems
-**Scope:** ListView v2, TreeView, all row-centric tabular views
+**Scope:** ListView, TreeView, all row-centric tabular views
 **Depends on:** RFC-HAL-179, RFC-HAL-180, RFC-HAL-167, RFC-HAL-173, RFC-HAL-178, RFC-PM-001
 **Non-Goals:** Rendering, styling, data providers, business logic
 

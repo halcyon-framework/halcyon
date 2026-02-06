@@ -2,7 +2,7 @@
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** State / Temporal Consistency Law
-**Scope:** ListView v2, TreeView projection, any TabularView-backed row-centric component
+**Scope:** ListView, TreeView projection, any TabularView-backed row-centric component
 **Depends on:** RFC-HAL-179, RFC-HAL-180, RFC-HAL-181, RFC-HAL-182, RFC-HAL-183, RFC-HAL-184, RFC-HAL-158
 **Non-Goals:** Storage backend, serialization format, user profiles, sync, migration
 

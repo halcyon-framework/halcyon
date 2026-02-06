@@ -4,7 +4,7 @@
 **Layer:** TabularSubstrate Column Model / ListView Semantics
 **Owner:** TabularSubstrate (state), ListView (presentation semantics), Host (UI exposure)
 **Audience:** Engine, Widget, Interaction, Layout, Demo/Examples
-**Scope:** ListView v2, TreeView projection over TabularSubstrate, Grid-like views consuming TabularSubstrate
+**Scope:** ListView, TreeView projection over TabularSubstrate, Grid-like views consuming TabularSubstrate
 **Depends On:** RFC-HAL-179A, RFC-HAL-195 (Authority), TabularSubstrate geometry/column model
 **Non-Goals:** Multi-level headers, spanning, column groups, banded headers, pivot-style projections
 
