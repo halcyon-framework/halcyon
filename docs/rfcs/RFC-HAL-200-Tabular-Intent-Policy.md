@@ -7,6 +7,8 @@
 **Depends On:** RFC-HAL-169, RFC-HAL-171, RFC-HAL-174, RFC-HAL-175, RFC-HAL-178, RFC-HAL-179
 **Supersedes:** `ListInteractionPolicy` (widget-scoped, deleted upon adoption)
 
+> **Note:** "List" refers to the sole list implementation (TabularSubstrate-backed). Prior v1/v2 distinctions are obsolete.
+
 ---
 
 ## 1. Purpose
