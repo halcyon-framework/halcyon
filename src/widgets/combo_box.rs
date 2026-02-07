@@ -885,6 +885,70 @@ impl Widget for ComboBox {
                         false
                     }
                 }
+                KeyCode::PageDown if self.popup_open => {
+                    if self.snapshot.items.is_empty() {
+                        return true;
+                    }
+                    self.highlight_from_hover = false;
+                    let visible = self.visible_rows();
+                    let last = self.snapshot.items.len() - 1;
+                    let idx = self
+                        .highlighted_id
+                        .and_then(|id| {
+                            self.snapshot
+                                .items
+                                .iter()
+                                .position(|(item_id, _)| *item_id == id)
+                        })
+                        .unwrap_or(0);
+                    let target = (idx + visible).min(last);
+                    self.highlighted_id = Some(self.snapshot.items[target].0);
+                    self.focus_zone = PopupFocusZone::OptionList;
+                    self.ensure_highlight_visible();
+                    true
+                }
+                KeyCode::PageUp if self.popup_open => {
+                    if self.snapshot.items.is_empty() {
+                        return true;
+                    }
+                    self.highlight_from_hover = false;
+                    let visible = self.visible_rows();
+                    let idx = self
+                        .highlighted_id
+                        .and_then(|id| {
+                            self.snapshot
+                                .items
+                                .iter()
+                                .position(|(item_id, _)| *item_id == id)
+                        })
+                        .unwrap_or(0);
+                    let target = idx.saturating_sub(visible);
+                    self.highlighted_id = Some(self.snapshot.items[target].0);
+                    self.focus_zone = PopupFocusZone::OptionList;
+                    self.ensure_highlight_visible();
+                    true
+                }
+                KeyCode::Home if self.popup_open => {
+                    if self.snapshot.items.is_empty() {
+                        return true;
+                    }
+                    self.highlight_from_hover = false;
+                    self.highlighted_id = Some(self.snapshot.items[0].0);
+                    self.focus_zone = PopupFocusZone::OptionList;
+                    self.ensure_highlight_visible();
+                    true
+                }
+                KeyCode::End if self.popup_open => {
+                    if self.snapshot.items.is_empty() {
+                        return true;
+                    }
+                    self.highlight_from_hover = false;
+                    let last = self.snapshot.items.len() - 1;
+                    self.highlighted_id = Some(self.snapshot.items[last].0);
+                    self.focus_zone = PopupFocusZone::OptionList;
+                    self.ensure_highlight_visible();
+                    true
+                }
                 // Forward all other key-down events to TextField
                 _ => {
                     let handled = self.text_field.handle_event(cx, event, phase);
