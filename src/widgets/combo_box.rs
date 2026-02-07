@@ -182,6 +182,32 @@ impl ComboBox {
         self.replace_snapshot(snapshot);
     }
 
+    /// Projection-consumer entry point.
+    /// Accepts a fully-formed projection snapshot from an external source.
+    /// Search-driven replacement will call this.
+    ///
+    /// This is the non-legacy ingress path. Does not emit search intents —
+    /// passive ingress only. Both this and set_options() converge through
+    /// replace_snapshot().
+    pub fn set_projection(
+        &mut self,
+        items: &[(OptionId, &str)],
+        highlight_hint: Option<OptionId>,
+        min_visible_rows: usize,
+        max_visible_rows: usize,
+    ) {
+        let snapshot = OptionSnapshot {
+            items: items
+                .iter()
+                .map(|(id, label)| (*id, label.to_string()))
+                .collect(),
+            highlight_hint,
+            min_visible_rows,
+            max_visible_rows,
+        };
+        self.replace_snapshot(snapshot);
+    }
+
     /// SOLE LEGAL PROJECTION INGRESS — no other code may write self.snapshot.
     ///
     /// Atomic replacement with RFC-205 invalidation semantics:
