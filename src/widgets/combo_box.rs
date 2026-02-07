@@ -14,7 +14,7 @@
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::RectF;
-use crate::core::paint::{LAYER_OVERLAY, RoundedCorners};
+use crate::core::paint::{LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::selection_resolver::{
@@ -30,9 +30,8 @@ const ROW_HEIGHT: f32 = 24.0;
 const MAX_POPUP_HEIGHT: f32 = 200.0;
 const BORDER_RADIUS: f32 = 4.0;
 
-// Popup z-layering: background < highlight < text to prevent occlusion.
-const POPUP_BG_LAYER: u32 = LAYER_OVERLAY;
-const POPUP_HL_LAYER: u32 = LAYER_OVERLAY + 1;
+// Popup text z-layer: high z ensures popup text+backgrounds render after normal text
+// in the text pass, covering labels beneath the popup.
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
 /// Which zone of the popup had focus when commit was triggered.
@@ -276,54 +275,50 @@ impl Widget for ComboBox {
             widget_id: tree_widget_id,
         });
 
-        // Popup background
-        cx.scene.push_rounded_rect(
-            popup_rect,
-            list_colors.row_background,
-            RoundedCorners::uniform(BORDER_RADIUS),
-            POPUP_BG_LAYER,
-            None,
-        );
-
-        // Popup border
+        // Popup border (overlay rect — thin stroke, doesn't occlude interior text)
         cx.scene.push_border_rounded_rect(
             popup_rect,
             cx.theme.colors.borders.default,
             1.0,
             RoundedCorners::uniform(BORDER_RADIUS),
-            POPUP_BG_LAYER,
+            LAYER_OVERLAY,
             None,
         );
 
-        // Option rows: background first, then text (painter's algorithm within same layer)
+        // Option rows: backgrounds rendered as TextBackgroundSpan within the text pass.
+        // The renderer draws: underlay rects → ALL text (sorted by z) → overlay rects.
+        // Using TextBackgroundSpan at high z ensures popup backgrounds render AFTER
+        // normal text (covering labels beneath the popup) and BEFORE popup glyphs.
         for (i, (id, label)) in self.options.iter().enumerate() {
             let row_y = popup_rect.y + i as f32 * ROW_HEIGHT;
             if row_y + ROW_HEIGHT > popup_rect.y + popup_rect.height {
                 break;
             }
 
-            let row_rect = RectF {
-                x: popup_rect.x,
-                y: row_y,
+            let run = cx.text_engine.shape(label, font_size);
+            let text_x = popup_rect.x + text_padding;
+            let text_y = row_y + (ROW_HEIGHT - run.height) / 2.0;
+
+            // Row background as TextBackgroundSpan (rendered in text pass, before glyphs)
+            let bg_color = if self.highlighted_id == Some(*id) {
+                list_colors.row_hover
+            } else {
+                list_colors.row_background
+            };
+            let backgrounds = vec![TextBackgroundSpan {
+                x_offset: -text_padding,
+                y_offset: -(text_y - row_y),
                 width: popup_rect.width,
                 height: ROW_HEIGHT,
-            };
+                color: bg_color,
+            }];
 
-            // Highlighted/hovered row background (matches List row_hover token)
-            if self.highlighted_id == Some(*id) {
-                cx.scene
-                    .push_rect(row_rect, list_colors.row_hover, POPUP_HL_LAYER, None);
-            }
-
-            // Row label text — strictly above highlight layer to prevent occlusion
-            let run = cx.text_engine.shape(label, font_size);
-            let text_y = row_y + (ROW_HEIGHT - run.height) / 2.0;
             cx.scene.push_text_with_backgrounds(
                 &run,
-                popup_rect.x + text_padding,
+                text_x,
                 text_y,
                 list_colors.text,
-                Vec::new(),
+                backgrounds,
                 POPUP_TEXT_LAYER,
                 None,
             );
