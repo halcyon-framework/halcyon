@@ -350,26 +350,45 @@ impl Widget for ComboBox {
         cx.scene
             .push_rect(sep_rect, t.colors.borders.subtle, LAYER_CONTENT, None);
 
-        // 4. Chevron indicator centered in affordance area
+        // 4. Affordance indicator (rect-drawn for pixel-perfect centering)
         let aff_rect = RectF {
             x: rect.x + rect.width - aw,
             y: rect.y,
             width: aw,
             height: rect.height,
         };
-        let font_size = t.typography.font_size;
-        let run = cx.text_engine.shape("\u{25BE}", font_size);
-        let chev_x = aff_rect.x + (aff_rect.width - run.width) / 2.0;
-        let chev_y = aff_rect.y + (aff_rect.height - run.height) / 2.0;
-        cx.scene.push_text_with_backgrounds(
-            &run,
-            chev_x,
-            chev_y,
-            t.colors.typography.primary,
-            vec![],
-            LAYER_CONTENT,
-            None,
-        );
+        let indicator_color = t.colors.typography.secondary;
+        let bar_width = (aw * 0.45).round();
+        let bar_height = 1.5;
+        let bar_x = aff_rect.x + (aff_rect.width - bar_width) / 2.0;
+
+        if self.popup_open {
+            // Open: single horizontal bar (collapse indicator)
+            let bar_y = aff_rect.y + (aff_rect.height - bar_height) / 2.0;
+            cx.scene.push_rect(
+                RectF::new(bar_x, bar_y, bar_width, bar_height),
+                indicator_color,
+                LAYER_CONTENT,
+                None,
+            );
+        } else {
+            // Closed: two horizontal bars (options indicator)
+            let gap = 3.0;
+            let total_h = bar_height * 2.0 + gap;
+            let top_y = aff_rect.y + (aff_rect.height - total_h) / 2.0;
+            cx.scene.push_rect(
+                RectF::new(bar_x, top_y, bar_width, bar_height),
+                indicator_color,
+                LAYER_CONTENT,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bar_x, top_y + bar_height + gap, bar_width, bar_height),
+                indicator_color,
+                LAYER_CONTENT,
+                None,
+            );
+        }
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
@@ -389,7 +408,16 @@ impl Widget for ComboBox {
             height: popup_height,
         };
 
-        // Register overlay hit region so clicks inside popup route to this widget
+        // Backdrop: full-window overlay so any click outside popup routes to ComboBox for dismiss.
+        // Registered BEFORE popup region — overlay regions are checked in reverse order,
+        // so popup region (registered second) is tested first.
+        cx.register_overlay_hit_region(OverlayHitRegion {
+            abs_rect: RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
+            owner_abs_rect: rect,
+            widget_id: tree_widget_id,
+        });
+
+        // Popup region: clicks inside popup route to this widget with correct local coords.
         cx.register_overlay_hit_region(OverlayHitRegion {
             abs_rect: popup_rect,
             owner_abs_rect: rect,
@@ -551,6 +579,21 @@ impl Widget for ComboBox {
                         return false;
                     }
                     let (local_x, local_y) = pe.local_pos;
+
+                    // Dismiss popup on outside click (backdrop hit region routes here)
+                    if self.popup_open {
+                        let popup_height =
+                            (self.options.len() as f32 * ROW_HEIGHT).min(MAX_POPUP_HEIGHT);
+                        let in_bounds = local_x >= 0.0
+                            && local_x < self.last_layout_width
+                            && local_y >= 0.0
+                            && local_y < self.control_height + popup_height;
+                        if !in_bounds {
+                            self.close_without_commit();
+                            return true;
+                        }
+                    }
+
                     if local_y < self.control_height {
                         let in_affordance =
                             local_x >= (self.last_layout_width - self.affordance_width);
