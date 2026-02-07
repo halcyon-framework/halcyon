@@ -29,7 +29,6 @@ use crate::widgets::text_field::TextField;
 
 // Popup geometry constants.
 const ROW_HEIGHT: f32 = 24.0;
-const MAX_POPUP_HEIGHT: f32 = 200.0;
 // Popup text z-layer: high z ensures popup text+backgrounds render after normal text
 // in the text pass, covering labels beneath the popup.
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
@@ -83,12 +82,8 @@ struct OptionSnapshot {
     #[allow(dead_code)]
     highlight_hint: Option<OptionId>,
     /// Minimum rows the popup should display (RFC-203 §3.1).
-    /// Stored but not yet used in sizing math (pixel clamp preserved).
-    #[allow(dead_code)]
     min_visible_rows: usize,
     /// Maximum rows the popup should display (RFC-203 §3.1).
-    /// Stored but not yet used in sizing math (pixel clamp preserved).
-    #[allow(dead_code)]
     max_visible_rows: usize,
 }
 
@@ -414,13 +409,23 @@ impl ComboBox {
         }
     }
 
+    /// Row-aligned visible row count. Used for popup height, paint bounds, and hit testing.
+    fn visible_rows(&self) -> usize {
+        self.snapshot
+            .items
+            .len()
+            .max(self.snapshot.min_visible_rows)
+            .min(self.snapshot.max_visible_rows)
+    }
+
     /// Compute which popup row index the pointer is over, if any.
     fn popup_row_hit(&self, local_y: f32) -> Option<usize> {
         if local_y < self.control_height {
             return None;
         }
         let row_index = ((local_y - self.control_height) / ROW_HEIGHT) as usize;
-        if row_index < self.snapshot.items.len() {
+        let max_hit = self.snapshot.items.len().min(self.visible_rows());
+        if row_index < max_hit {
             Some(row_index)
         } else {
             None
@@ -607,7 +612,8 @@ impl Widget for ComboBox {
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let list_colors = &cx.theme.colors.list;
 
-        let popup_height = (self.snapshot.items.len() as f32 * ROW_HEIGHT).min(MAX_POPUP_HEIGHT);
+        let visible_rows = self.visible_rows();
+        let popup_height = visible_rows as f32 * ROW_HEIGHT;
         let popup_rect = RectF {
             x: rect.x,
             y: rect.y + rect.height,
@@ -666,10 +672,10 @@ impl Widget for ComboBox {
         // Using TextBackgroundSpan at high z ensures popup backgrounds render AFTER
         // normal text (covering labels beneath the popup) and BEFORE popup glyphs.
         for (i, (id, label)) in self.snapshot.items.iter().enumerate() {
-            let row_y = popup_rect.y + i as f32 * ROW_HEIGHT;
-            if row_y + ROW_HEIGHT > popup_rect.y + popup_rect.height {
+            if i >= visible_rows {
                 break;
             }
+            let row_y = popup_rect.y + i as f32 * ROW_HEIGHT;
 
             let run = cx.text_engine.shape(label, font_size);
             let text_x = popup_rect.x + text_padding;
@@ -797,8 +803,7 @@ impl Widget for ComboBox {
 
                     // Dismiss popup on outside click (backdrop hit region routes here)
                     if self.popup_open {
-                        let popup_height =
-                            (self.snapshot.items.len() as f32 * ROW_HEIGHT).min(MAX_POPUP_HEIGHT);
+                        let popup_height = self.visible_rows() as f32 * ROW_HEIGHT;
                         let in_bounds = local_x >= 0.0
                             && local_x < self.last_layout_width
                             && local_y >= 0.0
