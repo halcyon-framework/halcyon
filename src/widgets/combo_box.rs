@@ -41,6 +41,30 @@ enum PopupFocusZone {
     OptionList,
 }
 
+/// Origin of a search intent emission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SearchIntentOrigin {
+    /// Character input via Event::Text (typing, paste, IME).
+    TextInput,
+    /// Key action forwarded to TextField (backspace, delete, cursor movement).
+    KeyAction,
+}
+
+/// Internal search intent emitted when TextField content may have changed.
+///
+/// Carries the current query and the origin of the change. This is a semantic
+/// signal — it does not contain results, matching logic, or policy.
+///
+/// When projection providers exist, this intent will be forwarded externally
+/// instead of being consumed by local legacy matching.
+struct SearchIntent {
+    /// Current text in the TextField at the time of emission.
+    query: String,
+    /// What triggered this intent.
+    #[allow(dead_code)]
+    origin: SearchIntentOrigin,
+}
+
 /// Internal projection snapshot consumed by ComboBox.
 ///
 /// Fields map to the projection reconnaissance:
@@ -309,24 +333,31 @@ impl ComboBox {
         }
     }
 
+    /// LEGACY BEHAVIOR — pending projection providers.
+    /// This function exists only until snapshot.highlight_hint is driven externally.
+    ///
     /// Type-to-search: case-insensitive prefix-match highlight bias.
-    /// Finds first option whose label starts_with input text (not contains, not fuzzy).
+    /// Finds first option whose label starts_with the query (not contains, not fuzzy).
     /// Does not filter or mutate options — selection bias only.
     ///
     /// ISOLATION BOUNDARY: This is the sole function that writes highlighted_id
-    /// from search input. When projection providers exist, this body is replaced
-    /// by reading self.snapshot.highlight_hint — call sites remain unchanged.
-    fn update_search_highlight(&mut self) {
+    /// from search input. All matching logic is contained here — no other code path
+    /// inspects option labels or compares text against labels.
+    ///
+    /// Future swap (mechanical):
+    ///   1. Delete function body
+    ///   2. Read self.snapshot.highlight_hint
+    ///   3. Call sites remain unchanged
+    fn update_search_highlight(&mut self, intent: &SearchIntent) {
         if !self.type_to_search {
             return;
         }
-        let text = self.text_field.text();
-        if text.is_empty() {
+        if intent.query.is_empty() {
             self.highlighted_id = None;
             self.highlight_from_hover = false;
             return;
         }
-        let lower = text.to_lowercase();
+        let lower = intent.query.to_lowercase();
         let found = self
             .snapshot
             .items
@@ -636,7 +667,11 @@ impl Widget for ComboBox {
                         if self.popup_open {
                             self.focus_zone = PopupFocusZone::TextInput;
                         }
-                        self.update_search_highlight();
+                        let intent = SearchIntent {
+                            query: self.text_field.text().to_owned(),
+                            origin: SearchIntentOrigin::KeyAction,
+                        };
+                        self.update_search_highlight(&intent);
                     }
                     handled
                 }
@@ -651,7 +686,11 @@ impl Widget for ComboBox {
                         self.popup_open = true;
                     }
                     self.focus_zone = PopupFocusZone::TextInput;
-                    self.update_search_highlight();
+                    let intent = SearchIntent {
+                        query: self.text_field.text().to_owned(),
+                        origin: SearchIntentOrigin::TextInput,
+                    };
+                    self.update_search_highlight(&intent);
                 }
                 handled
             }
