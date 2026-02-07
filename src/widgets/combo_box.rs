@@ -139,6 +139,8 @@ pub struct ComboBox {
     close_on_text_click: bool,
     // Optional search projection harness (replaces legacy widget-local matching)
     search_harness: Option<SearchProjectionHarness>,
+    // Index of the first visible item in the popup (row-aligned, integer only)
+    popup_scroll_row: usize,
 }
 
 impl ComboBox {
@@ -163,6 +165,7 @@ impl ComboBox {
             last_layout_width: 0.0,
             close_on_text_click: false,
             search_harness: None,
+            popup_scroll_row: 0,
         }
     }
 
@@ -232,6 +235,7 @@ impl ComboBox {
         // RFC-205: drop references to old projection state
         self.highlighted_id = None;
         self.highlight_from_hover = false;
+        self.popup_scroll_row = 0;
         // Apply data-layer highlight hint if present
         if let Some(id) = hint {
             self.highlighted_id = Some(id);
@@ -340,6 +344,7 @@ impl ComboBox {
                 self.popup_open = false;
                 self.highlighted_id = None;
                 self.highlight_from_hover = false;
+                self.popup_scroll_row = 0;
             }
             ResolverDecision::Reject(_) => {
                 // No fallback. No retry. No state mutation.
@@ -353,6 +358,7 @@ impl ComboBox {
         self.popup_open = false;
         self.highlighted_id = None; // popup-transient, cleared
         self.highlight_from_hover = false;
+        self.popup_scroll_row = 0;
         // TextField text PRESERVED (control-surface state, not popup-transient)
     }
 
@@ -418,15 +424,39 @@ impl ComboBox {
             .min(self.snapshot.max_visible_rows)
     }
 
-    /// Compute which popup row index the pointer is over, if any.
+    /// Ensure the highlighted item is within the visible scroll window.
+    fn ensure_highlight_visible(&mut self) {
+        let Some(id) = self.highlighted_id else {
+            return;
+        };
+        let Some(idx) = self
+            .snapshot
+            .items
+            .iter()
+            .position(|(item_id, _)| *item_id == id)
+        else {
+            return;
+        };
+        let visible_rows = self.visible_rows();
+        if idx < self.popup_scroll_row {
+            self.popup_scroll_row = idx;
+        } else if idx >= self.popup_scroll_row + visible_rows {
+            self.popup_scroll_row = idx + 1 - visible_rows;
+        }
+    }
+
+    /// Compute which item index the pointer is over, if any.
     fn popup_row_hit(&self, local_y: f32) -> Option<usize> {
         if local_y < self.control_height {
             return None;
         }
-        let row_index = ((local_y - self.control_height) / ROW_HEIGHT) as usize;
-        let max_hit = self.snapshot.items.len().min(self.visible_rows());
-        if row_index < max_hit {
-            Some(row_index)
+        let local_row = ((local_y - self.control_height) / ROW_HEIGHT) as usize;
+        if local_row >= self.visible_rows() {
+            return None;
+        }
+        let item_index = self.popup_scroll_row + local_row;
+        if item_index < self.snapshot.items.len() {
+            Some(item_index)
         } else {
             None
         }
@@ -671,10 +701,12 @@ impl Widget for ComboBox {
         // The renderer draws: underlay rects → ALL text (sorted by z) → overlay rects.
         // Using TextBackgroundSpan at high z ensures popup backgrounds render AFTER
         // normal text (covering labels beneath the popup) and BEFORE popup glyphs.
-        for (i, (id, label)) in self.snapshot.items.iter().enumerate() {
-            if i >= visible_rows {
+        for i in 0..visible_rows {
+            let item_index = self.popup_scroll_row + i;
+            if item_index >= self.snapshot.items.len() {
                 break;
             }
+            let (id, label) = &self.snapshot.items[item_index];
             let row_y = popup_rect.y + i as f32 * ROW_HEIGHT;
 
             let run = cx.text_engine.shape(label, font_size);
@@ -718,6 +750,7 @@ impl Widget for ComboBox {
                     if !self.popup_open {
                         // Control surface focused + popup closed → open popup
                         self.popup_open = true;
+                        self.popup_scroll_row = 0;
                         true
                     } else {
                         // Popup open: commit source from focus_zone
@@ -731,6 +764,7 @@ impl Widget for ComboBox {
                 }
                 KeyCode::Space if !self.popup_open => {
                     self.popup_open = true;
+                    self.popup_scroll_row = 0;
                     true
                 }
                 KeyCode::Escape => {
@@ -744,9 +778,11 @@ impl Widget for ComboBox {
                 KeyCode::Down => {
                     if !self.popup_open {
                         self.popup_open = true;
+                        self.popup_scroll_row = 0;
                         true
                     } else {
                         self.highlight_next();
+                        self.ensure_highlight_visible();
                         self.focus_zone = PopupFocusZone::OptionList;
                         true
                     }
@@ -754,6 +790,7 @@ impl Widget for ComboBox {
                 KeyCode::Up => {
                     if self.popup_open {
                         self.highlight_prev();
+                        self.ensure_highlight_visible();
                         self.focus_zone = PopupFocusZone::OptionList;
                         true
                     } else {
@@ -772,6 +809,7 @@ impl Widget for ComboBox {
                             origin: SearchIntentOrigin::KeyAction,
                         };
                         self.handle_search_intent(intent);
+                        self.ensure_highlight_visible();
                     }
                     handled
                 }
@@ -784,6 +822,7 @@ impl Widget for ComboBox {
                 if handled {
                     if !self.popup_open {
                         self.popup_open = true;
+                        self.popup_scroll_row = 0;
                     }
                     self.focus_zone = PopupFocusZone::TextInput;
                     let intent = SearchIntent {
@@ -791,6 +830,7 @@ impl Widget for ComboBox {
                         origin: SearchIntentOrigin::TextInput,
                     };
                     self.handle_search_intent(intent);
+                    self.ensure_highlight_visible();
                 }
                 handled
             }
@@ -820,6 +860,7 @@ impl Widget for ComboBox {
                         if in_affordance {
                             // Click on affordance — toggle popup, do NOT forward to TextField
                             self.popup_open = !self.popup_open;
+                            self.popup_scroll_row = 0;
                             if !self.popup_open {
                                 self.highlighted_id = None;
                                 self.highlight_from_hover = false;
@@ -835,6 +876,7 @@ impl Widget for ComboBox {
                             self.text_field.handle_event(cx, event, phase);
                             if !self.popup_open {
                                 self.popup_open = true;
+                                self.popup_scroll_row = 0;
                             }
                             cx.request_focus();
                         }
@@ -873,6 +915,24 @@ impl Widget for ComboBox {
                         false
                     }
                 }
+                PointerEventKind::Scroll { delta_y, .. } => {
+                    if !self.popup_open {
+                        return false;
+                    }
+                    let visible_rows = self.visible_rows();
+                    let max_scroll = self.snapshot.items.len().saturating_sub(visible_rows);
+                    let rows = (-delta_y / ROW_HEIGHT).round() as isize;
+                    let rows = if rows == 0 && delta_y != 0.0 {
+                        if delta_y > 0.0 { -1 } else { 1 }
+                    } else {
+                        rows
+                    };
+                    self.popup_scroll_row = (self.popup_scroll_row as isize + rows)
+                        .max(0)
+                        .min(max_scroll as isize)
+                        as usize;
+                    true
+                }
                 _ => false,
             },
             // Forward key-up, IME, and other events to TextField
@@ -895,7 +955,12 @@ impl Widget for ComboBox {
     fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
         if !self.popup_open {
             self.popup_open = true;
+            self.popup_scroll_row = 0;
         }
+    }
+
+    fn wants_scroll(&self) -> bool {
+        self.popup_open
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
