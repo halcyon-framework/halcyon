@@ -30,6 +30,11 @@ const ROW_HEIGHT: f32 = 24.0;
 const MAX_POPUP_HEIGHT: f32 = 200.0;
 const BORDER_RADIUS: f32 = 4.0;
 
+// Popup z-layering: background < highlight < text to prevent occlusion.
+const POPUP_BG_LAYER: u32 = LAYER_OVERLAY;
+const POPUP_HL_LAYER: u32 = LAYER_OVERLAY + 1;
+const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
+
 /// Which zone of the popup had focus when commit was triggered.
 /// Drives `CommitSource` from the event path, NOT from state inspection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +109,7 @@ impl ComboBox {
     }
 
     /// Single auditable commit function. Called only on explicit user action.
-    fn attempt_commit(&mut self, source: CommitSource) {
+    fn attempt_commit(&mut self, source: CommitSource, cx: &mut EventContext) {
         let decision = {
             let entries: Vec<OptionEntry<'_>> = self
                 .options
@@ -128,6 +133,23 @@ impl ComboBox {
 
         match decision {
             ResolverDecision::Commit(value) => {
+                // Write committed value back into TextField display.
+                // Fresh TextField avoids stale cursor/selection causing char boundary panics.
+                let display_text = match &value {
+                    CommittedValue::ExistingOption(id) => self
+                        .options
+                        .iter()
+                        .find(|(opt_id, _)| *opt_id == *id)
+                        .map(|(_, label)| label.clone()),
+                    CommittedValue::CustomValue(text) => Some(text.clone()),
+                };
+                if let Some(text) = display_text {
+                    self.text_field = TextField::new().with_text(text);
+                    if self.focused {
+                        self.text_field.on_focus(cx);
+                    }
+                    cx.invalidate_layout();
+                }
                 self.committed_latch = Some(value);
                 self.popup_open = false;
                 self.highlighted_id = None;
@@ -259,7 +281,7 @@ impl Widget for ComboBox {
             popup_rect,
             list_colors.row_background,
             RoundedCorners::uniform(BORDER_RADIUS),
-            LAYER_OVERLAY,
+            POPUP_BG_LAYER,
             None,
         );
 
@@ -269,7 +291,7 @@ impl Widget for ComboBox {
             cx.theme.colors.borders.default,
             1.0,
             RoundedCorners::uniform(BORDER_RADIUS),
-            LAYER_OVERLAY,
+            POPUP_BG_LAYER,
             None,
         );
 
@@ -290,10 +312,10 @@ impl Widget for ComboBox {
             // Highlighted/hovered row background (matches List row_hover token)
             if self.highlighted_id == Some(*id) {
                 cx.scene
-                    .push_rect(row_rect, list_colors.row_hover, LAYER_OVERLAY, None);
+                    .push_rect(row_rect, list_colors.row_hover, POPUP_HL_LAYER, None);
             }
 
-            // Row label text — must be at LAYER_OVERLAY so it's not occluded by highlight rects
+            // Row label text — strictly above highlight layer to prevent occlusion
             let run = cx.text_engine.shape(label, font_size);
             let text_y = row_y + (ROW_HEIGHT - run.height) / 2.0;
             cx.scene.push_text_with_backgrounds(
@@ -302,7 +324,7 @@ impl Widget for ComboBox {
                 text_y,
                 list_colors.text,
                 Vec::new(),
-                LAYER_OVERLAY,
+                POPUP_TEXT_LAYER,
                 None,
             );
         }
@@ -326,7 +348,7 @@ impl Widget for ComboBox {
                             PopupFocusZone::TextInput => CommitSource::InputConfirm,
                             PopupFocusZone::OptionList => CommitSource::Selection,
                         };
-                        self.attempt_commit(source);
+                        self.attempt_commit(source, cx);
                         true
                     }
                 }
@@ -401,7 +423,7 @@ impl Widget for ComboBox {
                         // Click in popup area — commit the highlighted row
                         if let Some(row_index) = self.popup_row_hit(local_y) {
                             self.highlighted_id = Some(self.options[row_index].0);
-                            self.attempt_commit(CommitSource::Selection);
+                            self.attempt_commit(CommitSource::Selection, cx);
                             true
                         } else {
                             false
