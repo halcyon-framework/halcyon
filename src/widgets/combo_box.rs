@@ -14,7 +14,7 @@
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan};
+use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
@@ -78,6 +78,8 @@ pub struct ComboBox {
     affordance_width: f32,
     // Cached from layout for pointer hit-testing (total control width)
     last_layout_width: f32,
+    // When true, clicking the text area while popup is open closes the popup
+    close_on_text_click: bool,
 }
 
 impl ComboBox {
@@ -100,6 +102,7 @@ impl ComboBox {
             control_height: 0.0,
             affordance_width: 0.0,
             last_layout_width: 0.0,
+            close_on_text_click: false,
         }
     }
 
@@ -121,6 +124,10 @@ impl ComboBox {
     /// One-shot retrieval: returns and clears latch.
     pub fn take_committed(&mut self) -> Option<CommittedValue> {
         self.committed_latch.take()
+    }
+
+    pub fn set_close_on_text_click(&mut self, enabled: bool) {
+        self.close_on_text_click = enabled;
     }
 
     pub fn set_type_to_search(&mut self, enabled: bool) {
@@ -340,6 +347,7 @@ impl Widget for ComboBox {
         self.text_field.paint(cx, text_rect, &[]);
 
         // 3. Subtle separator between text area and affordance
+        // Uses push_rounded_rect (same path pipeline as shell) to avoid rect/path z-order split.
         let sep_x = rect.x + rect.width - aw;
         let sep_rect = RectF {
             x: sep_x,
@@ -347,8 +355,13 @@ impl Widget for ComboBox {
             width: 1.0,
             height: (rect.height - t.borders.b1 * 2.0).max(0.0),
         };
-        cx.scene
-            .push_rect(sep_rect, t.colors.borders.subtle, LAYER_CONTENT, None);
+        cx.scene.push_rounded_rect(
+            sep_rect,
+            t.colors.borders.subtle,
+            RoundedCorners::uniform(0.5),
+            LAYER_CONTENT,
+            None,
+        );
 
         // 4. Affordance indicator (rect-drawn for pixel-perfect centering)
         let aff_rect = RectF {
@@ -357,17 +370,23 @@ impl Widget for ComboBox {
             width: aw,
             height: rect.height,
         };
-        let indicator_color = t.colors.typography.secondary;
+        let indicator_color = t.colors.typography.primary;
         let bar_width = (aw * 0.45).round();
         let bar_height = 1.5;
         let bar_x = aff_rect.x + (aff_rect.width - bar_width) / 2.0;
 
+        // Indicator bars must use push_rounded_rect (non-zero radius) to route through
+        // the path pipeline. push_rect uses the rect pipeline which renders BEFORE the
+        // path pipeline, so the DecorationStack fill (push_rounded_rect) would overpaint.
+        let bar_radius = RoundedCorners::uniform(0.5);
+
         if self.popup_open {
             // Open: single horizontal bar (collapse indicator)
             let bar_y = aff_rect.y + (aff_rect.height - bar_height) / 2.0;
-            cx.scene.push_rect(
+            cx.scene.push_rounded_rect(
                 RectF::new(bar_x, bar_y, bar_width, bar_height),
                 indicator_color,
+                bar_radius,
                 LAYER_CONTENT,
                 None,
             );
@@ -376,15 +395,17 @@ impl Widget for ComboBox {
             let gap = 3.0;
             let total_h = bar_height * 2.0 + gap;
             let top_y = aff_rect.y + (aff_rect.height - total_h) / 2.0;
-            cx.scene.push_rect(
+            cx.scene.push_rounded_rect(
                 RectF::new(bar_x, top_y, bar_width, bar_height),
                 indicator_color,
+                bar_radius,
                 LAYER_CONTENT,
                 None,
             );
-            cx.scene.push_rect(
+            cx.scene.push_rounded_rect(
                 RectF::new(bar_x, top_y + bar_height + gap, bar_width, bar_height),
                 indicator_color,
+                bar_radius,
                 LAYER_CONTENT,
                 None,
             );
@@ -604,6 +625,11 @@ impl Widget for ComboBox {
                                 self.highlighted_id = None;
                                 self.highlight_from_hover = false;
                             }
+                            cx.request_focus();
+                        } else if self.close_on_text_click && self.popup_open {
+                            // Click on text area with popup open — close popup, position cursor
+                            self.close_without_commit();
+                            self.text_field.handle_event(cx, event, phase);
                             cx.request_focus();
                         } else {
                             // Click on text area — forward to TextField for cursor positioning
