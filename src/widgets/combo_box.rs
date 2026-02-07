@@ -69,6 +69,8 @@ pub struct ComboBox {
     highlight_from_hover: bool,
     // Type-to-search: prefix-match bias (does not filter options)
     type_to_search: bool,
+    // Precomputed lowercase labels for type-to-search (rebuilt in set_options)
+    options_lower: Vec<String>,
     // Cached from layout for pointer hit-testing (control surface vs popup)
     control_height: f32,
 }
@@ -87,6 +89,7 @@ impl ComboBox {
             committed_latch: None,
             highlight_from_hover: false,
             type_to_search: false,
+            options_lower: Vec::new(),
             control_height: 0.0,
         }
     }
@@ -95,8 +98,11 @@ impl ComboBox {
     /// Clears and rebuilds owned snapshot from borrowed input.
     pub fn set_options(&mut self, options: &[(OptionId, &str)]) {
         self.options.clear();
+        self.options_lower.clear();
         self.options
             .extend(options.iter().map(|(id, label)| (*id, label.to_string())));
+        self.options_lower
+            .extend(options.iter().map(|(_, label)| label.to_lowercase()));
     }
 
     pub fn input_text(&self) -> &str {
@@ -247,7 +253,9 @@ impl ComboBox {
         let found = self
             .options
             .iter()
-            .find(|(_, label)| label.to_lowercase().starts_with(&lower));
+            .zip(self.options_lower.iter())
+            .find(|(_, label_lower)| label_lower.starts_with(&lower))
+            .map(|(opt, _)| opt);
         match found {
             Some((id, _)) => {
                 self.highlighted_id = Some(*id);
