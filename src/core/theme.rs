@@ -119,6 +119,7 @@ pub struct TextAreaGeometry {
 #[derive(Debug, Clone, Copy)]
 pub struct ComboBoxGeometry {
     pub affordance_width: f32,
+    pub radius: f32,
 }
 
 /// Master geometry specification holding all widget geometries
@@ -247,6 +248,7 @@ impl GeometrySpec {
                     text_area: TextAreaGeometry { min_height: 100.0 },
                     combo_box: ComboBoxGeometry {
                         affordance_width: 20.0,
+                        radius: 2.0,
                     },
                     // EnterpriseGrid: tight but non-zero inset for visual finish
                     root_inset: 6.0,
@@ -292,6 +294,7 @@ impl GeometrySpec {
                     text_area: TextAreaGeometry { min_height: 100.0 },
                     combo_box: ComboBoxGeometry {
                         affordance_width: 24.0,
+                        radius: 2.0,
                     },
                     // Regular: balanced desktop inset
                     root_inset: 8.0,
@@ -337,6 +340,7 @@ impl GeometrySpec {
                     text_area: TextAreaGeometry { min_height: 100.0 },
                     combo_box: ComboBoxGeometry {
                         affordance_width: 28.0,
+                        radius: 2.0,
                     },
                     // Comfortable: relaxed touch-friendly inset
                     root_inset: 12.0,

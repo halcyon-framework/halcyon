@@ -15,6 +15,7 @@ use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEvent
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan};
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::selection_resolver::{
@@ -81,11 +82,13 @@ pub struct ComboBox {
 
 impl ComboBox {
     pub fn new(resolver: ResolverHandle) -> Self {
+        let mut text_field = TextField::new();
+        text_field.set_embedded(true);
         Self {
             id: WidgetInternalId::new(),
             options: Vec::new(),
             resolver,
-            text_field: TextField::new(),
+            text_field,
             highlighted_id: None,
             popup_open: false,
             focus_zone: PopupFocusZone::TextInput,
@@ -162,6 +165,7 @@ impl ComboBox {
                 };
                 if let Some(text) = display_text {
                     self.text_field = TextField::new().with_text(text);
+                    self.text_field.set_embedded(true);
                     if self.focused {
                         self.text_field.on_focus(cx);
                     }
@@ -305,38 +309,55 @@ impl Widget for ComboBox {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let t = cx.theme;
         let aw = self.affordance_width;
+        let radius = t.geometry.combo_box.radius;
 
-        // TextField occupies left portion (background, border, text, caret, selection).
+        // 1. Unified background + border for entire control (single shell, no seam)
+        let border_color = if self.focused {
+            t.colors.borders.focus
+        } else {
+            t.colors.borders.default
+        };
+        let bg_color = t.colors.surfaces.content;
+        let stack = DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(
+            t.borders.b1,
+            border_color,
+            radius,
+        ));
+        let deco_state = DecorationState {
+            focused: false,
+            hover_t: 0.0,
+            draw_hover: false,
+        };
+        stack.paint(cx.scene, rect, deco_state, 0);
+
+        // 2. TextField text area (embedded — renders only text/caret/selection, no border/bg)
         let text_rect = RectF {
             width: (rect.width - aw).max(0.0),
             ..rect
         };
         self.text_field.paint(cx, text_rect, &[]);
 
-        // Affordance area on the right.
+        // 3. Subtle separator between text area and affordance
+        let sep_x = rect.x + rect.width - aw;
+        let sep_rect = RectF {
+            x: sep_x,
+            y: rect.y + t.borders.b1,
+            width: 1.0,
+            height: (rect.height - t.borders.b1 * 2.0).max(0.0),
+        };
+        cx.scene
+            .push_rect(sep_rect, t.colors.borders.subtle, LAYER_CONTENT, None);
+
+        // 4. Chevron indicator centered in affordance area
         let aff_rect = RectF {
             x: rect.x + rect.width - aw,
             y: rect.y,
             width: aw,
             height: rect.height,
         };
-
-        let border_color = if self.focused {
-            cx.theme.colors.borders.focus
-        } else {
-            cx.theme.colors.borders.default
-        };
-
-        // Background (same surface as TextField)
-        cx.scene
-            .push_rect(aff_rect, cx.theme.colors.surfaces.content, 1, None);
-        // Border around affordance area
-        cx.scene
-            .push_border_rect(aff_rect, border_color, cx.theme.borders.b1, 0, None);
-
-        // Chevron indicator centered in affordance area
-        let font_size = cx.theme.typography.font_size;
+        let font_size = t.typography.font_size;
         let run = cx.text_engine.shape("\u{25BE}", font_size);
         let chev_x = aff_rect.x + (aff_rect.width - run.width) / 2.0;
         let chev_y = aff_rect.y + (aff_rect.height - run.height) / 2.0;
@@ -344,7 +365,7 @@ impl Widget for ComboBox {
             &run,
             chev_x,
             chev_y,
-            cx.theme.colors.typography.primary,
+            t.colors.typography.primary,
             vec![],
             LAYER_CONTENT,
             None,

@@ -174,6 +174,8 @@ pub struct TextField {
     padding_x: f32,
     // INV-TEXT-GEOM-PHASE: Last layout width for synchronous rebuild
     last_layout_width: f32,
+    // When true, skip painting background/border (hosted inside ComboBox or similar)
+    embedded: bool,
 }
 
 impl TextField {
@@ -192,6 +194,7 @@ impl TextField {
             descent: 0.0,
             padding_x: 6.0, // Default Regular density padding_x, synced from theme in layout()
             last_layout_width: Self::SINGLE_LINE_LAYOUT_WIDTH, // INV-TEXT-GEOM-PHASE
+            embedded: false,
         }
     }
 
@@ -237,6 +240,13 @@ impl TextField {
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.config.placeholder = Some(placeholder.into());
         self
+    }
+
+    /// Mark this TextField as embedded inside a host control (e.g. ComboBox).
+    /// When embedded, the TextField skips painting its own background and border,
+    /// rendering only text, caret, and selection. The host control owns the outer shell.
+    pub(crate) fn set_embedded(&mut self, embedded: bool) {
+        self.embedded = embedded;
     }
 
     pub fn text(&self) -> &str {
@@ -694,28 +704,30 @@ impl Widget for TextField {
         let t = cx.theme;
         let geom = t.geometry.text_field;
 
-        // Border color based on focus state
-        let border_color = if self.focused {
-            t.colors.borders.focus
-        } else {
-            t.colors.borders.default
-        };
-        let bg_color = t.colors.surfaces.content;
+        // Paint background + border (skip when embedded in host control like ComboBox)
+        if !self.embedded {
+            let border_color = if self.focused {
+                t.colors.borders.focus
+            } else {
+                t.colors.borders.default
+            };
+            let bg_color = t.colors.surfaces.content;
 
-        // Build decoration stack with border only (no focus ring - TextField uses border color change)
-        // RFC-HAL-093: Use border thickness token instead of hardcoded literal
-        let stack = DecorationStack::background(bg_color, geom.radius)
-            .with_border(BorderStyle::new(t.borders.b1, border_color, geom.radius));
+            // Build decoration stack with border only (no focus ring - TextField uses border color change)
+            // RFC-HAL-093: Use border thickness token instead of hardcoded literal
+            let stack = DecorationStack::background(bg_color, geom.radius)
+                .with_border(BorderStyle::new(t.borders.b1, border_color, geom.radius));
 
-        // Build runtime state (no hover, no focus ring for TextField)
-        let deco_state = DecorationState {
-            focused: false,
-            hover_t: 0.0,
-            draw_hover: false,
-        };
+            // Build runtime state (no hover, no focus ring for TextField)
+            let deco_state = DecorationState {
+                focused: false,
+                hover_t: 0.0,
+                draw_hover: false,
+            };
 
-        // Paint decorations: base_z=0 → border at z=0, background at z=1 (preserves original)
-        stack.paint(cx.scene, rect, deco_state, 0);
+            // Paint decorations: base_z=0 → border at z=0, background at z=1 (preserves original)
+            stack.paint(cx.scene, rect, deco_state, 0);
+        }
 
         let padding_x = geom.padding_x;
         let padding_y = geom.padding_y;
