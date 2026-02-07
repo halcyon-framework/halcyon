@@ -14,7 +14,7 @@
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::RectF;
-use crate::core::paint::{LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
+use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::selection_resolver::{
@@ -28,8 +28,6 @@ use crate::widgets::text_field::TextField;
 // Popup geometry constants.
 const ROW_HEIGHT: f32 = 24.0;
 const MAX_POPUP_HEIGHT: f32 = 200.0;
-const BORDER_RADIUS: f32 = 4.0;
-
 // Popup text z-layer: high z ensures popup text+backgrounds render after normal text
 // in the text pass, covering labels beneath the popup.
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
@@ -275,12 +273,13 @@ impl Widget for ComboBox {
             widget_id: tree_widget_id,
         });
 
-        // Popup border (overlay rect — thin stroke, doesn't occlude interior text)
-        cx.scene.push_border_rounded_rect(
+        // Popup border (overlay rect — thin stroke, doesn't occlude interior text).
+        // Uses push_border_rect (radius=0) because rounded borders route through the
+        // path pipeline, which the overlay pass does not render.
+        cx.scene.push_border_rect(
             popup_rect,
             cx.theme.colors.borders.default,
             1.0,
-            RoundedCorners::uniform(BORDER_RADIUS),
             LAYER_OVERLAY,
             None,
         );
