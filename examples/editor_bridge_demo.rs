@@ -79,6 +79,7 @@ impl Screen for EditorBridgeDemo {
         let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
         let mut combo = ComboBox::new(resolver);
         combo.set_options(options);
+        combo.set_type_to_search(true);
 
         // Widget tree:
         // Root (Flex column)

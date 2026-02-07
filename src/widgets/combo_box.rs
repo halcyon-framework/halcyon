@@ -67,6 +67,8 @@ pub struct ComboBox {
     committed_latch: Option<CommittedValue>,
     // Whether the current highlight was set by hover (vs keyboard)
     highlight_from_hover: bool,
+    // Type-to-search: prefix-match bias (does not filter options)
+    type_to_search: bool,
     // Cached from layout for pointer hit-testing (control surface vs popup)
     control_height: f32,
 }
@@ -84,6 +86,7 @@ impl ComboBox {
             focused: false,
             committed_latch: None,
             highlight_from_hover: false,
+            type_to_search: false,
             control_height: 0.0,
         }
     }
@@ -103,6 +106,10 @@ impl ComboBox {
     /// One-shot retrieval: returns and clears latch.
     pub fn take_committed(&mut self) -> Option<CommittedValue> {
         self.committed_latch.take()
+    }
+
+    pub fn set_type_to_search(&mut self, enabled: bool) {
+        self.type_to_search = enabled;
     }
 
     /// Single auditable commit function. Called only on explicit user action.
@@ -131,7 +138,8 @@ impl ComboBox {
         match decision {
             ResolverDecision::Commit(value) => {
                 // Write committed value back into TextField display.
-                // Fresh TextField avoids stale cursor/selection causing char boundary panics.
+                // TEMPORARY: Fresh TextField avoids stale cursor/selection causing char boundary panics.
+                // Long-term: mutate existing document via "replace all" edit op to preserve undo history.
                 let display_text = match &value {
                     CommittedValue::ExistingOption(id) => self
                         .options
@@ -221,6 +229,37 @@ impl ComboBox {
             None
         }
     }
+
+    /// Type-to-search: case-insensitive prefix-match highlight bias.
+    /// Finds first option whose label starts_with input text (not contains, not fuzzy).
+    /// Does not filter or mutate options — selection bias only.
+    fn update_search_highlight(&mut self) {
+        if !self.type_to_search {
+            return;
+        }
+        let text = self.text_field.text();
+        if text.is_empty() {
+            self.highlighted_id = None;
+            self.highlight_from_hover = false;
+            return;
+        }
+        let lower = text.to_lowercase();
+        let found = self
+            .options
+            .iter()
+            .find(|(_, label)| label.to_lowercase().starts_with(&lower));
+        match found {
+            Some((id, _)) => {
+                self.highlighted_id = Some(*id);
+                self.focus_zone = PopupFocusZone::OptionList;
+                self.highlight_from_hover = false;
+            }
+            None => {
+                self.highlighted_id = None;
+                self.highlight_from_hover = false;
+            }
+        }
+    }
 }
 
 impl WidgetDowncast for ComboBox {
@@ -281,6 +320,25 @@ impl Widget for ComboBox {
             cx.theme.colors.borders.default,
             1.0,
             LAYER_OVERLAY,
+            None,
+        );
+
+        // Full popup background — covers any text beneath popup.
+        // Rendered in text pass (TextBackgroundSpan) at z below row text so rows overdraw.
+        let bg_run = cx.text_engine.shape(" ", font_size);
+        cx.scene.push_text_with_backgrounds(
+            &bg_run,
+            popup_rect.x,
+            popup_rect.y,
+            list_colors.row_background,
+            vec![TextBackgroundSpan {
+                x_offset: 0.0,
+                y_offset: 0.0,
+                width: popup_rect.width,
+                height: popup_height,
+                color: list_colors.row_background,
+            }],
+            POPUP_TEXT_LAYER - 1,
             None,
         );
 
@@ -380,8 +438,11 @@ impl Widget for ComboBox {
                 // Forward all other key-down events to TextField
                 _ => {
                     let handled = self.text_field.handle_event(cx, event, phase);
-                    if handled && self.popup_open {
-                        self.focus_zone = PopupFocusZone::TextInput;
+                    if handled {
+                        if self.popup_open {
+                            self.focus_zone = PopupFocusZone::TextInput;
+                        }
+                        self.update_search_highlight();
                     }
                     handled
                 }
@@ -396,6 +457,7 @@ impl Widget for ComboBox {
                         self.popup_open = true;
                     }
                     self.focus_zone = PopupFocusZone::TextInput;
+                    self.update_search_highlight();
                 }
                 handled
             }
