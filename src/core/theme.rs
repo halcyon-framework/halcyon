@@ -115,6 +115,12 @@ pub struct TextAreaGeometry {
     pub min_height: f32,
 }
 
+/// ComboBox geometry values
+#[derive(Debug, Clone, Copy)]
+pub struct ComboBoxGeometry {
+    pub affordance_width: f32,
+}
+
 /// Master geometry specification holding all widget geometries
 #[derive(Debug, Clone, Copy)]
 pub struct GeometrySpec {
@@ -124,6 +130,7 @@ pub struct GeometrySpec {
     pub icon: IconGeometry,
     pub palette: PaletteGeometry,
     pub text_area: TextAreaGeometry,
+    pub combo_box: ComboBoxGeometry,
     // =========================================================================
     // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
     // =========================================================================
@@ -238,6 +245,9 @@ impl GeometrySpec {
                         height: 400.0,
                     },
                     text_area: TextAreaGeometry { min_height: 100.0 },
+                    combo_box: ComboBoxGeometry {
+                        affordance_width: 20.0,
+                    },
                     // EnterpriseGrid: tight but non-zero inset for visual finish
                     root_inset: 6.0,
                 }
@@ -280,6 +290,9 @@ impl GeometrySpec {
                         height: 400.0,
                     },
                     text_area: TextAreaGeometry { min_height: 100.0 },
+                    combo_box: ComboBoxGeometry {
+                        affordance_width: 24.0,
+                    },
                     // Regular: balanced desktop inset
                     root_inset: 8.0,
                 }
@@ -322,6 +335,9 @@ impl GeometrySpec {
                         height: 400.0,
                     },
                     text_area: TextAreaGeometry { min_height: 100.0 },
+                    combo_box: ComboBoxGeometry {
+                        affordance_width: 28.0,
+                    },
                     // Comfortable: relaxed touch-friendly inset
                     root_inset: 12.0,
                 }

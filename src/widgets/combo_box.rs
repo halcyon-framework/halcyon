@@ -13,8 +13,8 @@
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::RectF;
-use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
+use crate::core::math::{RectF, Size};
+use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::selection_resolver::{
@@ -73,6 +73,10 @@ pub struct ComboBox {
     options_lower: Vec<String>,
     // Cached from layout for pointer hit-testing (control surface vs popup)
     control_height: f32,
+    // Cached from theme for affordance painting and hit-testing
+    affordance_width: f32,
+    // Cached from layout for pointer hit-testing (total control width)
+    last_layout_width: f32,
 }
 
 impl ComboBox {
@@ -91,6 +95,8 @@ impl ComboBox {
             type_to_search: false,
             options_lower: Vec::new(),
             control_height: 0.0,
+            affordance_width: 0.0,
+            last_layout_width: 0.0,
         }
     }
 
@@ -286,14 +292,63 @@ impl Widget for ComboBox {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        let result = self.text_field.layout(cx, constraints, &[]);
+        let affordance_width = cx.theme.geometry.combo_box.affordance_width;
+        self.affordance_width = affordance_width;
+        let text_constraints = Constraints {
+            max_width: (constraints.max_width - affordance_width).max(0.0),
+            ..constraints
+        };
+        let result = self.text_field.layout(cx, text_constraints, &[]);
         self.control_height = result.size.height;
-        result
+        self.last_layout_width = constraints.max_width;
+        LayoutResult::fit(Size::new(constraints.max_width, result.size.height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Delegate entire control surface to TextField (background, border, text, caret, selection, focus ring).
-        self.text_field.paint(cx, rect, &[]);
+        let aw = self.affordance_width;
+
+        // TextField occupies left portion (background, border, text, caret, selection).
+        let text_rect = RectF {
+            width: (rect.width - aw).max(0.0),
+            ..rect
+        };
+        self.text_field.paint(cx, text_rect, &[]);
+
+        // Affordance area on the right.
+        let aff_rect = RectF {
+            x: rect.x + rect.width - aw,
+            y: rect.y,
+            width: aw,
+            height: rect.height,
+        };
+
+        let border_color = if self.focused {
+            cx.theme.colors.borders.focus
+        } else {
+            cx.theme.colors.borders.default
+        };
+
+        // Background (same surface as TextField)
+        cx.scene
+            .push_rect(aff_rect, cx.theme.colors.surfaces.content, 1, None);
+        // Border around affordance area
+        cx.scene
+            .push_border_rect(aff_rect, border_color, cx.theme.borders.b1, 0, None);
+
+        // Chevron indicator centered in affordance area
+        let font_size = cx.theme.typography.font_size;
+        let run = cx.text_engine.shape("\u{25BE}", font_size);
+        let chev_x = aff_rect.x + (aff_rect.width - run.width) / 2.0;
+        let chev_y = aff_rect.y + (aff_rect.height - run.height) / 2.0;
+        cx.scene.push_text_with_backgrounds(
+            &run,
+            chev_x,
+            chev_y,
+            cx.theme.colors.typography.primary,
+            vec![],
+            LAYER_CONTENT,
+            None,
+        );
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
@@ -474,14 +529,26 @@ impl Widget for ComboBox {
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
                     }
-                    let (_, local_y) = pe.local_pos;
+                    let (local_x, local_y) = pe.local_pos;
                     if local_y < self.control_height {
-                        // Click on control surface — forward to TextField for cursor positioning
-                        self.text_field.handle_event(cx, event, phase);
-                        if !self.popup_open {
-                            self.popup_open = true;
+                        let in_affordance =
+                            local_x >= (self.last_layout_width - self.affordance_width);
+                        if in_affordance {
+                            // Click on affordance — toggle popup, do NOT forward to TextField
+                            self.popup_open = !self.popup_open;
+                            if !self.popup_open {
+                                self.highlighted_id = None;
+                                self.highlight_from_hover = false;
+                            }
+                            cx.request_focus();
+                        } else {
+                            // Click on text area — forward to TextField for cursor positioning
+                            self.text_field.handle_event(cx, event, phase);
+                            if !self.popup_open {
+                                self.popup_open = true;
+                            }
+                            cx.request_focus();
                         }
-                        cx.request_focus();
                         true
                     } else if self.popup_open {
                         // Click in popup area — commit the highlighted row
