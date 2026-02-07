@@ -63,6 +63,8 @@ pub struct ComboBox {
     focused: bool,
     // Latched commit output (one-shot retrieval by parent)
     committed_latch: Option<CommittedValue>,
+    // Whether the current highlight was set by hover (vs keyboard)
+    highlight_from_hover: bool,
     // Cached from layout for pointer hit-testing (control surface vs popup)
     control_height: f32,
 }
@@ -79,6 +81,7 @@ impl ComboBox {
             focus_zone: PopupFocusZone::TextInput,
             focused: false,
             committed_latch: None,
+            highlight_from_hover: false,
             control_height: 0.0,
         }
     }
@@ -128,6 +131,7 @@ impl ComboBox {
                 self.committed_latch = Some(value);
                 self.popup_open = false;
                 self.highlighted_id = None;
+                self.highlight_from_hover = false;
             }
             ResolverDecision::Reject(_) => {
                 // No fallback. No retry. No state mutation.
@@ -140,6 +144,7 @@ impl ComboBox {
     fn close_without_commit(&mut self) {
         self.popup_open = false;
         self.highlighted_id = None; // popup-transient, cleared
+        self.highlight_from_hover = false;
         // TextField text PRESERVED (control-surface state, not popup-transient)
     }
 
@@ -148,6 +153,7 @@ impl ComboBox {
         if self.options.is_empty() {
             return;
         }
+        self.highlight_from_hover = false;
         match self.highlighted_id {
             None => {
                 self.highlighted_id = Some(self.options[0].0);
@@ -168,6 +174,7 @@ impl ComboBox {
         if self.options.is_empty() {
             return;
         }
+        self.highlight_from_hover = false;
         match self.highlighted_id {
             None => {
                 self.highlighted_id = Some(self.options[self.options.len() - 1].0);
@@ -180,6 +187,19 @@ impl ComboBox {
                     self.highlighted_id = Some(self.options[self.options.len() - 1].0);
                 }
             }
+        }
+    }
+
+    /// Compute which popup row index the pointer is over, if any.
+    fn popup_row_hit(&self, local_y: f32) -> Option<usize> {
+        if local_y < self.control_height {
+            return None;
+        }
+        let row_index = ((local_y - self.control_height) / ROW_HEIGHT) as usize;
+        if row_index < self.options.len() {
+            Some(row_index)
+        } else {
+            None
         }
     }
 }
@@ -217,6 +237,7 @@ impl Widget for ComboBox {
 
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.geometry.text_field.padding_x;
+        let list_colors = &cx.theme.colors.list;
 
         let popup_height = (self.options.len() as f32 * ROW_HEIGHT).min(MAX_POPUP_HEIGHT);
         let popup_rect = RectF {
@@ -236,7 +257,7 @@ impl Widget for ComboBox {
         // Popup background
         cx.scene.push_rounded_rect(
             popup_rect,
-            cx.theme.colors.surfaces.content,
+            list_colors.row_background,
             RoundedCorners::uniform(BORDER_RADIUS),
             LAYER_OVERLAY,
             None,
@@ -252,7 +273,7 @@ impl Widget for ComboBox {
             None,
         );
 
-        // Option rows
+        // Option rows: background first, then text (painter's algorithm within same layer)
         for (i, (id, label)) in self.options.iter().enumerate() {
             let row_y = popup_rect.y + i as f32 * ROW_HEIGHT;
             if row_y + ROW_HEIGHT > popup_rect.y + popup_rect.height {
@@ -266,26 +287,23 @@ impl Widget for ComboBox {
                 height: ROW_HEIGHT,
             };
 
-            // Highlighted row background
+            // Highlighted/hovered row background (matches List row_hover token)
             if self.highlighted_id == Some(*id) {
-                cx.scene.push_rect(
-                    row_rect,
-                    cx.theme.colors.surfaces.level2,
-                    LAYER_OVERLAY,
-                    None,
-                );
+                cx.scene
+                    .push_rect(row_rect, list_colors.row_hover, LAYER_OVERLAY, None);
             }
 
-            // Row label text
+            // Row label text — must be at LAYER_OVERLAY so it's not occluded by highlight rects
             let run = cx.text_engine.shape(label, font_size);
             let text_y = row_y + (ROW_HEIGHT - run.height) / 2.0;
-            let text_color = cx.theme.colors.typography.primary;
-            cx.text_engine.draw(
+            cx.scene.push_text_with_backgrounds(
                 &run,
                 popup_rect.x + text_padding,
                 text_y,
-                text_color,
-                cx.scene,
+                list_colors.text,
+                Vec::new(),
+                LAYER_OVERLAY,
+                None,
             );
         }
     }
@@ -380,16 +398,35 @@ impl Widget for ComboBox {
                         cx.request_focus();
                         true
                     } else if self.popup_open {
-                        // Click in popup area — determine row
-                        let row_index = ((local_y - self.control_height) / ROW_HEIGHT) as usize;
-                        if row_index < self.options.len() {
+                        // Click in popup area — commit the highlighted row
+                        if let Some(row_index) = self.popup_row_hit(local_y) {
                             self.highlighted_id = Some(self.options[row_index].0);
-                            // Pointer click on row: always CommitSource::Selection (event path)
                             self.attempt_commit(CommitSource::Selection);
                             true
                         } else {
                             false
                         }
+                    } else {
+                        false
+                    }
+                }
+                PointerEventKind::Move => {
+                    if !self.popup_open {
+                        return false;
+                    }
+                    let (_, local_y) = pe.local_pos;
+                    if let Some(row_index) = self.popup_row_hit(local_y) {
+                        let new_id = self.options[row_index].0;
+                        if self.highlighted_id != Some(new_id) {
+                            self.highlighted_id = Some(new_id);
+                            self.highlight_from_hover = true;
+                            self.focus_zone = PopupFocusZone::OptionList;
+                        }
+                        true
+                    } else if self.highlight_from_hover {
+                        // Cursor left popup — clear hover-originated highlight
+                        self.highlighted_id = None;
+                        true
                     } else {
                         false
                     }
