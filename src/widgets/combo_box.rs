@@ -9,7 +9,7 @@
 //! to the TextField. TextField handles caret, selection, clipboard, undo, IME.
 //!
 //! Presentation snapshot (RFC-HAL-188A): owned, inert, replace-only, authority-free
-//! option data. The widget stores `Vec<(OptionId, String)>` and never interprets labels.
+//! option data. The widget stores an internal OptionSnapshot and never interprets labels.
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -41,6 +41,43 @@ enum PopupFocusZone {
     OptionList,
 }
 
+/// Internal projection snapshot consumed by ComboBox.
+///
+/// Fields map to the projection reconnaissance:
+/// - items: replaces Vec<(OptionId, String)> ownership + completeness assumptions
+/// - highlight_hint: will replace update_search_highlight() label matching (not yet active)
+/// - min_visible_rows / max_visible_rows: will replace pixel clamp sizing (not yet active)
+///
+/// This is an internal representation, not a public API.
+struct OptionSnapshot {
+    /// Ordered visible options (id + display label).
+    items: Vec<(OptionId, String)>,
+    /// Data-layer highlight suggestion. Not yet consumed — search highlight
+    /// is currently computed locally in update_search_highlight().
+    /// When projection providers exist, this field replaces local label matching.
+    #[allow(dead_code)]
+    highlight_hint: Option<OptionId>,
+    /// Minimum rows the popup should display (RFC-203 §3.1).
+    /// Stored but not yet used in sizing math (pixel clamp preserved).
+    #[allow(dead_code)]
+    min_visible_rows: usize,
+    /// Maximum rows the popup should display (RFC-203 §3.1).
+    /// Stored but not yet used in sizing math (pixel clamp preserved).
+    #[allow(dead_code)]
+    max_visible_rows: usize,
+}
+
+impl OptionSnapshot {
+    fn empty() -> Self {
+        Self {
+            items: Vec::new(),
+            highlight_hint: None,
+            min_visible_rows: 0,
+            max_visible_rows: 8,
+        }
+    }
+}
+
 /// RFC-HAL-201: ComboBox widget.
 ///
 /// Resolver-driven, zero-semantics interaction shell. The widget handles
@@ -51,8 +88,8 @@ enum PopupFocusZone {
 /// ComboBox owns focus and forwards text events to the TextField.
 pub struct ComboBox {
     id: WidgetInternalId,
-    // Presentation snapshot (RFC-HAL-188A: owned, inert, replace-only)
-    options: Vec<(OptionId, String)>,
+    // Projection snapshot: internal source-of-truth for popup contents.
+    snapshot: OptionSnapshot,
     // Resolver (opaque, widget calls resolve() only)
     resolver: ResolverHandle,
     // Internal TextField for text editing (owned, not in widget tree)
@@ -88,7 +125,7 @@ impl ComboBox {
         text_field.set_embedded(true);
         Self {
             id: WidgetInternalId::new(),
-            options: Vec::new(),
+            snapshot: OptionSnapshot::empty(),
             resolver,
             text_field,
             highlighted_id: None,
@@ -107,12 +144,18 @@ impl ComboBox {
     }
 
     /// Replace-only snapshot update (RFC-HAL-188A §4.2).
-    /// Clears and rebuilds owned snapshot from borrowed input.
+    /// Builds internal snapshot from borrowed input. Legacy ingress path.
     pub fn set_options(&mut self, options: &[(OptionId, &str)]) {
-        self.options.clear();
+        self.snapshot = OptionSnapshot {
+            items: options
+                .iter()
+                .map(|(id, label)| (*id, label.to_string()))
+                .collect(),
+            highlight_hint: None,
+            min_visible_rows: 0,
+            max_visible_rows: 8,
+        };
         self.options_lower.clear();
-        self.options
-            .extend(options.iter().map(|(id, label)| (*id, label.to_string())));
         self.options_lower
             .extend(options.iter().map(|(_, label)| label.to_lowercase()));
     }
@@ -138,7 +181,8 @@ impl ComboBox {
     fn attempt_commit(&mut self, source: CommitSource, cx: &mut EventContext) {
         let decision = {
             let entries: Vec<OptionEntry<'_>> = self
-                .options
+                .snapshot
+                .items
                 .iter()
                 .map(|(id, label)| OptionEntry {
                     id: *id,
@@ -164,7 +208,8 @@ impl ComboBox {
                 // Long-term: mutate existing document via "replace all" edit op to preserve undo history.
                 let display_text = match &value {
                     CommittedValue::ExistingOption(id) => self
-                        .options
+                        .snapshot
+                        .items
                         .iter()
                         .find(|(opt_id, _)| *opt_id == *id)
                         .map(|(_, label)| label.clone()),
@@ -200,20 +245,25 @@ impl ComboBox {
 
     /// Move highlight to next option in list.
     fn highlight_next(&mut self) {
-        if self.options.is_empty() {
+        if self.snapshot.items.is_empty() {
             return;
         }
         self.highlight_from_hover = false;
         match self.highlighted_id {
             None => {
-                self.highlighted_id = Some(self.options[0].0);
+                self.highlighted_id = Some(self.snapshot.items[0].0);
             }
             Some(current) => {
-                if let Some(idx) = self.options.iter().position(|(id, _)| *id == current) {
-                    let next = (idx + 1).min(self.options.len() - 1);
-                    self.highlighted_id = Some(self.options[next].0);
+                if let Some(idx) = self
+                    .snapshot
+                    .items
+                    .iter()
+                    .position(|(id, _)| *id == current)
+                {
+                    let next = (idx + 1).min(self.snapshot.items.len() - 1);
+                    self.highlighted_id = Some(self.snapshot.items[next].0);
                 } else {
-                    self.highlighted_id = Some(self.options[0].0);
+                    self.highlighted_id = Some(self.snapshot.items[0].0);
                 }
             }
         }
@@ -221,20 +271,26 @@ impl ComboBox {
 
     /// Move highlight to previous option in list.
     fn highlight_prev(&mut self) {
-        if self.options.is_empty() {
+        if self.snapshot.items.is_empty() {
             return;
         }
         self.highlight_from_hover = false;
         match self.highlighted_id {
             None => {
-                self.highlighted_id = Some(self.options[self.options.len() - 1].0);
+                self.highlighted_id = Some(self.snapshot.items[self.snapshot.items.len() - 1].0);
             }
             Some(current) => {
-                if let Some(idx) = self.options.iter().position(|(id, _)| *id == current) {
+                if let Some(idx) = self
+                    .snapshot
+                    .items
+                    .iter()
+                    .position(|(id, _)| *id == current)
+                {
                     let prev = idx.saturating_sub(1);
-                    self.highlighted_id = Some(self.options[prev].0);
+                    self.highlighted_id = Some(self.snapshot.items[prev].0);
                 } else {
-                    self.highlighted_id = Some(self.options[self.options.len() - 1].0);
+                    self.highlighted_id =
+                        Some(self.snapshot.items[self.snapshot.items.len() - 1].0);
                 }
             }
         }
@@ -246,7 +302,7 @@ impl ComboBox {
             return None;
         }
         let row_index = ((local_y - self.control_height) / ROW_HEIGHT) as usize;
-        if row_index < self.options.len() {
+        if row_index < self.snapshot.items.len() {
             Some(row_index)
         } else {
             None
@@ -256,6 +312,10 @@ impl ComboBox {
     /// Type-to-search: case-insensitive prefix-match highlight bias.
     /// Finds first option whose label starts_with input text (not contains, not fuzzy).
     /// Does not filter or mutate options — selection bias only.
+    ///
+    /// ISOLATION BOUNDARY: This is the sole function that writes highlighted_id
+    /// from search input. When projection providers exist, this body is replaced
+    /// by reading self.snapshot.highlight_hint — call sites remain unchanged.
     fn update_search_highlight(&mut self) {
         if !self.type_to_search {
             return;
@@ -268,7 +328,8 @@ impl ComboBox {
         }
         let lower = text.to_lowercase();
         let found = self
-            .options
+            .snapshot
+            .items
             .iter()
             .zip(self.options_lower.iter())
             .find(|(_, label_lower)| label_lower.starts_with(&lower))
@@ -421,7 +482,7 @@ impl Widget for ComboBox {
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let list_colors = &cx.theme.colors.list;
 
-        let popup_height = (self.options.len() as f32 * ROW_HEIGHT).min(MAX_POPUP_HEIGHT);
+        let popup_height = (self.snapshot.items.len() as f32 * ROW_HEIGHT).min(MAX_POPUP_HEIGHT);
         let popup_rect = RectF {
             x: rect.x,
             y: rect.y + rect.height,
@@ -479,7 +540,7 @@ impl Widget for ComboBox {
         // The renderer draws: underlay rects → ALL text (sorted by z) → overlay rects.
         // Using TextBackgroundSpan at high z ensures popup backgrounds render AFTER
         // normal text (covering labels beneath the popup) and BEFORE popup glyphs.
-        for (i, (id, label)) in self.options.iter().enumerate() {
+        for (i, (id, label)) in self.snapshot.items.iter().enumerate() {
             let row_y = popup_rect.y + i as f32 * ROW_HEIGHT;
             if row_y + ROW_HEIGHT > popup_rect.y + popup_rect.height {
                 break;
@@ -604,7 +665,7 @@ impl Widget for ComboBox {
                     // Dismiss popup on outside click (backdrop hit region routes here)
                     if self.popup_open {
                         let popup_height =
-                            (self.options.len() as f32 * ROW_HEIGHT).min(MAX_POPUP_HEIGHT);
+                            (self.snapshot.items.len() as f32 * ROW_HEIGHT).min(MAX_POPUP_HEIGHT);
                         let in_bounds = local_x >= 0.0
                             && local_x < self.last_layout_width
                             && local_y >= 0.0
@@ -643,7 +704,7 @@ impl Widget for ComboBox {
                     } else if self.popup_open {
                         // Click in popup area — commit the highlighted row
                         if let Some(row_index) = self.popup_row_hit(local_y) {
-                            self.highlighted_id = Some(self.options[row_index].0);
+                            self.highlighted_id = Some(self.snapshot.items[row_index].0);
                             self.attempt_commit(CommitSource::Selection, cx);
                             true
                         } else {
@@ -659,7 +720,7 @@ impl Widget for ComboBox {
                     }
                     let (_, local_y) = pe.local_pos;
                     if let Some(row_index) = self.popup_row_hit(local_y) {
-                        let new_id = self.options[row_index].0;
+                        let new_id = self.snapshot.items[row_index].0;
                         if self.highlighted_id != Some(new_id) {
                             self.highlighted_id = Some(new_id);
                             self.highlight_from_hover = true;

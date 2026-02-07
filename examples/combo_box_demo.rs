@@ -1,11 +1,14 @@
-// EditorHarness — Reference harness for resolver-driven editor widgets.
+// ComboBox Demo — Interactive test harness for ComboBox features.
 //
-// Proves:
-//   - ComboBox is a pure producer.
-//   - take_committed() is the only observation mechanism.
-//   - No TabularSubstrate, ListView, EditIntent, EditPayload, RowId, ColumnId.
+// Tests:
+//   - Popup open/close (Enter, Space, Down, Escape, blur, outside-click, affordance toggle)
+//   - Highlight navigation (Up/Down, pointer hover)
+//   - Commit paths (Selection via click/Enter, InputConfirm via typed text + Enter)
+//   - Type-to-search (prefix-match highlight bias)
+//   - Close-on-text-click
+//   - Resolver commit/reject (strict: exact match only, no custom values)
 //
-// Template for: PropertyEditor, DatePicker, ColorPicker, etc.
+// No ListView, TreeView, TabularSubstrate, adapters, data mutation, or persistence.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::layout::FlexParams;
@@ -21,36 +24,39 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== EditorHarness ===");
-    println!("Reference harness for resolver-driven editor widgets.");
+    println!("=== ComboBox Demo ===");
     println!();
-    println!("Options: Alpha (1), Beta (2), Gamma (3), Delta (4)");
+    println!("Options: Alpha (1), Beta (2), Gamma (3), Delta (4), Epsilon (5)");
     println!("Resolver: DefaultSelectionResolver::strict()");
+    println!("Type-to-search: ON");
+    println!("Close-on-text-click: ON");
     println!();
     println!("Controls:");
-    println!("  Click or Tab to focus ComboBox");
-    println!("  Enter/Space to open popup");
+    println!("  Click or Tab to focus");
+    println!("  Enter/Space/Down to open popup");
     println!("  Up/Down to navigate options");
-    println!("  Enter to commit");
-    println!("  Escape to close popup without commit");
-    println!("  Type text for InputConfirm path");
+    println!("  Enter to commit highlighted option (Selection path)");
+    println!("  Type text + Enter to commit via exact match (InputConfirm path)");
+    println!("  Click option to commit (Selection path)");
+    println!("  Escape to close without commit");
+    println!("  Click outside popup to dismiss");
+    println!("  Click affordance to toggle popup");
+    println!("  Click text area while open to close popup");
     println!();
     println!("Close window to exit.");
-    println!("========================\n");
+    println!("======================\n");
 
-    let app = App::new(AppConfig::new("EditorHarness").with_size(400.0, 300.0));
-    app.run(EditorHarness::new());
+    let app = App::new(AppConfig::new("ComboBox Demo").with_size(400.0, 300.0));
+    app.run(ComboBoxDemo::new());
 }
 
-/// Minimal screen hosting exactly one ComboBox.
-/// Polls take_committed() on each flush cycle.
-struct EditorHarness {
+struct ComboBoxDemo {
     placeholder: Label,
     combo_node_id: Option<NodeId>,
     built: bool,
 }
 
-impl EditorHarness {
+impl ComboBoxDemo {
     fn new() -> Self {
         Self {
             placeholder: Label::new(""),
@@ -60,27 +66,26 @@ impl EditorHarness {
     }
 }
 
-impl Screen for EditorHarness {
+impl Screen for ComboBoxDemo {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         if self.built {
             return &mut self.placeholder;
         }
         self.built = true;
 
-        // Static option snapshot (RFC-HAL-188A: replace-only)
         let options: &[(OptionId, &str)] = &[
             (OptionId::from_raw(1), "Alpha"),
             (OptionId::from_raw(2), "Beta"),
             (OptionId::from_raw(3), "Gamma"),
             (OptionId::from_raw(4), "Delta"),
+            (OptionId::from_raw(5), "Epsilon"),
         ];
 
-        // Trivial resolver: strict (exact match, no custom values)
         let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
-
-        // Create ComboBox and feed options
         let mut combo = ComboBox::new(resolver);
         combo.set_options(options);
+        combo.set_type_to_search(true);
+        combo.set_close_on_text_click(true);
 
         // Widget tree:
         // Root (Flex column)
@@ -114,7 +119,7 @@ impl Screen for EditorHarness {
         cx.tree.add_child(
             root,
             Box::new(Label::new(
-                "Tab to focus | Enter to open | Close window to exit",
+                "Tab to focus | Enter to open | Escape to cancel",
             )),
             None,
             2,
@@ -129,7 +134,6 @@ impl Screen for EditorHarness {
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
-        // Poll ComboBox via tree access + downcast
         let Some(combo_id) = self.combo_node_id else {
             return;
         };
@@ -145,12 +149,12 @@ impl Screen for EditorHarness {
             match &committed {
                 CommittedValue::ExistingOption(id) => {
                     println!(
-                        "[EditorHarness] Commit: ExistingOption(OptionId({}))",
+                        "[combo_box_demo] Commit: ExistingOption(OptionId({}))",
                         id.raw()
                     );
                 }
                 CommittedValue::CustomValue(text) => {
-                    println!("[EditorHarness] Commit: CustomValue(\"{}\")", text);
+                    println!("[combo_box_demo] Commit: CustomValue(\"{}\")", text);
                 }
             }
         }
