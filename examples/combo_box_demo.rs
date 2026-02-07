@@ -15,6 +15,7 @@ use halcyon::core::layout::FlexParams;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::default_selection_resolver::DefaultSelectionResolver;
+use halcyon::model::search_projection_harness::SearchProjectionHarness;
 use halcyon::model::selection_resolver::{CommittedValue, OptionId, ResolverHandle};
 use halcyon::prelude::*;
 use halcyon::widgets::ComboBox;
@@ -82,10 +83,12 @@ impl Screen for ComboBoxDemo {
         ];
 
         let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
+        let harness = SearchProjectionHarness::new(options);
         let mut combo = ComboBox::new(resolver);
         combo.set_options(options);
         combo.set_type_to_search(true);
         combo.set_close_on_text_click(true);
+        combo.set_search_harness(harness);
 
         // Widget tree:
         // Root (Flex column)

@@ -18,6 +18,7 @@ use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackg
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
+use crate::model::search_projection_harness::SearchProjectionHarness;
 use crate::model::selection_resolver::{
     CommitSource, CommittedValue, OptionEntry, OptionId, ResolverDecision, ResolverHandle,
     ResolverInput,
@@ -141,6 +142,8 @@ pub struct ComboBox {
     last_layout_width: f32,
     // When true, clicking the text area while popup is open closes the popup
     close_on_text_click: bool,
+    // Optional search projection harness (replaces legacy widget-local matching)
+    search_harness: Option<SearchProjectionHarness>,
 }
 
 impl ComboBox {
@@ -164,6 +167,7 @@ impl ComboBox {
             affordance_width: 0.0,
             last_layout_width: 0.0,
             close_on_text_click: false,
+            search_harness: None,
         }
     }
 
@@ -254,6 +258,41 @@ impl ComboBox {
 
     pub fn set_type_to_search(&mut self, enabled: bool) {
         self.type_to_search = enabled;
+    }
+
+    /// Attach a search projection harness. When present, search intent is
+    /// routed through the harness instead of legacy widget-local matching.
+    pub fn set_search_harness(&mut self, harness: SearchProjectionHarness) {
+        self.search_harness = Some(harness);
+    }
+
+    /// Route a search intent to the appropriate handler.
+    ///
+    /// If a search harness is attached: query the harness, receive a projection,
+    /// apply it via replace_snapshot(). ComboBox does not interpret text.
+    ///
+    /// If no harness: fall back to legacy update_search_highlight().
+    fn handle_search_intent(&mut self, intent: SearchIntent) {
+        if let Some(ref harness) = self.search_harness {
+            let output = harness.query(&intent.query);
+            let has_hint = self.type_to_search && output.highlight_hint.is_some();
+            let snapshot = OptionSnapshot {
+                items: output.items,
+                highlight_hint: if self.type_to_search {
+                    output.highlight_hint
+                } else {
+                    None
+                },
+                min_visible_rows: output.min_visible_rows,
+                max_visible_rows: output.max_visible_rows,
+            };
+            self.replace_snapshot(snapshot);
+            if has_hint {
+                self.focus_zone = PopupFocusZone::OptionList;
+            }
+        } else {
+            self.update_search_highlight(&intent);
+        }
     }
 
     /// Single auditable commit function. Called only on explicit user action.
@@ -726,7 +765,7 @@ impl Widget for ComboBox {
                             query: self.text_field.text().to_owned(),
                             origin: SearchIntentOrigin::KeyAction,
                         };
-                        self.update_search_highlight(&intent);
+                        self.handle_search_intent(intent);
                     }
                     handled
                 }
@@ -745,7 +784,7 @@ impl Widget for ComboBox {
                         query: self.text_field.text().to_owned(),
                         origin: SearchIntentOrigin::TextInput,
                     };
-                    self.update_search_highlight(&intent);
+                    self.handle_search_intent(intent);
                 }
                 handled
             }
