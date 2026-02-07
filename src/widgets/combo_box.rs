@@ -4,14 +4,17 @@
 //! for its popup. All matching, filtering, ranking, and commit policy logic lives
 //! in the `SelectionResolver` (via `ResolverHandle`), never in this widget.
 //!
+//! Text editing is delegated to an internal `TextField` (owned, not in the widget tree).
+//! ComboBox owns focus, intercepts popup keys, and forwards all text-editing events
+//! to the TextField. TextField handles caret, selection, clipboard, undo, IME.
+//!
 //! Presentation snapshot (RFC-HAL-188A): owned, inert, replace-only, authority-free
 //! option data. The widget stores `Vec<(OptionId, String)>` and never interprets labels.
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, RoundedCorners};
-use crate::core::scene_identity::SceneNodeKey;
+use crate::core::math::RectF;
+use crate::core::paint::{LAYER_OVERLAY, RoundedCorners};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::selection_resolver::{
@@ -20,13 +23,11 @@ use crate::model::selection_resolver::{
 };
 use crate::utils::id::TreeWidgetId;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::text_field::TextField;
 
-// INV-COMBOBOX-GEO-1: Geometry constants, unmapped (no theme tokens in this task).
-const CONTROL_HEIGHT: f32 = 30.0;
+// Popup geometry constants.
 const ROW_HEIGHT: f32 = 24.0;
 const MAX_POPUP_HEIGHT: f32 = 200.0;
-const TEXT_PADDING: f32 = 6.0;
-const FONT_SIZE: f32 = 14.0;
 const BORDER_RADIUS: f32 = 4.0;
 
 /// Which zone of the popup had focus when commit was triggered.
@@ -42,14 +43,17 @@ enum PopupFocusZone {
 /// Resolver-driven, zero-semantics interaction shell. The widget handles
 /// input routing, popup display, and overlay hit regions. All commit
 /// decisions are delegated to the `ResolverHandle`.
+///
+/// Text editing is handled by an internal `TextField` (not in the widget tree).
+/// ComboBox owns focus and forwards text events to the TextField.
 pub struct ComboBox {
     id: WidgetInternalId,
     // Presentation snapshot (RFC-HAL-188A: owned, inert, replace-only)
     options: Vec<(OptionId, String)>,
     // Resolver (opaque, widget calls resolve() only)
     resolver: ResolverHandle,
-    // Control-surface state
-    input_text: String,
+    // Internal TextField for text editing (owned, not in widget tree)
+    text_field: TextField,
     // Popup-transient state
     highlighted_id: Option<OptionId>,
     popup_open: bool,
@@ -59,6 +63,8 @@ pub struct ComboBox {
     focused: bool,
     // Latched commit output (one-shot retrieval by parent)
     committed_latch: Option<CommittedValue>,
+    // Cached from layout for pointer hit-testing (control surface vs popup)
+    control_height: f32,
 }
 
 impl ComboBox {
@@ -67,12 +73,13 @@ impl ComboBox {
             id: WidgetInternalId::new(),
             options: Vec::new(),
             resolver,
-            input_text: String::new(),
+            text_field: TextField::new(),
             highlighted_id: None,
             popup_open: false,
             focus_zone: PopupFocusZone::TextInput,
             focused: false,
             committed_latch: None,
+            control_height: 0.0,
         }
     }
 
@@ -85,11 +92,7 @@ impl ComboBox {
     }
 
     pub fn input_text(&self) -> &str {
-        &self.input_text
-    }
-
-    pub fn set_input_text(&mut self, s: impl Into<String>) {
-        self.input_text = s.into();
+        self.text_field.text()
     }
 
     /// One-shot retrieval: returns and clears latch.
@@ -99,27 +102,28 @@ impl ComboBox {
 
     /// Single auditable commit function. Called only on explicit user action.
     fn attempt_commit(&mut self, source: CommitSource) {
-        let entries: Vec<OptionEntry<'_>> = self
-            .options
-            .iter()
-            .map(|(id, label)| OptionEntry {
-                id: *id,
-                label: label.as_str(),
-            })
-            .collect();
+        let decision = {
+            let entries: Vec<OptionEntry<'_>> = self
+                .options
+                .iter()
+                .map(|(id, label)| OptionEntry {
+                    id: *id,
+                    label: label.as_str(),
+                })
+                .collect();
 
-        let input = ResolverInput {
-            input_text: if self.input_text.is_empty() {
-                None
-            } else {
-                Some(&self.input_text)
-            },
-            highlighted_id: self.highlighted_id,
-            commit_source: source,
-            options: &entries,
+            let text = self.text_field.text();
+            let input = ResolverInput {
+                input_text: if text.is_empty() { None } else { Some(text) },
+                highlighted_id: self.highlighted_id,
+                commit_source: source,
+                options: &entries,
+            };
+
+            self.resolver.resolve(&input)
         };
 
-        match self.resolver.resolve(&input) {
+        match decision {
             ResolverDecision::Commit(value) => {
                 self.committed_latch = Some(value);
                 self.popup_open = false;
@@ -136,7 +140,7 @@ impl ComboBox {
     fn close_without_commit(&mut self) {
         self.popup_open = false;
         self.highlighted_id = None; // popup-transient, cleared
-        // input_text PRESERVED (control-surface state, not popup-transient)
+        // TextField text PRESERVED (control-surface state, not popup-transient)
     }
 
     /// Move highlight to next option in list.
@@ -192,74 +196,27 @@ impl WidgetDowncast for ComboBox {
 impl Widget for ComboBox {
     fn layout(
         &mut self,
-        _cx: &mut LayoutContext,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        let width = constraints.max_width;
-        let height = CONTROL_HEIGHT.clamp(constraints.min_height, constraints.max_height);
-        LayoutResult::fit(Size::new(width, height))
+        let result = self.text_field.layout(cx, constraints, &[]);
+        self.control_height = result.size.height;
+        result
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let key = SceneNodeKey::from(self.id.0);
-        cx.with_scene_key(key, |cx| {
-            // Background
-            cx.scene.push_rounded_rect(
-                rect,
-                cx.theme.colors.surfaces.content,
-                RoundedCorners::uniform(BORDER_RADIUS),
-                LAYER_CONTENT,
-                cx.scene_key,
-            );
-
-            // Border
-            let border_color = if self.focused {
-                cx.theme.colors.borders.focus
-            } else {
-                cx.theme.colors.borders.default
-            };
-            cx.scene.push_border_rounded_rect(
-                rect,
-                border_color,
-                1.0,
-                RoundedCorners::uniform(BORDER_RADIUS),
-                LAYER_CONTENT,
-                None,
-            );
-
-            // Input text (or placeholder)
-            let display_text = if self.input_text.is_empty() {
-                ""
-            } else {
-                &self.input_text
-            };
-            if !display_text.is_empty() {
-                let run = cx.text_engine.shape(display_text, FONT_SIZE);
-                let text_y = rect.y + (rect.height - run.height) / 2.0;
-                let text_color = cx.theme.colors.typography.primary;
-                cx.text_engine
-                    .draw(&run, rect.x + TEXT_PADDING, text_y, text_color, cx.scene);
-            }
-
-            // Focus ring
-            if self.focused {
-                cx.scene.push_border_rounded_rect(
-                    rect,
-                    cx.theme.colors.borders.focus,
-                    1.5,
-                    RoundedCorners::uniform(BORDER_RADIUS),
-                    LAYER_FOCUS,
-                    None,
-                );
-            }
-        });
+        // Delegate entire control surface to TextField (background, border, text, caret, selection, focus ring).
+        self.text_field.paint(cx, rect, &[]);
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
         if !self.popup_open {
             return;
         }
+
+        let font_size = cx.theme.typography.font_size;
+        let text_padding = cx.theme.geometry.text_field.padding_x;
 
         let popup_height = (self.options.len() as f32 * ROW_HEIGHT).min(MAX_POPUP_HEIGHT);
         let popup_rect = RectF {
@@ -320,12 +277,12 @@ impl Widget for ComboBox {
             }
 
             // Row label text
-            let run = cx.text_engine.shape(label, FONT_SIZE);
+            let run = cx.text_engine.shape(label, font_size);
             let text_y = row_y + (ROW_HEIGHT - run.height) / 2.0;
             let text_color = cx.theme.colors.typography.primary;
             cx.text_engine.draw(
                 &run,
-                popup_rect.x + TEXT_PADDING,
+                popup_rect.x + text_padding,
                 text_y,
                 text_color,
                 cx.scene,
@@ -355,13 +312,9 @@ impl Widget for ComboBox {
                         true
                     }
                 }
-                KeyCode::Space => {
-                    if !self.popup_open {
-                        self.popup_open = true;
-                        true
-                    } else {
-                        false
-                    }
+                KeyCode::Space if !self.popup_open => {
+                    self.popup_open = true;
+                    true
                 }
                 KeyCode::Escape => {
                     if self.popup_open {
@@ -390,27 +343,27 @@ impl Widget for ComboBox {
                         false
                     }
                 }
-                KeyCode::Backspace => {
-                    if self.popup_open && !self.input_text.is_empty() {
-                        self.input_text.pop();
+                // Forward all other key-down events to TextField
+                _ => {
+                    let handled = self.text_field.handle_event(cx, event, phase);
+                    if handled && self.popup_open {
                         self.focus_zone = PopupFocusZone::TextInput;
-                        true
-                    } else {
-                        false
                     }
+                    handled
                 }
-                _ => false,
             },
-            Event::Text(text_event) => {
+            Event::Text(_) => {
                 if !self.focused {
                     return false;
                 }
-                self.input_text.push_str(&text_event.text);
-                if !self.popup_open {
-                    self.popup_open = true;
+                let handled = self.text_field.handle_event(cx, event, phase);
+                if handled {
+                    if !self.popup_open {
+                        self.popup_open = true;
+                    }
+                    self.focus_zone = PopupFocusZone::TextInput;
                 }
-                self.focus_zone = PopupFocusZone::TextInput;
-                true
+                handled
             }
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
@@ -418,18 +371,17 @@ impl Widget for ComboBox {
                         return false;
                     }
                     let (_, local_y) = pe.local_pos;
-                    if local_y < CONTROL_HEIGHT {
-                        // Click on control surface
+                    if local_y < self.control_height {
+                        // Click on control surface — forward to TextField for cursor positioning
+                        self.text_field.handle_event(cx, event, phase);
                         if !self.popup_open {
                             self.popup_open = true;
-                            cx.request_focus();
-                            true
-                        } else {
-                            false
                         }
+                        cx.request_focus();
+                        true
                     } else if self.popup_open {
                         // Click in popup area — determine row
-                        let row_index = ((local_y - CONTROL_HEIGHT) / ROW_HEIGHT) as usize;
+                        let row_index = ((local_y - self.control_height) / ROW_HEIGHT) as usize;
                         if row_index < self.options.len() {
                             self.highlighted_id = Some(self.options[row_index].0);
                             // Pointer click on row: always CommitSource::Selection (event path)
@@ -444,7 +396,8 @@ impl Widget for ComboBox {
                 }
                 _ => false,
             },
-            _ => false,
+            // Forward key-up, IME, and other events to TextField
+            _ => self.text_field.handle_event(cx, event, phase),
         }
     }
 
@@ -466,15 +419,21 @@ impl Widget for ComboBox {
         }
     }
 
-    fn on_focus(&mut self, _cx: &mut EventContext) {
+    fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
+        self.text_field.on_focus(cx);
     }
 
-    fn on_blur(&mut self, _cx: &mut EventContext) {
+    fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
         if self.popup_open {
             self.close_without_commit();
         }
+        self.text_field.on_blur(cx);
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.text_field.needs_animation()
     }
 
     fn debug_type_name(&self) -> &'static str {
