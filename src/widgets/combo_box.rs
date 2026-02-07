@@ -144,6 +144,8 @@ pub struct ComboBox {
     popup_scroll_row: usize,
     // Scrollbar state (RFC-HAL-086/110: existing ScrollbarV infrastructure)
     scrollbar_v: ScrollbarV,
+    // Option row press active — commit deferred to PointerUp (Button press/release semantics)
+    option_press_active: bool,
 }
 
 impl ComboBox {
@@ -170,6 +172,7 @@ impl ComboBox {
             search_harness: None,
             popup_scroll_row: 0,
             scrollbar_v: ScrollbarV::new(),
+            option_press_active: false,
         }
     }
 
@@ -351,6 +354,7 @@ impl ComboBox {
                 self.highlight_from_hover = false;
                 self.popup_scroll_row = 0;
                 self.scrollbar_v = ScrollbarV::new();
+                self.option_press_active = false;
             }
             ResolverDecision::Reject(_) => {
                 // No fallback. No retry. No state mutation.
@@ -366,6 +370,7 @@ impl ComboBox {
         self.highlight_from_hover = false;
         self.popup_scroll_row = 0;
         self.scrollbar_v = ScrollbarV::new();
+        self.option_press_active = false;
         // TextField text PRESERVED (control-surface state, not popup-transient)
     }
 
@@ -1093,9 +1098,14 @@ impl Widget for ComboBox {
                             }
                         }
                         if let Some(row_index) = self.popup_row_hit(local_y) {
-                            // Click in popup area — commit the highlighted row
+                            // Press on option row — highlight only, commit deferred to PointerUp
+                            // (Button press/release semantics: visual state on Down, activate on Up)
                             self.highlighted_id = Some(self.snapshot.items[row_index].0);
-                            self.attempt_commit(CommitSource::Selection, cx);
+                            self.highlight_from_hover = false;
+                            self.option_press_active = true;
+                            if let Some(button) = pe.button {
+                                cx.capture_pointer(button);
+                            }
                             true
                         } else {
                             false
@@ -1143,7 +1153,24 @@ impl Widget for ComboBox {
                         as usize;
                     true
                 }
-                PointerEventKind::Up => false,
+                PointerEventKind::Up => {
+                    if !self.option_press_active {
+                        return false;
+                    }
+                    self.option_press_active = false;
+                    // Button semantics: activate only if released inside a valid row
+                    if pe.button != Some(PointerButton::Primary) {
+                        return true;
+                    }
+                    let (_, local_y) = pe.local_pos;
+                    if self.popup_open {
+                        if let Some(row_index) = self.popup_row_hit(local_y) {
+                            self.highlighted_id = Some(self.snapshot.items[row_index].0);
+                            self.attempt_commit(CommitSource::Selection, cx);
+                        }
+                    }
+                    true
+                }
                 _ => false,
             },
             // Forward key-up, IME, and other events to TextField
