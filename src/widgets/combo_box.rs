@@ -170,7 +170,7 @@ impl ComboBox {
     /// Replace-only snapshot update (RFC-HAL-188A §4.2).
     /// Builds internal snapshot from borrowed input. Legacy ingress path.
     pub fn set_options(&mut self, options: &[(OptionId, &str)]) {
-        self.snapshot = OptionSnapshot {
+        let snapshot = OptionSnapshot {
             items: options
                 .iter()
                 .map(|(id, label)| (*id, label.to_string()))
@@ -179,9 +179,38 @@ impl ComboBox {
             min_visible_rows: 0,
             max_visible_rows: 8,
         };
+        self.replace_snapshot(snapshot);
+    }
+
+    /// SOLE LEGAL PROJECTION INGRESS — no other code may write self.snapshot.
+    ///
+    /// Atomic replacement with RFC-205 invalidation semantics:
+    /// - Old snapshot is dropped entirely (no diff, no merge, no reuse)
+    /// - highlighted_id cleared (popup-transient, tied to old projection)
+    /// - highlight_from_hover cleared (tied to old projection geometry)
+    /// - options_lower rebuilt (search cache must track snapshot items)
+    ///
+    /// Preserved across replacement (not projection-scoped):
+    /// - popup_open (interaction state)
+    /// - focus_zone (interaction state)
+    /// - committed_latch (pending retrieval by parent)
+    /// - TextField text (control-surface state)
+    ///
+    /// If snapshot.highlight_hint is present, it is applied after reset.
+    /// Future provider code calls this method exclusively.
+    fn replace_snapshot(&mut self, snapshot: OptionSnapshot) {
+        let hint = snapshot.highlight_hint;
         self.options_lower.clear();
         self.options_lower
-            .extend(options.iter().map(|(_, label)| label.to_lowercase()));
+            .extend(snapshot.items.iter().map(|(_, label)| label.to_lowercase()));
+        self.snapshot = snapshot;
+        // RFC-205: drop references to old projection state
+        self.highlighted_id = None;
+        self.highlight_from_hover = false;
+        // Apply data-layer highlight hint if present
+        if let Some(id) = hint {
+            self.highlighted_id = Some(id);
+        }
     }
 
     pub fn input_text(&self) -> &str {
