@@ -25,9 +25,9 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== ComboBox Demo ===");
+    println!("=== ComboBox Demo (100k stress test) ===");
     println!();
-    println!("Options: Alpha (1), Beta (2), Gamma (3), Delta (4), Epsilon (5)");
+    println!("Options: Item 000000 … Item 099999 (100,000 items)");
     println!("Resolver: DefaultSelectionResolver::strict()");
     println!("Type-to-search: ON");
     println!("Close-on-text-click: ON");
@@ -74,18 +74,18 @@ impl Screen for ComboBoxDemo {
         }
         self.built = true;
 
-        let options: &[(OptionId, &str)] = &[
-            (OptionId::from_raw(1), "Alpha"),
-            (OptionId::from_raw(2), "Beta"),
-            (OptionId::from_raw(3), "Gamma"),
-            (OptionId::from_raw(4), "Delta"),
-            (OptionId::from_raw(5), "Epsilon"),
-        ];
+        // 100k items: "Item 000000" … "Item 099999", zero-padded for lexicographic sort.
+        let labels: Vec<String> = (0..100_000).map(|i| format!("Item {:06}", i)).collect();
+        let options: Vec<(OptionId, &str)> = labels
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (OptionId::from_raw(i as u64), s.as_str()))
+            .collect();
 
         let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
-        let harness = SearchProjectionHarness::new(options);
+        let harness = SearchProjectionHarness::new(&options);
         let mut combo = ComboBox::new(resolver);
-        combo.set_options(options);
+        combo.set_options(&options);
         combo.set_type_to_search(true);
         combo.set_close_on_text_click(true);
         combo.set_search_harness(harness);
