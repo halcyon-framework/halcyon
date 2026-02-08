@@ -30,6 +30,7 @@ pub mod legend;
 pub mod list;
 pub mod list_view;
 pub mod panel;
+pub mod popup_menu;
 pub mod progress_bar;
 pub mod radio_button;
 pub mod radio_group;

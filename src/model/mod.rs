@@ -3,5 +3,6 @@
 pub mod collapsible_section;
 pub mod default_selection_resolver;
 pub mod form_binder;
+pub mod popup_menu;
 pub mod search_projection_harness;
 pub mod selection_resolver;
