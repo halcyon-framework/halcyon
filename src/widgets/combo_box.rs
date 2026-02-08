@@ -1007,13 +1007,8 @@ impl Widget for ComboBox {
                         true
                     }
                 }
-                KeyCode::Space if !self.popup_open => {
-                    if self.has_popup_content() {
-                        self.popup_open = true;
-                        self.popup_scroll_row = 0;
-                    }
-                    true
-                }
+                // Space: no interception — falls through to TextField via catch-all.
+                // Popup opening is handled by Enter, Down, affordance click, and text click.
                 KeyCode::Escape => {
                     if self.popup_open {
                         self.close_without_commit();
@@ -1333,6 +1328,17 @@ impl Widget for ComboBox {
                         }
                     }
                     true
+                }
+                PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
+                    // Forward multi-click to TextField for word/line selection
+                    let (local_x, local_y) = pe.local_pos;
+                    if local_y < self.control_height
+                        && local_x < (self.last_layout_width - self.affordance_width)
+                    {
+                        self.text_field.handle_event(cx, event, phase)
+                    } else {
+                        false
+                    }
                 }
                 _ => false,
             },
