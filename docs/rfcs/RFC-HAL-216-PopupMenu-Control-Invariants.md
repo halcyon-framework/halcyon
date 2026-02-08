@@ -1,6 +1,6 @@
 # RFC-HAL-216: PopupMenu Control Invariants
 
-**Status:** Binding  
+**Status:** Implemented / Closed
 **Layer:** Control / Transient UI  
 **Scope:** PopupMenu control only  
 **Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-215
