@@ -340,8 +340,8 @@ impl ComboBox {
             self.update_search_highlight(&intent);
         }
 
-        // Custom-value mode: collapse popup on zero results (affirmative, not error)
-        if self.popup_open && self.snapshot.items.is_empty() && self.allow_custom_value {
+        // Zero results: collapse popup unconditionally. Input background is the sole signal.
+        if self.popup_open && self.snapshot.items.is_empty() {
             self.popup_open = false;
         }
 
@@ -490,18 +490,15 @@ impl ComboBox {
         }
     }
 
-    /// Whether popup has content to display. False when items empty + custom-value mode.
+    /// Whether popup has content to display. False when no matching items exist.
     fn has_popup_content(&self) -> bool {
-        !(self.snapshot.items.is_empty() && self.allow_custom_value)
+        !self.snapshot.items.is_empty()
     }
 
     /// Row-aligned visible row count. Used for popup height, paint bounds, and hit testing.
     fn visible_rows(&self) -> usize {
         if self.snapshot.items.is_empty() {
-            if self.allow_custom_value {
-                return 0;
-            }
-            return 1; // inert row for list-only mode
+            return 0;
         }
         self.snapshot
             .items
@@ -913,26 +910,6 @@ impl Widget for ComboBox {
             );
         }
 
-        // Empty state (list-only): inert row rendering user's typed text.
-        // Not selectable, not hoverable. Muted color signals "no matches".
-        if self.snapshot.items.is_empty() {
-            let typed_text = self.text_field.text();
-            if !typed_text.is_empty() {
-                let text_run = cx.text_engine.shape(typed_text, font_size);
-                let text_x = popup_rect.x + text_padding;
-                let text_y = popup_rect.y + (ROW_HEIGHT - text_run.height) / 2.0;
-                cx.scene.push_text_with_backgrounds(
-                    &text_run,
-                    text_x,
-                    text_y,
-                    cx.theme.colors.typography.muted,
-                    vec![],
-                    POPUP_TEXT_LAYER,
-                    None,
-                );
-            }
-        }
-
         // Scrollbar (only when items exceed visible rows)
         // Uses ScrollbarV infrastructure (RFC-HAL-086/110) for geometry.
         // Rendered with push_rect because overlay pass only renders rect pipeline batches.
@@ -1020,8 +997,6 @@ impl Widget for ComboBox {
                             self.popup_scroll_row = 0;
                         }
                         true
-                    } else if self.snapshot.items.is_empty() {
-                        true // sentinel: no commit
                     } else {
                         // Popup open: commit source from focus_zone
                         let source = match self.focus_zone {
@@ -1295,8 +1270,6 @@ impl Widget for ComboBox {
                                 cx.capture_pointer(button);
                             }
                             true
-                        } else if self.snapshot.items.is_empty() {
-                            true // sentinel row: consume click, no action
                         } else {
                             false
                         }
