@@ -22,6 +22,7 @@ pub mod combo_box;
 pub mod container;
 pub mod context_menu;
 pub mod divider;
+pub mod dropdown_menu;
 pub mod fixed_spacer;
 pub mod flex;
 pub mod flex_spacer;
