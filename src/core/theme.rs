@@ -148,6 +148,30 @@ pub struct SliderGeometry {
     pub label_gap: f32,
 }
 
+/// ProgressBar geometry values (RFC-HAL-211)
+#[derive(Debug, Clone, Copy)]
+pub struct ProgressBarGeometry {
+    pub track_length: f32,
+    pub track_thickness: f32,
+    pub border_thickness: f32,
+    pub radius: f32,
+    /// Horizontal gap between track and label text.
+    pub label_gap: f32,
+}
+
+/// BusyIndicator geometry values (RFC-HAL-211)
+#[derive(Debug, Clone, Copy)]
+pub struct BusyIndicatorGeometry {
+    pub track_length: f32,
+    pub track_thickness: f32,
+    pub border_thickness: f32,
+    pub radius: f32,
+    /// Fraction of track_length occupied by the sliding indicator (0.0..1.0).
+    pub indicator_ratio: f32,
+    /// Horizontal gap between track and label text.
+    pub label_gap: f32,
+}
+
 /// Master geometry specification holding all widget geometries
 #[derive(Debug, Clone, Copy)]
 pub struct GeometrySpec {
@@ -160,6 +184,8 @@ pub struct GeometrySpec {
     pub combo_box: ComboBoxGeometry,
     pub switch: SwitchGeometry,
     pub slider: SliderGeometry,
+    pub progress_bar: ProgressBarGeometry,
+    pub busy_indicator: BusyIndicatorGeometry,
     // =========================================================================
     // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
     // =========================================================================
@@ -294,6 +320,21 @@ impl GeometrySpec {
                         border_thickness: 1.0,
                         label_gap: 6.0,
                     },
+                    progress_bar: ProgressBarGeometry {
+                        track_length: 120.0,
+                        track_thickness: 4.0,
+                        border_thickness: 1.0,
+                        radius: 2.0,
+                        label_gap: 6.0,
+                    },
+                    busy_indicator: BusyIndicatorGeometry {
+                        track_length: 120.0,
+                        track_thickness: 4.0,
+                        border_thickness: 1.0,
+                        radius: 2.0,
+                        indicator_ratio: 0.3,
+                        label_gap: 6.0,
+                    },
                     // EnterpriseGrid: tight but non-zero inset for visual finish
                     root_inset: 6.0,
                 }
@@ -356,6 +397,21 @@ impl GeometrySpec {
                         border_thickness: 1.0,
                         label_gap: 8.0,
                     },
+                    progress_bar: ProgressBarGeometry {
+                        track_length: 150.0,
+                        track_thickness: 4.0,
+                        border_thickness: 1.0,
+                        radius: 2.0,
+                        label_gap: 8.0,
+                    },
+                    busy_indicator: BusyIndicatorGeometry {
+                        track_length: 150.0,
+                        track_thickness: 4.0,
+                        border_thickness: 1.0,
+                        radius: 2.0,
+                        indicator_ratio: 0.3,
+                        label_gap: 8.0,
+                    },
                     // Regular: balanced desktop inset
                     root_inset: 8.0,
                 }
@@ -416,6 +472,21 @@ impl GeometrySpec {
                         track_thickness: 6.0,
                         thumb_diameter: 18.0,
                         border_thickness: 1.0,
+                        label_gap: 8.0,
+                    },
+                    progress_bar: ProgressBarGeometry {
+                        track_length: 180.0,
+                        track_thickness: 6.0,
+                        border_thickness: 1.0,
+                        radius: 3.0,
+                        label_gap: 8.0,
+                    },
+                    busy_indicator: BusyIndicatorGeometry {
+                        track_length: 180.0,
+                        track_thickness: 6.0,
+                        border_thickness: 1.0,
+                        radius: 3.0,
+                        indicator_ratio: 0.3,
                         label_gap: 8.0,
                     },
                     // Comfortable: relaxed touch-friendly inset

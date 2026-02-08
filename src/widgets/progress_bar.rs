@@ -1,0 +1,220 @@
+// RFC-HAL-211: ProgressBar (Determinate Progress)
+// Display-only observer. Renders externally provided progress value.
+// RFC-HAL-208: Integrated label support — label is owned, not a child widget.
+//
+// INV-A1: No state authority. Renders values pushed from application layer.
+// INV-A2: No async ownership.
+// INV-A3: No implicit transitions.
+// INV-B1: Explicit progress value (f32, domain 0.0..1.0).
+// INV-B2: Clamping is explicit and documented (clamp to 0.0..1.0).
+// INV-B3: Stateless rendering — depends only on current value.
+// INV-D1: Non-interactive (no focus, no pointer, no keyboard).
+// INV-D2: Geometry is self-contained (track + fill + optional label).
+// INV-D3: Optional label is visual only.
+// INV-E1: No time authority.
+// INV-F1: Application-layer feeding only.
+// INV-F2: No change emission (no callbacks, no bindings, no writers).
+// INV-G1: Disabled is visual only (color/emphasis only).
+// INV-H1: Deterministic rendering.
+// INV-H2: Zero allocation steady state.
+
+use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
+use crate::core::paint::RoundedCorners;
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
+use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget_tree::NodeId;
+use crate::utils::id::WidgetInternalId;
+
+// ============================================================================
+// Widget (RFC-HAL-211)
+// ============================================================================
+
+/// ProgressBar widget — determinate progress visualization.
+///
+/// Display-only. Renders a horizontal track with fill proportional to `value`.
+/// Value domain is `0.0..=1.0`. Values outside this range are clamped (INV-B2).
+///
+/// This widget never accepts input, never emits events, never owns timing.
+pub struct ProgressBar {
+    id: WidgetInternalId,
+    /// Progress value in 0.0..=1.0. Clamped on set (INV-B2: explicit, documented).
+    value: f32,
+    /// RFC-HAL-208: Owned label text. Visual only (INV-D3).
+    label: Option<String>,
+    /// Visual-only disabled state (INV-G1).
+    disabled: bool,
+}
+
+impl ProgressBar {
+    /// Create a new ProgressBar with value 0.0.
+    pub fn new() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            value: 0.0,
+            label: None,
+            disabled: false,
+        }
+    }
+
+    /// Set initial value (builder pattern). Clamped to 0.0..=1.0 (INV-B2).
+    pub fn with_value(mut self, value: f32) -> Self {
+        self.value = value.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Set progress value. Clamped to 0.0..=1.0 (INV-B2: explicit, documented).
+    pub fn set_value(&mut self, value: f32) {
+        self.value = value.clamp(0.0, 1.0);
+    }
+
+    /// RFC-HAL-208: Set label (builder pattern). Visual only (INV-D3).
+    pub fn with_label(mut self, text: impl Into<String>) -> Self {
+        self.label = Some(text.into());
+        self
+    }
+
+    /// Set disabled state. Visual only — affects colors, not logic (INV-G1).
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.disabled = disabled;
+    }
+
+    /// Get current value.
+    pub fn value(&self) -> f32 {
+        self.value
+    }
+}
+
+impl Default for ProgressBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WidgetDowncast for ProgressBar {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for ProgressBar {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let geom = &cx.theme.geometry.progress_bar;
+        let track_height = geom.track_thickness;
+        let track_width = geom.track_length;
+
+        let mut total_width = track_width;
+        let mut height = track_height;
+
+        // Account for label height
+        if self.label.is_some() {
+            let font_size = cx.theme.typography.font_size;
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let label_height = metrics.ascent + metrics.descent;
+            height = height.max(label_height);
+        }
+
+        // Account for label width
+        if let Some(label_text) = &self.label {
+            let font_size = cx.theme.typography.font_size;
+            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+            total_width += geom.label_gap + text_width;
+        }
+
+        let width = total_width.min(constraints.max_width);
+        let height = height.clamp(constraints.min_height, constraints.max_height);
+        LayoutResult::fit(Size::new(width, height))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.progress_bar;
+
+        let track_length = geom.track_length;
+        let track_thickness = geom.track_thickness;
+        let track_radius = geom.radius;
+
+        // Track centered vertically
+        let track_y = rect.y + (rect.height - track_thickness) * 0.5;
+        let track_rect = RectF::new(rect.x, track_y, track_length, track_thickness);
+
+        // Track background + border
+        let track_bg = theme.colors.surfaces.content;
+        let track_border = theme.colors.borders.default;
+
+        let stack = DecorationStack::background(track_bg, track_radius).with_border(
+            BorderStyle::new(geom.border_thickness, track_border, track_radius),
+        );
+
+        let deco_state = DecorationState {
+            focused: false,
+            hover_t: 0.0,
+            draw_hover: false,
+        };
+        stack.paint(cx.scene, track_rect, deco_state, 2);
+
+        // INV-B3: Fill depends only on current value. No accumulation, smoothing, or history.
+        let fill_width = track_length * self.value;
+        if fill_width > 0.0 {
+            let fill_rect = RectF::new(rect.x, track_y, fill_width, track_thickness);
+            let fill_color = if self.disabled {
+                theme.colors.borders.default
+            } else {
+                theme.colors.accents.primary
+            };
+            // Path pipeline (radius > 0) for correct z-ordering with rounded background
+            cx.scene.push_rounded_rect(
+                fill_rect,
+                fill_color,
+                RoundedCorners::uniform(track_radius),
+                3,
+                None,
+            );
+        }
+
+        // RFC-HAL-208: Paint label text after track
+        if let Some(label_text) = &self.label {
+            let text_x = rect.x + track_length + geom.label_gap;
+            let font_size = theme.typography.font_size;
+            let run = cx.text_engine.shape(label_text, font_size);
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y
+                + compute_control_text_baseline_y(
+                    rect.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    theme.typography.baseline_offset,
+                );
+            let label_y = baseline_y - metrics.ascent;
+            let text_color = if self.disabled {
+                theme.colors.typography.muted
+            } else {
+                theme.colors.typography.primary
+            };
+            cx.text_engine
+                .draw(&run, text_x, label_y, text_color, cx.scene);
+        }
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    // INV-D1: Non-interactive. No hit-testing, no focus, no input.
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn focusable(&self) -> bool {
+        false
+    }
+}

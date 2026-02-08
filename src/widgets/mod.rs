@@ -15,6 +15,7 @@
 // =============================================================================
 
 pub mod action_palette;
+pub mod busy_indicator;
 pub mod button;
 pub mod checkbox;
 pub mod combo_box;
@@ -29,6 +30,7 @@ pub mod legend;
 pub mod list;
 pub mod list_view;
 pub mod panel;
+pub mod progress_bar;
 pub mod radio_button;
 pub mod radio_group;
 pub mod radio_group_widget;
