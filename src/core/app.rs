@@ -3996,6 +3996,9 @@ impl AppRoot {
                 let children = tree.children(self.root_node);
                 self.base_screen_node = children.first().copied();
 
+                // Mark root dirty so layout re-runs for new children
+                tree.mark_layout_dirty(self.root_node);
+
                 // Reset rebuild flag
                 entry.needs_rebuild = false;
             } else {
@@ -4051,6 +4054,9 @@ impl AppRoot {
                     // Store the mounted node (last child of root_node after build)
                     let children = tree.children(self.root_node);
                     entry.mounted_node = children.last().copied();
+
+                    // Mark root dirty so layout re-runs for new children
+                    tree.mark_layout_dirty(self.root_node);
 
                     // Reset rebuild flag
                     entry.needs_rebuild = false;

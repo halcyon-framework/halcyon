@@ -1,5 +1,6 @@
 //! Model layer for UI-agnostic data structures and controllers.
 
+pub mod collapsible_section;
 pub mod default_selection_resolver;
 pub mod form_binder;
 pub mod search_projection_harness;
