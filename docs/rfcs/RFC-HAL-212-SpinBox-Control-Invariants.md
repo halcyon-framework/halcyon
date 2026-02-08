@@ -1,6 +1,6 @@
 # RFC-HAL-212: SpinBox Control Invariants
 
-**Status:** Implemented / Closed
+**Status:** Binding  
 **Layer:** Widget Contract  
 **Scope:** SpinBox (numeric increment / decrement control)  
 **Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-210

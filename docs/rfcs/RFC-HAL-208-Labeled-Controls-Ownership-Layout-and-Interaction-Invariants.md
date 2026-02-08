@@ -1,6 +1,6 @@
 # RFC-HAL-208: Labeled Controls — Ownership, Layout, and Interaction Invariants
 
-**Status:** Implemented / Closed
+**Status:** Binding  
 **Layer:** Widget Contract / Interaction  
 **Scope:** Checkbox, RadioButton, RadioGroup (future: Switch, Toggle)  
 **Ground Truth:** RFC-HAL-021, RFC-HAL-141, RFC-HAL-188A, RFC-HAL-206, RFC-HAL-207
