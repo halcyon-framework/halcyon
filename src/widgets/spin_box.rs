@@ -1,0 +1,681 @@
+// RFC-HAL-212: SpinBox Control
+// RFC-HAL-208: Integrated label support — label is owned, not a child widget.
+// Discrete numeric editor with explicit increment/decrement affordances.
+// Binding choice: i64 value, emitted via ChangeWriter::set_f32.
+//
+// INV-A1: Value is external. Widget emits change intents only.
+// INV-A2: No hidden state (no cached deltas, no accumulation).
+// INV-A3: No async ownership (no debounce, no delay, no animation).
+// INV-B1: Explicit numeric domain (i64, optional min/max, explicit step).
+// INV-B2: Step is declarative (no acceleration, no variable step, no modifier-key magic).
+// INV-B3: Bounds policy is CLAMP — documented here and in constrain().
+// INV-C1: Explicit change emission (only on increment/decrement activation).
+// INV-C2: Exactly-once per action.
+// INV-C3: No auto-commit guessing.
+// INV-D1: Three logical regions (decrement, value display, increment).
+// INV-D2: Label is owned, non-interactive, clicking label does NOT change value.
+// INV-D3: Hit regions are exact. No full-row activation.
+// INV-E1: Arrow keys explicit (Up = increment, Down = decrement, no acceleration).
+// INV-E2: Modifier keys inert.
+// INV-F1: Disabled is absolute (no emission, no value change, visual only).
+// INV-F2: Focus does not change value.
+// INV-G1: Application-layer binding via ChangeWriter::set_f32.
+// INV-G2: No self-synchronization.
+// INV-H1: Deterministic behavior.
+// INV-H2: No per-frame allocation.
+// INV-H3: Invariant supremacy.
+
+use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
+use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
+use crate::core::paint::RoundedCorners;
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
+use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget_tree::NodeId;
+use crate::model::form_binder::{BindingKey, ChangeWriter};
+use crate::utils::id::WidgetInternalId;
+
+// ============================================================================
+// State & Events (RFC-HAL-212)
+// ============================================================================
+
+/// SpinBox state vector.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpinBoxState {
+    pub value: i64,
+    pub disabled: bool,
+    pub focused: bool,
+}
+
+/// Semantic events for the SpinBox — closed set.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SpinBoxEvent {
+    /// Increment value by step.
+    Increment,
+    /// Decrement value by step.
+    Decrement,
+    FocusGain,
+    FocusLoss,
+}
+
+/// Domain specification for the SpinBox.
+#[derive(Copy, Clone, Debug)]
+pub struct SpinBoxDomain {
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+    pub step: i64,
+}
+
+impl SpinBoxDomain {
+    /// INV-B3: Bounds policy is CLAMP — explicit, documented.
+    /// If min/max are defined, the value is clamped to [min, max].
+    /// If neither is defined, the value passes through unconstrained.
+    fn constrain(&self, value: i64) -> i64 {
+        let mut v = value;
+        if let Some(min) = self.min {
+            if v < min {
+                v = min;
+            }
+        }
+        if let Some(max) = self.max {
+            if v > max {
+                v = max;
+            }
+        }
+        v
+    }
+}
+
+/// Pure reducer for SpinBox state.
+///
+/// Returns `Some(new_value)` when value actually changes.
+/// Returns `None` otherwise.
+pub fn reduce_spin_box(
+    state: &mut SpinBoxState,
+    event: SpinBoxEvent,
+    domain: &SpinBoxDomain,
+) -> Option<i64> {
+    // INV-F1: Disabled is absolute — no emission, no value change.
+    if state.disabled {
+        return None;
+    }
+
+    match event {
+        // INV-C2: Exactly-once per action.
+        SpinBoxEvent::Increment => {
+            let new_value = domain.constrain(state.value.saturating_add(domain.step));
+            if new_value != state.value {
+                state.value = new_value;
+                Some(new_value)
+            } else {
+                None
+            }
+        }
+        SpinBoxEvent::Decrement => {
+            let new_value = domain.constrain(state.value.saturating_sub(domain.step));
+            if new_value != state.value {
+                state.value = new_value;
+                Some(new_value)
+            } else {
+                None
+            }
+        }
+        // INV-F2: Focus does not change value.
+        SpinBoxEvent::FocusGain => {
+            state.focused = true;
+            None
+        }
+        SpinBoxEvent::FocusLoss => {
+            state.focused = false;
+            None
+        }
+    }
+}
+
+// ============================================================================
+// Hit region (INV-D1: Three logical regions)
+// ============================================================================
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum HitRegion {
+    Decrement,
+    Value,
+    Increment,
+}
+
+// ============================================================================
+// Widget (RFC-HAL-212 + RFC-HAL-208)
+// ============================================================================
+
+/// SpinBox widget — discrete numeric editor.
+///
+/// Provides explicit increment/decrement affordances with a declared step.
+/// Value is i64. Optional min/max bounds with CLAMP policy (INV-B3).
+///
+/// RFC-HAL-212 INV-A1: Value is external (application-owned).
+/// RFC-HAL-212 INV-G1: Emits via ChangeWriter::set_f32.
+pub struct SpinBox {
+    id: WidgetInternalId,
+    state: SpinBoxState,
+    domain: SpinBoxDomain,
+    /// RFC-HAL-208: Owned label text. Visual only (INV-D2).
+    label: Option<String>,
+    /// Pre-formatted value text. Updated on value change (INV-H2: no per-frame allocation).
+    value_text: String,
+    /// Callback invoked on value change.
+    on_value_changed: Option<Box<dyn FnMut(i64)>>,
+    /// RFC-HAL-207: Binding key + writer for change store emission.
+    binding: Option<(BindingKey, ChangeWriter)>,
+    /// Layout-computed bounds for hit-testing.
+    layout_bounds: Size,
+    /// Cached button width from layout (no theme access in EventContext).
+    cached_button_width: f32,
+    /// Cached total control width (buttons + value, excluding label).
+    cached_control_width: f32,
+    /// Currently pressed region (for press/release semantics). INV-D3.
+    pressed_region: Option<HitRegion>,
+}
+
+impl SpinBox {
+    /// Create a new SpinBox with step=1, no bounds.
+    pub fn new() -> Self {
+        let mut s = Self {
+            id: WidgetInternalId::new(),
+            state: SpinBoxState {
+                value: 0,
+                disabled: false,
+                focused: false,
+            },
+            domain: SpinBoxDomain {
+                min: None,
+                max: None,
+                step: 1,
+            },
+            label: None,
+            value_text: String::new(),
+            on_value_changed: None,
+            binding: None,
+            layout_bounds: Size::zero(),
+            cached_button_width: 0.0,
+            cached_control_width: 0.0,
+            pressed_region: None,
+        };
+        s.update_value_text();
+        s
+    }
+
+    /// Set initial value (builder pattern).
+    pub fn with_value(mut self, value: i64) -> Self {
+        self.state.value = self.domain.constrain(value);
+        self.update_value_text();
+        self
+    }
+
+    /// Set step value (builder pattern). INV-B2: Step is declarative.
+    pub fn with_step(mut self, step: i64) -> Self {
+        self.domain.step = step;
+        self
+    }
+
+    /// Set minimum bound (builder pattern).
+    pub fn with_min(mut self, min: i64) -> Self {
+        self.domain.min = Some(min);
+        self.state.value = self.domain.constrain(self.state.value);
+        self.update_value_text();
+        self
+    }
+
+    /// Set maximum bound (builder pattern).
+    pub fn with_max(mut self, max: i64) -> Self {
+        self.domain.max = Some(max);
+        self.state.value = self.domain.constrain(self.state.value);
+        self.update_value_text();
+        self
+    }
+
+    /// RFC-HAL-208: Set label (builder pattern). Visual only (INV-D2).
+    pub fn with_label(mut self, text: impl Into<String>) -> Self {
+        self.label = Some(text.into());
+        self
+    }
+
+    /// Set the value externally. Clamped to domain bounds (INV-B3).
+    pub fn set_value(&mut self, value: i64) {
+        self.state.value = self.domain.constrain(value);
+        self.update_value_text();
+    }
+
+    /// Set disabled state. Visual only — affects colors, not logic (INV-F1).
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.state.disabled = disabled;
+    }
+
+    /// Get current value.
+    pub fn value(&self) -> i64 {
+        self.state.value
+    }
+
+    /// Set the value changed callback (builder pattern).
+    pub fn on_value_changed<F>(mut self, callback: F) -> Self
+    where
+        F: FnMut(i64) + 'static,
+    {
+        self.on_value_changed = Some(Box::new(callback));
+        self
+    }
+
+    /// RFC-HAL-207 INV-G1: Configure binding for change store emission.
+    pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
+        let binding_key = writer.intern(key);
+        self.binding = Some((binding_key, writer));
+    }
+
+    /// Get immutable reference to state.
+    pub fn state(&self) -> &SpinBoxState {
+        &self.state
+    }
+
+    /// Process a semantic event through the reducer.
+    fn on_semantic_event(&mut self, event: SpinBoxEvent) -> Option<i64> {
+        let result = reduce_spin_box(&mut self.state, event, &self.domain);
+
+        if let Some(new_value) = result {
+            self.update_value_text();
+            if let Some(callback) = &mut self.on_value_changed {
+                callback(new_value);
+            }
+            // INV-G1: Emit via ChangeWriter::set_f32 (only available typed channel for numeric).
+            if let Some((key, writer)) = &self.binding {
+                writer.set_f32(*key, new_value as f32);
+            }
+        }
+
+        result
+    }
+
+    /// Update the cached value text from current state. INV-H2: reuses buffer.
+    fn update_value_text(&mut self) {
+        self.value_text.clear();
+        use std::fmt::Write;
+        let _ = write!(self.value_text, "{}", self.state.value);
+    }
+
+    /// Determine which hit region a local X coordinate falls in.
+    /// Returns None for label area (INV-D2: label is non-interactive).
+    fn hit_region(&self, local_x: f32) -> Option<HitRegion> {
+        if local_x < 0.0 {
+            return None;
+        }
+        if local_x < self.cached_button_width {
+            Some(HitRegion::Decrement)
+        } else if local_x >= self.cached_control_width - self.cached_button_width
+            && local_x < self.cached_control_width
+        {
+            Some(HitRegion::Increment)
+        } else if local_x < self.cached_control_width {
+            Some(HitRegion::Value)
+        } else {
+            None
+        }
+    }
+}
+
+impl Default for SpinBox {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WidgetDowncast for SpinBox {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for SpinBox {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let geom = &cx.theme.geometry.spin_box;
+        let button_width = geom.button_width;
+        let value_width = geom.value_width;
+        let height = geom.height;
+        let control_width = button_width + value_width + button_width;
+
+        // Cache geometry for handle_event (no theme access in EventContext).
+        self.cached_button_width = button_width;
+        self.cached_control_width = control_width;
+
+        let mut total_width = control_width;
+
+        // Account for label
+        if let Some(label_text) = &self.label {
+            let font_size = cx.theme.typography.font_size;
+            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+            total_width += geom.label_gap + text_width;
+        }
+
+        let width = total_width.min(constraints.max_width);
+        let height = height.clamp(constraints.min_height, constraints.max_height);
+        self.layout_bounds = Size::new(width, height);
+        LayoutResult::fit(self.layout_bounds)
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.spin_box;
+
+        let button_width = geom.button_width;
+        let value_width = geom.value_width;
+        let control_width = button_width + value_width + button_width;
+        let radius = geom.radius;
+
+        // Control rect (dec + value + inc)
+        let control_rect = RectF::new(rect.x, rect.y, control_width, rect.height);
+
+        // Background + border via DecorationStack
+        let bg = theme.colors.surfaces.content;
+        let border_color = theme.colors.borders.default;
+        let stack = DecorationStack::background(bg, radius).with_border(BorderStyle::new(
+            geom.border_thickness,
+            border_color,
+            radius,
+        ));
+
+        let focused_and_enabled = self.state.focused && !self.state.disabled;
+        if focused_and_enabled {
+            let focus_stack = stack.with_focus(FocusStyle::fill_expanded(
+                theme.styles.focus_checkbox.expansion,
+                theme.colors.borders.focus,
+                radius + 2.0,
+                theme.styles.focus_checkbox.z,
+            ));
+            let deco_state = DecorationState {
+                focused: true,
+                hover_t: 0.0,
+                draw_hover: false,
+            };
+            focus_stack.paint(cx.scene, control_rect, deco_state, 2);
+        } else {
+            let deco_state = DecorationState {
+                focused: false,
+                hover_t: 0.0,
+                draw_hover: false,
+            };
+            stack.paint(cx.scene, control_rect, deco_state, 2);
+        }
+
+        // All sub-primitives use push_rounded_rect (non-zero radius) to route through
+        // the path pipeline. push_rect uses the rect pipeline which renders BEFORE the
+        // path pipeline, so the DecorationStack fill (push_rounded_rect) would overpaint.
+        let path_radius = RoundedCorners::uniform(0.5);
+
+        // Pressed button highlight
+        if let Some(region) = self.pressed_region {
+            let pressed_bg = theme.colors.surfaces.level2;
+            match region {
+                HitRegion::Decrement => {
+                    let r = RectF::new(rect.x, rect.y, button_width, rect.height);
+                    cx.scene
+                        .push_rounded_rect(r, pressed_bg, path_radius, 3, None);
+                }
+                HitRegion::Increment => {
+                    let r = RectF::new(
+                        rect.x + button_width + value_width,
+                        rect.y,
+                        button_width,
+                        rect.height,
+                    );
+                    cx.scene
+                        .push_rounded_rect(r, pressed_bg, path_radius, 3, None);
+                }
+                HitRegion::Value => {}
+            }
+        }
+
+        // Divider lines between regions
+        let divider_color = theme.colors.borders.default;
+        // Left divider (between dec and value)
+        let div1_x = rect.x + button_width;
+        cx.scene.push_rounded_rect(
+            RectF::new(div1_x, rect.y, 1.0, rect.height),
+            divider_color,
+            path_radius,
+            4,
+            None,
+        );
+        // Right divider (between value and inc)
+        let div2_x = rect.x + button_width + value_width;
+        cx.scene.push_rounded_rect(
+            RectF::new(div2_x, rect.y, 1.0, rect.height),
+            divider_color,
+            path_radius,
+            4,
+            None,
+        );
+
+        // Symbol colors
+        let sym_color = if self.state.disabled {
+            theme.colors.typography.muted
+        } else {
+            theme.colors.typography.primary
+        };
+        let sym_width = button_width * 0.4;
+        let sym_thickness = 2.0_f32;
+
+        // Minus symbol in decrement button (centered)
+        let dec_center_x = rect.x + button_width * 0.5;
+        let dec_center_y = rect.y + rect.height * 0.5;
+        cx.scene.push_rounded_rect(
+            RectF::new(
+                dec_center_x - sym_width * 0.5,
+                dec_center_y - sym_thickness * 0.5,
+                sym_width,
+                sym_thickness,
+            ),
+            sym_color,
+            path_radius,
+            5,
+            None,
+        );
+
+        // Plus symbol in increment button (centered)
+        let inc_center_x = rect.x + button_width + value_width + button_width * 0.5;
+        let inc_center_y = rect.y + rect.height * 0.5;
+        // Horizontal bar
+        cx.scene.push_rounded_rect(
+            RectF::new(
+                inc_center_x - sym_width * 0.5,
+                inc_center_y - sym_thickness * 0.5,
+                sym_width,
+                sym_thickness,
+            ),
+            sym_color,
+            path_radius,
+            5,
+            None,
+        );
+        // Vertical bar
+        cx.scene.push_rounded_rect(
+            RectF::new(
+                inc_center_x - sym_thickness * 0.5,
+                inc_center_y - sym_width * 0.5,
+                sym_thickness,
+                sym_width,
+            ),
+            sym_color,
+            path_radius,
+            5,
+            None,
+        );
+
+        // Value text (centered in value region)
+        let font_size = theme.typography.font_size;
+        let run = cx.text_engine.shape(&self.value_text, font_size);
+        let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
+        let metrics = cx.text_engine.font_metrics(font_size);
+        let baseline_y = rect.y
+            + compute_control_text_baseline_y(
+                rect.height,
+                metrics.ascent,
+                metrics.descent,
+                theme.typography.baseline_offset,
+            );
+        let text_y = baseline_y - metrics.ascent;
+        let value_region_x = rect.x + button_width;
+        let text_x = value_region_x + (value_width - text_w) * 0.5;
+        let value_color = if self.state.disabled {
+            theme.colors.typography.muted
+        } else {
+            theme.colors.typography.primary
+        };
+        cx.text_engine
+            .draw(&run, text_x, text_y, value_color, cx.scene);
+
+        // RFC-HAL-208: Paint label text after control
+        if let Some(label_text) = &self.label {
+            let label_x = rect.x + control_width + geom.label_gap;
+            let run = cx.text_engine.shape(label_text, font_size);
+            let label_y = baseline_y - metrics.ascent;
+            let label_color = if self.state.disabled {
+                theme.colors.typography.muted
+            } else {
+                theme.colors.typography.primary
+            };
+            cx.text_engine
+                .draw(&run, label_x, label_y, label_color, cx.scene);
+        }
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        true
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        // INV-F1: Disabled is absolute.
+        if self.state.disabled {
+            return false;
+        }
+
+        match event {
+            Event::Pointer(pe) => {
+                let (local_x, local_y) = pe.local_pos;
+                let inside_y = local_y >= 0.0 && local_y <= self.layout_bounds.height;
+                let region = if inside_y {
+                    self.hit_region(local_x)
+                } else {
+                    None
+                };
+
+                match pe.kind {
+                    PointerEventKind::Down
+                    | PointerEventKind::DoubleClick
+                    | PointerEventKind::TripleClick => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        // INV-D3: Only button regions start press.
+                        // INV-D2: Label clicks do not change value.
+                        match region {
+                            Some(HitRegion::Decrement) | Some(HitRegion::Increment) => {
+                                self.on_semantic_event(SpinBoxEvent::FocusGain);
+                                self.pressed_region = region;
+                                cx.capture_pointer(PointerButton::Primary);
+                                true
+                            }
+                            Some(HitRegion::Value) => {
+                                // Click on value region: focus only, no value change (INV-F2).
+                                self.on_semantic_event(SpinBoxEvent::FocusGain);
+                                true
+                            }
+                            None => false,
+                        }
+                    }
+                    PointerEventKind::Up => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        if let Some(pressed) = self.pressed_region.take() {
+                            // INV-C1: Emit only when release is in the same region as press.
+                            // INV-C2: Exactly-once per action.
+                            if region == Some(pressed) {
+                                match pressed {
+                                    HitRegion::Decrement => {
+                                        self.on_semantic_event(SpinBoxEvent::Decrement);
+                                    }
+                                    HitRegion::Increment => {
+                                        self.on_semantic_event(SpinBoxEvent::Increment);
+                                    }
+                                    HitRegion::Value => {}
+                                }
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    PointerEventKind::Move => {
+                        // During capture, track whether pointer is still in pressed region
+                        // for visual feedback only. No value change on move.
+                        self.pressed_region.is_some()
+                    }
+                    _ => false,
+                }
+            }
+            // INV-E1: Arrow keys explicit. Up = increment, Down = decrement.
+            // INV-E2: Modifier keys inert (no shift/ctrl handling).
+            Event::Key(ke) if ke.is_down => match ke.key_code {
+                KeyCode::Up => {
+                    if self.state.focused {
+                        self.on_semantic_event(SpinBoxEvent::Increment);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KeyCode::Down => {
+                    if self.state.focused {
+                        self.on_semantic_event(SpinBoxEvent::Decrement);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn focusable(&self) -> bool {
+        !self.state.disabled
+    }
+
+    fn on_focus(&mut self, _cx: &mut EventContext) {
+        self.on_semantic_event(SpinBoxEvent::FocusGain);
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.pressed_region = None;
+        self.on_semantic_event(SpinBoxEvent::FocusLoss);
+    }
+
+    fn accepts_keyboard_activation(&self) -> bool {
+        false
+    }
+}

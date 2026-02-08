@@ -38,6 +38,7 @@ pub mod screen_host;
 pub mod scroll_area;
 pub mod scrollbar;
 pub mod slider;
+pub mod spin_box;
 pub mod switch;
 pub mod tabular_view;
 pub mod text_area;
