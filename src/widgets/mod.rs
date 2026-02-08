@@ -37,6 +37,7 @@ pub mod radio_group_widget;
 pub mod screen_host;
 pub mod scroll_area;
 pub mod scrollbar;
+pub mod section_header;
 pub mod slider;
 pub mod spin_box;
 pub mod switch;

@@ -40,6 +40,7 @@ pub mod prelude {
     pub use crate::widgets::legend::*;
     pub use crate::widgets::panel::*;
     pub use crate::widgets::scroll_area::*;
+    pub use crate::widgets::section_header::*;
     pub use crate::widgets::text_block::*;
     pub use crate::widgets::text_edit::*;
     pub use crate::widgets::text_field::*;

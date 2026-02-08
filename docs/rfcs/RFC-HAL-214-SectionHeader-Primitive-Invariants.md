@@ -1,9 +1,9 @@
 # RFC-HAL-214: SectionHeader Primitive Invariants
 
-**Status:** Binding  
-**Layer:** Visual Primitive / Layout Structure  
-**Scope:** SectionHeader widget only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208
+**Status:** Binding
+**Layer:** Visual Primitive / Layout Structure
+**Scope:** SectionHeader widget only
+**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-213
 
 ---
 
@@ -129,6 +129,32 @@ SectionHeader does not measure or position other widgets.
 
 ---
 
+### INV-D3: Associated Divider Position
+
+A SectionHeader's visual divider is positioned **above** the header text,
+never inline, trailing, or between primary and secondary text.
+
+The divider is **visually bound to the header**, not to surrounding content.
+It belongs to the header's visual affordance even when implemented
+as a separate Divider widget (RFC-HAL-213).
+
+---
+
+### INV-D4: Spacing Hierarchy
+
+Spacing between a SectionHeader's divider and its primary text
+must be **smaller** than spacing between consecutive sections.
+
+This ensures headers visually attach to their divider,
+not to the preceding section's content.
+
+All spacing values must be:
+- theme-derived
+- proportional to typography metrics (e.g. line_height)
+- never hardcoded pixel literals
+
+---
+
 ## Invariant Class E — Visual Rendering
 
 ### INV-E1: Typography-Driven
@@ -147,6 +173,16 @@ SectionHeader must not:
 - look like a button
 - use focus rings
 - use hover affordances
+
+---
+
+### INV-E3: Typography Weight Distinction
+
+The primary label uses **emphasized weight** (theme-defined).
+Secondary text uses **regular / secondary weight** (theme-defined).
+
+This distinction is **visual only** — it carries no semantic meaning.
+Weight values must come from the theme, never hardcoded.
 
 ---
 
@@ -194,6 +230,9 @@ Those are separate concerns.
 
 - SectionHeader is **visual context only**
 - No interaction, no hierarchy, no control
+- Divider belongs above the header, visually bound to it
+- Primary text is emphasized, secondary text is not
+- Spacing is invariant-bound and theme-derived
 - Improves structure without owning it
 
 This RFC locks SectionHeader as a **safe structural primitive**.
