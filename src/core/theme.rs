@@ -184,6 +184,12 @@ pub struct SpinBoxGeometry {
     pub label_gap: f32,
 }
 
+/// Divider geometry values (RFC-HAL-213)
+#[derive(Debug, Clone, Copy)]
+pub struct DividerGeometry {
+    pub thickness: f32,
+}
+
 /// Master geometry specification holding all widget geometries
 #[derive(Debug, Clone, Copy)]
 pub struct GeometrySpec {
@@ -199,6 +205,7 @@ pub struct GeometrySpec {
     pub progress_bar: ProgressBarGeometry,
     pub busy_indicator: BusyIndicatorGeometry,
     pub spin_box: SpinBoxGeometry,
+    pub divider: DividerGeometry,
     // =========================================================================
     // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
     // =========================================================================
@@ -356,6 +363,7 @@ impl GeometrySpec {
                         radius: 2.0,
                         label_gap: 6.0,
                     },
+                    divider: DividerGeometry { thickness: 1.0 },
                     // EnterpriseGrid: tight but non-zero inset for visual finish
                     root_inset: 6.0,
                 }
@@ -441,6 +449,7 @@ impl GeometrySpec {
                         radius: 2.0,
                         label_gap: 8.0,
                     },
+                    divider: DividerGeometry { thickness: 1.0 },
                     // Regular: balanced desktop inset
                     root_inset: 8.0,
                 }
@@ -526,6 +535,7 @@ impl GeometrySpec {
                         radius: 2.0,
                         label_gap: 8.0,
                     },
+                    divider: DividerGeometry { thickness: 1.0 },
                     // Comfortable: relaxed touch-friendly inset
                     root_inset: 12.0,
                 }

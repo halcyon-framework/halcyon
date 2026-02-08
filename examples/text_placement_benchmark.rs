@@ -540,7 +540,7 @@ impl Screen for BenchmarkScreen {
 
         // Divider
         cx.tree
-            .add_child(root, Box::new(Divider::horizontal(1.0)), None, 4);
+            .add_child(root, Box::new(Divider::horizontal()), None, 4);
 
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 5);

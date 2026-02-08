@@ -208,7 +208,7 @@ fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
         0,
     );
 
-    let _div1 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
+    let _div1 = tree.add_child(root, Box::new(Divider::horizontal()), None, 0);
 
     // RFC-HAL-011 v2.0: Use Flex::row() instead of Row
     let button_row = tree.add_child(root, Box::new(Flex::row().with_spacing(10.0)), None, 0);
@@ -239,7 +239,7 @@ fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
     );
     let _btn2 = btn2_container;
 
-    let _div2 = tree.add_child(root, Box::new(Divider::horizontal(1.0)), None, 0);
+    let _div2 = tree.add_child(root, Box::new(Divider::horizontal()), None, 0);
 
     // Panel: Create placeholder, add label child, then replace with Panel
     let panel = tree.add_child(root, Box::new(Label::new("placeholder")), None, 0);
