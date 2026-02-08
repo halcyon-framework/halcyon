@@ -146,6 +146,14 @@ pub struct ComboBox {
     scrollbar_v: ScrollbarV,
     // Option row press active — commit deferred to PointerUp (Button press/release semantics)
     option_press_active: bool,
+    // True when popup was auto-closed due to zero filtered results.
+    // Prevents Event::Text handler from immediately reopening an empty popup.
+    // Cleared by explicit user open (Enter/Space/Down/affordance) or when results reappear.
+    popup_auto_closed: bool,
+    // Ghost completion suffix (visual only, not part of actual text).
+    // Computed from best candidate after search intent. Rendered in muted color
+    // after the typed text. Disappears when no candidate, popup closes, or conflicting input.
+    ghost_completion: Option<String>,
 }
 
 impl ComboBox {
@@ -173,6 +181,8 @@ impl ComboBox {
             popup_scroll_row: 0,
             scrollbar_v: ScrollbarV::new(),
             option_press_active: false,
+            popup_auto_closed: false,
+            ghost_completion: None,
         }
     }
 
@@ -224,12 +234,14 @@ impl ComboBox {
     /// - highlighted_id cleared (popup-transient, tied to old projection)
     /// - highlight_from_hover cleared (tied to old projection geometry)
     /// - options_lower rebuilt (search cache must track snapshot items)
+    /// - ghost_completion cleared (tied to old projection)
     ///
     /// Preserved across replacement (not projection-scoped):
     /// - popup_open (interaction state)
     /// - focus_zone (interaction state)
     /// - committed_latch (pending retrieval by parent)
     /// - TextField text (control-surface state)
+    /// - popup_auto_closed (interaction state, managed by handle_search_intent)
     ///
     /// If snapshot.highlight_hint is present, it is applied after reset.
     /// Future provider code calls this method exclusively.
@@ -244,6 +256,7 @@ impl ComboBox {
         self.highlight_from_hover = false;
         self.popup_scroll_row = 0;
         self.scrollbar_v = ScrollbarV::new();
+        self.ghost_completion = None;
         // Apply data-layer highlight hint if present
         if let Some(id) = hint {
             self.highlighted_id = Some(id);
@@ -279,6 +292,9 @@ impl ComboBox {
     /// apply it via replace_snapshot(). ComboBox does not interpret text.
     ///
     /// If no harness: fall back to legacy update_search_highlight().
+    ///
+    /// After projection update: zero-result auto-close, auto-reopen on results,
+    /// and ghost completion computation.
     fn handle_search_intent(&mut self, intent: SearchIntent) {
         if let Some(ref harness) = self.search_harness {
             let output = harness.query(&intent.query);
@@ -299,6 +315,22 @@ impl ComboBox {
             }
         } else {
             self.update_search_highlight(&intent);
+        }
+
+        // Zero-result auto-close: hide popup when filtered items are empty.
+        // Auto-reopen: restore popup when results reappear after auto-close.
+        if self.snapshot.items.is_empty() {
+            if self.popup_open {
+                self.popup_open = false;
+                self.popup_auto_closed = true;
+            }
+            self.ghost_completion = None;
+        } else {
+            if self.popup_auto_closed {
+                self.popup_open = true;
+                self.popup_auto_closed = false;
+            }
+            self.ghost_completion = self.compute_ghost_completion(&intent.query);
         }
     }
 
@@ -355,6 +387,8 @@ impl ComboBox {
                 self.popup_scroll_row = 0;
                 self.scrollbar_v = ScrollbarV::new();
                 self.option_press_active = false;
+                self.popup_auto_closed = false;
+                self.ghost_completion = None;
             }
             ResolverDecision::Reject(_) => {
                 // No fallback. No retry. No state mutation.
@@ -371,6 +405,8 @@ impl ComboBox {
         self.popup_scroll_row = 0;
         self.scrollbar_v = ScrollbarV::new();
         self.option_press_active = false;
+        self.popup_auto_closed = false; // explicit close overrides auto-close
+        self.ghost_completion = None;
         // TextField text PRESERVED (control-surface state, not popup-transient)
     }
 
@@ -523,6 +559,34 @@ impl ComboBox {
             }
         }
     }
+
+    /// Compute ghost completion suffix from the highlighted candidate.
+    ///
+    /// Returns the portion of the candidate label after the query prefix.
+    /// Only produces output when the highlighted item is a case-insensitive
+    /// prefix match of the query.
+    fn compute_ghost_completion(&self, query: &str) -> Option<String> {
+        if query.is_empty() {
+            return None;
+        }
+        let (_, label) = self.highlighted_id.and_then(|id| {
+            self.snapshot
+                .items
+                .iter()
+                .find(|(item_id, _)| *item_id == id)
+        })?;
+        if label.to_lowercase().starts_with(&query.to_lowercase()) {
+            let query_chars = query.chars().count();
+            let suffix: String = label.chars().skip(query_chars).collect();
+            if suffix.is_empty() {
+                None
+            } else {
+                Some(suffix)
+            }
+        } else {
+            None
+        }
+    }
 }
 
 impl WidgetDowncast for ComboBox {
@@ -588,6 +652,27 @@ impl Widget for ComboBox {
             ..rect
         };
         self.text_field.paint(cx, text_rect, &[]);
+
+        // 2b. Ghost completion (visual only — muted suffix after typed text, not part of value)
+        if self.popup_open {
+            if let Some(ref ghost) = self.ghost_completion {
+                let font_size = t.typography.font_size;
+                let text_padding = t.geometry.text_field.padding_x;
+                let input_run = cx.text_engine.shape(self.text_field.text(), font_size);
+                let ghost_run = cx.text_engine.shape(ghost, font_size);
+                let ghost_x = rect.x + text_padding + input_run.width;
+                let ghost_y = rect.y + (rect.height - ghost_run.height) / 2.0;
+                cx.scene.push_text_with_backgrounds(
+                    &ghost_run,
+                    ghost_x,
+                    ghost_y,
+                    t.colors.typography.muted,
+                    vec![],
+                    LAYER_CONTENT,
+                    None,
+                );
+            }
+        }
 
         // 3. Subtle separator between text area and affordance
         // Uses push_rounded_rect (same path pipeline as shell) to avoid rect/path z-order split.
@@ -656,7 +741,7 @@ impl Widget for ComboBox {
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
-        if !self.popup_open {
+        if !self.popup_open || self.snapshot.items.is_empty() {
             return;
         }
 
@@ -844,6 +929,7 @@ impl Widget for ComboBox {
                         // Control surface focused + popup closed → open popup
                         self.popup_open = true;
                         self.popup_scroll_row = 0;
+                        self.popup_auto_closed = false;
                         true
                     } else {
                         // Popup open: commit source from focus_zone
@@ -858,6 +944,7 @@ impl Widget for ComboBox {
                 KeyCode::Space if !self.popup_open => {
                     self.popup_open = true;
                     self.popup_scroll_row = 0;
+                    self.popup_auto_closed = false;
                     true
                 }
                 KeyCode::Escape => {
@@ -872,6 +959,7 @@ impl Widget for ComboBox {
                     if !self.popup_open {
                         self.popup_open = true;
                         self.popup_scroll_row = 0;
+                        self.popup_auto_closed = false;
                         true
                     } else {
                         self.highlight_next();
@@ -977,7 +1065,9 @@ impl Widget for ComboBox {
                 }
                 let handled = self.text_field.handle_event(cx, event, phase);
                 if handled {
-                    if !self.popup_open {
+                    // Open popup on text input — unless auto-closed (handle_search_intent
+                    // will reopen when results reappear, preventing empty-popup flicker).
+                    if !self.popup_open && !self.popup_auto_closed {
                         self.popup_open = true;
                         self.popup_scroll_row = 0;
                     }
@@ -1018,9 +1108,11 @@ impl Widget for ComboBox {
                             // Click on affordance — toggle popup, do NOT forward to TextField
                             self.popup_open = !self.popup_open;
                             self.popup_scroll_row = 0;
+                            self.popup_auto_closed = false;
                             if !self.popup_open {
                                 self.highlighted_id = None;
                                 self.highlight_from_hover = false;
+                                self.ghost_completion = None;
                             }
                             cx.request_focus();
                         } else if self.close_on_text_click && self.popup_open {
@@ -1034,6 +1126,7 @@ impl Widget for ComboBox {
                             if !self.popup_open {
                                 self.popup_open = true;
                                 self.popup_scroll_row = 0;
+                                self.popup_auto_closed = false;
                             }
                             cx.request_focus();
                         }
@@ -1194,6 +1287,7 @@ impl Widget for ComboBox {
         if !self.popup_open {
             self.popup_open = true;
             self.popup_scroll_row = 0;
+            self.popup_auto_closed = false;
         }
     }
 

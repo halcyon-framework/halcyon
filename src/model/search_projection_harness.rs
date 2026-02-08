@@ -46,25 +46,32 @@ impl SearchProjectionHarness {
         }
     }
 
-    /// Produce a projection from a query string.
+    /// Produce a filtered projection from a query string.
     ///
-    /// Uses case-insensitive prefix matching for highlight bias (same logic
-    /// as the legacy update_search_highlight). Returns all items — no filtering,
-    /// no narrowing. Highlight hint is set to the first prefix match, if any.
+    /// Empty query returns all items (no filter). Non-empty query filters
+    /// by case-insensitive prefix match. Highlight hint is the first match.
     pub fn query(&self, text: &str) -> ProjectionOutput {
-        let highlight_hint = if text.is_empty() {
-            None
-        } else {
-            let lower = text.to_lowercase();
-            self.options
-                .iter()
-                .zip(self.options_lower.iter())
-                .find(|(_, label_lower)| label_lower.starts_with(&lower))
-                .map(|((id, _), _)| *id)
-        };
+        if text.is_empty() {
+            return ProjectionOutput {
+                items: self.options.clone(),
+                highlight_hint: None,
+                min_visible_rows: self.min_visible_rows,
+                max_visible_rows: self.max_visible_rows,
+            };
+        }
+
+        let lower = text.to_lowercase();
+        let filtered: Vec<(OptionId, String)> = self
+            .options
+            .iter()
+            .zip(self.options_lower.iter())
+            .filter(|(_, label_lower)| label_lower.starts_with(&lower))
+            .map(|((id, label), _)| (*id, label.clone()))
+            .collect();
+        let highlight_hint = filtered.first().map(|(id, _)| *id);
 
         ProjectionOutput {
-            items: self.options.clone(),
+            items: filtered,
             highlight_hint,
             min_visible_rows: self.min_visible_rows,
             max_visible_rows: self.max_visible_rows,
