@@ -20,6 +20,7 @@ pub mod button;
 pub mod checkbox;
 pub mod combo_box;
 pub mod container;
+pub mod context_menu;
 pub mod divider;
 pub mod fixed_spacer;
 pub mod flex;
