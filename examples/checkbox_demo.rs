@@ -1,5 +1,5 @@
-// RFC-HAL-111: Checkbox Demo
-// Demonstrates Checkbox widget with toggle callback.
+// RFC-HAL-111 + RFC-HAL-208: Checkbox Demo
+// Demonstrates Checkbox widget with integrated labels and toggle callback.
 // RFC-HAL-018: Uses App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
@@ -17,7 +17,7 @@ fn main() {
 
     println!("=== Checkbox Demo ===");
     println!("Features:");
-    println!("  - Click checkbox to toggle");
+    println!("  - Click checkbox or label to toggle");
     println!("  - Tab to focus, Space/Enter to toggle when focused");
     println!("  - Watch console for toggle callbacks");
     println!("Press Escape to exit");
@@ -59,127 +59,61 @@ impl Screen for CheckboxDemoScreen {
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 2);
 
-        // Content row with margins
-        let content_row =
+        // Content column with margins
+        let content_col =
             cx.tree
-                .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 3);
+                .add_child(root, Box::new(Flex::column().with_spacing(8.0)), None, 3);
 
-        // Left margin
-        cx.tree.add_child(
-            content_row,
-            Box::new(FixedSpacer::horizontal(24.0)),
-            None,
-            0,
-        );
-
-        // Checkbox with toggle callback
+        // RFC-HAL-208: Checkbox with integrated label — no sibling Label widget
         let toggle_count = self.toggle_count.clone();
-        let checkbox = Checkbox::new().on_toggle_changed(move |checked| {
-            let mut count = toggle_count.borrow_mut();
-            *count += 1;
-            println!(
-                "[CALLBACK] Checkbox toggled: checked={}, total_toggles={}",
-                checked, *count
-            );
-        });
-        cx.tree.add_child(content_row, Box::new(checkbox), None, 1);
+        let checkbox = Checkbox::new()
+            .with_label("Enable feature")
+            .on_toggle_changed(move |checked| {
+                let mut count = toggle_count.borrow_mut();
+                *count += 1;
+                println!(
+                    "[CALLBACK] Checkbox toggled: checked={}, total_toggles={}",
+                    checked, *count
+                );
+            });
+        cx.tree.add_child(content_col, Box::new(checkbox), None, 0);
 
-        // Label next to checkbox
-        cx.tree
-            .add_child(content_row, Box::new(Label::new("Enable feature")), None, 2);
-
-        // Right margin
-        cx.tree.add_child(
-            content_row,
-            Box::new(FixedSpacer::horizontal(24.0)),
-            None,
-            3,
-        );
-
-        // Second checkbox row (initially checked)
-        let content_row2 =
-            cx.tree
-                .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 4);
-
-        cx.tree.add_child(
-            content_row2,
-            Box::new(FixedSpacer::horizontal(24.0)),
-            None,
-            0,
-        );
-
+        // Second checkbox (initially checked) with integrated label
         let toggle_count2 = self.toggle_count.clone();
-        let checkbox2 = Checkbox::checked(true).on_toggle_changed(move |checked| {
-            let mut count = toggle_count2.borrow_mut();
-            *count += 1;
-            println!(
-                "[CALLBACK] Checkbox 2 toggled: checked={}, total_toggles={}",
-                checked, *count
-            );
-        });
-        cx.tree
-            .add_child(content_row2, Box::new(checkbox2), None, 1);
+        let checkbox2 = Checkbox::checked(true)
+            .with_label("Auto-save (initially checked)")
+            .on_toggle_changed(move |checked| {
+                let mut count = toggle_count2.borrow_mut();
+                *count += 1;
+                println!(
+                    "[CALLBACK] Checkbox 2 toggled: checked={}, total_toggles={}",
+                    checked, *count
+                );
+            });
+        cx.tree.add_child(content_col, Box::new(checkbox2), None, 1);
 
-        cx.tree.add_child(
-            content_row2,
-            Box::new(Label::new("Auto-save (initially checked)")),
-            None,
-            2,
-        );
-
-        cx.tree.add_child(
-            content_row2,
-            Box::new(FixedSpacer::horizontal(24.0)),
-            None,
-            3,
-        );
-
-        // Third checkbox row (disabled)
-        let content_row3 =
-            cx.tree
-                .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 5);
-
-        cx.tree.add_child(
-            content_row3,
-            Box::new(FixedSpacer::horizontal(24.0)),
-            None,
-            0,
-        );
-
-        let mut checkbox3 = Checkbox::checked(true);
+        // Third checkbox (disabled) with integrated label
+        let mut checkbox3 = Checkbox::checked(true).with_label("Locked option (disabled)");
         checkbox3.set_disabled(true);
-        cx.tree
-            .add_child(content_row3, Box::new(checkbox3), None, 1);
-
-        cx.tree.add_child(
-            content_row3,
-            Box::new(Label::new("Locked option (disabled)")),
-            None,
-            2,
-        );
-
-        cx.tree.add_child(
-            content_row3,
-            Box::new(FixedSpacer::horizontal(24.0)),
-            None,
-            3,
-        );
+        cx.tree.add_child(content_col, Box::new(checkbox3), None, 2);
 
         // Spacer
         cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 6);
+            .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 4);
 
         // Help text
         cx.tree.add_child(
             root,
-            Box::new(Label::new("Click or Tab+Space to toggle | Escape to exit")),
+            Box::new(Label::new(
+                "Click checkbox or label to toggle | Escape to exit",
+            )),
             None,
-            7,
+            5,
         );
 
         // Bottom padding
         cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 8);
+            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 6);
 
         &mut self.placeholder
     }

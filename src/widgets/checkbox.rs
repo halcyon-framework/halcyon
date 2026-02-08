@@ -1,4 +1,5 @@
 // RFC-HAL-111 Checkbox Widget
+// RFC-HAL-208: Integrated label support — label is owned, not a child widget.
 // Core reducer + widget shell + input mapping + action emission.
 
 use crate::core::event::{
@@ -7,6 +8,7 @@ use crate::core::event::{
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
+use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::form_binder::{BindingKey, ChangeWriter};
@@ -73,7 +75,7 @@ pub fn reduce_checkbox(state: &mut CheckboxState, event: CheckboxEvent) -> Optio
 }
 
 // ============================================================================
-// Widget Shell (RFC-HAL-111)
+// Widget Shell (RFC-HAL-111 + RFC-HAL-208)
 // ============================================================================
 
 impl Default for CheckboxState {
@@ -89,9 +91,14 @@ impl Default for CheckboxState {
 
 /// Checkbox widget wrapping the pure reducer.
 /// Includes input mapping (pointer/keyboard) and action emission.
+///
+/// RFC-HAL-208: Owns its label directly. The label is not a child widget,
+/// not a sibling, not externally composed. Text is rendered by this control.
 pub struct Checkbox {
     id: WidgetInternalId,
     state: CheckboxState,
+    /// RFC-HAL-208 INV-A1: Owned label text. None = indicator-only (legacy).
+    label: Option<String>,
     /// Callback invoked when checked state changes.
     /// Called only when reducer returns Some(new_checked).
     on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
@@ -109,6 +116,7 @@ impl Checkbox {
         Self {
             id: WidgetInternalId::new(),
             state: CheckboxState::default(),
+            label: None,
             on_toggle_changed: None,
             binding: None,
             layout_bounds: Size::zero(),
@@ -123,10 +131,25 @@ impl Checkbox {
                 checked,
                 ..Default::default()
             },
+            label: None,
             on_toggle_changed: None,
             binding: None,
             layout_bounds: Size::zero(),
         }
+    }
+
+    /// RFC-HAL-208: Create a checkbox with an integrated label (builder pattern).
+    ///
+    /// The label is owned by this widget — not a child, not a sibling.
+    /// Clicking anywhere on the label toggles the checkbox.
+    pub fn with_label(mut self, text: impl Into<String>) -> Self {
+        self.label = Some(text.into());
+        self
+    }
+
+    /// RFC-HAL-208: Set or replace the label via mutable reference.
+    pub fn set_label(&mut self, text: impl Into<String>) {
+        self.label = Some(text.into());
     }
 
     /// Set disabled state.
@@ -304,11 +327,26 @@ impl Widget for Checkbox {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Height = theme checkbox size, Width = max_width (fills available space)
-        let size = cx.theme.geometry.checkbox.size;
-        let width = constraints.max_width;
-        let height = size.clamp(constraints.min_height, constraints.max_height);
-        // Cache bounds for hit-testing in handle_event
+        let geom = &cx.theme.geometry.checkbox;
+        let indicator_size = geom.size;
+
+        // RFC-HAL-208 INV-B1: Width and height account for indicator + gap + label
+        let (width, height) = if let Some(label_text) = &self.label {
+            let font_size = cx.theme.typography.font_size;
+            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+            let metrics = cx.text_engine.font_metrics(font_size);
+            // INV-B2: Height = max(indicator, label line height)
+            let label_height = metrics.ascent + metrics.descent;
+            let h = indicator_size.max(label_height);
+            // Width = indicator + gap + text (clamped to constraints)
+            let w = (indicator_size + geom.label_gap + text_width).min(constraints.max_width);
+            (w, h)
+        } else {
+            // No label: indicator-only (legacy behavior)
+            (constraints.max_width, indicator_size)
+        };
+
+        let height = height.clamp(constraints.min_height, constraints.max_height);
         self.layout_bounds = Size::new(width, height);
         LayoutResult::fit(self.layout_bounds)
     }
@@ -322,9 +360,15 @@ impl Widget for Checkbox {
         let box_y = rect.y + (rect.height - box_size) * geom.checkmark_leg_ratio;
         let box_rect = RectF::new(rect.x, box_y, box_size, box_size);
 
-        // Colors based on state
+        // Colors based on state — checked fills with accent color
         let (bg_color, border_color) = if self.state.disabled {
-            (theme.colors.surfaces.content, theme.colors.borders.default)
+            if self.state.checked {
+                (theme.colors.borders.default, theme.colors.borders.default)
+            } else {
+                (theme.colors.surfaces.content, theme.colors.borders.default)
+            }
+        } else if self.state.checked {
+            (theme.colors.accents.primary, theme.colors.accents.primary)
         } else if self.state.active {
             (theme.colors.surfaces.level3, theme.colors.borders.focus)
         } else {
@@ -355,37 +399,56 @@ impl Widget for Checkbox {
         // Paint decorations: base_z=2 → border at z=2, background at z=3, focus at z=1
         stack.paint(cx.scene, box_rect, state, 2);
 
-        // Draw checkmark if checked (widget-specific glyph)
+        // Draw white indicator mark when checked (centered dash on accent background)
         if self.state.checked {
-            let check_color = if self.state.disabled {
-                theme.colors.typography.muted
+            let mark_color = if self.state.disabled {
+                theme.colors.surfaces.content
             } else {
-                theme.colors.accents.primary
+                crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 1.0)
             };
 
-            let inset = geom.checkmark_inset;
-            let thickness = geom.checkmark_thickness;
-            let leg_ratio = geom.checkmark_leg_ratio;
-            let check_width = box_size - inset - inset;
-            let check_height = check_width;
+            // Centered filled square — unambiguous "checked" indicator
+            let dot_size = box_size * 0.4;
+            let dot_x = box_rect.x + (box_size - dot_size) * 0.5;
+            let dot_y = box_rect.y + (box_size - dot_size) * 0.5;
+            let dot_rect = RectF::new(dot_x, dot_y, dot_size, dot_size);
 
-            // Vertical part of check (left side, shorter)
-            let v_rect = RectF::new(
-                box_rect.x + inset,
-                box_rect.y + inset + check_height * leg_ratio,
-                thickness,
-                check_height * leg_ratio,
+            // Path pipeline (radius > 0) to maintain z-order with rounded background
+            cx.scene.push_rounded_rect(
+                dot_rect,
+                mark_color,
+                crate::core::paint::RoundedCorners::uniform(1.0),
+                4,
+                None,
             );
-            cx.scene.push_rect(v_rect, check_color, 4, cx.scene_key);
+        }
 
-            // Horizontal part (longer, bottom)
-            let h_rect = RectF::new(
-                box_rect.x + inset,
-                box_rect.y + inset + check_height - thickness,
-                check_width,
-                thickness,
-            );
-            cx.scene.push_rect(h_rect, check_color, 4, cx.scene_key);
+        // RFC-HAL-208 INV-C1: Paint label text after indicator
+        if let Some(label_text) = &self.label {
+            let font_size = theme.typography.font_size;
+            let run = cx.text_engine.shape(label_text, font_size);
+
+            // Label X = indicator right edge + gap
+            let label_x = rect.x + box_size + geom.label_gap;
+
+            // RFC-HAL-092/208 INV-B3: Baseline-aligned label text
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y
+                + compute_control_text_baseline_y(
+                    rect.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    theme.typography.baseline_offset,
+                );
+            let label_y = baseline_y - metrics.ascent;
+
+            let text_color = if self.state.disabled {
+                theme.colors.typography.muted
+            } else {
+                theme.colors.typography.primary
+            };
+            cx.text_engine
+                .draw(&run, label_x, label_y, text_color, cx.scene);
         }
     }
 
@@ -410,7 +473,7 @@ impl Widget for Checkbox {
 
         match event {
             Event::Pointer(pe) => {
-                // Hit test using local coordinates and cached bounds
+                // RFC-HAL-208 INV-D1: Hit test uses full layout bounds (indicator + label)
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0
                     && local_x <= self.layout_bounds.width

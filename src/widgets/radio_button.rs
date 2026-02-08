@@ -1,10 +1,12 @@
 // RFC-HAL-131 Stage 1: RadioButton Projection Widget
+// RFC-HAL-208: Integrated label support — label is owned, not a child widget.
 // Pure stateless view over RadioGroupState. No behavior, no input, no reducer logic.
 
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::RoundedCorners;
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
+use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -26,16 +28,21 @@ pub struct RadioButtonState {
 }
 
 // ============================================================================
-// RadioButton Widget (RFC-HAL-131 Stage 1)
+// RadioButton Widget (RFC-HAL-131 Stage 1 + RFC-HAL-208)
 // ============================================================================
 
 /// RadioButton projection widget.
 ///
-/// Stores ONLY the member ID. All semantic state is projected from RadioGroupState.
-/// This widget is a pure, stateless view — it never owns checked/focused/active/disabled.
+/// Stores the member ID and optional label. All semantic state is projected
+/// from RadioGroupState. This widget is a pure, stateless view — it never
+/// owns checked/focused/active/disabled.
+///
+/// RFC-HAL-208: Label is owned directly by this widget (INV-A1).
 pub struct RadioButton {
     internal_id: WidgetInternalId,
     id: RadioId,
+    /// RFC-HAL-208 INV-A1: Owned label text. None = indicator-only.
+    label: Option<String>,
 }
 
 impl RadioButton {
@@ -44,6 +51,16 @@ impl RadioButton {
         Self {
             internal_id: WidgetInternalId::new(),
             id,
+            label: None,
+        }
+    }
+
+    /// RFC-HAL-208: Create a RadioButton with an integrated label.
+    pub fn with_label(id: RadioId, label: impl Into<String>) -> Self {
+        Self {
+            internal_id: WidgetInternalId::new(),
+            id,
+            label: Some(label.into()),
         }
     }
 
@@ -89,41 +106,37 @@ impl RadioButton {
         let circle_y = rect.y + (rect.height - circle_size) * geom.checkmark_leg_ratio;
         let circle_rect = RectF::new(rect.x, circle_y, circle_size, circle_size);
 
-        // Colors based on projected state
+        // Colors based on projected state — focus changes border color instead of adding ring
         let (bg_color, border_color) = if state.disabled {
             (theme.colors.surfaces.content, theme.colors.borders.default)
-        } else if state.active {
-            (theme.colors.surfaces.level3, theme.colors.borders.focus)
+        } else if state.active || (state.focused && !state.disabled) {
+            (theme.colors.surfaces.content, theme.colors.borders.focus)
         } else {
             (theme.colors.surfaces.content, theme.colors.borders.default)
         };
 
         // Circular radius = half the size
         let outer_radius = circle_size * geom.checkmark_leg_ratio;
-        let expansion = theme.styles.focus_checkbox.expansion;
+        let focused_and_enabled = state.focused && !state.disabled;
+        // Thicker border when focused for visibility
+        let border_thickness = if focused_and_enabled {
+            geom.border_thickness * 1.5
+        } else {
+            geom.border_thickness
+        };
 
-        // Build decoration stack with border and focus
-        let stack = DecorationStack::background(bg_color, outer_radius)
-            .with_border(BorderStyle::new(
-                geom.border_thickness,
-                border_color,
-                outer_radius,
-            ))
-            .with_focus(FocusStyle::fill_expanded(
-                expansion,
-                theme.colors.borders.focus,
-                outer_radius + expansion, // Concentric circle radius
-                theme.styles.focus_checkbox.z,
-            ));
+        // Build decoration stack with border (no expanded focus ring — border color signals focus)
+        let stack = DecorationStack::background(bg_color, outer_radius).with_border(
+            BorderStyle::new(border_thickness, border_color, outer_radius),
+        );
 
-        // Build runtime state
         let deco_state = DecorationState {
-            focused: state.focused && !state.disabled,
+            focused: false,
             hover_t: 0.0,
             draw_hover: false,
         };
 
-        // Paint decorations: base_z=2 → border at z=2, background at z=3, focus at z=1
+        // Paint decorations: base_z=2 → border at z=2, background at z=3
         stack.paint(cx.scene, circle_rect, deco_state, 2);
 
         // Draw selection dot if checked (widget-specific glyph)
@@ -150,6 +163,33 @@ impl RadioButton {
                 4,
                 None,
             );
+        }
+
+        // RFC-HAL-208 INV-C1: Paint label text after indicator
+        if let Some(label_text) = &self.label {
+            let font_size = theme.typography.font_size;
+            let run = cx.text_engine.shape(label_text, font_size);
+
+            let label_x = rect.x + circle_size + geom.label_gap;
+
+            // RFC-HAL-092/208 INV-B3: Baseline-aligned label text
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y
+                + compute_control_text_baseline_y(
+                    rect.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    theme.typography.baseline_offset,
+                );
+            let label_y = baseline_y - metrics.ascent;
+
+            let text_color = if state.disabled {
+                theme.colors.typography.muted
+            } else {
+                theme.colors.typography.primary
+            };
+            cx.text_engine
+                .draw(&run, label_x, label_y, text_color, cx.scene);
         }
     }
 }

@@ -92,6 +92,9 @@ pub struct CheckboxGeometry {
     pub checkmark_inset: f32,
     pub checkmark_thickness: f32,
     pub checkmark_leg_ratio: f32,
+    /// RFC-HAL-208: Horizontal gap between indicator and label text.
+    /// Used by Checkbox and RadioButton when labels are present.
+    pub label_gap: f32,
 }
 
 /// Icon geometry values
@@ -235,6 +238,7 @@ impl GeometrySpec {
                         checkmark_inset: 3.5,
                         checkmark_thickness: 2.0,
                         checkmark_leg_ratio: 0.5,
+                        label_gap: 6.0,
                     },
                     icon: IconGeometry {
                         size_small: 12.0,
@@ -281,6 +285,7 @@ impl GeometrySpec {
                         checkmark_inset: 4.0,
                         checkmark_thickness: 2.0,
                         checkmark_leg_ratio: 0.5,
+                        label_gap: 8.0,
                     },
                     icon: IconGeometry {
                         size_small: 14.0,
@@ -327,6 +332,7 @@ impl GeometrySpec {
                         checkmark_inset: 4.5,
                         checkmark_thickness: 3.0,
                         checkmark_leg_ratio: 0.5,
+                        label_gap: 8.0,
                     },
                     icon: IconGeometry {
                         size_small: 16.0,

@@ -1,4 +1,5 @@
 // RFC-HAL-130/131 Stage 2 + Stage 3 + Stage 4: RadioGroup Widget Shell + Member Wiring + Input Mapping + Action Emission
+// RFC-HAL-208: Integrated label support — labels are owned per row, not external siblings.
 // Owns RadioGroupState, wires RadioButton members to the reducer.
 
 use crate::core::event::{
@@ -18,7 +19,7 @@ use crate::widgets::radio_group::{RadioGroupEvent, RadioGroupState, RadioId, red
 pub struct RadioGroupId(pub u32);
 
 // ============================================================================
-// RadioGroup Widget (RFC-HAL-130/131 Stage 2)
+// RadioGroup Widget (RFC-HAL-130/131 Stage 2 + RFC-HAL-208)
 // ============================================================================
 
 /// RadioGroup widget shell.
@@ -26,6 +27,9 @@ pub struct RadioGroupId(pub u32);
 /// Owns the RadioGroupState and a list of member IDs.
 /// RadioButtons are pure projections — they never own state.
 /// All semantic events are dispatched to `reduce_radio_group`.
+///
+/// RFC-HAL-208: Each row is a single labeled control. Labels are owned
+/// by the RadioButton projections, not by external sibling widgets.
 ///
 /// Stage 4: Emits action via callback on selection delta only.
 pub struct RadioGroup {
@@ -48,12 +52,12 @@ pub struct RadioGroup {
 }
 
 impl RadioGroup {
-    /// Create a new RadioGroup with the given member IDs.
+    /// Create a new RadioGroup with the given member IDs (no labels).
     pub fn new(members: &[RadioId]) -> Self {
         Self::with_id(RadioGroupId(0), members)
     }
 
-    /// Create a new RadioGroup with explicit group ID.
+    /// Create a new RadioGroup with explicit group ID (no labels).
     pub fn with_id(group_id: RadioGroupId, members: &[RadioId]) -> Self {
         let buttons = members.iter().map(|&id| RadioButton::new(id)).collect();
         Self {
@@ -61,6 +65,29 @@ impl RadioGroup {
             group_id,
             state: RadioGroupState::default(),
             members: members.to_vec(),
+            buttons,
+            member_height: 0.0,
+            layout_bounds: Size::zero(),
+            on_selection_changed: None,
+            binding: None,
+        }
+    }
+
+    /// RFC-HAL-208: Create a RadioGroup with labeled options.
+    ///
+    /// Each option is a (RadioId, label) pair. Labels are owned by the
+    /// individual RadioButton projections — not external widgets.
+    pub fn with_labeled_options(group_id: RadioGroupId, options: &[(RadioId, &str)]) -> Self {
+        let members: Vec<RadioId> = options.iter().map(|(id, _)| *id).collect();
+        let buttons: Vec<RadioButton> = options
+            .iter()
+            .map(|(id, label)| RadioButton::with_label(*id, *label))
+            .collect();
+        Self {
+            internal_id: WidgetInternalId::new(),
+            group_id,
+            state: RadioGroupState::default(),
+            members,
             buttons,
             member_height: 0.0,
             layout_bounds: Size::zero(),
@@ -353,7 +380,7 @@ impl Widget for RadioGroup {
 
         match event {
             Event::Pointer(pe) => {
-                // Hit test using local coordinates and cached bounds/member_height
+                // RFC-HAL-208 INV-D1: Hit test uses full layout bounds (indicator + label per row)
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0
                     && local_x <= self.layout_bounds.width
