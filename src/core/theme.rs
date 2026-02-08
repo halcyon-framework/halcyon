@@ -125,6 +125,18 @@ pub struct ComboBoxGeometry {
     pub radius: f32,
 }
 
+/// Switch / Toggle geometry values (RFC-HAL-209)
+#[derive(Debug, Clone, Copy)]
+pub struct SwitchGeometry {
+    pub track_width: f32,
+    pub track_height: f32,
+    pub thumb_diameter: f32,
+    pub thumb_inset: f32,
+    pub border_thickness: f32,
+    /// RFC-HAL-208: Horizontal gap between track and label text.
+    pub label_gap: f32,
+}
+
 /// Master geometry specification holding all widget geometries
 #[derive(Debug, Clone, Copy)]
 pub struct GeometrySpec {
@@ -135,6 +147,7 @@ pub struct GeometrySpec {
     pub palette: PaletteGeometry,
     pub text_area: TextAreaGeometry,
     pub combo_box: ComboBoxGeometry,
+    pub switch: SwitchGeometry,
     // =========================================================================
     // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
     // =========================================================================
@@ -254,6 +267,14 @@ impl GeometrySpec {
                         affordance_width: 20.0,
                         radius: 2.0,
                     },
+                    switch: SwitchGeometry {
+                        track_width: 28.0,
+                        track_height: 14.0,
+                        thumb_diameter: 10.0,
+                        thumb_inset: 2.0,
+                        border_thickness: 1.0,
+                        label_gap: 6.0,
+                    },
                     // EnterpriseGrid: tight but non-zero inset for visual finish
                     root_inset: 6.0,
                 }
@@ -301,6 +322,14 @@ impl GeometrySpec {
                         affordance_width: 24.0,
                         radius: 2.0,
                     },
+                    switch: SwitchGeometry {
+                        track_width: 34.0,
+                        track_height: 16.0,
+                        thumb_diameter: 12.0,
+                        thumb_inset: 2.0,
+                        border_thickness: 1.0,
+                        label_gap: 8.0,
+                    },
                     // Regular: balanced desktop inset
                     root_inset: 8.0,
                 }
@@ -347,6 +376,14 @@ impl GeometrySpec {
                     combo_box: ComboBoxGeometry {
                         affordance_width: 28.0,
                         radius: 2.0,
+                    },
+                    switch: SwitchGeometry {
+                        track_width: 40.0,
+                        track_height: 20.0,
+                        thumb_diameter: 16.0,
+                        thumb_inset: 2.0,
+                        border_thickness: 1.0,
+                        label_gap: 8.0,
                     },
                     // Comfortable: relaxed touch-friendly inset
                     root_inset: 12.0,
