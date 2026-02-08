@@ -6,27 +6,18 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::core::math::RectF;
-
-/// Opaque identifier for a dropdown action.
-pub type ActionId = u32;
-
-/// A single dropdown menu entry: either an actionable item or a visual separator.
-#[derive(Clone)]
-pub enum DropdownAction {
-    Action { id: ActionId, label: String },
-    Separator,
-}
+use crate::model::menu_item::{MenuItem, MenuItemId};
 
 /// External selection sink. Written by controller, read by caller.
 /// Controller retains zero knowledge of emitted values.
-pub type SelectionSink = Rc<Cell<Option<ActionId>>>;
+pub type SelectionSink = Rc<Cell<Option<MenuItemId>>>;
 
 /// Action selector controller for DropdownMenu.
 /// Items are temporary (injected at show, cleared at dismiss).
 /// Selection is emitted to an external sink — no internal selection state.
 pub struct DropdownMenuController {
     open: bool,
-    items: Vec<DropdownAction>,
+    items: Vec<MenuItem>,
     anchor_rect: Option<RectF>,
     selection_sink: SelectionSink,
 }
@@ -43,7 +34,7 @@ impl DropdownMenuController {
 
     /// Open the dropdown menu anchored to the given rect with the given items.
     /// Previous state is fully replaced.
-    pub fn show(&mut self, anchor: RectF, items: Vec<DropdownAction>) {
+    pub fn show(&mut self, anchor: RectF, items: Vec<MenuItem>) {
         self.anchor_rect = Some(anchor);
         self.items = items;
         self.open = true;
@@ -57,7 +48,7 @@ impl DropdownMenuController {
     }
 
     /// Emit selection to external sink, then dismiss. Zero retention.
-    pub fn select(&mut self, id: ActionId) {
+    pub fn select(&mut self, id: MenuItemId) {
         self.selection_sink.set(Some(id));
         self.dismiss();
     }
@@ -66,7 +57,7 @@ impl DropdownMenuController {
         self.open
     }
 
-    pub fn items(&self) -> &[DropdownAction] {
+    pub fn items(&self) -> &[MenuItem] {
         &self.items
     }
 

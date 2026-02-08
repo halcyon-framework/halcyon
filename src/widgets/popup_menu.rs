@@ -10,7 +10,8 @@ use crate::core::math::{RectF, Size};
 use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
-use crate::model::popup_menu::{MenuItem, MenuItemId, PopupMenuHandle};
+use crate::model::menu_item::{MenuItem, MenuItemId};
+use crate::model::popup_menu::PopupMenuHandle;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 
 const SEPARATOR_HEIGHT: f32 = 7.0;
@@ -43,7 +44,7 @@ impl PopupMenu {
         items
             .iter()
             .map(|item| match item {
-                MenuItem::Action { .. } => row_height,
+                MenuItem::ActionRow { .. } => row_height,
                 MenuItem::Separator => SEPARATOR_HEIGHT,
             })
             .sum()
@@ -53,12 +54,12 @@ impl PopupMenu {
         let mut cursor = 0.0;
         for item in items {
             let h = match item {
-                MenuItem::Action { .. } => row_height,
+                MenuItem::ActionRow { .. } => row_height,
                 MenuItem::Separator => SEPARATOR_HEIGHT,
             };
             if y >= cursor && y < cursor + h {
                 return match item {
-                    MenuItem::Action { id, .. } => Some(*id),
+                    MenuItem::ActionRow { id, .. } => Some(*id),
                     MenuItem::Separator => None,
                 };
             }
@@ -111,7 +112,7 @@ impl Widget for PopupMenu {
         // Compute popup width from widest item label
         let mut max_label_width: f32 = 0.0;
         for item in items {
-            if let MenuItem::Action { label, .. } = item {
+            if let MenuItem::ActionRow { label, .. } = item {
                 let (w, _) = cx.text_engine.measure(label, font_size);
                 max_label_width = max_label_width.max(w);
             }
@@ -175,7 +176,7 @@ impl Widget for PopupMenu {
         let mut cursor_y = popup_rect.y;
         for item in items {
             match item {
-                MenuItem::Action { id, label } => {
+                MenuItem::ActionRow { id, label } => {
                     let run = cx.text_engine.shape(label, font_size);
                     let text_x = popup_rect.x + padding_x;
                     let text_y = cursor_y + (row_height - run.height) / 2.0;

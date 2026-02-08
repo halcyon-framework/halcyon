@@ -9,7 +9,8 @@
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::widget::Widget;
-use halcyon::model::popup_menu::{MenuItem, PopupMenuHandle, SelectionSink, popup_menu_handle};
+use halcyon::model::menu_item::MenuItem;
+use halcyon::model::popup_menu::{PopupMenuHandle, SelectionSink, popup_menu_handle};
 use halcyon::prelude::*;
 use halcyon::widgets::divider::Divider;
 use halcyon::widgets::popup_menu::PopupMenu;
@@ -30,25 +31,25 @@ fn main() {
 /// Build menu items fresh per invocation. No reuse across openings.
 fn build_menu_items() -> Vec<MenuItem> {
     vec![
-        MenuItem::Action {
+        MenuItem::ActionRow {
             id: 1,
             label: "Cut".into(),
         },
-        MenuItem::Action {
+        MenuItem::ActionRow {
             id: 2,
             label: "Copy".into(),
         },
-        MenuItem::Action {
+        MenuItem::ActionRow {
             id: 3,
             label: "Paste".into(),
         },
         MenuItem::Separator,
-        MenuItem::Action {
+        MenuItem::ActionRow {
             id: 4,
             label: "Select All".into(),
         },
         MenuItem::Separator,
-        MenuItem::Action {
+        MenuItem::ActionRow {
             id: 5,
             label: "Find and Replace...".into(),
         },

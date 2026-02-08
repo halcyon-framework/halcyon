@@ -5,14 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// Opaque identifier for a menu item.
-pub type MenuItemId = u32;
-
-/// A single menu entry: either an actionable item or a visual separator.
-pub enum MenuItem {
-    Action { id: MenuItemId, label: String },
-    Separator,
-}
+use crate::model::menu_item::{MenuItem, MenuItemId};
 
 /// External selection sink. Written by controller, read by caller.
 /// Controller retains zero knowledge of emitted values.

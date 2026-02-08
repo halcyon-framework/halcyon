@@ -11,7 +11,8 @@ use crate::core::math::{RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
-use crate::model::dropdown_menu::{ActionId, DropdownAction, DropdownMenuHandle};
+use crate::model::dropdown_menu::DropdownMenuHandle;
+use crate::model::menu_item::{MenuItem, MenuItemId};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 
 const TRIGGER_HEIGHT: f32 = 30.0;
@@ -24,7 +25,7 @@ pub struct DropdownMenu {
     id: WidgetInternalId,
     controller: DropdownMenuHandle,
     label: String,
-    actions: Vec<DropdownAction>,
+    actions: Vec<MenuItem>,
     disabled: bool,
     focused: bool,
     /// Highlighted row index (keyboard or pointer). Indexes into controller items.
@@ -56,7 +57,7 @@ impl DropdownMenu {
         }
     }
 
-    pub fn set_actions(&mut self, actions: Vec<DropdownAction>) {
+    pub fn set_actions(&mut self, actions: Vec<MenuItem>) {
         self.actions = actions;
     }
 
@@ -66,31 +67,31 @@ impl DropdownMenu {
 
     fn open_menu(&mut self) {
         let trigger_rect = self.cached_trigger_rect.get();
-        let items: Vec<DropdownAction> = self.actions.clone();
+        let items: Vec<MenuItem> = self.actions.clone();
         self.controller.borrow_mut().show(trigger_rect, items);
     }
 
-    fn compute_popup_height(items: &[DropdownAction], row_height: f32) -> f32 {
+    fn compute_popup_height(items: &[MenuItem], row_height: f32) -> f32 {
         items
             .iter()
             .map(|item| match item {
-                DropdownAction::Action { .. } => row_height,
-                DropdownAction::Separator => SEPARATOR_HEIGHT,
+                MenuItem::ActionRow { .. } => row_height,
+                MenuItem::Separator => SEPARATOR_HEIGHT,
             })
             .sum()
     }
 
-    fn item_at_y(items: &[DropdownAction], y: f32, row_height: f32) -> Option<(usize, ActionId)> {
+    fn item_at_y(items: &[MenuItem], y: f32, row_height: f32) -> Option<(usize, MenuItemId)> {
         let mut cursor = 0.0;
         for (i, item) in items.iter().enumerate() {
             let h = match item {
-                DropdownAction::Action { .. } => row_height,
-                DropdownAction::Separator => SEPARATOR_HEIGHT,
+                MenuItem::ActionRow { .. } => row_height,
+                MenuItem::Separator => SEPARATOR_HEIGHT,
             };
             if y >= cursor && y < cursor + h {
                 return match item {
-                    DropdownAction::Action { id, .. } => Some((i, *id)),
-                    DropdownAction::Separator => None,
+                    MenuItem::ActionRow { id, .. } => Some((i, *id)),
+                    MenuItem::Separator => None,
                 };
             }
             cursor += h;
@@ -98,11 +99,7 @@ impl DropdownMenu {
         None
     }
 
-    fn navigate_armed(
-        items: &[DropdownAction],
-        current: Option<usize>,
-        forward: bool,
-    ) -> Option<usize> {
+    fn navigate_armed(items: &[MenuItem], current: Option<usize>, forward: bool) -> Option<usize> {
         let len = items.len();
         if len == 0 {
             return None;
@@ -129,7 +126,7 @@ impl DropdownMenu {
             } else {
                 (start + len - step) % len
             };
-            if matches!(items[idx], DropdownAction::Action { .. }) {
+            if matches!(items[idx], MenuItem::ActionRow { .. }) {
                 return Some(idx);
             }
         }
@@ -244,7 +241,7 @@ impl Widget for DropdownMenu {
         // Compute popup dimensions
         let mut max_label_width: f32 = 0.0;
         for item in items {
-            if let DropdownAction::Action { label, .. } = item {
+            if let MenuItem::ActionRow { label, .. } = item {
                 let (w, _) = cx.text_engine.measure(label, font_size);
                 max_label_width = max_label_width.max(w);
             }
@@ -311,7 +308,7 @@ impl Widget for DropdownMenu {
         let mut cursor_y = popup_rect.y;
         for (i, item) in items.iter().enumerate() {
             match item {
-                DropdownAction::Action { id: _, label } => {
+                MenuItem::ActionRow { id: _, label } => {
                     let run = cx.text_engine.shape(label, font_size);
                     let text_x = popup_rect.x + padding_x;
                     let text_y = cursor_y + (row_height - run.height) / 2.0;
@@ -339,7 +336,7 @@ impl Widget for DropdownMenu {
                     );
                     cursor_y += row_height;
                 }
-                DropdownAction::Separator => {
+                MenuItem::Separator => {
                     let line_y = cursor_y + (SEPARATOR_HEIGHT / 2.0).round();
                     cx.scene.push_rect(
                         RectF::new(popup_rect.x + 4.0, line_y, popup_rect.width - 8.0, 1.0),
@@ -457,7 +454,7 @@ impl Widget for DropdownMenu {
                                 let id = {
                                     let ctrl = self.controller.borrow();
                                     match &ctrl.items()[idx] {
-                                        DropdownAction::Action { id, .. } => Some(*id),
+                                        MenuItem::ActionRow { id, .. } => Some(*id),
                                         _ => None,
                                     }
                                 };

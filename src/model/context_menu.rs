@@ -7,15 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::core::math::{Point, RectF};
-
-/// Opaque identifier for a context menu item.
-pub type MenuItemId = u32;
-
-/// A single context menu entry: either an actionable item or a visual separator.
-pub enum MenuItem {
-    Action { id: MenuItemId, label: String },
-    Separator,
-}
+use crate::model::menu_item::{MenuItem, MenuItemId};
 
 /// Anchor for context menu positioning.
 pub enum Anchor {

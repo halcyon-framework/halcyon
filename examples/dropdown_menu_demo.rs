@@ -10,9 +10,8 @@
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::widget::Widget;
-use halcyon::model::dropdown_menu::{
-    DropdownAction, DropdownMenuHandle, SelectionSink, dropdown_menu_handle,
-};
+use halcyon::model::dropdown_menu::{DropdownMenuHandle, SelectionSink, dropdown_menu_handle};
+use halcyon::model::menu_item::MenuItem;
 use halcyon::prelude::*;
 use halcyon::widgets::divider::Divider;
 use halcyon::widgets::dropdown_menu::DropdownMenu;
@@ -31,31 +30,31 @@ fn main() {
     app.run(DropdownMenuDemoScreen::new());
 }
 
-fn build_actions() -> Vec<DropdownAction> {
+fn build_actions() -> Vec<MenuItem> {
     vec![
-        DropdownAction::Action {
+        MenuItem::ActionRow {
             id: 1,
             label: "New File".into(),
         },
-        DropdownAction::Action {
+        MenuItem::ActionRow {
             id: 2,
             label: "Open File".into(),
         },
-        DropdownAction::Action {
+        MenuItem::ActionRow {
             id: 3,
             label: "Save".into(),
         },
-        DropdownAction::Separator,
-        DropdownAction::Action {
+        MenuItem::Separator,
+        MenuItem::ActionRow {
             id: 4,
             label: "Export as PDF".into(),
         },
-        DropdownAction::Action {
+        MenuItem::ActionRow {
             id: 5,
             label: "Print".into(),
         },
-        DropdownAction::Separator,
-        DropdownAction::Action {
+        MenuItem::Separator,
+        MenuItem::ActionRow {
             id: 6,
             label: "Close".into(),
         },
