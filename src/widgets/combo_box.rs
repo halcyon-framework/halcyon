@@ -18,7 +18,9 @@ use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackg
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
-use crate::model::search_projection_harness::{MatchMode, SearchProjectionHarness};
+use crate::model::search_projection_harness::{
+    MatchMode, ProjectionOutput, SearchProjectionHarness,
+};
 use crate::model::selection_resolver::{
     CommitSource, CommittedValue, OptionEntry, OptionId, ResolverDecision, ResolverHandle,
     ResolverInput,
@@ -49,6 +51,7 @@ enum InputBgState {
     Browsing,
     Custom,
     NoMatch,
+    Loading,
 }
 
 /// Origin of a search intent emission.
@@ -167,6 +170,10 @@ pub struct ComboBox {
     // Computed from best candidate after search intent. Rendered in muted color
     // after the typed text. Disappears when no candidate, popup closes, or conflicting input.
     ghost_completion: Option<String>,
+    // Async search loading state. When true: popup closed, input bg = loading,
+    // nav keys no-op, Enter commits only if allow_custom_value.
+    // Set externally via set_loading(). Cleared when results arrive.
+    loading: bool,
 }
 
 impl ComboBox {
@@ -197,6 +204,7 @@ impl ComboBox {
             scrollbar_v: ScrollbarV::new(),
             option_press_active: false,
             ghost_completion: None,
+            loading: false,
         }
     }
 
@@ -239,6 +247,21 @@ impl ComboBox {
             highlight_hint,
             min_visible_rows,
             max_visible_rows,
+        };
+        self.replace_snapshot(snapshot);
+    }
+
+    /// Apply a ProjectionOutput directly (preserves match_ranges for highlighting).
+    ///
+    /// Used by external debounced/async search providers that produce
+    /// ProjectionOutput with match data. Converges through replace_snapshot().
+    pub fn apply_projection_output(&mut self, output: ProjectionOutput) {
+        let snapshot = OptionSnapshot {
+            items: output.items,
+            match_ranges: output.match_ranges,
+            highlight_hint: output.highlight_hint,
+            min_visible_rows: output.min_visible_rows,
+            max_visible_rows: output.max_visible_rows,
         };
         self.replace_snapshot(snapshot);
     }
@@ -309,6 +332,40 @@ impl ComboBox {
         self.allow_custom_value = allow;
     }
 
+    /// Set async search loading state.
+    ///
+    /// When `loading` is true:
+    /// - Popup closes (remains closed until loading clears)
+    /// - Input background shows loading color
+    /// - Navigation keys are no-op
+    /// - Enter commits only if allow_custom_value is true
+    ///
+    /// When `loading` transitions to false:
+    /// - If snapshot has items and text is non-empty, popup opens
+    /// - Ghost completion recomputed from current state
+    pub fn set_loading(&mut self, loading: bool) {
+        self.loading = loading;
+        if loading {
+            if self.popup_open {
+                self.popup_open = false;
+                self.highlighted_id = None;
+                self.highlight_from_hover = false;
+            }
+            self.ghost_completion = None;
+        } else {
+            if !self.snapshot.items.is_empty() && !self.text_field.text().is_empty() {
+                self.popup_open = true;
+                self.popup_scroll_row = 0;
+            }
+            let query = self.text_field.text().to_owned();
+            self.ghost_completion = self.compute_ghost_completion(&query);
+        }
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
     /// Route a search intent to the appropriate handler.
     ///
     /// If a search harness is attached: query the harness, receive a projection,
@@ -318,6 +375,10 @@ impl ComboBox {
     ///
     /// After projection update: ghost completion computation.
     fn handle_search_intent(&mut self, intent: SearchIntent) {
+        // During loading: external provider is handling search. No local processing.
+        if self.loading {
+            return;
+        }
         if let Some(ref harness) = self.search_harness {
             let output = harness.query(&intent.query, self.match_mode);
             let has_hint = self.type_to_search && output.highlight_hint.is_some();
@@ -477,6 +538,9 @@ impl ComboBox {
 
     /// Derive ambient input background state from current widget state.
     fn input_background_state(&self) -> InputBgState {
+        if self.loading {
+            return InputBgState::Loading;
+        }
         let text = self.text_field.text();
         if text.is_empty() {
             return InputBgState::Default;
@@ -490,9 +554,10 @@ impl ComboBox {
         }
     }
 
-    /// Whether popup has content to display. False when no matching items exist.
+    /// Whether popup has content to display.
+    /// False when no matching items exist or when async search is loading.
     fn has_popup_content(&self) -> bool {
-        !self.snapshot.items.is_empty()
+        !self.loading && !self.snapshot.items.is_empty()
     }
 
     /// Row-aligned visible row count. Used for popup height, paint bounds, and hit testing.
@@ -673,6 +738,7 @@ impl Widget for ComboBox {
             InputBgState::Browsing => t.colors.combo_box_input.browsing,
             InputBgState::Custom => t.colors.combo_box_input.custom,
             InputBgState::NoMatch => t.colors.combo_box_input.no_match,
+            InputBgState::Loading => t.colors.combo_box_input.loading,
         };
         let stack = DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(
             t.borders.b1,
@@ -989,6 +1055,23 @@ impl Widget for ComboBox {
 
         match event {
             Event::Key(ke) if ke.is_down => match ke.key_code {
+                // Loading guards: Enter commits text if allow_custom_value, nav keys are no-op.
+                KeyCode::Enter if self.loading => {
+                    if self.allow_custom_value {
+                        self.attempt_commit(CommitSource::InputConfirm, cx);
+                    }
+                    true
+                }
+                KeyCode::Down
+                | KeyCode::Up
+                | KeyCode::PageDown
+                | KeyCode::PageUp
+                | KeyCode::Home
+                | KeyCode::End
+                    if self.loading =>
+                {
+                    true
+                }
                 KeyCode::Enter => {
                     if !self.popup_open {
                         // Control surface focused + popup closed → open popup (if content exists)
@@ -1128,9 +1211,9 @@ impl Widget for ComboBox {
                 }
                 let handled = self.text_field.handle_event(cx, event, phase);
                 if handled {
-                    // Open popup on text input; handle_search_intent may close it
-                    // (custom-value mode + zero results → popup collapses)
-                    if !self.popup_open {
+                    // Don't open popup during loading — external provider will open it
+                    // via set_loading(false) when results arrive.
+                    if !self.loading && !self.popup_open {
                         self.popup_open = true;
                         self.popup_scroll_row = 0;
                     }
@@ -1384,7 +1467,7 @@ impl Widget for ComboBox {
     }
 
     fn needs_animation(&self) -> bool {
-        self.text_field.needs_animation()
+        self.loading || self.text_field.needs_animation()
     }
 
     fn debug_type_name(&self) -> &'static str {

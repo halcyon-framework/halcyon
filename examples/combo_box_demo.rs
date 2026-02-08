@@ -7,6 +7,7 @@
 //   - Type-to-search (prefix-match highlight bias)
 //   - Close-on-text-click
 //   - Resolver commit/reject (strict: exact match only, no custom values)
+//   - Debounced async search (provider-side debounce + artificial delay)
 //
 // No ListView, TreeView, TabularSubstrate, adapters, data mutation, or persistence.
 
@@ -15,26 +16,33 @@ use halcyon::core::layout::FlexParams;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::default_selection_resolver::DefaultSelectionResolver;
-use halcyon::model::search_projection_harness::SearchProjectionHarness;
+use halcyon::model::search_projection_harness::{DebouncedSearchHarness, MatchMode};
 use halcyon::model::selection_resolver::{CommittedValue, OptionId, ResolverHandle};
 use halcyon::prelude::*;
 use halcyon::widgets::ComboBox;
+use std::time::Duration;
+
+// Configurable debounce/delay for demo tuning.
+// Set DEBOUNCE_MS to 0 to disable debounce (instant search).
+// Set DELAY_MS to 0 to disable artificial provider delay.
+const DEBOUNCE_MS: u64 = 100;
+const DELAY_MS: u64 = 80;
 
 fn main() {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== ComboBox Demo (100k stress test) ===");
+    println!("=== ComboBox Demo (100k stress test, debounced search) ===");
     println!();
     println!("Options: Item 000000 … Item 099999 (100,000 items)");
     println!("Resolver: DefaultSelectionResolver::strict()");
-    println!("Type-to-search: ON");
+    println!("Debounce: {} ms, Delay: {} ms", DEBOUNCE_MS, DELAY_MS);
     println!("Close-on-text-click: ON");
     println!();
     println!("Controls:");
     println!("  Click or Tab to focus");
-    println!("  Enter/Space/Down to open popup");
+    println!("  Enter/Down to open popup");
     println!("  Up/Down to navigate options");
     println!("  Enter to commit highlighted option (Selection path)");
     println!("  Type text + Enter to commit via exact match (InputConfirm path)");
@@ -55,6 +63,10 @@ struct ComboBoxDemo {
     placeholder: Label,
     combo_node_id: Option<NodeId>,
     built: bool,
+    // Debounced search harness (external to ComboBox — provider-side timing)
+    debounced_harness: Option<DebouncedSearchHarness>,
+    // Last query text seen — used to detect text changes in flush_pending_actions
+    last_query: String,
 }
 
 impl ComboBoxDemo {
@@ -63,6 +75,8 @@ impl ComboBoxDemo {
             placeholder: Label::new(""),
             combo_node_id: None,
             built: false,
+            debounced_harness: None,
+            last_query: String::new(),
         }
     }
 }
@@ -83,12 +97,16 @@ impl Screen for ComboBoxDemo {
             .collect();
 
         let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
-        let harness = SearchProjectionHarness::new(&options);
         let mut combo = ComboBox::new(resolver);
         combo.set_options(&options);
-        combo.set_type_to_search(true);
         combo.set_close_on_text_click(true);
-        combo.set_search_harness(harness);
+        // No sync harness attached — search is driven externally via debounced harness.
+
+        self.debounced_harness = Some(DebouncedSearchHarness::new(
+            &options,
+            Duration::from_millis(DEBOUNCE_MS),
+            Duration::from_millis(DELAY_MS),
+        ));
 
         // Widget tree:
         // Root (Flex column)
@@ -148,6 +166,7 @@ impl Screen for ComboBoxDemo {
             return;
         };
 
+        // 1. Committed value retrieval (existing behavior)
         if let Some(committed) = combo.take_committed() {
             match &committed {
                 CommittedValue::ExistingOption(id) => {
@@ -159,6 +178,24 @@ impl Screen for ComboBoxDemo {
                 CommittedValue::CustomValue(text) => {
                     println!("[combo_box_demo] Commit: CustomValue(\"{}\")", text);
                 }
+            }
+        }
+
+        // 2. Debounced search: detect text changes, submit to harness, poll for results
+        if let Some(ref mut harness) = self.debounced_harness {
+            let current_text = combo.input_text().to_owned();
+
+            // New text → submit to debounced harness (cancels any in-flight request)
+            if current_text != self.last_query {
+                self.last_query = current_text.clone();
+                harness.submit(current_text, MatchMode::Prefix);
+                combo.set_loading(true);
+            }
+
+            // Poll for results
+            if let Some(output) = harness.poll() {
+                combo.apply_projection_output(output);
+                combo.set_loading(false);
             }
         }
     }

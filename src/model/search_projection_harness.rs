@@ -9,6 +9,7 @@
 //! touching ComboBox internals.
 
 use crate::model::selection_resolver::OptionId;
+use std::time::{Duration, Instant};
 
 /// Match mode for filtering options against a query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,5 +112,149 @@ impl SearchProjectionHarness {
             min_visible_rows: self.min_visible_rows,
             max_visible_rows: self.max_visible_rows,
         }
+    }
+}
+
+// =============================================================================
+// Debounced Search Harness
+// =============================================================================
+
+/// Internal state machine for debounced query lifecycle.
+enum DebouncedState {
+    /// No pending query.
+    Idle,
+    /// Query received, waiting for debounce window to expire.
+    Debouncing {
+        query: String,
+        match_mode: MatchMode,
+        submit_time: Instant,
+    },
+    /// Debounce expired, query executed, waiting for artificial delay.
+    Delayed {
+        result: ProjectionOutput,
+        fire_time: Instant,
+    },
+    /// Result ready for immediate retrieval.
+    Ready(ProjectionOutput),
+}
+
+/// Debounced search projection harness for async-style search demos and tests.
+///
+/// Wraps `SearchProjectionHarness` with configurable debounce and artificial delay.
+/// All timing logic lives here — widgets remain synchronous.
+///
+/// Debounce semantics:
+/// - First non-empty character fires immediately (no debounce on initial input)
+/// - Subsequent input within debounce window resets the timer
+/// - New input cancels any pending result
+/// - Empty query fires immediately and resets first-character tracking
+pub struct DebouncedSearchHarness {
+    inner: SearchProjectionHarness,
+    debounce: Duration,
+    delay: Duration,
+    state: DebouncedState,
+    first_query_fired: bool,
+}
+
+impl DebouncedSearchHarness {
+    pub fn new(options: &[(OptionId, &str)], debounce: Duration, delay: Duration) -> Self {
+        Self {
+            inner: SearchProjectionHarness::new(options),
+            debounce,
+            delay,
+            state: DebouncedState::Idle,
+            first_query_fired: false,
+        }
+    }
+
+    /// Submit a new query. Cancels any in-flight request.
+    ///
+    /// First non-empty character fires immediately (no debounce).
+    /// Empty query fires immediately and resets first-character tracking.
+    /// Subsequent non-empty input enters debounce window.
+    pub fn submit(&mut self, query: String, match_mode: MatchMode) {
+        if query.is_empty() {
+            // Empty query: fire immediately, reset for next typing session
+            let result = self.inner.query(&query, match_mode);
+            self.state = DebouncedState::Ready(result);
+            self.first_query_fired = false;
+            return;
+        }
+
+        if !self.first_query_fired {
+            // First non-empty character: fire immediately (no debounce)
+            self.first_query_fired = true;
+            let result = self.inner.query(&query, match_mode);
+            if self.delay.is_zero() {
+                self.state = DebouncedState::Ready(result);
+            } else {
+                self.state = DebouncedState::Delayed {
+                    result,
+                    fire_time: Instant::now(),
+                };
+            }
+        } else {
+            // Subsequent input: enter debounce window (cancels any prior pending)
+            self.state = DebouncedState::Debouncing {
+                query,
+                match_mode,
+                submit_time: Instant::now(),
+            };
+        }
+    }
+
+    /// Poll for results. Returns Some when results are ready.
+    ///
+    /// Call this every frame while `is_loading()` returns true.
+    pub fn poll(&mut self) -> Option<ProjectionOutput> {
+        // Check whether current state should transition
+        let ready = match &self.state {
+            DebouncedState::Idle => return None,
+            DebouncedState::Ready(_) => true,
+            DebouncedState::Debouncing { submit_time, .. } => {
+                submit_time.elapsed() >= self.debounce
+            }
+            DebouncedState::Delayed { fire_time, .. } => fire_time.elapsed() >= self.delay,
+        };
+
+        if !ready {
+            return None;
+        }
+
+        match std::mem::replace(&mut self.state, DebouncedState::Idle) {
+            DebouncedState::Ready(result) => Some(result),
+            DebouncedState::Debouncing {
+                query, match_mode, ..
+            } => {
+                let result = self.inner.query(&query, match_mode);
+                if self.delay.is_zero() {
+                    Some(result)
+                } else {
+                    self.state = DebouncedState::Delayed {
+                        result,
+                        fire_time: Instant::now(),
+                    };
+                    None
+                }
+            }
+            DebouncedState::Delayed { result, .. } => Some(result),
+            DebouncedState::Idle => unreachable!(),
+        }
+    }
+
+    /// Whether a query is pending (debouncing or delayed).
+    pub fn is_loading(&self) -> bool {
+        !matches!(self.state, DebouncedState::Idle)
+    }
+
+    /// Cancel any pending query and reset to idle.
+    pub fn cancel(&mut self) {
+        self.state = DebouncedState::Idle;
+    }
+
+    /// Reset to initial state (clears pending queries and first-character tracking).
+    pub fn reset(&mut self) {
+        self.state = DebouncedState::Idle;
+        self.first_query_fired = false;
     }
 }

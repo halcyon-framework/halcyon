@@ -551,6 +551,8 @@ pub struct ComboBoxInputColors {
     pub custom: Color,
     /// No matches exist and custom values not allowed
     pub no_match: Color,
+    /// Async search pending — subtle neutral tint indicating "working"
+    pub loading: Color,
 }
 
 /// RFC-HAL-096 compliant hierarchical color specification.
@@ -651,6 +653,7 @@ impl ColorSpec {
             browsing: Color::from_hex(0x1E2430),
             custom: Color::from_hex(0x1E2822),
             no_match: Color::from_hex(0x2A2220),
+            loading: Color::from_hex(0x24242A),
         };
 
         Self {
@@ -738,6 +741,7 @@ impl ColorSpec {
             browsing: Color::from_hex(0xE8F0FA),
             custom: Color::from_hex(0xE8F5EC),
             no_match: Color::from_hex(0xFAEDE0),
+            loading: Color::from_hex(0xEDEDF2),
         };
 
         Self {
