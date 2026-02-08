@@ -1,6 +1,6 @@
 # RFC-HAL-207: Application-Layer Value Binding & UI Boundary Law
 
-**Status:** Binding
+**Status:** Implemented / Closed
 **Layer:** Application / State Integration
 **Scope:** All widget → application data flows
 **Ground Truth:** RFC-HAL-188A, RFC-HAL-201, RFC-HAL-206

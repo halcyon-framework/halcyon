@@ -1,6 +1,6 @@
 # RFC-HAL-211: Progress and Busy Indicator Invariants
 
-**Status:** Binding  
+**Status:** Implemented / Closed
 **Layer:** Widget Contract  
 **Scope:** ProgressBar / BusyIndicator controls  
 **Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208

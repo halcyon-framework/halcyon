@@ -1,6 +1,6 @@
 # RFC-HAL-210: Slider Control and Value Exposure Invariants
 
-**Status:** Binding  
+**Status:** Implemented / Closed
 **Layer:** Widget Contract  
 **Scope:** Slider control only  
 **Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-209

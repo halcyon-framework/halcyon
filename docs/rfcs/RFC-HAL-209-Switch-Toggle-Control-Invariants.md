@@ -1,6 +1,6 @@
 # RFC-HAL-209: Switch / Toggle Control Invariants
 
-**Status:** Binding  
+**Status:** Implemented / Closed
 **Layer:** Widget Contract  
 **Scope:** Switch / Toggle control only  
 **Ground Truth:** RFC-HAL-111, RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208
