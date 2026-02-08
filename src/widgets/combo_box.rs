@@ -18,7 +18,7 @@ use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackg
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
-use crate::model::search_projection_harness::SearchProjectionHarness;
+use crate::model::search_projection_harness::{MatchMode, SearchProjectionHarness};
 use crate::model::selection_resolver::{
     CommitSource, CommittedValue, OptionEntry, OptionId, ResolverDecision, ResolverHandle,
     ResolverInput,
@@ -40,6 +40,15 @@ const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 enum PopupFocusZone {
     TextInput,
     OptionList,
+}
+
+/// Derived input background state for ambient visual feedback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputBgState {
+    Default,
+    Browsing,
+    Custom,
+    NoMatch,
 }
 
 /// Origin of a search intent emission.
@@ -77,6 +86,9 @@ struct SearchIntent {
 struct OptionSnapshot {
     /// Ordered visible options (id + display label).
     items: Vec<(OptionId, String)>,
+    /// Per-item match range: (byte_offset, byte_len) parallel to items.
+    /// Empty when no filtering active (no highlighting needed).
+    match_ranges: Vec<(usize, usize)>,
     /// Data-layer highlight suggestion. Not yet consumed — search highlight
     /// is currently computed locally in update_search_highlight().
     /// When projection providers exist, this field replaces local label matching.
@@ -92,6 +104,7 @@ impl OptionSnapshot {
     fn empty() -> Self {
         Self {
             items: Vec::new(),
+            match_ranges: Vec::new(),
             highlight_hint: None,
             min_visible_rows: 0,
             max_visible_rows: 8,
@@ -140,6 +153,10 @@ pub struct ComboBox {
     close_on_text_click: bool,
     // Optional search projection harness (replaces legacy widget-local matching)
     search_harness: Option<SearchProjectionHarness>,
+    // Matching mode: Prefix (default) or Substring
+    match_mode: MatchMode,
+    // Whether custom (non-matching) values are valid. Default: false (list-only).
+    allow_custom_value: bool,
     // Index of the first visible item in the popup (row-aligned, integer only)
     popup_scroll_row: usize,
     // Scrollbar state (RFC-HAL-086/110: existing ScrollbarV infrastructure)
@@ -174,6 +191,8 @@ impl ComboBox {
             last_layout_width: 0.0,
             close_on_text_click: false,
             search_harness: None,
+            match_mode: MatchMode::default(),
+            allow_custom_value: false,
             popup_scroll_row: 0,
             scrollbar_v: ScrollbarV::new(),
             option_press_active: false,
@@ -189,6 +208,7 @@ impl ComboBox {
                 .iter()
                 .map(|(id, label)| (*id, label.to_string()))
                 .collect(),
+            match_ranges: Vec::new(),
             highlight_hint: None,
             min_visible_rows: 0,
             max_visible_rows: 8,
@@ -215,6 +235,7 @@ impl ComboBox {
                 .iter()
                 .map(|(id, label)| (*id, label.to_string()))
                 .collect(),
+            match_ranges: Vec::new(),
             highlight_hint,
             min_visible_rows,
             max_visible_rows,
@@ -280,6 +301,14 @@ impl ComboBox {
         self.search_harness = Some(harness);
     }
 
+    pub fn set_match_mode(&mut self, mode: MatchMode) {
+        self.match_mode = mode;
+    }
+
+    pub fn set_allow_custom_value(&mut self, allow: bool) {
+        self.allow_custom_value = allow;
+    }
+
     /// Route a search intent to the appropriate handler.
     ///
     /// If a search harness is attached: query the harness, receive a projection,
@@ -290,10 +319,11 @@ impl ComboBox {
     /// After projection update: ghost completion computation.
     fn handle_search_intent(&mut self, intent: SearchIntent) {
         if let Some(ref harness) = self.search_harness {
-            let output = harness.query(&intent.query);
+            let output = harness.query(&intent.query, self.match_mode);
             let has_hint = self.type_to_search && output.highlight_hint.is_some();
             let snapshot = OptionSnapshot {
                 items: output.items,
+                match_ranges: output.match_ranges,
                 highlight_hint: if self.type_to_search {
                     output.highlight_hint
                 } else {
@@ -308,6 +338,11 @@ impl ComboBox {
             }
         } else {
             self.update_search_highlight(&intent);
+        }
+
+        // Custom-value mode: collapse popup on zero results (affirmative, not error)
+        if self.popup_open && self.snapshot.items.is_empty() && self.allow_custom_value {
+            self.popup_open = false;
         }
 
         self.ghost_completion = self.compute_ghost_completion(&intent.query);
@@ -440,10 +475,33 @@ impl ComboBox {
         }
     }
 
+    /// Derive ambient input background state from current widget state.
+    fn input_background_state(&self) -> InputBgState {
+        let text = self.text_field.text();
+        if text.is_empty() {
+            return InputBgState::Default;
+        }
+        if !self.snapshot.items.is_empty() {
+            InputBgState::Browsing
+        } else if self.allow_custom_value {
+            InputBgState::Custom
+        } else {
+            InputBgState::NoMatch
+        }
+    }
+
+    /// Whether popup has content to display. False when items empty + custom-value mode.
+    fn has_popup_content(&self) -> bool {
+        !(self.snapshot.items.is_empty() && self.allow_custom_value)
+    }
+
     /// Row-aligned visible row count. Used for popup height, paint bounds, and hit testing.
     fn visible_rows(&self) -> usize {
         if self.snapshot.items.is_empty() {
-            return 1; // sentinel row
+            if self.allow_custom_value {
+                return 0;
+            }
+            return 1; // inert row for list-only mode
         }
         self.snapshot
             .items
@@ -613,7 +671,12 @@ impl Widget for ComboBox {
         } else {
             t.colors.borders.default
         };
-        let bg_color = t.colors.surfaces.content;
+        let bg_color = match self.input_background_state() {
+            InputBgState::Default => t.colors.surfaces.content,
+            InputBgState::Browsing => t.colors.combo_box_input.browsing,
+            InputBgState::Custom => t.colors.combo_box_input.custom,
+            InputBgState::NoMatch => t.colors.combo_box_input.no_match,
+        };
         let stack = DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(
             t.borders.b1,
             border_color,
@@ -724,12 +787,15 @@ impl Widget for ComboBox {
         if !self.popup_open {
             return;
         }
+        let visible_rows = self.visible_rows();
+        if visible_rows == 0 {
+            return;
+        }
 
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let list_colors = &cx.theme.colors.list;
 
-        let visible_rows = self.visible_rows();
         let popup_height = visible_rows as f32 * ROW_HEIGHT;
         let popup_rect = RectF {
             x: rect.x,
@@ -806,13 +872,35 @@ impl Widget for ComboBox {
             } else {
                 list_colors.row_background
             };
-            let backgrounds = vec![TextBackgroundSpan {
+            let mut backgrounds = vec![TextBackgroundSpan {
                 x_offset: -text_padding,
                 y_offset: -(text_y - row_y),
                 width: popup_rect.width,
                 height: ROW_HEIGHT,
                 color: bg_color,
             }];
+
+            // Match highlight: background span on the matched substring
+            if item_index < self.snapshot.match_ranges.len() {
+                let (m_off, m_len) = self.snapshot.match_ranges[item_index];
+                if m_len > 0
+                    && m_off + m_len <= label.len()
+                    && label.is_char_boundary(m_off)
+                    && label.is_char_boundary(m_off + m_len)
+                {
+                    let prefix_run = cx.text_engine.shape(&label[..m_off], font_size);
+                    let match_run = cx
+                        .text_engine
+                        .shape(&label[m_off..m_off + m_len], font_size);
+                    backgrounds.push(TextBackgroundSpan {
+                        x_offset: prefix_run.width,
+                        y_offset: -(text_y - row_y),
+                        width: match_run.width,
+                        height: ROW_HEIGHT,
+                        color: cx.theme.colors.accents.background,
+                    });
+                }
+            }
 
             cx.scene.push_text_with_backgrounds(
                 &run,
@@ -825,21 +913,24 @@ impl Widget for ComboBox {
             );
         }
 
-        // Empty state: centered ellipsis indicator (nonverbal "no matches").
-        // Uses normal list row background (no special color), muted text glyph.
+        // Empty state (list-only): inert row rendering user's typed text.
+        // Not selectable, not hoverable. Muted color signals "no matches".
         if self.snapshot.items.is_empty() {
-            let indicator_run = cx.text_engine.shape("\u{2026}", font_size);
-            let indicator_x = popup_rect.x + (popup_rect.width - indicator_run.width) / 2.0;
-            let indicator_y = popup_rect.y + (ROW_HEIGHT - indicator_run.height) / 2.0;
-            cx.scene.push_text_with_backgrounds(
-                &indicator_run,
-                indicator_x,
-                indicator_y,
-                cx.theme.colors.typography.muted,
-                vec![],
-                POPUP_TEXT_LAYER,
-                None,
-            );
+            let typed_text = self.text_field.text();
+            if !typed_text.is_empty() {
+                let text_run = cx.text_engine.shape(typed_text, font_size);
+                let text_x = popup_rect.x + text_padding;
+                let text_y = popup_rect.y + (ROW_HEIGHT - text_run.height) / 2.0;
+                cx.scene.push_text_with_backgrounds(
+                    &text_run,
+                    text_x,
+                    text_y,
+                    cx.theme.colors.typography.muted,
+                    vec![],
+                    POPUP_TEXT_LAYER,
+                    None,
+                );
+            }
         }
 
         // Scrollbar (only when items exceed visible rows)
@@ -923,9 +1014,11 @@ impl Widget for ComboBox {
             Event::Key(ke) if ke.is_down => match ke.key_code {
                 KeyCode::Enter => {
                     if !self.popup_open {
-                        // Control surface focused + popup closed → open popup
-                        self.popup_open = true;
-                        self.popup_scroll_row = 0;
+                        // Control surface focused + popup closed → open popup (if content exists)
+                        if self.has_popup_content() {
+                            self.popup_open = true;
+                            self.popup_scroll_row = 0;
+                        }
                         true
                     } else if self.snapshot.items.is_empty() {
                         true // sentinel: no commit
@@ -940,8 +1033,10 @@ impl Widget for ComboBox {
                     }
                 }
                 KeyCode::Space if !self.popup_open => {
-                    self.popup_open = true;
-                    self.popup_scroll_row = 0;
+                    if self.has_popup_content() {
+                        self.popup_open = true;
+                        self.popup_scroll_row = 0;
+                    }
                     true
                 }
                 KeyCode::Escape => {
@@ -954,8 +1049,10 @@ impl Widget for ComboBox {
                 }
                 KeyCode::Down => {
                     if !self.popup_open {
-                        self.popup_open = true;
-                        self.popup_scroll_row = 0;
+                        if self.has_popup_content() {
+                            self.popup_open = true;
+                            self.popup_scroll_row = 0;
+                        }
                         true
                     } else {
                         self.highlight_next();
@@ -1061,6 +1158,8 @@ impl Widget for ComboBox {
                 }
                 let handled = self.text_field.handle_event(cx, event, phase);
                 if handled {
+                    // Open popup on text input; handle_search_intent may close it
+                    // (custom-value mode + zero results → popup collapses)
                     if !self.popup_open {
                         self.popup_open = true;
                         self.popup_scroll_row = 0;
@@ -1100,7 +1199,11 @@ impl Widget for ComboBox {
                             local_x >= (self.last_layout_width - self.affordance_width);
                         if in_affordance {
                             // Click on affordance — toggle popup, do NOT forward to TextField
-                            self.popup_open = !self.popup_open;
+                            if self.popup_open {
+                                self.popup_open = false;
+                            } else if self.has_popup_content() {
+                                self.popup_open = true;
+                            }
                             self.popup_scroll_row = 0;
                             if !self.popup_open {
                                 self.highlighted_id = None;
@@ -1116,7 +1219,7 @@ impl Widget for ComboBox {
                         } else {
                             // Click on text area — forward to TextField for cursor positioning
                             self.text_field.handle_event(cx, event, phase);
-                            if !self.popup_open {
+                            if !self.popup_open && self.has_popup_content() {
                                 self.popup_open = true;
                                 self.popup_scroll_row = 0;
                             }
@@ -1278,7 +1381,7 @@ impl Widget for ComboBox {
     }
 
     fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
-        if !self.popup_open {
+        if !self.popup_open && self.has_popup_content() {
             self.popup_open = true;
             self.popup_scroll_row = 0;
         }

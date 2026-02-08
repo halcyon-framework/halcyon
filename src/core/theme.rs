@@ -539,6 +539,20 @@ pub struct ListColors {
     pub selection_indicator: Color,
 }
 
+/// ComboBox input background colors — ambient state signaling.
+///
+/// Subtle background tints that communicate interaction state
+/// without text messages, icons, or intrusive indicators.
+#[derive(Debug, Clone, Copy)]
+pub struct ComboBoxInputColors {
+    /// Suggestions active or list item selected
+    pub browsing: Color,
+    /// Custom (non-matching) value is valid
+    pub custom: Color,
+    /// No matches exist and custom values not allowed
+    pub no_match: Color,
+}
+
 /// RFC-HAL-096 compliant hierarchical color specification.
 ///
 /// Colors are organized by semantic role using plural-named groups:
@@ -561,6 +575,7 @@ pub struct ColorSpec {
     pub list: ListColors,
     pub semantic: SemanticColors,
     pub scrollbars: ScrollbarColors,
+    pub combo_box_input: ComboBoxInputColors,
 }
 
 impl ColorSpec {
@@ -632,6 +647,12 @@ impl ColorSpec {
             selection_indicator: Color::from_hex(0x4A9FD4), // Blue indicator stripe
         };
 
+        let combo_box_input = ComboBoxInputColors {
+            browsing: Color::from_hex(0x1E2430),
+            custom: Color::from_hex(0x1E2822),
+            no_match: Color::from_hex(0x2A2220),
+        };
+
         Self {
             surfaces,
             typography,
@@ -642,6 +663,7 @@ impl ColorSpec {
             list,
             semantic,
             scrollbars,
+            combo_box_input,
         }
     }
 
@@ -712,6 +734,12 @@ impl ColorSpec {
             selection_indicator: Color::from_hex(0x2680C2), // Blue indicator stripe
         };
 
+        let combo_box_input = ComboBoxInputColors {
+            browsing: Color::from_hex(0xE8F0FA),
+            custom: Color::from_hex(0xE8F5EC),
+            no_match: Color::from_hex(0xFAEDE0),
+        };
+
         Self {
             surfaces,
             typography,
@@ -722,6 +750,7 @@ impl ColorSpec {
             list,
             semantic,
             scrollbars,
+            combo_box_input,
         }
     }
 }
