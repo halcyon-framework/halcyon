@@ -71,6 +71,11 @@ struct TextSlot {
     dirty: bool,
 }
 
+struct F32Slot {
+    value: f32,
+    dirty: bool,
+}
+
 // ============================================================================
 // ChangeStoreInner
 // ============================================================================
@@ -79,6 +84,7 @@ struct ChangeStoreInner {
     bool_slots: HashMap<BindingKey, BoolSlot>,
     selection_slots: HashMap<BindingKey, SelectionSlot>,
     text_slots: HashMap<BindingKey, TextSlot>,
+    f32_slots: HashMap<BindingKey, F32Slot>,
     intern_map: HashMap<String, BindingKey>,
     next_id: u32,
 }
@@ -89,6 +95,7 @@ impl ChangeStoreInner {
             bool_slots: HashMap::new(),
             selection_slots: HashMap::new(),
             text_slots: HashMap::new(),
+            f32_slots: HashMap::new(),
             intern_map: HashMap::new(),
             next_id: 0,
         }
@@ -150,6 +157,17 @@ impl ChangeWriter {
         let mut store = self.inner.borrow_mut();
         let slot = store.text_slots.entry(key).or_insert(TextSlot {
             value: String::new(),
+            dirty: false,
+        });
+        slot.value = value;
+        slot.dirty = true;
+    }
+
+    /// Write an f32 change. Marks slot dirty.
+    pub fn set_f32(&self, key: BindingKey, value: f32) {
+        let mut store = self.inner.borrow_mut();
+        let slot = store.f32_slots.entry(key).or_insert(F32Slot {
+            value: 0.0,
             dirty: false,
         });
         slot.value = value;
@@ -234,6 +252,18 @@ impl FormBinder {
         slot.value = value;
         slot.dirty = true;
     }
+
+    /// Manual write: set an f32 value by string key.
+    pub fn set_f32(&mut self, key: &str, value: f32) {
+        let mut store = self.inner.borrow_mut();
+        let binding_key = store.intern(key);
+        let slot = store.f32_slots.entry(binding_key).or_insert(F32Slot {
+            value: 0.0,
+            dirty: false,
+        });
+        slot.value = value;
+        slot.dirty = true;
+    }
 }
 
 impl Default for FormBinder {
@@ -275,6 +305,13 @@ impl<'a> BindingContext<'a> {
         let binding_key = self.store.intern(key);
         let slot = self.store.text_slots.get_mut(&binding_key);
         TextBinding { slot }
+    }
+
+    /// Access an f32 binding by string key.
+    pub fn f32(&mut self, key: &str) -> F32Binding<'_> {
+        let binding_key = self.store.intern(key);
+        let slot = self.store.f32_slots.get_mut(&binding_key);
+        F32Binding { slot }
     }
 }
 
@@ -362,6 +399,34 @@ impl<'a> TextBinding<'a> {
             if slot.dirty {
                 slot.dirty = false;
                 return Some(slot.value.clone());
+            }
+        }
+        None
+    }
+}
+
+/// F32 binding handle. Lifetime-tied to BindingContext.
+pub struct F32Binding<'a> {
+    slot: Option<&'a mut F32Slot>,
+}
+
+impl<'a> F32Binding<'a> {
+    /// If changed since last sync, copy value into target and clear dirty flag.
+    pub fn sync(&mut self, target: &mut f32) {
+        if let Some(slot) = &mut self.slot {
+            if slot.dirty {
+                *target = slot.value;
+                slot.dirty = false;
+            }
+        }
+    }
+
+    /// If changed since last sync, return value and clear dirty flag.
+    pub fn take(&mut self) -> Option<f32> {
+        if let Some(slot) = &mut self.slot {
+            if slot.dirty {
+                slot.dirty = false;
+                return Some(slot.value);
             }
         }
         None

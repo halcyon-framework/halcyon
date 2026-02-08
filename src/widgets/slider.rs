@@ -1,0 +1,656 @@
+// RFC-HAL-210: Slider Control
+// RFC-HAL-208: Integrated label support — label is owned, not a child widget.
+// Scalar value emitter with continuous drag and keyboard adjustment.
+// Binding choice: f32 via ChangeWriter::set_f32.
+
+use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
+use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
+use crate::core::paint::{Color, RoundedCorners};
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
+use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget_tree::NodeId;
+use crate::model::form_binder::{BindingKey, ChangeWriter};
+use crate::utils::id::WidgetInternalId;
+
+// ============================================================================
+// State & Events (RFC-HAL-210)
+// ============================================================================
+
+/// Slider state vector.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SliderState {
+    pub value: f32,
+    pub disabled: bool,
+    pub focused: bool,
+    pub active: bool,
+}
+
+/// Semantic events for the slider — closed set.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum SliderEvent {
+    /// Set value to exact position (from pointer drag or click).
+    SetValue(f32),
+    /// Adjust value by delta (from keyboard).
+    Adjust(f32),
+    FocusGain,
+    FocusLoss,
+}
+
+/// Domain specification for the slider.
+#[derive(Copy, Clone, Debug)]
+pub struct SliderDomain {
+    pub min: f32,
+    pub max: f32,
+    /// Optional step. When set, values snap to multiples of step relative to min.
+    pub step: Option<f32>,
+}
+
+impl SliderDomain {
+    /// Clamp and optionally snap a value to the domain.
+    fn constrain(&self, value: f32) -> f32 {
+        let clamped = value.clamp(self.min, self.max);
+        if let Some(step) = self.step {
+            if step > 0.0 {
+                let steps = ((clamped - self.min) / step).round();
+                (self.min + steps * step).clamp(self.min, self.max)
+            } else {
+                clamped
+            }
+        } else {
+            clamped
+        }
+    }
+
+    /// Default keyboard delta: step if set, otherwise 1% of range.
+    fn small_delta(&self) -> f32 {
+        self.step.unwrap_or((self.max - self.min) * 0.01)
+    }
+
+    /// Page delta: 10x small delta, clamped to range.
+    fn large_delta(&self) -> f32 {
+        (self.small_delta() * 10.0).min(self.max - self.min)
+    }
+
+    /// Normalized position [0, 1] for a given value.
+    fn normalize(&self, value: f32) -> f32 {
+        let range = self.max - self.min;
+        if range <= 0.0 {
+            0.0
+        } else {
+            ((value - self.min) / range).clamp(0.0, 1.0)
+        }
+    }
+
+    /// Denormalize a [0, 1] position to a domain value.
+    fn denormalize(&self, t: f32) -> f32 {
+        self.min + t.clamp(0.0, 1.0) * (self.max - self.min)
+    }
+}
+
+/// Pure reducer for Slider state.
+///
+/// Returns `Some(new_value)` when value actually changes.
+/// Returns `None` otherwise.
+pub fn reduce_slider(
+    state: &mut SliderState,
+    event: SliderEvent,
+    domain: &SliderDomain,
+) -> Option<f32> {
+    // RFC-HAL-210 INV-G1: Disabled is absolute
+    if state.disabled {
+        return None;
+    }
+
+    match event {
+        SliderEvent::SetValue(raw) => {
+            let new_value = domain.constrain(raw);
+            if (new_value - state.value).abs() > f32::EPSILON {
+                state.value = new_value;
+                Some(new_value)
+            } else {
+                None
+            }
+        }
+        SliderEvent::Adjust(delta) => {
+            let new_value = domain.constrain(state.value + delta);
+            if (new_value - state.value).abs() > f32::EPSILON {
+                state.value = new_value;
+                Some(new_value)
+            } else {
+                None
+            }
+        }
+        SliderEvent::FocusGain => {
+            state.focused = true;
+            None
+        }
+        SliderEvent::FocusLoss => {
+            state.focused = false;
+            state.active = false;
+            None
+        }
+    }
+}
+
+// ============================================================================
+// Widget (RFC-HAL-210 + RFC-HAL-208)
+// ============================================================================
+
+/// Slider widget.
+///
+/// Scalar value emitter within a fixed domain. Supports continuous pointer
+/// drag and keyboard adjustment. Value label is optional and owned.
+///
+/// RFC-HAL-210 INV-A2: Single scalar value (f32).
+/// RFC-HAL-210 INV-F1: Emits via ChangeWriter::set_f32.
+pub struct Slider {
+    id: WidgetInternalId,
+    state: SliderState,
+    domain: SliderDomain,
+    /// RFC-HAL-210 INV-C3: Owned value label. None = no value display.
+    label: Option<String>,
+    /// Pre-formatted value text buffer. Updated on value change to avoid per-frame allocation.
+    value_text: String,
+    /// Format function for value display. Default: "{value:.1}".
+    value_formatter: Option<Box<dyn Fn(f32) -> String>>,
+    /// Show value label.
+    show_value: bool,
+    /// Callback invoked on value change.
+    on_value_changed: Option<Box<dyn FnMut(f32)>>,
+    /// RFC-HAL-207: Binding key + writer for change store emission.
+    binding: Option<(BindingKey, ChangeWriter)>,
+    /// Layout-computed bounds for hit-testing.
+    layout_bounds: Size,
+    /// Cached geometry from layout for use in handle_event.
+    cached_track_length: f32,
+    cached_thumb_diameter: f32,
+}
+
+impl Slider {
+    /// Create a new slider with the given domain.
+    pub fn new(min: f32, max: f32) -> Self {
+        let domain = SliderDomain {
+            min,
+            max,
+            step: None,
+        };
+        let value = domain.constrain(min);
+        Self {
+            id: WidgetInternalId::new(),
+            state: SliderState {
+                value,
+                disabled: false,
+                focused: false,
+                active: false,
+            },
+            domain,
+            label: None,
+            value_text: String::new(),
+            value_formatter: None,
+            show_value: false,
+            on_value_changed: None,
+            binding: None,
+            layout_bounds: Size::zero(),
+            cached_track_length: 0.0,
+            cached_thumb_diameter: 0.0,
+        }
+    }
+
+    /// Create a slider with a step value.
+    pub fn with_step(mut self, step: f32) -> Self {
+        self.domain.step = Some(step);
+        self.state.value = self.domain.constrain(self.state.value);
+        self
+    }
+
+    /// Set the initial value.
+    pub fn with_value(mut self, value: f32) -> Self {
+        self.state.value = self.domain.constrain(value);
+        self.update_value_text();
+        self
+    }
+
+    /// RFC-HAL-208: Set label (builder pattern).
+    pub fn with_label(mut self, text: impl Into<String>) -> Self {
+        self.label = Some(text.into());
+        self
+    }
+
+    /// Enable value display.
+    pub fn with_value_display(mut self) -> Self {
+        self.show_value = true;
+        self.update_value_text();
+        self
+    }
+
+    /// Set a custom value formatter.
+    pub fn with_value_formatter<F>(mut self, f: F) -> Self
+    where
+        F: Fn(f32) -> String + 'static,
+    {
+        self.value_formatter = Some(Box::new(f));
+        self.update_value_text();
+        self
+    }
+
+    /// Set disabled state.
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.state.disabled = disabled;
+    }
+
+    /// Get current value.
+    pub fn value(&self) -> f32 {
+        self.state.value
+    }
+
+    /// Set the value changed callback (builder pattern).
+    pub fn on_value_changed<F>(mut self, callback: F) -> Self
+    where
+        F: FnMut(f32) + 'static,
+    {
+        self.on_value_changed = Some(Box::new(callback));
+        self
+    }
+
+    /// RFC-HAL-207 INV-F1: Configure binding for change store emission.
+    pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
+        let binding_key = writer.intern(key);
+        self.binding = Some((binding_key, writer));
+    }
+
+    /// Get immutable reference to state.
+    pub fn state(&self) -> &SliderState {
+        &self.state
+    }
+
+    /// Process a semantic event through the reducer.
+    fn on_semantic_event(&mut self, event: SliderEvent) -> Option<f32> {
+        let result = reduce_slider(&mut self.state, event, &self.domain);
+
+        if let Some(new_value) = result {
+            // Update value text (no allocation if show_value is false)
+            if self.show_value {
+                self.update_value_text();
+            }
+            if let Some(callback) = &mut self.on_value_changed {
+                callback(new_value);
+            }
+            // RFC-HAL-210 INV-F1: Emit via ChangeWriter::set_f32
+            if let Some((key, writer)) = &self.binding {
+                writer.set_f32(*key, new_value);
+            }
+        }
+
+        result
+    }
+
+    /// Update the cached value text from current state.
+    fn update_value_text(&mut self) {
+        if self.show_value {
+            self.value_text.clear();
+            if let Some(formatter) = &self.value_formatter {
+                self.value_text = formatter(self.state.value);
+            } else {
+                use std::fmt::Write;
+                let _ = write!(self.value_text, "{:.1}", self.state.value);
+            }
+        }
+    }
+
+    /// Convert a local X position to a domain value.
+    /// Convert a local X position to a domain value using cached geometry.
+    fn x_to_value(&self, local_x: f32) -> f32 {
+        let thumb_radius = self.cached_thumb_diameter * 0.5;
+        let usable = self.cached_track_length - self.cached_thumb_diameter;
+        let t = if usable > 0.0 {
+            ((local_x - thumb_radius) / usable).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.domain.denormalize(t)
+    }
+}
+
+impl Default for Slider {
+    fn default() -> Self {
+        Self::new(0.0, 100.0)
+    }
+}
+
+impl WidgetDowncast for Slider {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for Slider {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let geom = &cx.theme.geometry.slider;
+        let track_height = geom.thumb_diameter; // Height accommodates thumb
+        let track_width = geom.track_length;
+
+        // Cache geometry for handle_event (no theme access in EventContext)
+        self.cached_track_length = track_width;
+        self.cached_thumb_diameter = geom.thumb_diameter;
+
+        // RFC-HAL-210 INV-D1: Layout accounts for track + label + value label
+        let mut total_width = track_width;
+        let mut height = track_height;
+
+        if self.label.is_some() || self.show_value {
+            let font_size = cx.theme.typography.font_size;
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let label_height = metrics.ascent + metrics.descent;
+            height = height.max(label_height);
+        }
+
+        if let Some(label_text) = &self.label {
+            let font_size = cx.theme.typography.font_size;
+            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+            total_width += geom.label_gap + text_width;
+        }
+
+        if self.show_value && !self.value_text.is_empty() {
+            let font_size = cx.theme.typography.font_size;
+            let (text_width, _) = cx.text_engine.measure(&self.value_text, font_size);
+            total_width += geom.label_gap + text_width;
+        }
+
+        let width = total_width.min(constraints.max_width);
+        let height = height.clamp(constraints.min_height, constraints.max_height);
+        self.layout_bounds = Size::new(width, height);
+        LayoutResult::fit(self.layout_bounds)
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.slider;
+
+        let track_length = geom.track_length;
+        let track_thickness = geom.track_thickness;
+        let thumb_diameter = geom.thumb_diameter;
+        let track_radius = track_thickness * 0.5;
+
+        // Track centered vertically
+        let track_y = rect.y + (rect.height - track_thickness) * 0.5;
+        let track_rect = RectF::new(rect.x, track_y, track_length, track_thickness);
+
+        // Track colors
+        let track_bg = theme.colors.surfaces.content;
+        let track_border = theme.colors.borders.default;
+
+        // Track decoration
+        let stack = DecorationStack::background(track_bg, track_radius).with_border(
+            BorderStyle::new(geom.border_thickness, track_border, track_radius),
+        );
+
+        let focused_and_enabled = self.state.focused && !self.state.disabled;
+        if focused_and_enabled {
+            let focus_stack = stack.with_focus(FocusStyle::fill_expanded(
+                theme.styles.focus_checkbox.expansion,
+                theme.colors.borders.focus,
+                track_radius + 2.0,
+                theme.styles.focus_checkbox.z,
+            ));
+            let deco_state = DecorationState {
+                focused: true,
+                hover_t: 0.0,
+                draw_hover: false,
+            };
+            focus_stack.paint(cx.scene, track_rect, deco_state, 2);
+        } else {
+            let deco_state = DecorationState {
+                focused: false,
+                hover_t: 0.0,
+                draw_hover: false,
+            };
+            stack.paint(cx.scene, track_rect, deco_state, 2);
+        }
+
+        // Filled portion of track (from left to thumb center)
+        let t = self.domain.normalize(self.state.value);
+        let usable = track_length - thumb_diameter;
+        let thumb_center_x = rect.x + thumb_diameter * 0.5 + t * usable;
+        let fill_width = thumb_center_x - rect.x;
+        if fill_width > 0.0 {
+            let fill_rect = RectF::new(rect.x, track_y, fill_width, track_thickness);
+            let fill_color = if self.state.disabled {
+                theme.colors.borders.default
+            } else {
+                theme.colors.accents.primary
+            };
+            cx.scene.push_rounded_rect(
+                fill_rect,
+                fill_color,
+                RoundedCorners::uniform(track_radius),
+                3,
+                None,
+            );
+        }
+
+        // Thumb
+        let thumb_x = thumb_center_x - thumb_diameter * 0.5;
+        let thumb_y = rect.y + (rect.height - thumb_diameter) * 0.5;
+        let thumb_rect = RectF::new(thumb_x, thumb_y, thumb_diameter, thumb_diameter);
+        let thumb_radius = thumb_diameter * 0.5;
+
+        let thumb_color = if self.state.disabled {
+            theme.colors.typography.muted
+        } else if self.state.active {
+            theme.colors.accents.primary
+        } else {
+            theme.colors.borders.focus
+        };
+
+        // Path pipeline (radius > 0) for correct z-ordering
+        cx.scene.push_rounded_rect(
+            thumb_rect,
+            thumb_color,
+            RoundedCorners::uniform(thumb_radius),
+            4,
+            None,
+        );
+
+        // Paint label and value text
+        let mut text_x = rect.x + track_length;
+
+        // RFC-HAL-208 INV-C2: Paint label text after track
+        if let Some(label_text) = &self.label {
+            text_x += geom.label_gap;
+            let font_size = theme.typography.font_size;
+            let run = cx.text_engine.shape(label_text, font_size);
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y
+                + compute_control_text_baseline_y(
+                    rect.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    theme.typography.baseline_offset,
+                );
+            let label_y = baseline_y - metrics.ascent;
+            let text_color = if self.state.disabled {
+                theme.colors.typography.muted
+            } else {
+                theme.colors.typography.primary
+            };
+            let (w, _) = cx.text_engine.measure(label_text, font_size);
+            cx.text_engine
+                .draw(&run, text_x, label_y, text_color, cx.scene);
+            text_x += w;
+        }
+
+        // RFC-HAL-210 INV-C1: Value label (owned, read-only)
+        if self.show_value && !self.value_text.is_empty() {
+            text_x += geom.label_gap;
+            let font_size = theme.typography.font_size;
+            let run = cx.text_engine.shape(&self.value_text, font_size);
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y
+                + compute_control_text_baseline_y(
+                    rect.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    theme.typography.baseline_offset,
+                );
+            let label_y = baseline_y - metrics.ascent;
+            let text_color = if self.state.disabled {
+                theme.colors.typography.muted
+            } else {
+                theme.colors.typography.secondary
+            };
+            cx.text_engine
+                .draw(&run, text_x, label_y, text_color, cx.scene);
+        }
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        true
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        if self.state.disabled {
+            return false;
+        }
+
+        match event {
+            Event::Pointer(pe) => {
+                // RFC-HAL-210 INV-D3: Full-area hit testing
+                let (local_x, local_y) = pe.local_pos;
+                let inside = local_x >= 0.0
+                    && local_x <= self.layout_bounds.width
+                    && local_y >= 0.0
+                    && local_y <= self.layout_bounds.height;
+
+                match pe.kind {
+                    PointerEventKind::Down
+                    | PointerEventKind::DoubleClick
+                    | PointerEventKind::TripleClick => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        if inside {
+                            self.on_semantic_event(SliderEvent::FocusGain);
+                            self.state.active = true;
+                            // RFC-HAL-210 INV-B1: Set value on click position
+                            let raw = self.x_to_value(local_x);
+                            self.on_semantic_event(SliderEvent::SetValue(raw));
+                            cx.capture_pointer(PointerButton::Primary);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    // RFC-HAL-210 INV-B2: Drag is continuous intent
+                    PointerEventKind::Move => {
+                        if self.state.active {
+                            let raw = self.x_to_value(local_x);
+                            self.on_semantic_event(SliderEvent::SetValue(raw));
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    PointerEventKind::Up => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        if self.state.active {
+                            self.state.active = false;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                }
+            }
+            // RFC-HAL-210 INV-B3: Keyboard parity
+            Event::Key(ke) if ke.is_down => match ke.key_code {
+                KeyCode::Right => {
+                    if self.state.focused {
+                        self.on_semantic_event(SliderEvent::Adjust(self.domain.small_delta()));
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KeyCode::Left => {
+                    if self.state.focused {
+                        self.on_semantic_event(SliderEvent::Adjust(-self.domain.small_delta()));
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KeyCode::PageUp => {
+                    if self.state.focused {
+                        self.on_semantic_event(SliderEvent::Adjust(self.domain.large_delta()));
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KeyCode::PageDown => {
+                    if self.state.focused {
+                        self.on_semantic_event(SliderEvent::Adjust(-self.domain.large_delta()));
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KeyCode::Home => {
+                    if self.state.focused {
+                        self.on_semantic_event(SliderEvent::SetValue(self.domain.min));
+                        true
+                    } else {
+                        false
+                    }
+                }
+                KeyCode::End => {
+                    if self.state.focused {
+                        self.on_semantic_event(SliderEvent::SetValue(self.domain.max));
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn focusable(&self) -> bool {
+        !self.state.disabled
+    }
+
+    fn on_focus(&mut self, _cx: &mut EventContext) {
+        self.on_semantic_event(SliderEvent::FocusGain);
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.on_semantic_event(SliderEvent::FocusLoss);
+    }
+
+    fn accepts_keyboard_activation(&self) -> bool {
+        false
+    }
+}

@@ -137,6 +137,17 @@ pub struct SwitchGeometry {
     pub label_gap: f32,
 }
 
+/// Slider geometry values (RFC-HAL-210)
+#[derive(Debug, Clone, Copy)]
+pub struct SliderGeometry {
+    pub track_length: f32,
+    pub track_thickness: f32,
+    pub thumb_diameter: f32,
+    pub border_thickness: f32,
+    /// Horizontal gap between slider and value label text.
+    pub label_gap: f32,
+}
+
 /// Master geometry specification holding all widget geometries
 #[derive(Debug, Clone, Copy)]
 pub struct GeometrySpec {
@@ -148,6 +159,7 @@ pub struct GeometrySpec {
     pub text_area: TextAreaGeometry,
     pub combo_box: ComboBoxGeometry,
     pub switch: SwitchGeometry,
+    pub slider: SliderGeometry,
     // =========================================================================
     // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
     // =========================================================================
@@ -275,6 +287,13 @@ impl GeometrySpec {
                         border_thickness: 1.0,
                         label_gap: 6.0,
                     },
+                    slider: SliderGeometry {
+                        track_length: 120.0,
+                        track_thickness: 4.0,
+                        thumb_diameter: 12.0,
+                        border_thickness: 1.0,
+                        label_gap: 6.0,
+                    },
                     // EnterpriseGrid: tight but non-zero inset for visual finish
                     root_inset: 6.0,
                 }
@@ -330,6 +349,13 @@ impl GeometrySpec {
                         border_thickness: 1.0,
                         label_gap: 8.0,
                     },
+                    slider: SliderGeometry {
+                        track_length: 150.0,
+                        track_thickness: 4.0,
+                        thumb_diameter: 14.0,
+                        border_thickness: 1.0,
+                        label_gap: 8.0,
+                    },
                     // Regular: balanced desktop inset
                     root_inset: 8.0,
                 }
@@ -382,6 +408,13 @@ impl GeometrySpec {
                         track_height: 20.0,
                         thumb_diameter: 16.0,
                         thumb_inset: 2.0,
+                        border_thickness: 1.0,
+                        label_gap: 8.0,
+                    },
+                    slider: SliderGeometry {
+                        track_length: 180.0,
+                        track_thickness: 6.0,
+                        thumb_diameter: 18.0,
                         border_thickness: 1.0,
                         label_gap: 8.0,
                     },
