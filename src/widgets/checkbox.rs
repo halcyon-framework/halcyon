@@ -9,6 +9,7 @@ use crate::core::math::{RectF, Size};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
 
 // ============================================================================
@@ -94,6 +95,8 @@ pub struct Checkbox {
     /// Callback invoked when checked state changes.
     /// Called only when reducer returns Some(new_checked).
     on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
+    /// RFC-HAL-207: Binding key + writer for change store emission.
+    binding: Option<(BindingKey, ChangeWriter)>,
     /// RFC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
@@ -107,6 +110,7 @@ impl Checkbox {
             id: WidgetInternalId::new(),
             state: CheckboxState::default(),
             on_toggle_changed: None,
+            binding: None,
             layout_bounds: Size::zero(),
         }
     }
@@ -120,6 +124,7 @@ impl Checkbox {
                 ..Default::default()
             },
             on_toggle_changed: None,
+            binding: None,
             layout_bounds: Size::zero(),
         }
     }
@@ -161,10 +166,19 @@ impl Checkbox {
         self.on_toggle_changed = Some(Box::new(callback));
     }
 
+    /// RFC-HAL-207: Configure binding for change store emission.
+    ///
+    /// On state change, emits the new checked value into the change store.
+    pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
+        let binding_key = writer.intern(key);
+        self.binding = Some((binding_key, writer));
+    }
+
     /// Process a semantic event through the reducer.
     ///
     /// Returns `Some(new_checked)` only when `Activate` toggles `checked`.
     /// Invokes `on_toggle_changed` callback when checked changes.
+    /// RFC-HAL-207: Emits into change store when binding is configured.
     pub fn on_semantic_event(&mut self, event: CheckboxEvent) -> Option<bool> {
         let result = reduce_checkbox(&mut self.state, event);
 
@@ -172,6 +186,10 @@ impl Checkbox {
         if let Some(new_checked) = result {
             if let Some(callback) = &mut self.on_toggle_changed {
                 callback(new_checked);
+            }
+            // RFC-HAL-207: Emit into change store
+            if let Some((key, writer)) = &self.binding {
+                writer.set_bool(*key, new_checked);
             }
         }
 

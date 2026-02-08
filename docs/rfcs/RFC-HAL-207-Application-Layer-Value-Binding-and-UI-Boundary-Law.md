@@ -257,7 +257,242 @@ If new behavior is needed, a new RFC must be written.
 
 ---
 
-## 9. Summary (Non-Normative)
+## 9. Concrete API Specification (Normative)
+
+### 9.1 Module Location
+
+`src/model/form_binder.rs`
+
+Exported via `halcyon::model::form_binder`.
+
+### 9.2 BindingKey
+
+Interned identifier for a binding slot. Opaque to application code.
+
+```rust
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BindingKey(u32);
+```
+
+- Created via `ChangeWriter::intern(key)` or internally by `BindingContext` typed accessors.
+- Same string always returns the same `BindingKey`.
+- Never exposed as raw `u32` to application code.
+- Separate from `NodeId` — no widget tree coupling.
+
+### 9.3 ChangeWriter
+
+Write-side handle to the change store. Cloneable. Given to widgets for emission.
+
+```rust
+#[derive(Clone)]
+pub struct ChangeWriter {
+    inner: Rc<RefCell<ChangeStoreInner>>,
+}
+
+impl ChangeWriter {
+    /// Intern a string key into a BindingKey.
+    pub fn intern(&self, key: &str) -> BindingKey;
+
+    /// Write a bool change. Marks slot dirty. Final value wins per frame.
+    pub fn set_bool(&self, key: BindingKey, value: bool);
+
+    /// Write a selection change (Option<u32>). Marks slot dirty.
+    pub fn set_selection(&self, key: BindingKey, value: Option<u32>);
+
+    /// Write a text change. Marks slot dirty.
+    pub fn set_text(&self, key: BindingKey, value: String);
+}
+```
+
+- `Rc<RefCell<_>>` — single-threaded, no Send/Sync required.
+- Multiple writes per frame: final value wins, slot remains dirty.
+- Writing during `bind()` closure will panic (RefCell borrow conflict). This is correct — writes and reads must not interleave.
+
+### 9.4 FormBinder
+
+Application-layer binding facade. Owns the shared change store.
+
+```rust
+pub struct FormBinder {
+    inner: Rc<RefCell<ChangeStoreInner>>,
+}
+
+impl FormBinder {
+    /// Create a new empty FormBinder.
+    pub fn new() -> Self;
+
+    /// Create a ChangeWriter handle for widget emission.
+    pub fn writer(&self) -> ChangeWriter;
+
+    /// Execute a binding pass. All sync/take operations occur inside the closure.
+    ///
+    /// `_cx` serves as a phase marker — proves caller has ScreenContext access.
+    pub fn bind<F>(&mut self, _cx: &ScreenContext<'_>, f: F)
+    where
+        F: FnOnce(&mut BindingContext<'_>);
+
+    /// Manual write: set a bool value by string key. For testing and stubbing.
+    pub fn set_bool(&mut self, key: &str, value: bool);
+
+    /// Manual write: set a selection value by string key.
+    pub fn set_selection(&mut self, key: &str, value: Option<u32>);
+
+    /// Manual write: set a text value by string key.
+    pub fn set_text(&mut self, key: &str, value: String);
+}
+```
+
+- Owned by `Screen` implementation as a struct field.
+- `bind()` borrows the `RefCell` mutably for the closure duration, preventing concurrent writes.
+- Manual `set_*` methods intern the key and write in one step. Used before widget retrofits are complete.
+
+### 9.5 BindingContext
+
+Scoped context passed into `bind()` closure. Lifetime prevents escape.
+
+```rust
+pub struct BindingContext<'a> {
+    store: &'a mut ChangeStoreInner,
+}
+
+impl<'a> BindingContext<'a> {
+    /// Access a bool binding by string key.
+    pub fn bool(&mut self, key: &str) -> BoolBinding<'_>;
+
+    /// Access a selection binding by string key.
+    pub fn selection(&mut self, key: &str) -> SelectionBinding<'_>;
+
+    /// Access a text binding by string key.
+    pub fn text(&mut self, key: &str) -> TextBinding<'_>;
+}
+```
+
+- `'a` is the lifetime of the `RefCell` borrow inside `bind()`.
+- Typed accessors intern the key if not yet interned, then return a handle to the corresponding slot.
+- Each type has its own key namespace. `b.bool("x")` and `b.text("x")` address separate slots.
+
+### 9.6 Typed Binding Handles
+
+Lifetime-tied to `BindingContext`. Cannot escape the `bind()` closure.
+
+```rust
+pub struct BoolBinding<'a> { /* &'a mut BoolSlot or None */ }
+pub struct SelectionBinding<'a> { /* &'a mut SelectionSlot or None */ }
+pub struct TextBinding<'a> { /* &'a mut TextSlot or None */ }
+
+impl<'a> BoolBinding<'a> {
+    /// If changed since last sync, copy value into target. Clears dirty flag.
+    /// No-op if unchanged or key never written.
+    pub fn sync(&mut self, target: &mut bool);
+
+    /// If changed since last sync, return value and clear dirty flag.
+    /// Returns None if unchanged or key never written.
+    pub fn take(&mut self) -> Option<bool>;
+}
+
+impl<'a> SelectionBinding<'a> {
+    pub fn sync(&mut self, target: &mut Option<u32>);
+    pub fn take(&mut self) -> Option<Option<u32>>;
+}
+
+impl<'a> TextBinding<'a> {
+    pub fn sync(&mut self, target: &mut String);
+    pub fn take(&mut self) -> Option<String>;
+}
+```
+
+### 9.7 .sync() Contract (Normative)
+
+Given a typed binding handle `h` for key `k`:
+
+| Condition | `.sync(&mut target)` | `.take()` |
+|-----------|---------------------|-----------|
+| Key never written | No-op (target unchanged) | `None` |
+| Key written, slot clean (already synced) | No-op (target unchanged) | `None` |
+| Key written, slot dirty | `*target = slot.value`; clear dirty | `Some(slot.value)`; clear dirty |
+
+Additional rules:
+
+- **Exactly-once per sync pass**: After `sync()` or `take()` clears the dirty flag, subsequent calls in the same `bind()` for the same key return no-op/`None`.
+- **Multiple writes before sync**: Final value wins. Dirty flag set on every write, value overwritten.
+- **Multiple changes in one frame**: Coalesced — only the final value is visible to the binder.
+- **Text sync**: `target.clone_from(&slot.value)`. Text take: `Some(slot.value.clone())`.
+- **Duplicate key in same bind pass**: Second accessor for same key and type returns a handle to the same slot (already clean if first handle synced).
+
+### 9.8 Error / Invalid-Key Behavior
+
+| Scenario | Behavior |
+|----------|----------|
+| Key never written to | `sync()` is no-op, `take()` returns `None` |
+| Key exists in different type namespace | No conflict — separate namespaces |
+| `bind()` called outside `flush_pending_actions` | Compiles only if `&ScreenContext` is available (soft phase guard) |
+| Widget writes during `bind()` closure | Runtime panic (RefCell borrow conflict) — correct by design |
+| Same key interned twice | Returns same `BindingKey` — idempotent |
+
+### 9.9 Widget Integration Surface
+
+Widgets emit into the change store via `ChangeWriter`:
+
+```rust
+// Widget configuration (application code in Screen::build):
+let key = form.writer().intern("accept_terms");
+checkbox.set_binding(key, form.writer());
+
+// Widget internal emission (on state change):
+if let Some((key, writer)) = &self.binding {
+    writer.set_bool(*key, new_checked);
+}
+```
+
+### 9.10 Integration Point
+
+The binder is polled in `Screen::flush_pending_actions`:
+
+```rust
+fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+    self.form.bind(cx, |b| {
+        b.bool("accept_terms").sync(&mut self.model.accepted);
+        b.selection("color").sync(&mut self.model.selected_color);
+        b.text("email").sync(&mut self.model.email);
+    });
+}
+```
+
+This runs after event routing, before scene build. Changes applied here are visible in the same frame's paint.
+
+### 9.11 Compile-Time Enforcement
+
+The following patterns must not compile:
+
+**Storing a binding handle outside the closure:**
+
+```rust
+// MUST NOT COMPILE
+let mut stolen = None;
+binder.bind(cx, |b| {
+    stolen = Some(b.bool("x")); // lifetime error
+});
+```
+
+**Storing BindingContext beyond the closure:**
+
+```rust
+// MUST NOT COMPILE
+let mut ctx_ref = None;
+binder.bind(cx, |b| {
+    ctx_ref = Some(b); // lifetime error
+});
+```
+
+**No lock guards in public API:**
+
+- `FormBinder` never returns `RefMut`, `MutexGuard`, or any guard type.
+- `ChangeWriter` never returns a guard.
+- All interior mutability is hidden behind value-copying methods.
+
+---
+
+## 10. Summary (Non-Normative)
 
 - Widgets emit values
 - Application synchronizes state

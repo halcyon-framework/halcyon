@@ -8,6 +8,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::radio_button::RadioButton;
 use crate::widgets::radio_group::{RadioGroupEvent, RadioGroupState, RadioId, reduce_radio_group};
@@ -42,6 +43,8 @@ pub struct RadioGroup {
     /// Stage 4: Callback invoked when selection changes.
     /// Called only when reducer returns Some(new_selected).
     on_selection_changed: Option<Box<dyn FnMut(RadioGroupId, Option<RadioId>)>>,
+    /// RFC-HAL-207: Binding key + writer for change store emission.
+    binding: Option<(BindingKey, ChangeWriter)>,
 }
 
 impl RadioGroup {
@@ -62,6 +65,7 @@ impl RadioGroup {
             member_height: 0.0,
             layout_bounds: Size::zero(),
             on_selection_changed: None,
+            binding: None,
         }
     }
 
@@ -100,12 +104,21 @@ impl RadioGroup {
         &self.members
     }
 
+    /// RFC-HAL-207: Configure binding for change store emission.
+    ///
+    /// On selection change, emits the new selected RadioId (as Option<u32>) into the change store.
+    pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
+        let binding_key = writer.intern(key);
+        self.binding = Some((binding_key, writer));
+    }
+
     /// Process a semantic event through the reducer.
     ///
     /// Returns `Some(new_selected)` only when `selected` actually changes.
     /// Returns `None` otherwise.
     ///
     /// Stage 4: Invokes `on_selection_changed` callback when selection changes.
+    /// RFC-HAL-207: Emits into change store when binding is configured.
     pub fn on_semantic_event(&mut self, event: RadioGroupEvent) -> Option<Option<RadioId>> {
         let result = reduce_radio_group(&mut self.state, event);
 
@@ -113,6 +126,10 @@ impl RadioGroup {
         if let Some(new_selected) = result {
             if let Some(callback) = &mut self.on_selection_changed {
                 callback(self.group_id, new_selected);
+            }
+            // RFC-HAL-207: Emit into change store
+            if let Some((key, writer)) = &self.binding {
+                writer.set_selection(*key, new_selected.map(|id| id.0));
             }
         }
 
