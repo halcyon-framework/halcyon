@@ -146,10 +146,6 @@ pub struct ComboBox {
     scrollbar_v: ScrollbarV,
     // Option row press active — commit deferred to PointerUp (Button press/release semantics)
     option_press_active: bool,
-    // True when popup was auto-closed due to zero filtered results.
-    // Prevents Event::Text handler from immediately reopening an empty popup.
-    // Cleared by explicit user open (Enter/Space/Down/affordance) or when results reappear.
-    popup_auto_closed: bool,
     // Ghost completion suffix (visual only, not part of actual text).
     // Computed from best candidate after search intent. Rendered in muted color
     // after the typed text. Disappears when no candidate, popup closes, or conflicting input.
@@ -181,7 +177,6 @@ impl ComboBox {
             popup_scroll_row: 0,
             scrollbar_v: ScrollbarV::new(),
             option_press_active: false,
-            popup_auto_closed: false,
             ghost_completion: None,
         }
     }
@@ -241,7 +236,6 @@ impl ComboBox {
     /// - focus_zone (interaction state)
     /// - committed_latch (pending retrieval by parent)
     /// - TextField text (control-surface state)
-    /// - popup_auto_closed (interaction state, managed by handle_search_intent)
     ///
     /// If snapshot.highlight_hint is present, it is applied after reset.
     /// Future provider code calls this method exclusively.
@@ -293,8 +287,7 @@ impl ComboBox {
     ///
     /// If no harness: fall back to legacy update_search_highlight().
     ///
-    /// After projection update: zero-result auto-close, auto-reopen on results,
-    /// and ghost completion computation.
+    /// After projection update: ghost completion computation.
     fn handle_search_intent(&mut self, intent: SearchIntent) {
         if let Some(ref harness) = self.search_harness {
             let output = harness.query(&intent.query);
@@ -317,21 +310,7 @@ impl ComboBox {
             self.update_search_highlight(&intent);
         }
 
-        // Zero-result auto-close: hide popup when filtered items are empty.
-        // Auto-reopen: restore popup when results reappear after auto-close.
-        if self.snapshot.items.is_empty() {
-            if self.popup_open {
-                self.popup_open = false;
-                self.popup_auto_closed = true;
-            }
-            self.ghost_completion = None;
-        } else {
-            if self.popup_auto_closed {
-                self.popup_open = true;
-                self.popup_auto_closed = false;
-            }
-            self.ghost_completion = self.compute_ghost_completion(&intent.query);
-        }
+        self.ghost_completion = self.compute_ghost_completion(&intent.query);
     }
 
     /// Single auditable commit function. Called only on explicit user action.
@@ -387,7 +366,6 @@ impl ComboBox {
                 self.popup_scroll_row = 0;
                 self.scrollbar_v = ScrollbarV::new();
                 self.option_press_active = false;
-                self.popup_auto_closed = false;
                 self.ghost_completion = None;
             }
             ResolverDecision::Reject(_) => {
@@ -405,7 +383,6 @@ impl ComboBox {
         self.popup_scroll_row = 0;
         self.scrollbar_v = ScrollbarV::new();
         self.option_press_active = false;
-        self.popup_auto_closed = false; // explicit close overrides auto-close
         self.ghost_completion = None;
         // TextField text PRESERVED (control-surface state, not popup-transient)
     }
@@ -465,6 +442,9 @@ impl ComboBox {
 
     /// Row-aligned visible row count. Used for popup height, paint bounds, and hit testing.
     fn visible_rows(&self) -> usize {
+        if self.snapshot.items.is_empty() {
+            return 1; // sentinel row
+        }
         self.snapshot
             .items
             .len()
@@ -741,7 +721,7 @@ impl Widget for ComboBox {
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
-        if !self.popup_open || self.snapshot.items.is_empty() {
+        if !self.popup_open {
             return;
         }
 
@@ -845,6 +825,23 @@ impl Widget for ComboBox {
             );
         }
 
+        // Empty state: centered ellipsis indicator (nonverbal "no matches").
+        // Uses normal list row background (no special color), muted text glyph.
+        if self.snapshot.items.is_empty() {
+            let indicator_run = cx.text_engine.shape("\u{2026}", font_size);
+            let indicator_x = popup_rect.x + (popup_rect.width - indicator_run.width) / 2.0;
+            let indicator_y = popup_rect.y + (ROW_HEIGHT - indicator_run.height) / 2.0;
+            cx.scene.push_text_with_backgrounds(
+                &indicator_run,
+                indicator_x,
+                indicator_y,
+                cx.theme.colors.typography.muted,
+                vec![],
+                POPUP_TEXT_LAYER,
+                None,
+            );
+        }
+
         // Scrollbar (only when items exceed visible rows)
         // Uses ScrollbarV infrastructure (RFC-HAL-086/110) for geometry.
         // Rendered with push_rect because overlay pass only renders rect pipeline batches.
@@ -929,8 +926,9 @@ impl Widget for ComboBox {
                         // Control surface focused + popup closed → open popup
                         self.popup_open = true;
                         self.popup_scroll_row = 0;
-                        self.popup_auto_closed = false;
                         true
+                    } else if self.snapshot.items.is_empty() {
+                        true // sentinel: no commit
                     } else {
                         // Popup open: commit source from focus_zone
                         let source = match self.focus_zone {
@@ -944,7 +942,6 @@ impl Widget for ComboBox {
                 KeyCode::Space if !self.popup_open => {
                     self.popup_open = true;
                     self.popup_scroll_row = 0;
-                    self.popup_auto_closed = false;
                     true
                 }
                 KeyCode::Escape => {
@@ -959,7 +956,6 @@ impl Widget for ComboBox {
                     if !self.popup_open {
                         self.popup_open = true;
                         self.popup_scroll_row = 0;
-                        self.popup_auto_closed = false;
                         true
                     } else {
                         self.highlight_next();
@@ -1065,9 +1061,7 @@ impl Widget for ComboBox {
                 }
                 let handled = self.text_field.handle_event(cx, event, phase);
                 if handled {
-                    // Open popup on text input — unless auto-closed (handle_search_intent
-                    // will reopen when results reappear, preventing empty-popup flicker).
-                    if !self.popup_open && !self.popup_auto_closed {
+                    if !self.popup_open {
                         self.popup_open = true;
                         self.popup_scroll_row = 0;
                     }
@@ -1108,7 +1102,6 @@ impl Widget for ComboBox {
                             // Click on affordance — toggle popup, do NOT forward to TextField
                             self.popup_open = !self.popup_open;
                             self.popup_scroll_row = 0;
-                            self.popup_auto_closed = false;
                             if !self.popup_open {
                                 self.highlighted_id = None;
                                 self.highlight_from_hover = false;
@@ -1126,7 +1119,6 @@ impl Widget for ComboBox {
                             if !self.popup_open {
                                 self.popup_open = true;
                                 self.popup_scroll_row = 0;
-                                self.popup_auto_closed = false;
                             }
                             cx.request_focus();
                         }
@@ -1200,6 +1192,8 @@ impl Widget for ComboBox {
                                 cx.capture_pointer(button);
                             }
                             true
+                        } else if self.snapshot.items.is_empty() {
+                            true // sentinel row: consume click, no action
                         } else {
                             false
                         }
@@ -1287,7 +1281,6 @@ impl Widget for ComboBox {
         if !self.popup_open {
             self.popup_open = true;
             self.popup_scroll_row = 0;
-            self.popup_auto_closed = false;
         }
     }
 
