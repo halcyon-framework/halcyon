@@ -57,6 +57,7 @@ pub mod text_edit;
 pub mod text_field;
 pub mod text_layout_cache;
 pub mod text_widget_test_harness;
+pub mod tooltip_surface;
 pub mod tree_view;
 pub mod trigger_chrome;
 
@@ -77,3 +78,6 @@ pub use tab_bar::{TabBar, TabId};
 
 // RFC-HAL-220: Breadcrumbs (Navigation Path Control)
 pub use breadcrumbs::{Breadcrumbs, CrumbId};
+
+// RFC-HAL-226: TooltipSurface (Overlay-Only, Non-Action)
+pub use tooltip_surface::TooltipSurface;
