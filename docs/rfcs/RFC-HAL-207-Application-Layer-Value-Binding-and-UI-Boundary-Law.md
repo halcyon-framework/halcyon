@@ -3,20 +3,20 @@
 **Status:** Binding
 **Layer:** Application / State Integration
 **Scope:** All widget → application data flows
-**Ground Truth:** RFC-HAL-188A, RFC-HAL-201, RFC-HAL-206
+**Ground Truth:** RFC-HAL-188A, RFC-HAL-201, RFC-HAL-206, RFC-HAL-246, RFC-HAL-247
 
 ---
 
 ## 0. Purpose
 
-This RFC defines the only legal mechanism by which application state may observe and synchronize widget-produced values.
+This RFC defines the only legal mechanism by which application state may consume widget-produced values.
 
 It exists to:
 
 - eliminate implicit widget state access
 - prevent deadlocks and re-entrancy bugs
 - formalize UI-visible boundaries
-- make value propagation explicit, deterministic, and frame-safe
+- make value transfer explicit, deterministic, and frame-safe
 - provide a user-facing API that is usable without leaking low-level mechanics
 
 This RFC is binding law, not a convenience API description.
@@ -109,6 +109,9 @@ Widgets:
 They do not:
 
 - store application state
+- store navigation state (owned by NavigationHost — RFC-HAL-247)
+- store focus state (owned by NavigationSurfaceOrchestrator — RFC-HAL-247)
+- store surface identity (owned by Compositor via Orchestrator — RFC-HAL-247)
 - synchronize models
 - manage ownership
 - coordinate async behavior
@@ -131,7 +134,7 @@ No widget ever writes into a model directly.
 
 ### 4.1 Binding Is Application-Owned
 
-All binding logic lives outside widgets.
+All binding logic lives outside widgets. FormBinder owns the binding authority.
 
 Widgets are identified by stable identifiers (string keys), not `NodeId`.
 
@@ -492,13 +495,62 @@ binder.bind(cx, |b| {
 
 ---
 
-## 10. Summary (Non-Normative)
+## 10. Authority Rebinding (Post-Navigation v2)
+
+Every value-binding example in this RFC binds to exactly one authority.
+
+| Example | Authority | Relationship |
+|---|---|---|
+| `b.text("email").sync(&mut model.email)` | FormBinder | Application layer **consumes** widget-emitted text value |
+| `b.bool("accept_terms").sync(&mut model.accepted)` | FormBinder | Application layer **consumes** widget-emitted bool value |
+| `b.selection("color").sync(&mut model.selected_color)` | FormBinder | Application layer **consumes** widget-emitted selection value |
+| `checkbox.take_changed() -> Option<bool>` | Widget | Widget **owns** emission; caller **consumes** the delta |
+| `writer.set_bool(key, new_checked)` | ChangeWriter | Widget **derives** key from FormBinder; **owns** emission timing |
+| `form.bind(cx, \|b\| { ... })` | FormBinder | Application layer **owns** the binding pass; **consumes** all dirty slots |
+
+No binding in this RFC crosses an authority boundary. FormBinder is the sole intermediary between widget emission and application state consumption.
+
+---
+
+## 11. Binding Legality Matrix (Normative)
+
+| Binding Pattern | Authority | Legal | Reason |
+|---|---|---|---|
+| Widget emits value via ChangeWriter | FormBinder | Legal | Single authority; edge-triggered |
+| Application consumes value via .sync() | FormBinder | Legal | Single authority; snapshot semantics |
+| Application consumes value via .take() | FormBinder | Legal | Single authority; exactly-once |
+| Widget reads navigation path | NavigationHost | **Illegal** | Violates INV-207-B1; navigation state owned by NavigationHost (RFC-HAL-247) |
+| Widget reads focused surface | NavigationSurfaceOrchestrator | **Illegal** | Violates INV-207-B1; focus state owned by Orchestrator (RFC-HAL-247) |
+| Widget reads compositor surface identity | Compositor | **Illegal** | Violates INV-207-B1; surface identity owned by Compositor (RFC-HAL-247) |
+| Widget reads overlay stack | NavigationSurfaceOrchestrator | **Illegal** | Violates INV-207-B1; overlay state owned by Orchestrator (RFC-HAL-247) |
+| Binding spans two surfaces | None | **Illegal** | No single authority; violates root isolation (RFC-HAL-237) |
+| FormBinder projects navigation state | NavigationHost | **Illegal** | FormBinder owns value binding only; navigation projection owned by Orchestrator (RFC-HAL-246) |
+| FormBinder consumes NavigationProjection | NavigationSurfaceOrchestrator | **Illegal** | NavigationProjection is consumed by SurfaceStack, not FormBinder (RFC-HAL-246) |
+
+---
+
+## 12. Forbidden Bindings (Post-Navigation v2)
+
+The following bindings were previously unaddressed. They are now explicitly forbidden.
+
+- **Navigation path as a bindable value.** Navigation path is owned by NavigationHost. It is not a widget-emitted value. FormBinder must not consume it.
+- **Focus state as a bindable value.** Focused surface is owned by NavigationSurfaceOrchestrator. Widgets must not observe it via binding. SurfaceStack consumes it via NavigationProjection (RFC-HAL-246).
+- **Surface identity as a bindable value.** CompositorSurfaceId is owned by Compositor via Orchestrator. It is not application state. FormBinder must not intern, store, or transfer it.
+- **Cross-surface value binding.** A FormBinder instance operates within a single surface context. Binding a widget in surface A to application state via a FormBinder in surface B is forbidden. Each surface owns its own binding scope.
+- **Overlay state as a bindable value.** Overlay stack depth, overlay kind, and overlay surface identity are owned by NavigationSurfaceOrchestrator. They are not widget-emitted values.
+- **NavigationProjection fields as bindable values.** NavigationProjection (RFC-HAL-246) is consumed by SurfaceStack. Its fields must not be re-routed through FormBinder.
+
+---
+
+## 13. Summary (Non-Normative)
 
 - Widgets emit values
-- Application synchronizes state
+- Application layer consumes widget-emitted values via FormBinder
 - UI execution is sacred
 - Locks and UI never overlap
 - Binding is explicit, external, deterministic
+- Navigation, focus, overlay, and surface state are not bindable values
+- Each binding names exactly one authority
 
 This is not optional.
 This is how Halcyon stays sane at scale.
