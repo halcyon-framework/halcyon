@@ -8,6 +8,7 @@ use crate::core::layout_transition::{
     compute_interpolated_visual_rects, resolve_layout_transition_candidates,
 };
 use crate::core::math::{Point, RectF, Size};
+use crate::core::navigation_orchestrator::NavigationSurfaceOrchestrator;
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
 use crate::core::rect_authority::{
     LayoutAuthorityGuard, PaintAuthorityGuard, TransitionAuthorityGuard, UpdateAuthorityGuard,
@@ -32,6 +33,7 @@ use crate::prelude::ScrollArea;
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
 use crate::utils::id::TreeWidgetId;
+use crate::widgets::screen_host::ScreenHost;
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -2620,6 +2622,11 @@ pub fn run_ui_loop<F>(
     // Create base surface covering the viewport (scene_key 1 = main scene content)
     let base_surface = compositor.create_surface(0, viewport_rect, SceneKey::BASE);
 
+    // RFC-HAL-248: Optional navigation orchestrator for projection pull.
+    // None until navigation is configured via app setup (future RFC).
+    // When Some, projection is pulled each frame and stored in ScreenHost.
+    let nav_orchestrator: Option<NavigationSurfaceOrchestrator> = None;
+
     loop {
         // 1. Drain all available RawInputEvents, handle resize
         let mut had_input = false;
@@ -2802,6 +2809,13 @@ pub fn run_ui_loop<F>(
         //    Commands are processed here, after input but before rebuild.
         app_root.process_nav_queue();
 
+        // 7.5 RFC-HAL-248: Pull navigation projection into ScreenHost.
+        //     When an orchestrator is present, pull projection and apply to compositor.
+        //     ScreenHost is the sole runtime consumer of projection data.
+        if let Some(ref orch) = nav_orchestrator {
+            pull_navigation_projection(orch, &compositor, &mut widget_tree, root);
+        }
+
         // 8. RFC-HAL-018 Stage 4: Rebuild app view under ScreenHost root (screens + modals)
         //    This calls Screen::build() for active screen and all modals,
         //    populating the ScreenHost's children before layout/paint.
@@ -2896,6 +2910,39 @@ pub fn run_ui_loop<F>(
 
         // Brief yield to avoid busy-spinning
         std::thread::yield_now();
+    }
+}
+
+// ============================================================================
+// RFC-HAL-248: Navigation Projection Pull
+// ============================================================================
+
+/// RFC-HAL-248: Pull navigation projection from orchestrator and apply to ScreenHost.
+///
+/// This is the canonical projection pull path for the frame loop.
+/// ScreenHost is the sole runtime consumer — no other widget or subsystem reads projection data.
+///
+/// Called once per frame when a navigation orchestrator is present.
+/// The orchestrator is read-only (project() has no side effects).
+/// The compositor is read-only (apply_projection() has no side effects).
+/// Only ScreenHost is mutated (via widget tree downcast).
+fn pull_navigation_projection(
+    orchestrator: &NavigationSurfaceOrchestrator,
+    compositor: &Compositor,
+    widget_tree: &mut WidgetTree,
+    screen_host_node: NodeId,
+) {
+    let proj = orchestrator.project();
+    let view = compositor.apply_projection(
+        &proj.navigation_surfaces,
+        proj.active_surface,
+        &proj.overlay_surfaces,
+        proj.focused_surface,
+    );
+    if let Some(node) = widget_tree.node_mut(screen_host_node) {
+        if let Some(sh) = node.widget.as_any_mut().downcast_mut::<ScreenHost>() {
+            sh.set_projected_view(view);
+        }
     }
 }
 

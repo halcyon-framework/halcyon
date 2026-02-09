@@ -1,9 +1,17 @@
 // RFC-HAL-018 Stage 4: ScreenHost Widget
+// RFC-HAL-248: Navigation projection consumer (sole runtime pull point).
 //
-// A stateless container widget that hosts the active screen and modal subtrees.
+// A container widget that hosts the active screen and modal subtrees.
 // ScreenHost itself does not know about AppRoot or screens - it's just a conduit
 // where AppRoot rebuilds the active view subtree each frame.
+//
+// RFC-HAL-248: ScreenHost also holds the current ProjectedSurfaceView, which is
+// the sole render-visible output of the navigation projection pipeline.
+// The runtime glue pulls NavigationProjection, applies it via Compositor, and
+// stores the result here. ScreenHost does not import or depend on any navigation
+// types — only compositor-native ProjectedSurfaceView.
 
+use crate::compositor::ProjectedSurfaceView;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -11,27 +19,54 @@ use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 
 /// RFC-HAL-018 Stage 4: Host widget for screen and modal subtrees.
+/// RFC-HAL-248: Sole runtime consumer of navigation projection data.
 ///
-/// ScreenHost is a **stateless container** that:
+/// ScreenHost is a container that:
 /// - Occupies the app's root area (fills available space)
 /// - Hosts one "content subtree" created from the active base screen + modals
 /// - Does NOT know about AppRoot, ScreenStack, or ModalStack
+/// - Holds the current `ProjectedSurfaceView` for render consumption (RFC-HAL-248)
 ///
 /// Model A1 rule: Screens own their widgets and state.
 /// ScreenHost is just a mount point where AppRoot rebuilds subtrees each frame.
+///
+/// RFC-HAL-248 projection contract:
+/// - `projected_view` is set by the runtime glue once per frame via `set_projected_view()`
+/// - ScreenHost does NOT cache projection across frames (each pull replaces the previous)
+/// - ScreenHost does NOT infer navigation, focus, or overlays
+/// - ScreenHost does NOT store surface identity as retained state
+/// - Rendering code reads `projected_view()` for navigation_surfaces + focused_surface
 ///
 /// Layout: Fills available space, children get same constraints
 /// Paint: No extra rendering, children paint themselves
 /// Children ordering: child[0] = base screen, child[1..] = modals (bottom-to-top)
 pub struct ScreenHost {
     id: WidgetInternalId,
+    /// RFC-HAL-248: Current frame's projected surface view.
+    /// Set by runtime glue after pulling NavigationProjection from orchestrator
+    /// and applying via Compositor::apply_projection(). None until first pull.
+    projected_view: Option<ProjectedSurfaceView>,
 }
 
 impl ScreenHost {
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
+            projected_view: None,
         }
+    }
+
+    /// RFC-HAL-248: Store the projected surface view for the current frame.
+    /// Called by runtime glue after pulling NavigationProjection from orchestrator
+    /// and applying via Compositor::apply_projection(). Replaces any previous value.
+    pub fn set_projected_view(&mut self, view: ProjectedSurfaceView) {
+        self.projected_view = Some(view);
+    }
+
+    /// RFC-HAL-248: Read the projected surface view for rendering.
+    /// Returns None before the first projection pull.
+    pub fn projected_view(&self) -> Option<&ProjectedSurfaceView> {
+        self.projected_view.as_ref()
     }
 }
 
