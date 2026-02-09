@@ -8,17 +8,18 @@ use std::cell::Cell;
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::dropdown_menu::DropdownMenuHandle;
 use crate::model::menu_item::MenuItem;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::menu_surface::MenuSurfaceOverlay;
+use crate::widgets::trigger_chrome::{
+    TriggerChromeAdornments, TriggerChromeFlags, paint_trigger_chrome,
+};
 
 const TRIGGER_HEIGHT: f32 = 30.0;
 const POPUP_MIN_WIDTH: f32 = 120.0;
-const LAYER_FOCUS: u32 = 5;
 
 pub struct DropdownMenu {
     id: WidgetInternalId,
@@ -89,61 +90,19 @@ impl Widget for DropdownMenu {
         // Cache trigger rect for open_menu() and handle_event offset
         self.cached_trigger_rect.set(rect);
 
-        let font_size = cx.theme.typography.font_size;
-        let padding_x = cx.theme.list_geom.padding_x;
-        let list_colors = &cx.theme.colors.list;
-
-        // Trigger background
-        cx.scene
-            .push_rect(rect, list_colors.row_background, LAYER_CONTENT, None);
-
-        // Trigger border
-        cx.scene.push_border_rect(
+        paint_trigger_chrome(
+            cx,
             rect,
-            cx.theme.colors.borders.default,
-            1.0,
-            LAYER_CONTENT,
-            None,
+            &self.label,
+            &TriggerChromeFlags {
+                enabled: !self.disabled,
+                hovered: false,
+                pressed: false,
+                focused: self.focused,
+                open: self.controller.borrow().is_open(),
+            },
+            &TriggerChromeAdornments { caret: true },
         );
-
-        // Label text
-        let label_run = cx.text_engine.shape(&self.label, font_size);
-        let label_x = rect.x + padding_x;
-        let label_y = rect.y + (rect.height - label_run.height) / 2.0;
-        cx.scene.push_text_with_backgrounds(
-            &label_run,
-            label_x,
-            label_y,
-            list_colors.text,
-            vec![],
-            LAYER_CONTENT + 1,
-            None,
-        );
-
-        // Caret indicator
-        let caret_run = cx.text_engine.shape("\u{25BE}", font_size);
-        let caret_x = rect.x + rect.width - padding_x - caret_run.width;
-        let caret_y = rect.y + (rect.height - caret_run.height) / 2.0;
-        cx.scene.push_text_with_backgrounds(
-            &caret_run,
-            caret_x,
-            caret_y,
-            list_colors.text,
-            vec![],
-            LAYER_CONTENT + 1,
-            None,
-        );
-
-        // Focus ring
-        if self.focused {
-            cx.scene.push_border_rect(
-                rect,
-                cx.theme.colors.borders.default,
-                2.0,
-                LAYER_FOCUS,
-                None,
-            );
-        }
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {

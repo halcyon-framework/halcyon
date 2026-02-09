@@ -54,6 +54,7 @@ pub mod text_field;
 pub mod text_layout_cache;
 pub mod text_widget_test_harness;
 pub mod tree_view;
+pub mod trigger_chrome;
 
 // RFC-HAL-020 Stage 6: Action Palette Widget
 pub use action_palette::ActionPalette;
