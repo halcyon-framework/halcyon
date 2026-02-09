@@ -1,9 +1,9 @@
 # RFC-HAL-220: Breadcrumbs Navigation Control Invariants
 
-**Status:** Binding  
-**Layer:** Navigation Control  
-**Scope:** Breadcrumbs control only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-216, RFC-HAL-218
+**Status:** Binding
+**Layer:** Navigation Control
+**Scope:** Breadcrumbs control only
+**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-216, RFC-HAL-218, RFC-HAL-228
 
 ---
 
@@ -12,30 +12,62 @@
 This RFC defines **engine-grade invariants** for the Breadcrumbs navigation control.
 
 Breadcrumbs provide **contextual navigation visibility** and **explicit jump-back affordances**
-within a linear or hierarchical navigation path.
+within a resolved navigation path.
 
 This RFC exists to prevent Breadcrumbs from turning into:
 - hidden routers
 - stateful navigation controllers
 - implicit history managers
+- hierarchy or taxonomy representations
 
-Breadcrumbs **expose path**, they do not **own navigation**.
+Breadcrumbs **expose a resolved path**, they do not **own navigation** or **represent structure**.
 
 ---
 
-## 1. Conceptual Definition
+## 1. Conceptual Definition (Binding)
 
-A **Breadcrumbs** control represents an **ordered navigation path**:
+Breadcrumbs represent the **resolved navigation path** as produced by NavigationHost (RFC-HAL-228).
+
+The path is ordered by **navigation resolution**, not by taxonomy, hierarchy, or category structure.
 
 ```
-Root / Section / Subsection / Current
+Home / Electronics / Laptops
 ```
 
-It allows the user to:
-- understand current position
-- navigate explicitly to earlier points in the path
+This path means: the user navigated Home → Electronics → Laptops.
+It does **not** mean: Laptops is a child of Electronics is a child of Home.
 
-Breadcrumbs do **not** manage routing, history, or content.
+Breadcrumbs allow the user to:
+- understand where they are in the navigation sequence
+- navigate explicitly to earlier points in the resolved path
+
+Breadcrumbs do **not**:
+- manage routing, history, or content
+- represent hierarchical relationships
+- infer or enforce structural ordering
+
+---
+
+## 2. Authority Source (Binding)
+
+Breadcrumbs are a **pure projection** of NavigationHost state (INV-228-D1).
+
+- Path order is owned by NavigationHost — Breadcrumbs never compute or reorder it
+- Current crumb identity is owned by NavigationHost — Breadcrumbs never infer it
+- Breadcrumbs must never inspect widgets, focus trees, or internal state to derive path information
+
+### Absent Authority Behavior (Binding)
+
+When Breadcrumbs receive an **empty path** (no crumbs provided), they render **nothing**: zero visual output, zero layout footprint, zero hit regions.
+
+This is the only allowed behavior. The following are **forbidden**:
+- Rendering a placeholder, skeleton, or disabled state
+- Displaying cached or last-known crumbs
+- Inventing crumbs from widget state, route IDs, or any other source
+- Falling back to locally stored path data
+- Any "best effort" or "graceful degradation" rendering
+
+Empty input → empty output. No exceptions.
 
 ---
 
@@ -56,7 +88,7 @@ They emit **explicit navigation intents only**.
 
 Breadcrumbs do not own the path.
 
-The application provides:
+The application provides (via NavigationHost projection):
 - the ordered list of crumbs
 - which crumb is current
 
@@ -70,6 +102,8 @@ Breadcrumbs represent a **strictly ordered sequence**.
 
 No branching.
 No graph semantics.
+
+The ordering is determined by navigation resolution, not by any structural relationship between nodes.
 
 ---
 
@@ -255,22 +289,60 @@ New behavior requires a new RFC.
 
 ---
 
-## 2. Non-Goals (Explicit)
+## 3. Semantic Boundary: Breadcrumbs Are Not Hierarchy
+
+Breadcrumbs are **not** and must never be interpreted as:
+- category paths
+- taxonomy indicators
+- hierarchy locators
+- tree projections
+- parent/child representations
+
+Breadcrumbs reflect **where the user navigated**, not **where something is located** in a structural sense.
+
+### Canonical Example
+
+Consider this navigation sequence:
+
+1. User starts at Home
+2. User navigates to Electronics
+3. User navigates to Laptops
+4. User navigates to Library
+
+Breadcrumbs show: `Home / Electronics / Laptops / Library`
+
+This path is **valid**. Library is not a child of Laptops. There is no parent/child relationship implied. The path records navigation resolution order — nothing more.
+
+A hierarchical UI would show Library under a different parent entirely. That is a different concept, a different control, and a different RFC.
+
+### Terminology Lock-In
+
+Any UI component that represents canonical hierarchy, taxonomy, or category location is **not Breadcrumbs** and requires a separate model and RFC.
+
+This boundary is permanent.
+
+---
+
+## 4. Non-Goals (Explicit)
 
 This RFC does **not** define:
 - routing implementation
 - history stacks
 - breadcrumb auto-generation
 - deep-linking or URLs
+- hierarchical structure representation
 
-Those belong to higher-level navigation systems.
+Those belong to higher-level navigation systems or separate RFCs.
 
 ---
 
-## 3. Summary (Non-Normative)
+## 5. Summary (Non-Normative)
 
-- Breadcrumbs expose **where you are**
+- Breadcrumbs expose **where you navigated**
+- Path order is **navigation resolution order**, not structural order
 - Navigation is **explicit and external**
+- Authority is **NavigationHost** — Breadcrumbs are a pure projection
 - Optional dropdown on the current crumb is allowed — **only if declared**
+- Breadcrumbs are permanently **not hierarchy**
 
-This RFC locks Breadcrumbs as a **transparent navigation surface**, not a controller.
+This RFC locks Breadcrumbs as a **transparent navigation surface**, not a controller, and not a structural indicator.
