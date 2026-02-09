@@ -1,6 +1,12 @@
 // RFC-HAL-223: MenuSurface Overlay Renderer
 // Centralized popup rendering and event routing for all menu widgets.
-// Owns geometry computation and cached layout. Delegates interaction to MenuSurface model.
+// Owns all geometry computation, hit-testing, and cached layout.
+// Delegates interaction (index-level) to MenuSurface model.
+//
+// INVARIANT: MenuSurfaceOverlay instances are ephemeral.
+// Cached geometry must not survive across menu lifetimes.
+// No reuse or pooling allowed — each widget embedding creates its own instance.
+// Cached values are valid only between paint() and the next frame's event handling.
 
 use std::cell::Cell;
 
@@ -9,14 +15,20 @@ use crate::core::math::RectF;
 use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
 use crate::core::widget::PaintContext;
 use crate::core::widget_tree::OverlayHitRegion;
-use crate::model::menu_item::MenuItem;
-use crate::model::menu_surface::{MenuSurface, SEPARATOR_HEIGHT};
+use crate::model::menu_item::{MenuItem, MenuItemId};
+use crate::model::menu_surface::MenuSurface;
 use crate::utils::id::TreeWidgetId;
 
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
+/// Height of a separator item in the menu surface.
+const SEPARATOR_HEIGHT: f32 = 7.0;
+
 /// Overlay renderer for MenuSurface. Handles popup painting and event-to-model routing.
 /// Embedded by PopupMenu, ContextMenu, and DropdownMenu widgets.
+///
+/// Owns all geometry authority: popup dimensions, hit-testing, Y→index resolution.
+/// MenuSurface (model) operates on indices only — this overlay bridges geometry to indices.
 pub struct MenuSurfaceOverlay {
     cached_popup_width: Cell<f32>,
     cached_popup_height: Cell<f32>,
@@ -36,6 +48,36 @@ impl MenuSurfaceOverlay {
             cached_popup_offset_x: Cell::new(0.0),
             cached_popup_offset_y: Cell::new(0.0),
         }
+    }
+
+    /// Compute total popup height from items.
+    fn compute_popup_height(items: &[MenuItem], row_height: f32) -> f32 {
+        items
+            .iter()
+            .map(|item| match item {
+                MenuItem::ActionRow { .. } => row_height,
+                MenuItem::Separator => SEPARATOR_HEIGHT,
+            })
+            .sum()
+    }
+
+    /// Hit-test: find item at given y position (popup-local coords).
+    fn item_at_y(items: &[MenuItem], y: f32, row_height: f32) -> Option<(usize, MenuItemId)> {
+        let mut cursor = 0.0;
+        for (i, item) in items.iter().enumerate() {
+            let h = match item {
+                MenuItem::ActionRow { .. } => row_height,
+                MenuItem::Separator => SEPARATOR_HEIGHT,
+            };
+            if y >= cursor && y < cursor + h {
+                return match item {
+                    MenuItem::ActionRow { id, .. } => Some((i, *id)),
+                    MenuItem::Separator => None,
+                };
+            }
+            cursor += h;
+        }
+        None
     }
 
     /// Paint the popup overlay. Called from parent widget's paint_overlay.
@@ -80,7 +122,7 @@ impl MenuSurfaceOverlay {
             }
         }
         let popup_width = (max_label_width + padding_x * 2.0).max(min_width);
-        let popup_height = surface.compute_popup_height(row_height);
+        let popup_height = Self::compute_popup_height(items, row_height);
 
         self.cached_popup_width.set(popup_width);
         self.cached_popup_height.set(popup_height);
@@ -183,7 +225,8 @@ impl MenuSurfaceOverlay {
         }
     }
 
-    /// Handle pointer down. Converts widget-local coords to popup-local using cached offset.
+    /// Handle pointer down. Converts widget-local coords to popup-local,
+    /// performs hit-testing, and delegates index-level operations to MenuSurface.
     pub fn handle_pointer_down(
         &self,
         surface: &mut MenuSurface,
@@ -192,27 +235,48 @@ impl MenuSurfaceOverlay {
     ) -> bool {
         let popup_x = local_pos.0 - self.cached_popup_offset_x.get();
         let popup_y = local_pos.1 - self.cached_popup_offset_y.get();
-        surface.handle_pointer_down(
-            popup_x,
-            popup_y,
-            self.cached_popup_width.get(),
-            self.cached_popup_height.get(),
-            self.cached_row_height.get(),
-            is_primary,
-        )
+        let popup_width = self.cached_popup_width.get();
+        let popup_height = self.cached_popup_height.get();
+        let row_height = self.cached_row_height.get();
+
+        let in_popup =
+            popup_x >= 0.0 && popup_x < popup_width && popup_y >= 0.0 && popup_y < popup_height;
+
+        if !in_popup {
+            surface.dismiss();
+            return true;
+        }
+
+        if !is_primary {
+            return true;
+        }
+
+        if let Some((idx, _id)) = Self::item_at_y(surface.items(), popup_y, row_height) {
+            surface.activate_index(idx);
+        }
+        true
     }
 
-    /// Handle pointer move. Converts widget-local coords to popup-local using cached offset.
+    /// Handle pointer move. Converts widget-local coords to popup-local,
+    /// performs hit-testing, and sets highlight index on MenuSurface.
     pub fn handle_pointer_move(&self, surface: &mut MenuSurface, local_pos: (f32, f32)) -> bool {
         let popup_x = local_pos.0 - self.cached_popup_offset_x.get();
         let popup_y = local_pos.1 - self.cached_popup_offset_y.get();
-        surface.handle_pointer_move(
-            popup_x,
-            popup_y,
-            self.cached_popup_width.get(),
-            self.cached_popup_height.get(),
-            self.cached_row_height.get(),
-        )
+        let popup_width = self.cached_popup_width.get();
+        let popup_height = self.cached_popup_height.get();
+        let row_height = self.cached_row_height.get();
+
+        let in_popup =
+            popup_x >= 0.0 && popup_x < popup_width && popup_y >= 0.0 && popup_y < popup_height;
+
+        if in_popup {
+            surface.set_highlighted(
+                Self::item_at_y(surface.items(), popup_y, row_height).map(|(idx, _)| idx),
+            );
+        } else {
+            surface.set_highlighted(None);
+        }
+        true
     }
 
     /// Handle keyboard event for popup navigation (Up/Down/Enter/Space/Escape).
@@ -229,11 +293,11 @@ impl MenuSurfaceOverlay {
                 Some(true)
             }
             KeyCode::Down if enable_navigation => {
-                surface.navigate(true);
+                surface.navigate_highlight(true);
                 Some(true)
             }
             KeyCode::Up if enable_navigation => {
-                surface.navigate(false);
+                surface.navigate_highlight(false);
                 Some(true)
             }
             KeyCode::Enter | KeyCode::Space if enable_navigation => {
