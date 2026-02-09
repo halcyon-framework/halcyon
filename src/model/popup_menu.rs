@@ -1,11 +1,12 @@
 // RFC-HAL-216: PopupMenu Controller
-// Visibility coordinator. Items injected at show(), cleared at dismiss().
+// Visibility coordinator. Delegates interaction to MenuSurface (RFC-HAL-223).
 // Selection emitted to external sink immediately. Zero memory after emission.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::model::menu_item::{MenuItem, MenuItemId};
+use crate::model::menu_surface::MenuSurface;
 
 /// External selection sink. Written by controller, read by caller.
 /// Controller retains zero knowledge of emitted values.
@@ -15,44 +16,45 @@ pub type SelectionSink = Rc<Cell<Option<MenuItemId>>>;
 /// Items are temporary (injected at show, cleared at dismiss).
 /// Selection is emitted to an external sink — no internal selection state.
 pub struct PopupMenuController {
-    open: bool,
-    items: Vec<MenuItem>,
-    selection_sink: SelectionSink,
+    surface: MenuSurface,
 }
 
 impl PopupMenuController {
     fn new(selection_sink: SelectionSink) -> Self {
         Self {
-            open: false,
-            items: Vec::new(),
-            selection_sink,
+            surface: MenuSurface::new(selection_sink),
         }
     }
 
     /// Open the popup with the given items. Previous state is fully replaced.
     pub fn show(&mut self, items: Vec<MenuItem>) {
-        self.items = items;
-        self.open = true;
+        self.surface.show(items);
     }
 
     /// Close and fully reset. Items cleared, no state survives.
     pub fn dismiss(&mut self) {
-        self.open = false;
-        self.items.clear();
+        self.surface.dismiss();
     }
 
     /// Emit selection to external sink, then dismiss. Zero retention.
     pub fn select(&mut self, id: MenuItemId) {
-        self.selection_sink.set(Some(id));
-        self.dismiss();
+        self.surface.select_id(id);
     }
 
     pub fn is_open(&self) -> bool {
-        self.open
+        self.surface.is_open()
     }
 
     pub fn items(&self) -> &[MenuItem] {
-        &self.items
+        self.surface.items()
+    }
+
+    pub fn surface(&self) -> &MenuSurface {
+        &self.surface
+    }
+
+    pub fn surface_mut(&mut self) -> &mut MenuSurface {
+        &mut self.surface
     }
 }
 

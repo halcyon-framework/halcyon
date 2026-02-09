@@ -1,5 +1,6 @@
 // RFC-HAL-217: ContextMenu Controller
-// Visibility coordinator. Anchor + items injected at show(), cleared at dismiss().
+// Visibility coordinator. Delegates interaction to MenuSurface (RFC-HAL-223).
+// Anchor + items injected at show(), cleared at dismiss().
 // Selection emitted to external sink immediately. Zero memory after emission.
 // One invocation, one instance: callers create new handle + sink each time.
 
@@ -8,6 +9,7 @@ use std::rc::Rc;
 
 use crate::core::math::{Point, RectF};
 use crate::model::menu_item::{MenuItem, MenuItemId};
+use crate::model::menu_surface::MenuSurface;
 
 /// Anchor for context menu positioning.
 pub enum Anchor {
@@ -35,19 +37,15 @@ pub type SelectionSink = Rc<Cell<Option<MenuItemId>>>;
 /// Anchor and items are temporary (injected at show, cleared at dismiss).
 /// Selection is emitted to an external sink — no internal selection state.
 pub struct ContextMenuController {
-    open: bool,
+    surface: MenuSurface,
     anchor: Option<Anchor>,
-    items: Vec<MenuItem>,
-    selection_sink: SelectionSink,
 }
 
 impl ContextMenuController {
     fn new(selection_sink: SelectionSink) -> Self {
         Self {
-            open: false,
+            surface: MenuSurface::new(selection_sink),
             anchor: None,
-            items: Vec::new(),
-            selection_sink,
         }
     }
 
@@ -55,33 +53,39 @@ impl ContextMenuController {
     /// Previous state is fully replaced.
     pub fn show(&mut self, anchor: Anchor, items: Vec<MenuItem>) {
         self.anchor = Some(anchor);
-        self.items = items;
-        self.open = true;
+        self.surface.show(items);
     }
 
     /// Close and fully reset. Items and anchor cleared, no state survives.
     pub fn dismiss(&mut self) {
-        self.open = false;
         self.anchor = None;
-        self.items.clear();
+        self.surface.dismiss();
     }
 
     /// Emit selection to external sink, then dismiss. Zero retention.
     pub fn select(&mut self, id: MenuItemId) {
-        self.selection_sink.set(Some(id));
-        self.dismiss();
+        self.surface.select_id(id);
+        self.anchor = None;
     }
 
     pub fn is_open(&self) -> bool {
-        self.open
+        self.surface.is_open()
     }
 
     pub fn items(&self) -> &[MenuItem] {
-        &self.items
+        self.surface.items()
     }
 
     pub fn anchor(&self) -> Option<&Anchor> {
         self.anchor.as_ref()
+    }
+
+    pub fn surface(&self) -> &MenuSurface {
+        &self.surface
+    }
+
+    pub fn surface_mut(&mut self) -> &mut MenuSurface {
+        &mut self.surface
     }
 }
 

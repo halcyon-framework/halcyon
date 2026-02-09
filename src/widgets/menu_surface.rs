@@ -1,0 +1,277 @@
+// RFC-HAL-223: MenuSurface Overlay Renderer
+// Centralized popup rendering and event routing for all menu widgets.
+// Owns geometry computation and cached layout. Delegates interaction to MenuSurface model.
+
+use std::cell::Cell;
+
+use crate::core::event::{Event, KeyCode, PointerButton, PointerEventKind};
+use crate::core::math::RectF;
+use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
+use crate::core::widget::PaintContext;
+use crate::core::widget_tree::OverlayHitRegion;
+use crate::model::menu_item::MenuItem;
+use crate::model::menu_surface::{MenuSurface, SEPARATOR_HEIGHT};
+use crate::utils::id::TreeWidgetId;
+
+const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
+
+/// Overlay renderer for MenuSurface. Handles popup painting and event-to-model routing.
+/// Embedded by PopupMenu, ContextMenu, and DropdownMenu widgets.
+pub struct MenuSurfaceOverlay {
+    cached_popup_width: Cell<f32>,
+    cached_popup_height: Cell<f32>,
+    cached_row_height: Cell<f32>,
+    cached_padding_x: Cell<f32>,
+    cached_popup_offset_x: Cell<f32>,
+    cached_popup_offset_y: Cell<f32>,
+}
+
+impl MenuSurfaceOverlay {
+    pub fn new() -> Self {
+        Self {
+            cached_popup_width: Cell::new(0.0),
+            cached_popup_height: Cell::new(0.0),
+            cached_row_height: Cell::new(20.0),
+            cached_padding_x: Cell::new(6.0),
+            cached_popup_offset_x: Cell::new(0.0),
+            cached_popup_offset_y: Cell::new(0.0),
+        }
+    }
+
+    /// Paint the popup overlay. Called from parent widget's paint_overlay.
+    ///
+    /// - `anchor`: popup origin in absolute coords
+    /// - `min_width`: minimum popup width
+    /// - `owner_abs_rect`: if Some, used for OverlayHitRegion owner; if None, uses computed popup_rect
+    /// - `widget_rect`: widget's layout rect, for computing event coordinate offset
+    pub fn paint(
+        &self,
+        cx: &mut PaintContext,
+        surface: &MenuSurface,
+        anchor: (f32, f32),
+        min_width: f32,
+        tree_widget_id: TreeWidgetId,
+        owner_abs_rect: Option<RectF>,
+        widget_rect: RectF,
+    ) {
+        let items = surface.items();
+        if items.is_empty() {
+            return;
+        }
+        let highlighted_index = surface.highlighted_index();
+
+        let font_size = cx.theme.typography.font_size;
+        let list_colors = &cx.theme.colors.list;
+        let row_height = cx.theme.list_geom.row_height_min;
+        let padding_x = cx.theme.list_geom.padding_x;
+
+        // Cache geometry for handle_event (no theme access there)
+        self.cached_row_height.set(row_height);
+        self.cached_padding_x.set(padding_x);
+        self.cached_popup_offset_x.set(anchor.0 - widget_rect.x);
+        self.cached_popup_offset_y.set(anchor.1 - widget_rect.y);
+
+        // Compute popup width from widest item label
+        let mut max_label_width: f32 = 0.0;
+        for item in items {
+            if let MenuItem::ActionRow { label, .. } = item {
+                let (w, _) = cx.text_engine.measure(label, font_size);
+                max_label_width = max_label_width.max(w);
+            }
+        }
+        let popup_width = (max_label_width + padding_x * 2.0).max(min_width);
+        let popup_height = surface.compute_popup_height(row_height);
+
+        self.cached_popup_width.set(popup_width);
+        self.cached_popup_height.set(popup_height);
+
+        let popup_rect = RectF {
+            x: anchor.0,
+            y: anchor.1,
+            width: popup_width,
+            height: popup_height,
+        };
+
+        let owner = owner_abs_rect.unwrap_or(popup_rect);
+
+        // Backdrop: full-window overlay so any click outside popup routes here for dismiss.
+        // Registered BEFORE popup region — overlay regions checked in reverse order.
+        cx.register_overlay_hit_region(OverlayHitRegion {
+            abs_rect: RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
+            owner_abs_rect: owner,
+            widget_id: tree_widget_id,
+        });
+
+        // Popup region: clicks inside popup route here with correct local coords.
+        cx.register_overlay_hit_region(OverlayHitRegion {
+            abs_rect: popup_rect,
+            owner_abs_rect: owner,
+            widget_id: tree_widget_id,
+        });
+
+        // Popup border (push_border_rect, not push_rect — overlay rects at z >= LAYER_OVERLAY
+        // are rendered AFTER text in the overlay pass and would occlude popup text).
+        cx.scene.push_border_rect(
+            popup_rect,
+            cx.theme.colors.borders.default,
+            1.0,
+            LAYER_OVERLAY,
+            None,
+        );
+
+        // Full popup background (TextBackgroundSpan in text pass — INV-BG-TEXT-COHERENCE safe)
+        let bg_run = cx.text_engine.shape(" ", font_size);
+        cx.scene.push_text_with_backgrounds(
+            &bg_run,
+            popup_rect.x,
+            popup_rect.y,
+            list_colors.row_background,
+            vec![TextBackgroundSpan {
+                x_offset: 0.0,
+                y_offset: 0.0,
+                width: popup_rect.width,
+                height: popup_height,
+                color: list_colors.row_background,
+            }],
+            POPUP_TEXT_LAYER - 1,
+            None,
+        );
+
+        // Render items
+        let mut cursor_y = popup_rect.y;
+        for (i, item) in items.iter().enumerate() {
+            match item {
+                MenuItem::ActionRow { id: _, label } => {
+                    let run = cx.text_engine.shape(label, font_size);
+                    let text_x = popup_rect.x + padding_x;
+                    let text_y = cursor_y + (row_height - run.height) / 2.0;
+
+                    let bg_color = if highlighted_index == Some(i) {
+                        list_colors.row_hover
+                    } else {
+                        list_colors.row_background
+                    };
+
+                    cx.scene.push_text_with_backgrounds(
+                        &run,
+                        text_x,
+                        text_y,
+                        list_colors.text,
+                        vec![TextBackgroundSpan {
+                            x_offset: -padding_x,
+                            y_offset: -(text_y - cursor_y),
+                            width: popup_rect.width,
+                            height: row_height,
+                            color: bg_color,
+                        }],
+                        POPUP_TEXT_LAYER,
+                        None,
+                    );
+                    cursor_y += row_height;
+                }
+                MenuItem::Separator => {
+                    let line_y = cursor_y + (SEPARATOR_HEIGHT / 2.0).round();
+                    cx.scene.push_rect(
+                        RectF::new(popup_rect.x + 4.0, line_y, popup_rect.width - 8.0, 1.0),
+                        cx.theme.colors.borders.default,
+                        LAYER_OVERLAY + 1,
+                        None,
+                    );
+                    cursor_y += SEPARATOR_HEIGHT;
+                }
+            }
+        }
+    }
+
+    /// Handle pointer down. Converts widget-local coords to popup-local using cached offset.
+    pub fn handle_pointer_down(
+        &self,
+        surface: &mut MenuSurface,
+        local_pos: (f32, f32),
+        is_primary: bool,
+    ) -> bool {
+        let popup_x = local_pos.0 - self.cached_popup_offset_x.get();
+        let popup_y = local_pos.1 - self.cached_popup_offset_y.get();
+        surface.handle_pointer_down(
+            popup_x,
+            popup_y,
+            self.cached_popup_width.get(),
+            self.cached_popup_height.get(),
+            self.cached_row_height.get(),
+            is_primary,
+        )
+    }
+
+    /// Handle pointer move. Converts widget-local coords to popup-local using cached offset.
+    pub fn handle_pointer_move(&self, surface: &mut MenuSurface, local_pos: (f32, f32)) -> bool {
+        let popup_x = local_pos.0 - self.cached_popup_offset_x.get();
+        let popup_y = local_pos.1 - self.cached_popup_offset_y.get();
+        surface.handle_pointer_move(
+            popup_x,
+            popup_y,
+            self.cached_popup_width.get(),
+            self.cached_popup_height.get(),
+            self.cached_row_height.get(),
+        )
+    }
+
+    /// Handle keyboard event for popup navigation (Up/Down/Enter/Space/Escape).
+    /// Returns Some(true) if consumed, Some(false) if not consumed, None if not a relevant key.
+    pub fn handle_key_down(
+        &self,
+        surface: &mut MenuSurface,
+        key_code: KeyCode,
+        enable_navigation: bool,
+    ) -> Option<bool> {
+        match key_code {
+            KeyCode::Escape => {
+                surface.dismiss();
+                Some(true)
+            }
+            KeyCode::Down if enable_navigation => {
+                surface.navigate(true);
+                Some(true)
+            }
+            KeyCode::Up if enable_navigation => {
+                surface.navigate(false);
+                Some(true)
+            }
+            KeyCode::Enter | KeyCode::Space if enable_navigation => {
+                surface.select_highlighted();
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
+    /// Full event handler for popup events. Routes pointer and keyboard events to MenuSurface.
+    /// `enable_navigation`: if true, handles Up/Down/Enter/Space; if false, only Escape.
+    pub fn handle_event(
+        &self,
+        surface: &mut MenuSurface,
+        event: &Event,
+        enable_navigation: bool,
+    ) -> Option<bool> {
+        match event {
+            Event::Pointer(pe) if pe.kind == PointerEventKind::Down => {
+                let is_primary = pe.button == Some(PointerButton::Primary);
+                Some(self.handle_pointer_down(surface, pe.local_pos, is_primary))
+            }
+            Event::Pointer(pe) if pe.kind == PointerEventKind::Move => {
+                Some(self.handle_pointer_move(surface, pe.local_pos))
+            }
+            Event::Key(ke) if ke.is_down => {
+                self.handle_key_down(surface, ke.key_code, enable_navigation)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn cached_popup_width(&self) -> f32 {
+        self.cached_popup_width.get()
+    }
+
+    pub fn cached_popup_height(&self) -> f32 {
+        self.cached_popup_height.get()
+    }
+}
