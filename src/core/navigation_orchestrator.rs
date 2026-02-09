@@ -121,6 +121,26 @@ pub struct OrchestratedNavigationResult {
     pub focus_transition: Option<FocusTransition>,
 }
 
+/// Read-only projection of orchestrator state for passive consumers (RFC-HAL-246).
+/// Pure snapshot. No authority. No behavior. No mutation capability.
+/// Reconstructible every frame without loss.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NavigationProjection {
+    /// Ordered navigation surfaces from path bottom to top.
+    /// Index 0 = root surface. Index N-1 = active navigation surface.
+    /// Directly sourced from orchestrator's node_surface_map iterated in nav_host.path() order.
+    pub navigation_surfaces: Vec<CompositorSurfaceId>,
+    /// Currently active (topmost visible) navigation surface.
+    /// Directly sourced from orchestrator's active_surface field.
+    pub active_surface: Option<CompositorSurfaceId>,
+    /// Overlay surfaces in LIFO stack order (bottom to top).
+    /// Directly sourced from orchestrator's overlay_stack (ids only, no OverlayKind).
+    pub overlay_surfaces: Vec<CompositorSurfaceId>,
+    /// Currently focused surface. Directly sourced from orchestrator's focused_surface field.
+    /// This is the output of focus routing (RFC-HAL-235). Consumers must not derive this from other fields.
+    pub focused_surface: Option<CompositorSurfaceId>,
+}
+
 /// Bridges NavigationHost decisions to compositor surface mutations.
 ///
 /// Translates Allow/Deny/Redirect decisions from the navigation model layer
@@ -406,6 +426,25 @@ impl NavigationSurfaceOrchestrator {
     /// Read-only: number of overlays in the stack (RFC-HAL-236).
     pub fn overlay_stack_depth(&self) -> usize {
         self.overlay_stack.len()
+    }
+
+    /// Read-only projection of orchestrator state (RFC-HAL-246).
+    /// Pull-only. No side effects. No caching. No compositor calls.
+    /// Returns owned snapshot. Two consecutive calls without intervening mutation return identical values.
+    pub fn project(&self) -> NavigationProjection {
+        let path = self.nav_host.path();
+        let navigation_surfaces: Vec<CompositorSurfaceId> = path
+            .iter()
+            .filter_map(|node| self.node_surface_map.get(node).copied())
+            .collect();
+        let overlay_surfaces: Vec<CompositorSurfaceId> =
+            self.overlay_stack.iter().map(|(id, _)| *id).collect();
+        NavigationProjection {
+            navigation_surfaces,
+            active_surface: self.active_surface,
+            overlay_surfaces,
+            focused_surface: self.focused_surface,
+        }
     }
 
     /// Teardown: terminate all owned surfaces (overlays + navigation) through the choke point.
