@@ -54,9 +54,11 @@ impl MenuSurface {
     }
 
     /// Emit specific id to external sink, then dismiss. Zero retention.
+    /// Dismiss runs first (clears sink), then sink is written — emitted value survives
+    /// for consumer to read. Next show() clears stale intent (INV-C2).
     pub fn select_id(&mut self, id: MenuItemId) {
-        self.selection_sink.set(Some(id));
         self.dismiss();
+        self.selection_sink.set(Some(id));
     }
 
     /// Select the currently highlighted item (if any). Used by keyboard Enter/Space.
