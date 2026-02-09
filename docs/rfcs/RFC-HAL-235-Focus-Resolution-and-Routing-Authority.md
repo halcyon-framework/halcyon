@@ -1,119 +1,257 @@
 # RFC-HAL-235: Focus Resolution and Routing Authority
 
 **Status:** Draft (Binding upon adoption)
-**Layer:** Input Routing / Navigation Lifecycle
+**Layer:** Input / Focus Authority / Navigation Coordination
 **Owner:** Core Architecture
-**Depends On:** RFC-HAL-038, RFC-HAL-228 through RFC-HAL-234
-**Applies To:** All projected surfaces, overlays, step-based flows, modal containers
+**Depends On:** RFC-HAL-002, RFC-HAL-038, RFC-HAL-150, RFC-HAL-228, RFC-HAL-231, RFC-HAL-232
+**Applies To:** Keyboard focus, pointer focus, focus traversal, routed input, surface-local focus domains
 
 ---
 
-## 0. Purpose
+## 1. Purpose
 
-This RFC defines how focus is claimed, assigned, and returned across all projected UI surfaces within Halcyon's navigation model.
+This RFC defines focus resolution and routing authority within Halcyon.
 
-It elevates focus behavior from heuristics ("first focusable") to a governed system under NavigationHost coordination. It enforces authority boundaries between focus origin, propagation, and resolution.
+It establishes:
+- who decides where focus goes,
+- how focus is scoped,
+- how focus moves across surfaces and navigation boundaries,
+- and how input is routed once focus is resolved.
 
----
-
-## 1. Motivation
-
-Current systems often rely on implicit or local-first focus:
-- First focusable widget gets it
-- Modals hijack focus and forget to return it
-- Navigation into new surfaces breaks continuity
-
-This leads to invisible focus, input loss, broken tab cycles, and inaccessible flows.
-
-Focus is part of structural authority. It must be governed.
+The primary goal is to eliminate implicit, widget-driven, or compositor-driven focus behavior and replace it with explicit, authority-based focus resolution.
 
 ---
 
-## 2. Authority Ownership
+## 2. Scope
 
-Focus resolution belongs to NavigationHost. Controls may:
-- Request focus
-- Accept focus
-- Forward focus
+This RFC governs:
+- focus ownership
+- focus routing
+- cross-surface focus transitions
+- focus invalidation on navigation or surface termination
 
-...but they do not assign it independently.
-
----
-
-## 3. Binding Invariants
-
-### INV-235-A: Surface entry focus is declarative
-
-Each surface must declare its `focus_entry_policy`:
-- `first_focusable`
-- `explicit_binding(id)`
-- `defer_to_parent`
-
-### INV-235-B: Focus return path is maintained by the host
-
-When a surface exits, its prior focus path must be restored unless explicitly overridden.
-
-### INV-235-C: Focus capture must be explicit
-
-No component may absorb focus or trap it without declaring `focus_capture_policy`.
-
-### INV-235-D: Overlays inherit or suspend focus chain
-
-Tooltips, popovers, dialogs must declare if they suspend or participate in focus traversal.
-
-### INV-235-E: Focus state is a host-managed field, not local state
-
-A control may not track its own focus as a side-channel. It must derive from host-routed state.
+This RFC does not define:
+- visual focus indicators
+- accessibility semantics
+- IME behavior
+- text editing rules
 
 ---
 
-## 4. Focus Path Chain
+## 3. Definitions
 
-Focus routing is a chain:
-- NavigationHost resolves entry target
-- Target widget receives routed focus event
-- Widget may forward, reject, or capture focus
-- Host tracks last-focus path per surface
-- On exit, previous path is restored (unless invalid)
+### Focus Target
 
----
+A logical endpoint eligible to receive input.
 
-## 5. Cross-Surface Focus Semantics
+### Focus Domain
 
-- Back navigation restores last-focus path
-- Reentry may apply `revalidate_focus_policy`
-- Focus may be blocked by guard, visibility, or disabled state
-- Multiroot environments must isolate focus per domain (see HAL-237)
+A bounded scope within which focus may move freely.
 
----
+### Focus Resolver
 
-## 6. Use Cases Governed
+The authority responsible for selecting the active focus target.
 
-- **Wizard step entry:** Step declares entry focus target
-- **Dialog popover:** May suspend host focus chain, then restore
-- **Coachmark overlay:** Must not steal focus unless declared
-- **Back from settings screen:** Focus returns to invoking control
+### Focus Route
+
+The path input events follow after focus resolution.
 
 ---
 
-## 7. Forbidden Patterns
+## 4. Authority Model
 
-- `.focus()` inside widget `on_mount`
-- `has_focus: bool` as internal field
-- Local tab key handling that bypasses routed intent
-- Forgetting to restore focus on overlay dismissal
-- Assumption that first focusable = entry focus
+### 4.1 Singular Focus Authority
 
----
+### INV-235-A1
 
-## 8. Event Flow Binding
+At any moment, there is exactly one authoritative focus target per interaction domain.
 
-- All focus claims are routed via InputFusionLayer → NavigationHost
-- Host emits `FocusChangeEvent`
-- Controls react via declarative focus roles
+There is no distributed or shared focus state.
 
 ---
 
-## 9. Status
+### 4.2 Resolution Authority
 
-Draft. To become Binding upon adoption.
+Focus resolution is owned by a central focus resolver, not by widgets.
+
+Widgets may:
+- declare focus eligibility
+- declare traversal relationships
+
+Widgets must not:
+- assign focus
+- steal focus
+- persist focus state independently
+
+### INV-235-A2
+
+Widgets are declarative participants, not focus authorities.
+
+---
+
+### 4.3 Navigation Interaction
+
+Navigation events may:
+- invalidate focus
+- relocate focus
+- restrict focus scope
+
+Focus resolution must occur after navigation decisions, never before.
+
+### INV-235-A3
+
+Navigation state constrains focus, not the other way around.
+
+---
+
+## 5. Focus Domains
+
+### 5.1 Domain Definition
+
+A focus domain is typically associated with:
+- a navigation surface
+- an overlay
+- a modal context
+
+Domains are hierarchical but non-overlapping.
+
+---
+
+### 5.2 Domain Isolation
+
+Focus must not cross domain boundaries implicitly.
+
+### INV-235-D1
+
+Cross-domain focus transitions require explicit authorization.
+
+---
+
+### 5.3 Active Domain
+
+Only one focus domain is active at a time per interaction channel.
+
+Inactive domains:
+- retain declarative structure
+- do not receive routed input
+
+---
+
+## 6. Focus Resolution Process
+
+Focus resolution occurs in phases:
+1. Determine active focus domain
+2. Enumerate eligible focus targets
+3. Apply resolution rules (order, priority, constraints)
+4. Select a single focus target
+5. Route input to that target
+
+This process is deterministic.
+
+### INV-235-R1
+
+Given identical state, focus resolution must yield identical results.
+
+---
+
+## 7. Input Routing
+
+Once focus is resolved:
+- all input events are routed exclusively to the active focus target
+- bubbling or capture must respect domain boundaries
+
+There is no "broadcast" input.
+
+### INV-235-R2
+
+Input routing follows focus resolution strictly.
+
+---
+
+## 8. Surface Interaction
+
+### 8.1 Surface Activation
+
+When a surface becomes active:
+- its focus domain may become active
+- previous domain may be suspended
+
+Focus transfer must be explicit.
+
+---
+
+### 8.2 Surface Termination
+
+When a surface is destroyed:
+- any focus target within it is invalidated
+- resolver must select a new valid target or none
+
+### INV-235-S1
+
+No focus target may survive surface termination.
+
+---
+
+## 9. Overlay Interaction
+
+Overlays (menus, dialogs, popups):
+- establish their own focus domains
+- may temporarily supersede underlying domains
+
+Overlay dismissal restores prior domain.
+
+Implicit focus leakage is forbidden.
+
+---
+
+## 10. Failure and Denial
+
+If focus resolution fails:
+- no focus is assigned
+- input is ignored or deferred
+
+Silent fallback to arbitrary targets is forbidden.
+
+### INV-235-F1
+
+Focus failure must be explicit, not masked.
+
+---
+
+## 11. Forbidden Patterns
+
+### INV-235-F2
+
+No widget-driven focus stealing.
+
+### INV-235-F3
+
+No compositor-driven focus heuristics.
+
+### INV-235-F4
+
+No implicit focus inheritance across navigation.
+
+### INV-235-F5
+
+No persistent focus IDs across destroyed surfaces.
+
+---
+
+## 12. Non-Goals
+
+This RFC does not cover:
+- accessibility APIs
+- screen readers
+- focus visuals
+- platform-specific shortcuts
+
+---
+
+## 13. Summary (Normative)
+
+- Focus is centralized
+- Resolution is deterministic
+- Domains are explicit
+- Navigation constrains focus
+- Widgets declare, never decide

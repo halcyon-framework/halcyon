@@ -1,126 +1,237 @@
 # RFC-HAL-236: Overlay Layer Composition and Hit-Test Authority
 
 **Status:** Draft (Binding upon adoption)
-**Layer:** Composition Engine / Surface Orchestration
+**Layer:** Overlay Composition / Input Routing / Hit-Test Authority
 **Owner:** Core Architecture
-**Depends On:** RFC-HAL-081, HAL-081C, HAL-127, HAL-234, HAL-235
-**Applies To:** Tooltips, popovers, modals, coachmarks, input-capturing overlays
+**Depends On:** RFC-HAL-002, RFC-HAL-150, RFC-HAL-228, RFC-HAL-231, RFC-HAL-232, RFC-HAL-235
+**Applies To:** Menus, popups, context menus, dropdowns, tooltips, transient overlays, modal layers
 
 ---
 
-## 0. Purpose
+## 1. Purpose
 
-This RFC governs how overlays are composed, layered, and hit-tested across Halcyon's runtime. It establishes projection ownership, input authority, and z-order jurisdiction within the Compositor.
+This RFC defines overlay layer composition and hit-test authority in Halcyon.
 
-It prevents uncontrolled stacking, rogue input capture, and unsound visual/interaction layering.
+It establishes:
+- how overlays are composed relative to base surfaces,
+- who owns hit-test decisions when overlays are present,
+- how input routing is constrained by overlay presence,
+- and how overlay lifetimes interact with navigation and focus.
 
----
-
-## 1. Motivation
-
-Overlays are inherently fragile:
-- Unordered stacking leads to occlusion bugs
-- Rogue focus or input capture breaks accessibility
-- Dismissals fail to return surfaces to correct state
-
-Without authority law, the overlay layer becomes a visual and interaction gray zone.
-
-HAL-236 makes overlay composition declarative, jurisdictional, and host-bound.
+The goal is to eliminate implicit z-order hacks, widget-local hit-test logic, and compositor-driven heuristics.
 
 ---
 
-## 2. Overlay Classes
+## 2. Scope
 
-This RFC applies to all overlays including:
-- Tooltips
-- Popovers
-- Dialogs / modals
-- Menus
-- Coachmarks
-- Surface-anchored projection helpers
+This RFC governs:
+- overlay stacking and ordering
+- hit-test ownership and routing
+- overlay activation and dismissal
+- interaction between overlays and focus domains
 
----
-
-## 3. Binding Invariants
-
-### INV-236-A: All overlays are projected through NavigationHost
-
-No overlay may be manually pushed into the compositor. All must be routed through the host.
-
-### INV-236-B: Overlay z-order must be declared
-
-Every overlay must declare one of:
-- `OverlayZ::AboveHost`
-- `OverlayZ::Modal`
-- `OverlayZ::BelowPointer`
-
-### INV-236-C: Hit-test participation is explicit
-
-Overlays must declare their `HitTestParticipation`:
-- `CaptureAll`
-- `PassThrough`
-- `InteractiveBoundsOnly`
-
-### INV-236-D: Input capture must be host-routed
-
-Overlays may not intercept input directly. They must request input routing from the host.
-
-### INV-236-E: Dismissal must route through NavigationIntent
-
-All dismissal (escape, outside click, timer expiry) must be routed via `NavigationIntent::Dismiss`.
+This RFC does not define:
+- overlay visuals or animations
+- rendering order within a surface
+- gesture recognition semantics
 
 ---
 
-## 4. Composition Stack Ownership
+## 3. Definitions
 
-- Compositor owns visual and hit-test order
-- NavigationHost owns projection and lifecycle
-- Overlay stack lives in a separate visual partition
-- Overlay tree does not exist within the main scene graph
+### Overlay
 
----
+A transient UI layer rendered above a base surface.
 
-## 5. Overlay Context Identity
+### Overlay Layer
 
-Overlays must declare:
-- Their anchor (optional)
-- Their modal group (optional)
-- Their dismissal policy:
-  - `on_escape`
-  - `on_click_outside`
-  - `explicit_only`
+A logical grouping of overlays with a defined priority and scope.
 
-Overlays with unresolved anchors are invalid projections and must fail resolution.
+### Hit-Test Authority
+
+The component responsible for determining which entity receives input at a given point.
 
 ---
 
-## 6. Forward and Reverse Composition Flow
+## 4. Authority Model
 
-- Projection of an overlay triggers compositor allocation
-- Host pushes overlay node with z-order and hit-test flags
-- Input fusion layer routes pointer/focus events
-- Overlay emits lifecycle events to host
-- On dismissal, host deallocates compositor slot
+### 4.1 Centralized Hit-Test Authority
 
----
+### INV-236-A1
 
-## 7. Multiroot and Isolation
+Hit-testing is owned by a centralized authority, not by widgets or surfaces.
 
-Overlays may not span across NavigationHost domains (see HAL-237). Each host is responsible for overlay isolation and cleanup.
+Widgets may declare:
+- hit-test geometry
+- interaction eligibility
 
-Modal overlays are scoped per host and must not block unrelated surfaces.
-
----
-
-## 8. Forbidden Patterns
-
-- `add_overlay(child)` from within a widget
-- Raw view construction injected into compositor
-- Focus-stealing via imperative `.focus()` on overlay entry
-- Overlays spawning other overlays without host projection
+Widgets must not:
+- short-circuit hit-testing
+- override routing decisions
 
 ---
 
-## 9. Status
+### 4.2 Overlay Supremacy
 
-Draft. To become Binding upon adoption.
+When an overlay is active, it has exclusive hit-test priority over underlying content within its bounds.
+
+### INV-236-A2
+
+Underlying surfaces must not receive hit-test queries through an active overlay.
+
+There is no "click-through" unless explicitly declared.
+
+---
+
+## 5. Overlay Composition Model
+
+### 5.1 Layer Ordering
+
+Overlay layers are ordered strictly above base surfaces.
+
+Within overlays:
+- ordering is explicit
+- no implicit z-index inference is allowed
+
+### INV-236-C1
+
+Overlay order must be deterministic and explicitly declared.
+
+---
+
+### 5.2 Single Active Overlay Stack
+
+At any moment:
+- there is at most one active overlay stack per interaction domain
+
+Nested overlays are allowed but must belong to the same stack.
+
+---
+
+## 6. Hit-Test Resolution Process
+
+Hit-test resolution proceeds in this order:
+1. Active overlay stack (top-down)
+2. Active surface (if no overlay consumes the event)
+3. No target (event ignored)
+
+### INV-236-H1
+
+Hit-testing must stop at the first consuming overlay.
+
+---
+
+## 7. Overlay and Focus Interaction
+
+Overlays establish their own focus domains.
+
+When an overlay becomes active:
+- focus is transferred into the overlay domain
+- underlying focus domains are suspended
+
+When an overlay is dismissed:
+- focus is restored according to RFC-HAL-235 rules
+
+---
+
+## 8. Input Routing Guarantees
+
+Once hit-testing resolves a target:
+- all input for that event is routed exclusively to that target
+- no secondary routing or bubbling across layers
+
+### INV-236-R1
+
+Overlay hit-test resolution fully determines input routing.
+
+---
+
+## 9. Navigation Interaction
+
+### 9.1 Overlay During Navigation
+
+Navigation events may:
+- dismiss overlays
+- invalidate overlay targets
+- reassign hit-test authority
+
+Overlay survival across navigation must be explicit.
+
+### INV-236-N1
+
+Overlays must not implicitly persist across navigation transitions.
+
+---
+
+### 9.2 Back Navigation
+
+Back navigation:
+- may dismiss the active overlay stack before affecting navigation state
+
+Ordering must be deterministic and declared.
+
+---
+
+## 10. Surface Interaction
+
+Overlays are surface-scoped.
+
+### INV-236-S1
+
+An overlay must not receive hit-tests if its owning surface is inactive or terminated.
+
+Surface destruction immediately invalidates all associated overlays.
+
+---
+
+## 11. Failure Handling
+
+If hit-test resolution yields no valid target:
+- the input event is ignored
+- no fallback target is selected
+
+Silent rerouting is forbidden.
+
+### INV-236-F1
+
+Hit-test failure must be explicit and terminal.
+
+---
+
+## 12. Forbidden Patterns
+
+### INV-236-F2
+
+No widget-local hit-test overrides.
+
+### INV-236-F3
+
+No compositor-driven hit-test heuristics.
+
+### INV-236-F4
+
+No implicit click-through overlays.
+
+### INV-236-F5
+
+No overlay persistence without declared ownership.
+
+---
+
+## 13. Non-Goals
+
+This RFC does not cover:
+- accessibility hit-testing
+- gesture arbitration
+- pointer capture semantics
+- drag-and-drop (see RFC-HAL-241)
+
+---
+
+## 14. Summary (Normative)
+
+- Overlays have explicit authority
+- Hit-testing is centralized
+- Overlays supersede surfaces
+- Focus and input are strictly scoped
+- Implicit behavior is forbidden

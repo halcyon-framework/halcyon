@@ -3,129 +3,242 @@
 **Status:** Draft (Binding upon adoption)
 **Layer:** Navigation Authority / UI Orchestration
 **Owner:** Core Architecture
-**Depends On:** RFC-HAL-228 through RFC-HAL-232
+**Depends On:** RFC-HAL-228, RFC-HAL-229, RFC-HAL-230, RFC-HAL-231, RFC-HAL-232
 **Applies To:** Wizard flows, multi-step surfaces, onboarding flows, guided progression systems
 
 ---
 
-## 0. Purpose
+## 1. Purpose
 
-This RFC defines the formal contract for any system that presents a sequence of projected UI steps, such as wizards, onboarding flows, setup dialogs, or tutorial sequences.
+This RFC defines a step-oriented progression contract for navigation-driven surfaces.
 
-It establishes a hosted step graph model where each step is:
-- A surface projected through NavigationHost
-- Declared statically or semi-dynamically
-- Progressed via guarded NavigationIntent
-- Resolved conditionally or sequentially
+It formalizes how multi-step UI flows (wizards, onboarding, guided processes) advance, regress, and terminate without embedding progression logic into widgets, compositor, or navigation resolution itself.
 
-This RFC bans control-owned progression logic and enforces application-level authority over step definition, gating, and transition.
-
----
-
-## 1. Motivation
-
-Common step-based UIs — wizards, installers, onboarding — frequently leak projection authority into widget-local logic. This leads to:
-- Local `.next()` / `.back()` methods bypassing guards
-- Internal surface construction outside NavigationHost
-- State-managed view trees rather than projection chains
-
-HAL-233 eliminates these patterns by making step-based navigation a declarative projection contract, subject to host and guard resolution.
+The goal is to:
+- make step progression explicit
+- keep navigation semantics authoritative
+- avoid ad-hoc "current step" flags scattered across UI code
 
 ---
 
-## 2. Terminology
+## 2. Scope
 
-- **Step Graph:** A directed graph or linear list of step nodes, each resolving to a NavigationPath.
-- **Step Node:** A declarative representation of a surface-bound step.
-- **Step Intent:** A NavigationIntent to move forward, backward, skip, or restart.
-- **Step Context:** Host-resolved data required for guard, projection, or precondition evaluation.
+This RFC governs:
+- step sequencing
+- forward / backward step transitions
+- completion and cancellation semantics
+- interaction between step progression and navigation paths
 
----
-
-## 3. Core Authority Model
-
-- Step graphs are declared, not built at runtime
-- Transitions occur via `NavigationIntent::NextStep`, `PreviousStep`, `SkipTo`, or `Restart`
-- Resolution is guard-gated (RFC-HAL-231)
-- Each step is a NavigationPath resolved through NavigationHost
-- Projection is stateless and host-controlled — not pushed by the widget
+This RFC does not define:
+- visual layout
+- animations
+- validation logic
+- data persistence
+- domain-specific step meaning
 
 ---
 
-## 4. Binding Invariants
+## 3. Definitions
 
-### INV-233-A: All steps are projected surfaces
+### Step
 
-Every step is resolved via a NavigationPath, not constructed or owned by a widget.
+A discrete, ordered stage in a progression flow, represented by a navigation node.
 
-### INV-233-B: Step transition is an application-level intent
+### Step Flow
 
-Progression must occur through dispatched NavigationIntent, not via method calls on controls.
+A navigation subtree representing an ordered progression of steps.
 
-### INV-233-C: Guards may block, skip, or fork transitions
+### Step Controller
 
-Steps are resolved conditionally. Guards may enforce preconditions, validation, or flow branching.
+An application-level component that requests step transitions.
 
-### INV-233-D: Step teardown policy must be declared
+### Completion
 
-Each step must specify its lifecycle: `persist`, `destroy_on_exit`, or `revalidate_on_return`.
+A terminal transition indicating successful end of the step flow.
 
-### INV-233-E: Step graphs are not runtime state machines
+### Cancellation
 
-Transition logic must not mutate internal UI state to switch views. NavigationHost governs the resolution chain.
-
----
-
-## 5. Required Application Integration
-
-Applications declaring step-based UIs must:
-1. Provide a declarative step graph structure
-2. Register it with the NavigationHost scope
-3. Declare all paths, labels, and optional guard hooks
-4. Drive progression via NavigationIntents only
-
-Widget-level `.advance()` or `.go_back()` APIs are illegal unless they dispatch proper NavigationIntent.
+A terminal transition indicating aborted progression.
 
 ---
 
-## 6. Supported Topologies
+## 4. Authority Model
 
-- **Linear Sequences** (e.g., Step 1 → Step 2 → Step 3)
-- **Forked Branches** (e.g., Path A → B1/B2 depending on input)
-- **Skippable Steps** (via guard or intent)
-- **Loopback Paths** (e.g., Retry flows)
+### 4.1 Navigation Authority
 
-All such flows must be declared statically, or semi-dynamically with revalidation at the guard level.
+### INV-233-A1
 
----
+NavigationHost remains the sole authority over navigation state.
 
-## 7. Implementation Notes
-
-- Step graphs may be plain data (Vec, DAG, etc.)
-- Transitions may be animated, but animation does not imply resolution authority
-- Guards may introspect global state, form state, or host bindings
-- Projection errors or blocked guards must return visible failure state or fallback surface
+Step progression does not bypass navigation resolution.
 
 ---
 
-## 8. Prohibited Patterns
+### 4.2 Step Control Authority
 
-- Inlined `match step_state { ... }` to swap views
-- `.set_current_step(x)` in widgets
-- View components holding references to other views
-- Manual instantiation of step surfaces
-- Local progression logic unaware of NavigationHost
+Step progression requests may originate from:
+- application logic
+- domain controllers
+- orchestration code
 
----
+Widgets may request progression but never execute it.
 
-## 9. Forward RFC Dependencies
+### INV-233-A2
 
-- HAL-234 (Lifecycle / Teardown) will define step disposal semantics
-- HAL-235 (Focus Routing) will govern entry focus per step
-- HAL-236 (Overlay Layer) may apply if steps spawn child surfaces
+Widgets must not mutate step state directly.
 
 ---
 
-## 10. Status
+### 4.3 Execution Authority
 
-Draft. To become Binding upon acceptance.
+Actual navigation changes resulting from step progression are executed by:
+- NavigationSurfaceOrchestrator
+
+Step logic never calls compositor APIs.
+
+---
+
+## 5. Step Representation
+
+Each step corresponds to:
+- a unique NavigationNodeId
+- a stable position within an ordered sequence
+
+The ordered list of steps is explicit, not inferred.
+
+### INV-233-S1
+
+Step order must be defined declaratively.
+
+---
+
+## 6. Legal Step Transitions
+
+### 6.1 Forward Progression
+
+A forward step transition:
+- moves from step N to step N+1
+- is represented as NavigateTo(step[N+1])
+
+### INV-233-T1
+
+Skipping steps implicitly is forbidden unless explicitly declared.
+
+---
+
+### 6.2 Backward Progression
+
+Backward transition:
+- moves from step N to step N-1
+- uses standard navigation back semantics
+
+No special "step back" API exists.
+
+---
+
+### 6.3 Jump Transitions
+
+Explicit jumps:
+- must be declared by the step controller
+- must target a valid step node
+
+### INV-233-T2
+
+Implicit jumps based on UI state are forbidden.
+
+---
+
+## 7. Completion Semantics
+
+Completion is modeled as:
+- navigation away from the step subtree
+- termination of all step-associated surfaces (per RFC-HAL-234)
+
+Completion:
+- must be explicit
+- must not leave residual step surfaces
+
+### INV-233-C1
+
+A completed step flow must leave no active step surfaces.
+
+---
+
+## 8. Cancellation Semantics
+
+Cancellation is modeled identically to completion but semantically distinct.
+
+Cancellation:
+- exits the step subtree
+- may return to a caller-defined node
+
+### INV-233-C2
+
+Cancellation must not partially complete the flow.
+
+---
+
+## 9. Surface Implications
+
+Step progression:
+- creates surfaces for new steps
+- deactivates or terminates surfaces for exited steps
+
+All surface lifecycle effects are delegated to:
+- NavigationSurfaceOrchestrator
+- governed by RFC-HAL-234
+
+### INV-233-S2
+
+Step logic must never manage surface visibility or destruction.
+
+---
+
+## 10. Failure Handling
+
+If a step transition is denied (guarded):
+- navigation state remains unchanged
+- no surface mutation occurs
+
+Step controllers must handle denial explicitly.
+
+---
+
+## 11. Forbidden Patterns
+
+### INV-233-F1
+
+No hidden step counters in widgets.
+
+### INV-233-F2
+
+No implicit "current step" derived from UI focus.
+
+### INV-233-F3
+
+No compositor-driven progression logic.
+
+### INV-233-F4
+
+No mutation of navigation path outside NavigationHost.
+
+---
+
+## 12. Non-Goals
+
+This RFC does not define:
+- validation rules
+- error messaging
+- async step loading
+- progress indicators
+- UX affordances
+
+---
+
+## 13. Summary (Normative)
+
+- Step progression is navigation-driven
+- Order is explicit and declarative
+- Execution is centralized
+- Widgets are request-only
+- Surfaces follow navigation, never lead it

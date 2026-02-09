@@ -1,130 +1,214 @@
 # RFC-HAL-234: Surface Lifecycle and Termination Authority
 
 **Status:** Draft (Binding upon adoption)
-**Layer:** Navigation Infrastructure / Projection Engine
+**Layer:** Navigation / Surface Orchestration Authority
 **Owner:** Core Architecture
-**Depends On:** RFC-HAL-228 through RFC-HAL-233
-**Applies To:** All projected surfaces, step flows, modal overlays, embedded navigation hierarchies
+**Depends On:** RFC-HAL-150, RFC-HAL-163, RFC-HAL-228
+**Enables:** RFC-HAL-233, RFC-HAL-235, RFC-HAL-236, RFC-HAL-237
 
 ---
 
-## 0. Purpose
+## 1. Purpose
 
-This RFC defines the legal lifecycle of all projected UI surfaces — from entry to termination — under NavigationHost governance.
+This RFC defines surface lifecycle and termination authority in Halcyon.
 
-It introduces termination authority and bans implicit or widget-local destruction of surfaces. It formalizes how surfaces are deactivated, removed, or persisted, and under what policies teardown, revalidation, and reentry may occur.
+It establishes:
+- which subsystem may request surface termination
+- which subsystem may execute surface termination
+- when termination is legal
+- when termination is forbidden
 
----
-
-## 1. Motivation
-
-With HAL-228–233 in place, all surface creation and progression are governed. However, surface termination remains ambiguous:
-- Who decides when a surface is removed?
-- What happens when a user navigates backward?
-- Should a dismissed overlay be destroyed or cached?
-- Can a surface be reentered with previous state?
-
-HAL-234 resolves this by defining explicit lifecycle modes and tying them to projection authority.
+This RFC explicitly prevents lifecycle logic from leaking into the compositor and prevents widgets, focus logic, or overlays from destroying surfaces.
 
 ---
 
-## 2. Lifecycle States
+## 2. Definitions
 
-Every projected surface transitions through the following states:
-- **Projected:** Resolved and actively rendered
-- **Active:** Receives input/focus
-- **Hidden:** Temporarily suppressed (e.g., overlay obscured)
-- **Terminated:** Permanently removed from the runtime
-- **Reentered:** Re-projected after prior termination or hiding
+### Surface
 
----
+A compositor-managed rendering unit identified by compositor::SurfaceId, hosting a scene subtree.
 
-## 3. Termination Authority
+### Navigation Surface
 
-Surfaces may only be terminated by one of the following:
-- `NavigationIntent::Pop`
-- Step completion with teardown policy = `destroy_on_exit`
-- Overlay dismissal resolved via NavigationHost
-- Application-level override via NavigationGuard
+A surface created as a result of navigation path resolution.
 
-Widgets may request termination (e.g., close button) but must dispatch an intent — they do not own lifecycle.
+### Orchestrator
+
+The NavigationSurfaceOrchestrator that translates navigation state changes into compositor mutations.
+
+### Termination
+
+Permanent destruction of a surface via Compositor::destroy_surface.
 
 ---
 
-## 4. Binding Invariants
+## 3. Authority Model
 
-### INV-234-A: Surfaces may not self-terminate
+### 3.1 Exclusive Execution Authority
 
-A widget may not destroy its own projection. All terminations are host-executed.
+### INV-234-A1
 
-### INV-234-B: All terminations are explicit
+Only the NavigationSurfaceOrchestrator may execute surface destruction.
 
-A surface cannot be removed via implicit state mutation, view replacement, or control-local logic.
+Execution is defined as calling:
+- Compositor::destroy_surface(...)
 
-### INV-234-C: Teardown behavior must be declared
-
-Each surface must declare one of:
-- `destroy_on_exit`
-- `persist_in_memory`
-- `revalidate_on_reentry`
-
-### INV-234-D: Back navigation is not surface-specific
-
-Back intent (`NavigationIntent::Pop`) unwinds projection stack, not component tree. Back logic must not be scoped to a widget.
-
-### INV-234-E: All surface exits must be audit-traceable
-
-Termination must leave a trace in host state or audit log for post-hoc resolution validation.
+No other subsystem may call this for navigation-managed surfaces.
 
 ---
 
-## 5. Teardown Policies
+### 3.2 Request Authority
 
-Each surface must be bound to a teardown mode:
+The following subsystems may request termination:
 
-| Mode | Description |
-|------|-------------|
-| `destroy_on_exit` | Drops surface state and memory immediately on termination |
-| `persist_in_memory` | Keeps surface in memory for fast reentry (used in wizards) |
-| `revalidate_on_reentry` | Keeps state but re-triggers guards and projections |
+| Subsystem | May Request | Notes |
+|---|---|---|
+| NavigationHost | Yes | Via navigation path change |
+| Step Controller (RFC-233) | Yes | Semantic only |
+| Application Layer | Yes | Through navigation intents |
+| Focus System | No | Explicitly forbidden |
+| Widget Layer | No | Explicitly forbidden |
+| Compositor | No | No semantic knowledge |
 
----
+### INV-234-A2
 
-## 6. Backstack Resolution Model
-
-The NavigationHost maintains a projection stack. Popping a surface:
-- Removes its entry
-- Triggers teardown policy
-- Emits a lifecycle event (optional)
-- Resolves to prior surface unless blocked by guard
-
-Widgets may not manage this stack directly.
+A request to terminate a surface does not imply execution.
 
 ---
 
-## 7. UI Overlay and Embedded Surface Notes
+## 4. Lifecycle States
 
-- Modal dialogs are terminated via `NavigationIntent::Dismiss`
-- Overlays that host internal views (coachmarks, tooltips) must also declare teardown policy
-- Embedded navigation contexts (e.g., wizard inside a surface) must comply recursively
+Each navigation-managed surface is in exactly one lifecycle state:
 
----
+Created -> Active -> Inactive -> Terminating -> Destroyed
 
-## 8. Violations and Forbidden Patterns
+### State Semantics
 
-- `self.terminate()` or similar logic in a control
-- View switching via `Some(self.state)` replacing surface identity
-- Silent drop of a surface due to local state mutation
-- Bypassing teardown policies via unmount hacks
+- **Created** — Surface exists in compositor but is not visible.
+- **Active** — Surface is visible and corresponds to the current navigation node.
+- **Inactive** — Surface exists but is hidden (ancestor surfaces).
+- **Terminating** — Surface is scheduled for destruction; no interaction allowed.
+- **Destroyed** — Surface no longer exists in compositor.
 
----
+### INV-234-S1
 
-## 9. Forward Enforcement
-
-Future RFCs (e.g., HAL-237 Multiroot) must honor HAL-234's lifecycle law. All navigation systems layered above or below must delegate lifecycle enforcement back to the host.
+A destroyed surface must never re-enter any other state.
 
 ---
 
-## 10. Status
+## 5. Legal Termination Conditions
 
-Draft. To become Binding upon adoption.
+Termination is legal only if all conditions hold:
+1. Surface is not the root surface
+2. Surface is not present in the new navigation path
+3. Surface is not hosting an active overlay
+4. Surface is not the current active surface
+
+### INV-234-T1
+
+If any condition fails, termination is forbidden.
+
+---
+
+## 6. Termination Triggers
+
+### 6.1 Navigation Path Shrink
+
+When navigation path transitions from:
+
+`[A, B, C, D] -> [A, B]`
+
+Surfaces corresponding to C and D become eligible for termination.
+
+Execution:
+- performed only by the orchestrator
+- ordered from deepest to shallowest
+
+---
+
+### 6.2 Redirected Navigation
+
+When a redirect replaces a target node:
+
+`NavigateTo(X) -> RedirectTo(Y)`
+
+Any surface created for X must not survive.
+
+### INV-234-T2
+
+No "ghost" surfaces may exist for redirected nodes.
+
+---
+
+## 7. Explicitly Forbidden Behaviors
+
+### Hard Prohibitions
+
+### INV-234-F1
+
+Widgets must never destroy surfaces.
+
+### INV-234-F2
+
+Focus routing must never destroy surfaces.
+
+### INV-234-F3
+
+Overlays must never destroy parent surfaces.
+
+### INV-234-F4
+
+Compositor must never infer lifecycle decisions.
+
+### INV-234-F5
+
+NavigationHost must not call compositor APIs.
+
+---
+
+## 8. Compositor Boundary Guarantee
+
+This RFC does not add:
+- lifecycle state to compositor
+- semantic flags to compositor
+- navigation knowledge to compositor
+
+The compositor remains mechanical only.
+
+All lifecycle authority lives above it.
+
+### INV-234-C1
+
+Violation of compositor semantic-freedom is a hard architectural failure.
+
+---
+
+## 9. Observability (Read-Only)
+
+Allowed read-only queries:
+- active surface id
+- surface existence
+- surface visibility
+
+No subsystem may infer lifecycle transitions from compositor state alone.
+
+---
+
+## 10. Non-Goals
+
+This RFC does not define:
+- animation
+- visual transitions
+- timing
+- resource cleanup policies
+- OS-level windowing behavior
+
+---
+
+## 11. Summary (Normative)
+
+- NavigationSurfaceOrchestrator is the sole execution authority
+- NavigationHost is semantic only
+- Termination is explicit, ordered, and constrained
+- Compositor remains purely mechanical
+- Lifecycle leaks are structurally forbidden

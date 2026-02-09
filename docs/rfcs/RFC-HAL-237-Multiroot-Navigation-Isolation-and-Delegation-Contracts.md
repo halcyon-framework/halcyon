@@ -1,120 +1,225 @@
 # RFC-HAL-237: Multiroot Navigation Isolation and Delegation Contracts
 
 **Status:** Draft (Binding upon adoption)
-**Layer:** NavigationHost Infrastructure / Domain Isolation
+**Layer:** Navigation Authority / Application Orchestration
 **Owner:** Core Architecture
-**Depends On:** RFC-HAL-228 through HAL-236
-**Applies To:** Embedded applications, inspector panels, dashboards, previews, multiroot surface domains
+**Depends On:** RFC-HAL-002, RFC-HAL-228, RFC-HAL-229, RFC-HAL-231, RFC-HAL-232, RFC-HAL-235
+**Applies To:** Multi-pane applications, split views, embedded workflows, inspectors, tool panels, nested navigation contexts
 
 ---
 
-## 0. Purpose
+## 1. Purpose
 
-This RFC defines how multiple NavigationHost instances may coexist in the runtime without violating projection authority, surface lifecycle, or input/focus isolation.
+This RFC defines multiroot navigation isolation and delegation in Halcyon.
 
-It introduces Multiroot Isolation Contracts and Delegation Semantics, preventing navigation contamination or cross-domain leakage.
+It formalizes how multiple navigation roots can coexist within a single application, how they are isolated from one another, and how (and when) navigation authority may be delegated across roots.
 
----
-
-## 1. Motivation
-
-Advanced Halcyon use cases require embedding or layering:
-- In-app preview surfaces
-- Embedded editors
-- Inspector panels with local navigation
-- Nested apps inside a dashboard
-
-Each must maintain its own independent navigation stack while still interoperating under global input, layout, and rendering contracts.
+The objective is to prevent:
+- accidental cross-root navigation
+- implicit coupling between unrelated UI regions
+- global back-stack corruption
 
 ---
 
-## 2. Multiroot Authority Model
+## 2. Scope
 
-Each NavigationHost instance defines a navigation domain. Within a domain:
-- All surfaces are governed by a single projection + guard system
-- All inputs are routed locally unless explicitly delegated
-- Lifecycle and overlays are scoped
+This RFC governs:
+- definition of navigation roots
+- isolation guarantees between roots
+- explicit delegation contracts
+- interaction between roots and focus / overlays
 
-No implicit cross-host projection is permitted.
-
----
-
-## 3. Binding Invariants
-
-### INV-237-A: Navigation domains are isolated by default
-
-No surface, input, or projection may cross NavigationHost boundaries without explicit delegation.
-
-### INV-237-B: Input events are routed per host
-
-Focus, pointer, and keyboard input are scoped to the active NavigationHost unless delegated through the input fusion layer.
-
-### INV-237-C: Surface projection is scoped
-
-A surface projected by Host A cannot resolve paths in Host B.
-
-### INV-237-D: Delegation requires contract
-
-Host A may delegate resolution to Host B only via an explicit contract. The delegated host must be declared and scoped.
-
-### INV-237-E: Overlays are local
-
-Overlay stacks are per-domain. Modal overlays must not span hosts.
-
-### INV-237-F: NavigationIntents are non-global
-
-A NavigationIntent must be scoped to its origin host. Forwarding or rebinding across domains is illegal unless delegated.
+This RFC does not define:
+- surface rendering
+- layout composition
+- widget-level navigation triggers
 
 ---
 
-## 4. Use Cases and Topologies
+## 3. Definitions
 
-- **Split Navigation:** Application with independent left and right panels, each with its own surface stack
-- **Embedded Inspector:** Widget or view projects a nested NavigationHost for editing context
-- **Live Preview Surface:** NavigationHost used to simulate sub-app navigation in parallel to the real one
-- **Popup with Local Flow:** Dialog or overlay projects its own surface graph for contained progression
+### Navigation Root
 
----
+An independent navigation authority managing its own navigation state and history.
 
-## 5. Delegation Contracts
+### Root Domain
 
-Hosts may establish delegation rules via:
-- Registered delegation handlers
-- Scoped bridge paths (e.g., `/app/editor/preview`)
-- Guard-level approval of cross-domain intents
+The scope within which a navigation root is authoritative.
 
-Delegation is always application-defined. No implicit fallthrough.
+### Delegation
+
+An explicit handoff of navigation authority from one root to another.
 
 ---
 
-## 6. Enforcement Mechanisms
+## 4. Root Isolation Model
 
-- NavigationHost registry must track all active domains
-- Host ID is bound to all paths and intents
-- Input fusion layer must isolate per-domain focus/input channels
-- Surface graph and overlay stack are scoped to each host instance
+### 4.1 Independent State
 
----
+Each navigation root owns:
+- its own NavigationHost
+- its own navigation path
+- its own guard configuration
 
-## 7. Forbidden Patterns
+### INV-237-A1
 
-- A surface resolving `/some/path` globally without host context
-- Cross-host view injection
-- Overlay spawned by Host A projected inside Host B
-- Global NavigationIntent dispatch without scoping
-- Multiroot widget hierarchy mixing unrelated hosts
+Navigation state must not be shared across roots.
 
 ---
 
-## 8. Future Extensions
+### 4.2 No Implicit Cross-Root Effects
 
-- Cross-host undo/redo contracts
-- Multiroot state synchronization
-- Global search with scoped projection
-- Host federation model for runtime shell environments
+Navigation events in one root must not:
+- modify another root's state
+- trigger surface changes in another root
+- affect another root's history
+
+### INV-237-A2
+
+Cross-root navigation is forbidden without delegation.
 
 ---
 
-## 9. Status
+## 5. Root Identification
 
-Draft. To become Binding upon adoption.
+Each navigation root must have:
+- a stable root identifier
+- a well-defined ownership boundary
+
+Root identity must be explicit and durable for the lifetime of the root.
+
+---
+
+## 6. Delegation Contracts
+
+### 6.1 Explicit Delegation Only
+
+Delegation must be:
+- explicitly declared
+- unidirectional
+- bounded in scope
+
+### INV-237-D1
+
+Implicit delegation is forbidden.
+
+---
+
+### 6.2 Delegation Trigger
+
+Delegation may occur only through:
+- explicit navigation intents
+- application-level orchestration
+
+Widgets must not directly delegate navigation authority.
+
+---
+
+### 6.3 Delegation Semantics
+
+When delegation occurs:
+- the source root suspends navigation
+- the target root becomes active
+- no state merging occurs
+
+Delegation is not inheritance.
+
+---
+
+## 7. Back Navigation Rules
+
+Back navigation is root-local.
+
+### INV-237-B1
+
+A back action affects only the currently active root.
+
+Cross-root back traversal is forbidden unless explicitly delegated.
+
+---
+
+## 8. Focus and Input Interaction
+
+Focus routing follows the active navigation root.
+
+When delegation occurs:
+- focus is transferred to the target root
+- source root focus is suspended
+
+This must align with RFC-HAL-235.
+
+---
+
+## 9. Overlay Interaction
+
+Overlays are scoped to their owning root.
+
+### INV-237-O1
+
+An overlay must not outlive its navigation root.
+
+Delegation must either:
+- dismiss overlays
+- or explicitly rebind them to the target root
+
+---
+
+## 10. Lifecycle and Termination
+
+When a navigation root is terminated:
+- all associated navigation state is discarded
+- all associated overlays are invalidated
+- no delegation may occur afterward
+
+Root termination is final.
+
+---
+
+## 11. Failure Handling
+
+If a navigation intent targets an inactive or terminated root:
+- the intent must be rejected
+- no fallback root may be chosen
+
+### INV-237-F1
+
+Navigation failure must be explicit.
+
+---
+
+## 12. Forbidden Patterns
+
+### INV-237-F2
+
+No global navigation stack.
+
+### INV-237-F3
+
+No shared guards across roots.
+
+### INV-237-F4
+
+No widget-driven root switching.
+
+### INV-237-F5
+
+No implicit root activation.
+
+---
+
+## 13. Non-Goals
+
+This RFC does not address:
+- window management
+- cross-process navigation
+- persistence or restoration of roots
+
+---
+
+## 14. Summary (Normative)
+
+- Navigation roots are isolated
+- Authority does not bleed across roots
+- Delegation is explicit and constrained
+- Back navigation is root-local
+- Lifecycle boundaries are strict
