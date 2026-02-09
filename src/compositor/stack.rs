@@ -185,6 +185,37 @@ impl SurfaceStack {
         }
     }
 
+    /// Apply navigation projection data and produce a projected surface view.
+    ///
+    /// Resolves navigation surface IDs to descriptors in the exact order provided.
+    /// Active, overlay, and focused surface fields are passed through verbatim.
+    /// SurfaceStack does not retain any projection data.
+    ///
+    /// RFC-HAL-246 consumption entry point. Zero navigation imports.
+    /// Zero inference. Zero stored state.
+    pub fn apply_projection(
+        &self,
+        navigation_surfaces: &[SurfaceId],
+        active_surface: Option<SurfaceId>,
+        overlay_surfaces: &[SurfaceId],
+        focused_surface: Option<SurfaceId>,
+    ) -> ProjectedSurfaceView {
+        let resolved: Vec<SurfaceDescriptor<BaseSurfaceTag>> = navigation_surfaces
+            .iter()
+            .filter_map(|id| {
+                self.get_state(*id)
+                    .filter(|s| s.is_base())
+                    .map(|s| s.to_descriptor())
+            })
+            .collect();
+        ProjectedSurfaceView {
+            navigation_surfaces: resolved,
+            active_surface,
+            overlay_surfaces: overlay_surfaces.to_vec(),
+            focused_surface,
+        }
+    }
+
     /// Get a snapshot of the surface stack for rendering (BaseContract).
     ///
     /// The snapshot is an immutable, ordered list of BASE surface descriptors only.
@@ -361,6 +392,26 @@ impl SurfaceStack {
             self.needs_sort = false;
         }
     }
+}
+
+/// Navigation-projected view of compositor surfaces.
+///
+/// Produced by `SurfaceStack::apply_projection()`. Resolves surface IDs to
+/// descriptors in the exact order provided by the caller. No reordering.
+/// No inference. No field recomputation. Not retained by SurfaceStack.
+///
+/// RFC-HAL-246: Zero authority. Read-only. Zero navigation imports.
+#[derive(Debug, Clone)]
+pub struct ProjectedSurfaceView {
+    /// Navigation surfaces resolved to descriptors in projection order.
+    /// Unresolvable IDs are silently skipped (surface may have been destroyed).
+    pub navigation_surfaces: Vec<SurfaceDescriptor<BaseSurfaceTag>>,
+    /// Active navigation surface. Passed through verbatim from projection.
+    pub active_surface: Option<SurfaceId>,
+    /// Overlay surface IDs in projection order. Passed through verbatim.
+    pub overlay_surfaces: Vec<SurfaceId>,
+    /// Focused surface. Passed through verbatim from projection.
+    pub focused_surface: Option<SurfaceId>,
 }
 
 /// Immutable snapshot of the surface stack.

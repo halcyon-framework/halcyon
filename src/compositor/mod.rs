@@ -61,7 +61,7 @@ pub use contract::{
     AssertBaseContract, AssertMultiSurfaceContract, BaseContract, Contract, Contracted,
     MultiSurfaceContract, SceneKey, assert_base_contract_surface_count,
 };
-pub use stack::SurfaceStackSnapshot;
+pub use stack::{ProjectedSurfaceView, SurfaceStackSnapshot};
 pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
 
 // RFC-HAL-081B: Surface role type exports (type-level enforcement)
@@ -198,6 +198,28 @@ impl Compositor {
     /// SceneGraph nodes. Ownership remains with the scene producer.
     pub fn set_surface_scene_key(&mut self, id: SurfaceId, scene_key: SceneKey) {
         self.stack.set_scene_key(id, scene_key);
+    }
+
+    /// Apply navigation projection data and produce a projected surface view.
+    ///
+    /// Resolves navigation surface IDs to descriptors in the exact order provided.
+    /// Active, overlay, and focused surface fields are passed through verbatim.
+    /// SurfaceStack does not retain any projection data.
+    ///
+    /// RFC-HAL-246 consumption entry point. Zero navigation imports.
+    pub fn apply_projection(
+        &self,
+        navigation_surfaces: &[SurfaceId],
+        active_surface: Option<SurfaceId>,
+        overlay_surfaces: &[SurfaceId],
+        focused_surface: Option<SurfaceId>,
+    ) -> ProjectedSurfaceView {
+        self.stack.apply_projection(
+            navigation_surfaces,
+            active_surface,
+            overlay_surfaces,
+            focused_surface,
+        )
     }
 
     /// Get a snapshot of the surface stack for rendering (BaseContract).
