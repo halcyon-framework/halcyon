@@ -72,6 +72,17 @@ pub enum FocusTransition {
     Cleared,
 }
 
+/// Overlay kind for navigation-scoped overlay surfaces (RFC-HAL-236).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayKind {
+    Modal,
+    Popover,
+    ContextMenu,
+}
+
+/// Z-index base for overlay surfaces. Always above navigation surfaces.
+const OVERLAY_Z_BASE: i32 = 1000;
+
 /// Why a navigation-owned surface was terminated (RFC-HAL-234).
 /// Orchestrator-local: not exposed to compositor. Used for enforcement and diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +95,10 @@ pub enum SurfaceTerminationReason {
     RootReset,
     /// Host teardown (future: explicit orchestrator shutdown).
     HostTeardown,
+    /// Overlay explicitly closed via close_overlay() (RFC-HAL-236).
+    OverlayClosed,
+    /// Overlay auto-terminated by navigation path change (RFC-HAL-236 INV-236-N1).
+    OverlayReplaced,
 }
 
 /// Result of an orchestrated navigation dispatch.
@@ -110,6 +125,7 @@ pub struct NavigationSurfaceOrchestrator {
     node_surface_map: HashMap<NavigationNodeId, CompositorSurfaceId>,
     active_surface: Option<CompositorSurfaceId>,
     focused_surface: Option<CompositorSurfaceId>,
+    overlay_stack: Vec<(CompositorSurfaceId, OverlayKind)>,
     scene_key_allocator: Box<dyn SceneKeyAllocator>,
     viewport: RectF,
 }
@@ -127,6 +143,7 @@ impl NavigationSurfaceOrchestrator {
             node_surface_map: HashMap::new(),
             active_surface: None,
             focused_surface: None,
+            overlay_stack: Vec::new(),
             scene_key_allocator,
             viewport,
         };
@@ -165,21 +182,40 @@ impl NavigationSurfaceOrchestrator {
         let old_focused = self.focused_surface;
         let decision = self.nav_host.decide(intent);
 
-        let (step_transition, terminated_surfaces) = if decision != NavigationDecision::Deny {
+        let (step_transition, mut terminated_surfaces) = if decision != NavigationDecision::Deny {
             let new_path = self.nav_host.path().to_vec();
             self.reconcile_surfaces(&old_path, &new_path, compositor)
         } else {
             (StepTransition::NoOp, Vec::new())
         };
 
-        // Derive focus transition deterministically (RFC-HAL-235).
+        // Auto-terminate overlays on path change (RFC-HAL-236 INV-236-N1).
+        if decision != NavigationDecision::Deny && step_transition != StepTransition::NoOp {
+            let overlay_surfaces: Vec<CompositorSurfaceId> =
+                self.overlay_stack.drain(..).map(|(id, _)| id).collect();
+            for surface_id in overlay_surfaces {
+                terminated_surfaces.push(self.terminate_surface(
+                    surface_id,
+                    SurfaceTerminationReason::OverlayReplaced,
+                    compositor,
+                ));
+            }
+        }
+
+        // Derive focus transition deterministically (RFC-HAL-235, RFC-HAL-236).
         let focus_transition = if decision == NavigationDecision::Deny {
             None
         } else {
-            let new_focused = self.active_surface;
+            let new_focused = if self.overlay_stack.is_empty() {
+                self.active_surface
+            } else {
+                self.overlay_stack.last().map(|(id, _)| *id)
+            };
             self.focused_surface = new_focused;
-            // INV-235-02: Focus always follows the active navigation surface.
-            debug_assert_eq!(self.focused_surface, self.active_surface);
+            if self.overlay_stack.is_empty() {
+                // INV-235-02: Focus always follows the active navigation surface (when no overlays).
+                debug_assert_eq!(self.focused_surface, self.active_surface);
+            }
             Self::derive_focus_transition(old_focused, new_focused)
         };
 
@@ -208,21 +244,40 @@ impl NavigationSurfaceOrchestrator {
         let old_focused = self.focused_surface;
         let decision = self.nav_host.decide_with_context(intent, context);
 
-        let (step_transition, terminated_surfaces) = if decision != NavigationDecision::Deny {
+        let (step_transition, mut terminated_surfaces) = if decision != NavigationDecision::Deny {
             let new_path = self.nav_host.path().to_vec();
             self.reconcile_surfaces(&old_path, &new_path, compositor)
         } else {
             (StepTransition::NoOp, Vec::new())
         };
 
-        // Derive focus transition deterministically (RFC-HAL-235).
+        // Auto-terminate overlays on path change (RFC-HAL-236 INV-236-N1).
+        if decision != NavigationDecision::Deny && step_transition != StepTransition::NoOp {
+            let overlay_surfaces: Vec<CompositorSurfaceId> =
+                self.overlay_stack.drain(..).map(|(id, _)| id).collect();
+            for surface_id in overlay_surfaces {
+                terminated_surfaces.push(self.terminate_surface(
+                    surface_id,
+                    SurfaceTerminationReason::OverlayReplaced,
+                    compositor,
+                ));
+            }
+        }
+
+        // Derive focus transition deterministically (RFC-HAL-235, RFC-HAL-236).
         let focus_transition = if decision == NavigationDecision::Deny {
             None
         } else {
-            let new_focused = self.active_surface;
+            let new_focused = if self.overlay_stack.is_empty() {
+                self.active_surface
+            } else {
+                self.overlay_stack.last().map(|(id, _)| *id)
+            };
             self.focused_surface = new_focused;
-            // INV-235-02: Focus always follows the active navigation surface.
-            debug_assert_eq!(self.focused_surface, self.active_surface);
+            if self.overlay_stack.is_empty() {
+                // INV-235-02: Focus always follows the active navigation surface (when no overlays).
+                debug_assert_eq!(self.focused_surface, self.active_surface);
+            }
             Self::derive_focus_transition(old_focused, new_focused)
         };
 
@@ -276,6 +331,58 @@ impl NavigationSurfaceOrchestrator {
     /// Always follows the active navigation surface.
     pub fn focused_surface(&self) -> Option<CompositorSurfaceId> {
         self.focused_surface
+    }
+
+    /// Open an overlay surface above the active navigation surface (RFC-HAL-236).
+    /// Overlay is pushed onto the LIFO overlay stack. Focus transfers to overlay.
+    pub fn open_overlay(
+        &mut self,
+        kind: OverlayKind,
+        compositor: &mut Compositor,
+    ) -> CompositorSurfaceId {
+        let scene_key = self.scene_key_allocator.allocate();
+        let z = OVERLAY_Z_BASE + self.overlay_stack.len() as i32;
+        let surface_id = compositor.create_surface(z, self.viewport, scene_key);
+        compositor.set_surface_visibility(surface_id, SurfaceVisibility::Visible);
+        self.overlay_stack.push((surface_id, kind));
+        self.focused_surface = Some(surface_id);
+        surface_id
+    }
+
+    /// Close an overlay surface. Destroyed through the lifecycle choke point (RFC-HAL-234).
+    /// Returns the terminated surface and reason, or None if surface not in overlay stack.
+    pub fn close_overlay(
+        &mut self,
+        surface_id: CompositorSurfaceId,
+        compositor: &mut Compositor,
+    ) -> Option<(CompositorSurfaceId, SurfaceTerminationReason)> {
+        let pos = self
+            .overlay_stack
+            .iter()
+            .position(|(id, _)| *id == surface_id)?;
+        self.overlay_stack.remove(pos);
+        let terminated = self.terminate_surface(
+            surface_id,
+            SurfaceTerminationReason::OverlayClosed,
+            compositor,
+        );
+        // Focus to new top overlay, or active navigation surface if no overlays remain.
+        self.focused_surface = if let Some(&(top_id, _)) = self.overlay_stack.last() {
+            Some(top_id)
+        } else {
+            self.active_surface
+        };
+        Some(terminated)
+    }
+
+    /// Read-only: topmost overlay surface (RFC-HAL-236).
+    pub fn active_overlay(&self) -> Option<CompositorSurfaceId> {
+        self.overlay_stack.last().map(|(id, _)| *id)
+    }
+
+    /// Read-only: number of overlays in the stack (RFC-HAL-236).
+    pub fn overlay_stack_depth(&self) -> usize {
+        self.overlay_stack.len()
     }
 
     /// Derive focus transition from old/new focused surface (RFC-HAL-235).
