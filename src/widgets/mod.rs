@@ -15,6 +15,7 @@
 // =============================================================================
 
 pub mod action_palette;
+pub mod breadcrumbs;
 pub mod busy_indicator;
 pub mod button;
 pub mod checkbox;
@@ -73,3 +74,6 @@ pub use list_view::ListView;
 
 // RFC-HAL-219: TabBar (Pure Navigation Selector)
 pub use tab_bar::{TabBar, TabId};
+
+// RFC-HAL-220: Breadcrumbs (Navigation Path Control)
+pub use breadcrumbs::{Breadcrumbs, CrumbId};

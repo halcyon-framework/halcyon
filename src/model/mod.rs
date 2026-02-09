@@ -1,5 +1,6 @@
 //! Model layer for UI-agnostic data structures and controllers.
 
+pub mod breadcrumbs;
 pub mod collapsible_section;
 pub mod context_menu;
 pub mod default_selection_resolver;
