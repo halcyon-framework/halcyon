@@ -66,6 +66,21 @@ impl NavigationGuard for InfiniteReplaceGuard {
     }
 }
 
+/// Denies all navigation.
+struct DenyAllGuard;
+
+impl NavigationGuard for DenyAllGuard {
+    fn evaluate(
+        &self,
+        _intent: &NavigationIntent,
+        _from: &NavigationState,
+        _to: &NavigationState,
+        _context: Option<&dyn Any>,
+    ) -> GuardDecision {
+        GuardDecision::Deny
+    }
+}
+
 // --- Tests ---
 
 // 1. Deny blocks Back without state change (INV-NG-231-04)
@@ -146,62 +161,28 @@ fn replacewith_loop_cap_fails_safe() {
     assert_eq!(host.path(), path_before.as_slice());
 }
 
-// --- Authority bridge guards ---
-
-/// Denies all navigation.
-struct DenyAllGuard;
-
-impl NavigationGuard for DenyAllGuard {
-    fn evaluate(
-        &self,
-        _intent: &NavigationIntent,
-        _from: &NavigationState,
-        _to: &NavigationState,
-        _context: Option<&dyn Any>,
-    ) -> GuardDecision {
-        GuardDecision::Deny
-    }
-}
-
-// 5. Surface creation requires NavigationHost approval — bypass impossible (INV-BRIDGE-01)
+// 5. decide() is semantic-only: returns decisions without surface state (INV-NG-231-07)
 #[test]
-fn surface_creation_requires_navigation_host_approval() {
+fn decide_is_semantic_only() {
     let mut host = NavigationHost::new(nid(1));
 
-    // Root surface exists
-    assert_eq!(host.surfaces().len(), 1);
-
-    // Install deny-all guard: no surface can be created
+    // Deny: no state change
     host.set_guard(Box::new(DenyAllGuard));
-    let decision = host.request(NavigationIntent::NavigateTo(nid(2)));
-    assert!(matches!(decision, NavigationDecision::Deny));
-
-    // No surface created, no state change (INV-BRIDGE-03)
-    assert_eq!(host.surfaces().len(), 1);
+    let decision = host.decide(NavigationIntent::NavigateTo(nid(2)));
+    assert_eq!(decision, NavigationDecision::Deny);
     assert_eq!(host.current(), nid(1));
+    assert_eq!(host.path(), &[nid(1)]);
 
-    // Clear guard: request succeeds, surface created
+    // Clear guard: Allow succeeds, state changes
     host.clear_guard();
-    let decision = host.request(NavigationIntent::NavigateTo(nid(2)));
-    match decision {
-        NavigationDecision::Allow(handle) => {
-            assert_eq!(handle.node, nid(2));
-        }
-        _ => panic!("Expected NavigationDecision::Allow"),
-    }
-
-    // Surface created (INV-BRIDGE-02)
-    assert_eq!(host.surfaces().len(), 2);
+    let decision = host.decide(NavigationIntent::NavigateTo(nid(2)));
+    assert_eq!(decision, NavigationDecision::Allow);
     assert_eq!(host.current(), nid(2));
+    assert_eq!(host.path(), &[nid(1), nid(2)]);
 
-    // Back via request: surface popped
-    let decision = host.request(NavigationIntent::NavigateBack);
-    match decision {
-        NavigationDecision::Allow(handle) => {
-            assert_eq!(handle.node, nid(1));
-        }
-        _ => panic!("Expected NavigationDecision::Allow"),
-    }
-    assert_eq!(host.surfaces().len(), 1);
+    // Back
+    let decision = host.decide(NavigationIntent::NavigateBack);
+    assert_eq!(decision, NavigationDecision::Allow);
     assert_eq!(host.current(), nid(1));
+    assert_eq!(host.path(), &[nid(1)]);
 }
