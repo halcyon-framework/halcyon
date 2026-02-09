@@ -80,8 +80,17 @@ pub enum OverlayKind {
     ContextMenu,
 }
 
-/// Z-index base for overlay surfaces. Always above navigation surfaces.
-const OVERLAY_Z_BASE: i32 = 1000;
+/// Per-root z-band size. Each root gets Z_BAND_SIZE z-indices for navigation + overlay surfaces (RFC-HAL-237).
+const Z_BAND_SIZE: i32 = 1000;
+
+/// Offset within a root's z-band where overlay surfaces begin.
+/// Navigation surfaces: [z_base, z_base + OVERLAY_Z_OFFSET)
+/// Overlay surfaces: [z_base + OVERLAY_Z_OFFSET, z_base + Z_BAND_SIZE)
+const OVERLAY_Z_OFFSET: i32 = 500;
+
+/// Unique identifier for a navigation root in a multiroot registry (RFC-HAL-237).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct NavigationRootId(pub u32);
 
 /// Why a navigation-owned surface was terminated (RFC-HAL-234).
 /// Orchestrator-local: not exposed to compositor. Used for enforcement and diagnostics.
@@ -126,6 +135,7 @@ pub struct NavigationSurfaceOrchestrator {
     active_surface: Option<CompositorSurfaceId>,
     focused_surface: Option<CompositorSurfaceId>,
     overlay_stack: Vec<(CompositorSurfaceId, OverlayKind)>,
+    z_base: i32,
     scene_key_allocator: Box<dyn SceneKeyAllocator>,
     viewport: RectF,
 }
@@ -138,12 +148,25 @@ impl NavigationSurfaceOrchestrator {
         compositor: &mut Compositor,
         scene_key_allocator: Box<dyn SceneKeyAllocator>,
     ) -> Self {
+        Self::new_with_z_base(nav_host, viewport, compositor, scene_key_allocator, 0)
+    }
+
+    /// Create orchestrator with explicit z-band base (RFC-HAL-237).
+    /// Used by NavigationRootRegistry to partition z-index space across roots.
+    fn new_with_z_base(
+        nav_host: NavigationHost,
+        viewport: RectF,
+        compositor: &mut Compositor,
+        scene_key_allocator: Box<dyn SceneKeyAllocator>,
+        z_base: i32,
+    ) -> Self {
         let mut orchestrator = Self {
             nav_host,
             node_surface_map: HashMap::new(),
             active_surface: None,
             focused_surface: None,
             overlay_stack: Vec::new(),
+            z_base,
             scene_key_allocator,
             viewport,
         };
@@ -153,7 +176,7 @@ impl NavigationSurfaceOrchestrator {
         let last_idx = initial_path.len().saturating_sub(1);
         for (depth, node) in initial_path.iter().enumerate() {
             let scene_key = orchestrator.scene_key_allocator.allocate();
-            let surface_id = compositor.create_surface(depth as i32, viewport, scene_key);
+            let surface_id = compositor.create_surface(z_base + depth as i32, viewport, scene_key);
             let vis = if depth == last_idx {
                 SurfaceVisibility::Visible
             } else {
@@ -341,7 +364,7 @@ impl NavigationSurfaceOrchestrator {
         compositor: &mut Compositor,
     ) -> CompositorSurfaceId {
         let scene_key = self.scene_key_allocator.allocate();
-        let z = OVERLAY_Z_BASE + self.overlay_stack.len() as i32;
+        let z = self.z_base + OVERLAY_Z_OFFSET + self.overlay_stack.len() as i32;
         let surface_id = compositor.create_surface(z, self.viewport, scene_key);
         compositor.set_surface_visibility(surface_id, SurfaceVisibility::Visible);
         self.overlay_stack.push((surface_id, kind));
@@ -383,6 +406,41 @@ impl NavigationSurfaceOrchestrator {
     /// Read-only: number of overlays in the stack (RFC-HAL-236).
     pub fn overlay_stack_depth(&self) -> usize {
         self.overlay_stack.len()
+    }
+
+    /// Teardown: terminate all owned surfaces (overlays + navigation) through the choke point.
+    /// Used by NavigationRootRegistry::destroy_root() (RFC-HAL-237).
+    fn teardown(
+        &mut self,
+        compositor: &mut Compositor,
+    ) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
+        let mut terminated = Vec::new();
+
+        // Terminate overlays first (LIFO).
+        let overlay_surfaces: Vec<CompositorSurfaceId> =
+            self.overlay_stack.drain(..).map(|(id, _)| id).collect();
+        for surface_id in overlay_surfaces {
+            terminated.push(self.terminate_surface(
+                surface_id,
+                SurfaceTerminationReason::HostTeardown,
+                compositor,
+            ));
+        }
+
+        // Terminate all navigation surfaces.
+        let nav_surfaces: Vec<CompositorSurfaceId> =
+            self.node_surface_map.drain().map(|(_, id)| id).collect();
+        for surface_id in nav_surfaces {
+            terminated.push(self.terminate_surface(
+                surface_id,
+                SurfaceTerminationReason::HostTeardown,
+                compositor,
+            ));
+        }
+
+        self.active_surface = None;
+        self.focused_surface = None;
+        terminated
     }
 
     /// Derive focus transition from old/new focused surface (RFC-HAL-235).
@@ -467,8 +525,11 @@ impl NavigationSurfaceOrchestrator {
         // 3. Create surfaces for new_path[prefix_len..].
         for (i, node) in new_path[prefix_len..].iter().enumerate() {
             let scene_key = self.scene_key_allocator.allocate();
-            let surface_id =
-                compositor.create_surface((prefix_len + i) as i32, self.viewport, scene_key);
+            let surface_id = compositor.create_surface(
+                self.z_base + (prefix_len + i) as i32,
+                self.viewport,
+                scene_key,
+            );
             self.node_surface_map.insert(*node, surface_id);
         }
 
@@ -476,7 +537,7 @@ impl NavigationSurfaceOrchestrator {
         let last_idx = new_path.len().saturating_sub(1);
         for (depth, node) in new_path.iter().enumerate() {
             if let Some(&surface_id) = self.node_surface_map.get(node) {
-                compositor.set_surface_z_index(surface_id, depth as i32);
+                compositor.set_surface_z_index(surface_id, self.z_base + depth as i32);
                 let vis = if depth == last_idx {
                     SurfaceVisibility::Visible
                 } else {
@@ -500,5 +561,84 @@ impl NavigationSurfaceOrchestrator {
         };
 
         (step_transition, terminated)
+    }
+}
+
+/// Registry for multiple independent navigation roots sharing a compositor (RFC-HAL-237).
+/// Each root is an authority island: no cross-root surface ownership, focus, or overlay leakage.
+/// Z-index bands are partitioned per-root to prevent cross-root collisions.
+pub struct NavigationRootRegistry {
+    roots: HashMap<NavigationRootId, NavigationSurfaceOrchestrator>,
+    next_band_index: i32,
+}
+
+impl NavigationRootRegistry {
+    pub fn new() -> Self {
+        Self {
+            roots: HashMap::new(),
+            next_band_index: 0,
+        }
+    }
+
+    /// Create a new navigation root. Allocates a z-band and creates the initial surface.
+    pub fn create_root(
+        &mut self,
+        root_id: NavigationRootId,
+        host: NavigationHost,
+        viewport: RectF,
+        compositor: &mut Compositor,
+        allocator: Box<dyn SceneKeyAllocator>,
+    ) {
+        let z_base = self.next_band_index * Z_BAND_SIZE;
+        self.next_band_index += 1;
+        let orch = NavigationSurfaceOrchestrator::new_with_z_base(
+            host, viewport, compositor, allocator, z_base,
+        );
+        self.roots.insert(root_id, orch);
+    }
+
+    /// Destroy a navigation root. Terminates all owned surfaces (including overlays)
+    /// through the orchestrator choke point (RFC-HAL-234).
+    pub fn destroy_root(
+        &mut self,
+        root_id: NavigationRootId,
+        compositor: &mut Compositor,
+    ) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
+        if let Some(mut orch) = self.roots.remove(&root_id) {
+            orch.teardown(compositor)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Dispatch a navigation intent to a specific root.
+    /// Returns None if root_id is not registered.
+    pub fn dispatch(
+        &mut self,
+        root_id: NavigationRootId,
+        intent: NavigationIntent,
+        compositor: &mut Compositor,
+    ) -> Option<OrchestratedNavigationResult> {
+        self.roots
+            .get_mut(&root_id)
+            .map(|orch| orch.dispatch(intent, compositor))
+    }
+
+    /// Read-only: reference to a root's orchestrator.
+    pub fn root(&self, root_id: NavigationRootId) -> Option<&NavigationSurfaceOrchestrator> {
+        self.roots.get(&root_id)
+    }
+
+    /// Mutable reference to a root's orchestrator (for overlay operations, guard changes, etc.).
+    pub fn root_mut(
+        &mut self,
+        root_id: NavigationRootId,
+    ) -> Option<&mut NavigationSurfaceOrchestrator> {
+        self.roots.get_mut(&root_id)
+    }
+
+    /// Number of registered roots.
+    pub fn root_count(&self) -> usize {
+        self.roots.len()
     }
 }
