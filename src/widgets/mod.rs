@@ -47,6 +47,7 @@ pub mod separator_group;
 pub mod slider;
 pub mod spin_box;
 pub mod switch;
+pub mod tab_bar;
 pub mod tabular_view;
 pub mod text_area;
 pub mod text_block;
@@ -69,3 +70,6 @@ pub use combo_box::ComboBox;
 
 // RFC-HAL-187/188: ListView (TabularSubstrate consumer)
 pub use list_view::ListView;
+
+// RFC-HAL-219: TabBar (Pure Navigation Selector)
+pub use tab_bar::{TabBar, TabId};

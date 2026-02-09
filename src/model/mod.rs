@@ -10,3 +10,4 @@ pub mod menu_surface;
 pub mod popup_menu;
 pub mod search_projection_harness;
 pub mod selection_resolver;
+pub mod tab_bar;
