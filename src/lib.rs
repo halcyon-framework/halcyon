@@ -6,6 +6,7 @@ pub mod oracles;
 pub mod platform;
 pub mod renderer;
 pub mod runtime;
+pub mod semantics;
 pub mod utils;
 pub mod widgets;
 
