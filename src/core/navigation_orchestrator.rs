@@ -55,6 +55,23 @@ pub enum StepTransition {
     NoOp,
 }
 
+/// Focus transition resulting from a navigation dispatch (RFC-HAL-235).
+/// Mechanically derived from (old_focused, new_focused) after reconciliation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusTransition {
+    /// Surface gained focus (no prior focus holder).
+    Gained { surface: CompositorSurfaceId },
+    /// Surface lost focus (no new focus holder).
+    Lost { surface: CompositorSurfaceId },
+    /// Focus moved from one surface to another.
+    Transferred {
+        from: CompositorSurfaceId,
+        to: CompositorSurfaceId,
+    },
+    /// All focus removed. Unused until orchestrator shutdown API exists (future RFC).
+    Cleared,
+}
+
 /// Why a navigation-owned surface was terminated (RFC-HAL-234).
 /// Orchestrator-local: not exposed to compositor. Used for enforcement and diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +94,7 @@ pub struct OrchestratedNavigationResult {
     pub active_surface: Option<CompositorSurfaceId>,
     pub step_transition: StepTransition,
     pub terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
+    pub focus_transition: Option<FocusTransition>,
 }
 
 /// Bridges NavigationHost decisions to compositor surface mutations.
@@ -91,6 +109,7 @@ pub struct NavigationSurfaceOrchestrator {
     nav_host: NavigationHost,
     node_surface_map: HashMap<NavigationNodeId, CompositorSurfaceId>,
     active_surface: Option<CompositorSurfaceId>,
+    focused_surface: Option<CompositorSurfaceId>,
     scene_key_allocator: Box<dyn SceneKeyAllocator>,
     viewport: RectF,
 }
@@ -107,6 +126,7 @@ impl NavigationSurfaceOrchestrator {
             nav_host,
             node_surface_map: HashMap::new(),
             active_surface: None,
+            focused_surface: None,
             scene_key_allocator,
             viewport,
         };
@@ -129,6 +149,7 @@ impl NavigationSurfaceOrchestrator {
         orchestrator.active_surface = initial_path
             .last()
             .and_then(|n| orchestrator.node_surface_map.get(n).copied());
+        orchestrator.focused_surface = orchestrator.active_surface;
 
         orchestrator
     }
@@ -141,6 +162,7 @@ impl NavigationSurfaceOrchestrator {
         compositor: &mut Compositor,
     ) -> OrchestratedNavigationResult {
         let old_path = self.nav_host.path().to_vec();
+        let old_focused = self.focused_surface;
         let decision = self.nav_host.decide(intent);
 
         let (step_transition, terminated_surfaces) = if decision != NavigationDecision::Deny {
@@ -148,6 +170,17 @@ impl NavigationSurfaceOrchestrator {
             self.reconcile_surfaces(&old_path, &new_path, compositor)
         } else {
             (StepTransition::NoOp, Vec::new())
+        };
+
+        // Derive focus transition deterministically (RFC-HAL-235).
+        let focus_transition = if decision == NavigationDecision::Deny {
+            None
+        } else {
+            let new_focused = self.active_surface;
+            self.focused_surface = new_focused;
+            // INV-235-02: Focus always follows the active navigation surface.
+            debug_assert_eq!(self.focused_surface, self.active_surface);
+            Self::derive_focus_transition(old_focused, new_focused)
         };
 
         OrchestratedNavigationResult {
@@ -160,6 +193,7 @@ impl NavigationSurfaceOrchestrator {
             },
             step_transition,
             terminated_surfaces,
+            focus_transition,
         }
     }
 
@@ -171,6 +205,7 @@ impl NavigationSurfaceOrchestrator {
         context: &dyn Any,
     ) -> OrchestratedNavigationResult {
         let old_path = self.nav_host.path().to_vec();
+        let old_focused = self.focused_surface;
         let decision = self.nav_host.decide_with_context(intent, context);
 
         let (step_transition, terminated_surfaces) = if decision != NavigationDecision::Deny {
@@ -178,6 +213,17 @@ impl NavigationSurfaceOrchestrator {
             self.reconcile_surfaces(&old_path, &new_path, compositor)
         } else {
             (StepTransition::NoOp, Vec::new())
+        };
+
+        // Derive focus transition deterministically (RFC-HAL-235).
+        let focus_transition = if decision == NavigationDecision::Deny {
+            None
+        } else {
+            let new_focused = self.active_surface;
+            self.focused_surface = new_focused;
+            // INV-235-02: Focus always follows the active navigation surface.
+            debug_assert_eq!(self.focused_surface, self.active_surface);
+            Self::derive_focus_transition(old_focused, new_focused)
         };
 
         OrchestratedNavigationResult {
@@ -190,6 +236,7 @@ impl NavigationSurfaceOrchestrator {
             },
             step_transition,
             terminated_surfaces,
+            focus_transition,
         }
     }
 
@@ -223,6 +270,26 @@ impl NavigationSurfaceOrchestrator {
     /// Derived from path length, not stored redundantly (RFC-HAL-233 §5).
     pub fn step_count(&self) -> usize {
         self.nav_host.path().len()
+    }
+
+    /// Read-only: currently focused compositor surface (RFC-HAL-235).
+    /// Always follows the active navigation surface.
+    pub fn focused_surface(&self) -> Option<CompositorSurfaceId> {
+        self.focused_surface
+    }
+
+    /// Derive focus transition from old/new focused surface (RFC-HAL-235).
+    /// Mechanically derivable — no heuristics (INV-235-07).
+    fn derive_focus_transition(
+        old: Option<CompositorSurfaceId>,
+        new: Option<CompositorSurfaceId>,
+    ) -> Option<FocusTransition> {
+        match (old, new) {
+            (Some(from), Some(to)) if from != to => Some(FocusTransition::Transferred { from, to }),
+            (None, Some(surface)) => Some(FocusTransition::Gained { surface }),
+            (Some(surface), None) => Some(FocusTransition::Lost { surface }),
+            _ => None, // Same surface or both None — no transition
+        }
     }
 
     /// Single choke point for all navigation-owned surface destruction (RFC-HAL-234).
