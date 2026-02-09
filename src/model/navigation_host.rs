@@ -1,4 +1,5 @@
 // RFC-HAL-228: NavigationHost — Navigation State Authority & Resolution
+// RFC-HAL-231: Application Navigation Guard and Resolution Override
 // Policy/orchestration layer only — no UI, no rendering, no timing.
 //
 // Binding invariants (mechanically true):
@@ -10,6 +11,13 @@
 // INV-228-C2: No widget querying
 // INV-228-D1: All navigation controls are projections
 // INV-228-D2: No partial updates
+// INV-NG-231-07: Guard consulted for every navigation execution
+// INV-NG-231-04: Deny stops execution, no state mutation
+// INV-NG-231-06: ReplaceWith re-enters resolution and re-consults guard
+// INV-NG-231-08: No guard installed = Allow (identical to previous behavior)
+// INV-NG-231-09: No "back disabled" state in NavigationHost
+
+use std::any::Any;
 
 /// Identifies a navigation node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,11 +43,47 @@ pub struct NavigationState {
     pub path: Vec<NavigationNodeId>,
 }
 
+/// Guard decision for a resolved navigation transition (RFC-HAL-231 §3.2).
+/// Exactly one of: Allow, Deny, ReplaceWith.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardDecision {
+    /// Execute the resolved candidate transition.
+    Allow,
+    /// Do not execute. No state mutation. No history mutation (INV-NG-231-04).
+    Deny,
+    /// Discard original intent, re-resolve with this new intent, re-consult guard (INV-NG-231-06).
+    ReplaceWith(NavigationIntent),
+}
+
+/// Application-owned navigation guard (RFC-HAL-231 §3).
+/// Consulted before every navigation execution (INV-NG-231-07).
+/// The guard MUST NOT execute navigation or mutate NavigationHost directly (INV-NG-231-03).
+pub trait NavigationGuard {
+    /// Evaluate a resolved navigation transition.
+    /// `intent`: the navigation intent being evaluated.
+    /// `from`: current navigation state.
+    /// `to`: resolved candidate state.
+    /// `context`: optional opaque application-owned payload.
+    fn evaluate(
+        &self,
+        intent: &NavigationIntent,
+        from: &NavigationState,
+        to: &NavigationState,
+        context: Option<&dyn Any>,
+    ) -> GuardDecision;
+}
+
 /// Single source of truth for navigation state (INV-228-A1).
 /// No IO, no timing, no widget references (INV-228-C2).
+/// No "back disabled" flags, counters, or special stacks (INV-NG-231-09).
 pub struct NavigationHost {
     state: NavigationState,
+    guard: Option<Box<dyn NavigationGuard>>,
 }
+
+/// Maximum ReplaceWith re-entry depth before fail-safe deny.
+/// Recursion protection, not policy (RFC-HAL-231 §3.2).
+const MAX_REPLACE_DEPTH: u32 = 8;
 
 impl NavigationHost {
     /// Create a host with a root node.
@@ -49,32 +93,96 @@ impl NavigationHost {
                 current: root,
                 path: vec![root],
             },
+            guard: None,
         }
     }
 
+    /// Install a navigation guard (RFC-HAL-231).
+    /// The guard is consulted for every navigation execution (INV-NG-231-07).
+    pub fn set_guard(&mut self, guard: Box<dyn NavigationGuard>) {
+        self.guard = Some(guard);
+    }
+
+    /// Remove the installed guard. Behavior reverts to default Allow (INV-NG-231-08).
+    pub fn clear_guard(&mut self) {
+        self.guard = None;
+    }
+
     /// Apply a navigation intent (INV-228-B1, B2).
-    /// Deterministic: same state + same intent → same result.
-    /// Returns the new state for projections to consume (INV-228-C1).
+    /// Guard-gated: all execution passes through the guard seam (INV-NG-231-07).
+    /// Deterministic: same state + same intent + same guard → same result.
     pub fn apply(&mut self, intent: NavigationIntent) -> &NavigationState {
-        match intent {
-            NavigationIntent::NavigateTo(id) => {
-                if let Some(pos) = self.state.path.iter().position(|n| *n == id) {
-                    // Ancestor: truncate path to that node
-                    self.state.path.truncate(pos + 1);
-                } else {
-                    // New node: append to path
-                    self.state.path.push(id);
+        self.apply_guarded(intent, None)
+    }
+
+    /// Apply a navigation intent with an opaque application context payload.
+    /// Guard-gated: all execution passes through the guard seam (INV-NG-231-07).
+    pub fn apply_with_context(
+        &mut self,
+        intent: NavigationIntent,
+        context: &dyn Any,
+    ) -> &NavigationState {
+        self.apply_guarded(intent, Some(context))
+    }
+
+    /// Single choke point for all navigation execution (INV-NG-231-07).
+    /// After resolution, before any state mutation: consult the guard.
+    /// ReplaceWith re-enters resolution and re-consults guard (INV-NG-231-06).
+    /// Safety cap prevents infinite ReplaceWith ping-pong.
+    fn apply_guarded(
+        &mut self,
+        intent: NavigationIntent,
+        context: Option<&dyn Any>,
+    ) -> &NavigationState {
+        let mut current_intent = intent;
+
+        for _ in 0..MAX_REPLACE_DEPTH {
+            let candidate = self.resolve(&current_intent);
+
+            let decision = match &self.guard {
+                Some(guard) => guard.evaluate(&current_intent, &self.state, &candidate, context),
+                None => GuardDecision::Allow,
+            };
+
+            match decision {
+                GuardDecision::Allow => {
+                    self.state = candidate;
+                    return &self.state;
                 }
-                self.state.current = id;
-            }
-            NavigationIntent::NavigateBack => {
-                if self.state.path.len() > 1 {
-                    self.state.path.pop();
-                    self.state.current = *self.state.path.last().unwrap();
+                GuardDecision::Deny => return &self.state,
+                GuardDecision::ReplaceWith(new_intent) => {
+                    current_intent = new_intent;
                 }
             }
         }
+
+        // Safety cap reached: fail safe by denying (no state mutation).
         &self.state
+    }
+
+    /// Deterministic resolution: compute candidate state without mutation (INV-228-B2).
+    /// Pure function of current state + intent.
+    fn resolve(&self, intent: &NavigationIntent) -> NavigationState {
+        let mut candidate = self.state.clone();
+        match intent {
+            NavigationIntent::NavigateTo(id) => {
+                if let Some(pos) = candidate.path.iter().position(|n| *n == *id) {
+                    // Ancestor: truncate path to that node
+                    candidate.path.truncate(pos + 1);
+                } else {
+                    // New node: append to path
+                    candidate.path.push(*id);
+                }
+                candidate.current = *id;
+            }
+            NavigationIntent::NavigateBack => {
+                if candidate.path.len() > 1 {
+                    candidate.path.pop();
+                    candidate.current = *candidate.path.last().unwrap();
+                }
+            }
+        }
+        candidate
     }
 
     /// Read-only access to current navigation state (INV-228-C1).
