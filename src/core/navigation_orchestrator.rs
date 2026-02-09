@@ -35,12 +35,33 @@ impl SceneKeyAllocator for IncrementalSceneKeyAllocator {
     }
 }
 
+/// Describes the step transition resulting from a navigation dispatch.
+/// Mechanically derived from (old_path, new_path) prefix-diff (RFC-HAL-233).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepTransition {
+    /// Path extended by exactly one node. Forward progression (step N → N+1).
+    Advance,
+    /// Path shortened by exactly one node. Backward regression (step N → N-1).
+    Retreat,
+    /// Path diverged beyond single-step advance/retreat.
+    /// Covers multi-step jumps and redirected replacements.
+    Replace {
+        /// Nodes removed from old path tail.
+        removed: usize,
+        /// Nodes added to new path tail.
+        added: usize,
+    },
+    /// Paths identical. No surface mutation.
+    NoOp,
+}
+
 /// Result of an orchestrated navigation dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrchestratedNavigationResult {
     pub decision: NavigationDecision,
     pub current_node: NavigationNodeId,
     pub active_surface: Option<CompositorSurfaceId>,
+    pub step_transition: StepTransition,
 }
 
 /// Bridges NavigationHost decisions to compositor surface mutations.
@@ -107,10 +128,12 @@ impl NavigationSurfaceOrchestrator {
         let old_path = self.nav_host.path().to_vec();
         let decision = self.nav_host.decide(intent);
 
-        if decision != NavigationDecision::Deny {
+        let step_transition = if decision != NavigationDecision::Deny {
             let new_path = self.nav_host.path().to_vec();
-            self.reconcile_surfaces(&old_path, &new_path, compositor);
-        }
+            self.reconcile_surfaces(&old_path, &new_path, compositor)
+        } else {
+            StepTransition::NoOp
+        };
 
         OrchestratedNavigationResult {
             decision,
@@ -120,6 +143,7 @@ impl NavigationSurfaceOrchestrator {
             } else {
                 self.active_surface
             },
+            step_transition,
         }
     }
 
@@ -133,10 +157,12 @@ impl NavigationSurfaceOrchestrator {
         let old_path = self.nav_host.path().to_vec();
         let decision = self.nav_host.decide_with_context(intent, context);
 
-        if decision != NavigationDecision::Deny {
+        let step_transition = if decision != NavigationDecision::Deny {
             let new_path = self.nav_host.path().to_vec();
-            self.reconcile_surfaces(&old_path, &new_path, compositor);
-        }
+            self.reconcile_surfaces(&old_path, &new_path, compositor)
+        } else {
+            StepTransition::NoOp
+        };
 
         OrchestratedNavigationResult {
             decision,
@@ -146,6 +172,7 @@ impl NavigationSurfaceOrchestrator {
             } else {
                 self.active_surface
             },
+            step_transition,
         }
     }
 
@@ -169,19 +196,35 @@ impl NavigationSurfaceOrchestrator {
         &mut self.nav_host
     }
 
+    /// Current step index (0-based position of active node in path).
+    /// Derived from path length, not stored redundantly (RFC-HAL-233 §5).
+    pub fn step_index(&self) -> usize {
+        self.nav_host.path().len().saturating_sub(1)
+    }
+
+    /// Total number of steps in current navigation path.
+    /// Derived from path length, not stored redundantly (RFC-HAL-233 §5).
+    pub fn step_count(&self) -> usize {
+        self.nav_host.path().len()
+    }
+
     /// Reconcile compositor surfaces via prefix-diff. O(n) in path length.
+    /// Returns the step transition derived from the diff (RFC-HAL-233).
     fn reconcile_surfaces(
         &mut self,
         old_path: &[NavigationNodeId],
         new_path: &[NavigationNodeId],
         compositor: &mut Compositor,
-    ) {
+    ) -> StepTransition {
         // 1. Compute common prefix length.
         let prefix_len = old_path
             .iter()
             .zip(new_path.iter())
             .take_while(|(a, b)| a == b)
             .count();
+
+        let removed = old_path.len() - prefix_len;
+        let added = new_path.len() - prefix_len;
 
         // 2. Destroy tail surfaces for old_path[prefix_len..].
         for node in &old_path[prefix_len..] {
@@ -216,5 +259,13 @@ impl NavigationSurfaceOrchestrator {
         self.active_surface = new_path
             .last()
             .and_then(|n| self.node_surface_map.get(n).copied());
+
+        // 6. Derive step transition from prefix-diff (RFC-HAL-233).
+        match (removed, added) {
+            (0, 0) => StepTransition::NoOp,
+            (0, 1) => StepTransition::Advance,
+            (1, 0) => StepTransition::Retreat,
+            _ => StepTransition::Replace { removed, added },
+        }
     }
 }
