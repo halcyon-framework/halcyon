@@ -55,13 +55,28 @@ pub enum StepTransition {
     NoOp,
 }
 
-/// Result of an orchestrated navigation dispatch.
+/// Why a navigation-owned surface was terminated (RFC-HAL-234).
+/// Orchestrator-local: not exposed to compositor. Used for enforcement and diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceTerminationReason {
+    /// Single step backward (removed == 1, added == 0).
+    StepRetreat,
+    /// Multi-step path change (removed > 1, or removed > 0 with added > 0).
+    StepReplace,
+    /// Path collapsed to root only.
+    RootReset,
+    /// Host teardown (future: explicit orchestrator shutdown).
+    HostTeardown,
+}
+
+/// Result of an orchestrated navigation dispatch.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrchestratedNavigationResult {
     pub decision: NavigationDecision,
     pub current_node: NavigationNodeId,
     pub active_surface: Option<CompositorSurfaceId>,
     pub step_transition: StepTransition,
+    pub terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
 }
 
 /// Bridges NavigationHost decisions to compositor surface mutations.
@@ -128,11 +143,11 @@ impl NavigationSurfaceOrchestrator {
         let old_path = self.nav_host.path().to_vec();
         let decision = self.nav_host.decide(intent);
 
-        let step_transition = if decision != NavigationDecision::Deny {
+        let (step_transition, terminated_surfaces) = if decision != NavigationDecision::Deny {
             let new_path = self.nav_host.path().to_vec();
             self.reconcile_surfaces(&old_path, &new_path, compositor)
         } else {
-            StepTransition::NoOp
+            (StepTransition::NoOp, Vec::new())
         };
 
         OrchestratedNavigationResult {
@@ -144,6 +159,7 @@ impl NavigationSurfaceOrchestrator {
                 self.active_surface
             },
             step_transition,
+            terminated_surfaces,
         }
     }
 
@@ -157,11 +173,11 @@ impl NavigationSurfaceOrchestrator {
         let old_path = self.nav_host.path().to_vec();
         let decision = self.nav_host.decide_with_context(intent, context);
 
-        let step_transition = if decision != NavigationDecision::Deny {
+        let (step_transition, terminated_surfaces) = if decision != NavigationDecision::Deny {
             let new_path = self.nav_host.path().to_vec();
             self.reconcile_surfaces(&old_path, &new_path, compositor)
         } else {
-            StepTransition::NoOp
+            (StepTransition::NoOp, Vec::new())
         };
 
         OrchestratedNavigationResult {
@@ -173,6 +189,7 @@ impl NavigationSurfaceOrchestrator {
                 self.active_surface
             },
             step_transition,
+            terminated_surfaces,
         }
     }
 
@@ -208,14 +225,45 @@ impl NavigationSurfaceOrchestrator {
         self.nav_host.path().len()
     }
 
+    /// Single choke point for all navigation-owned surface destruction (RFC-HAL-234).
+    /// Every compositor::destroy_surface call for navigation surfaces goes through here.
+    fn terminate_surface(
+        &mut self,
+        surface: CompositorSurfaceId,
+        reason: SurfaceTerminationReason,
+        compositor: &mut Compositor,
+    ) -> (CompositorSurfaceId, SurfaceTerminationReason) {
+        compositor.destroy_surface(surface);
+        (surface, reason)
+    }
+
+    /// Classify why surfaces are being terminated, from prefix-diff shape (RFC-HAL-234).
+    /// Mechanically derivable — no guessing.
+    fn classify_termination_reason(
+        removed: usize,
+        added: usize,
+        new_path_len: usize,
+    ) -> SurfaceTerminationReason {
+        if removed == 1 && added == 0 {
+            SurfaceTerminationReason::StepRetreat
+        } else if new_path_len == 1 {
+            SurfaceTerminationReason::RootReset
+        } else {
+            SurfaceTerminationReason::StepReplace
+        }
+    }
+
     /// Reconcile compositor surfaces via prefix-diff. O(n) in path length.
-    /// Returns the step transition derived from the diff (RFC-HAL-233).
+    /// Returns step transition (RFC-HAL-233) and terminated surfaces (RFC-HAL-234).
     fn reconcile_surfaces(
         &mut self,
         old_path: &[NavigationNodeId],
         new_path: &[NavigationNodeId],
         compositor: &mut Compositor,
-    ) -> StepTransition {
+    ) -> (
+        StepTransition,
+        Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
+    ) {
         // 1. Compute common prefix length.
         let prefix_len = old_path
             .iter()
@@ -226,12 +274,21 @@ impl NavigationSurfaceOrchestrator {
         let removed = old_path.len() - prefix_len;
         let added = new_path.len() - prefix_len;
 
-        // 2. Destroy tail surfaces for old_path[prefix_len..].
-        for node in &old_path[prefix_len..] {
-            if let Some(surface_id) = self.node_surface_map.remove(node) {
-                compositor.destroy_surface(surface_id);
+        // 2. Destroy tail surfaces through single choke point (RFC-HAL-234).
+        let terminated = if removed > 0 {
+            let reason = Self::classify_termination_reason(removed, added, new_path.len());
+            let to_destroy: Vec<CompositorSurfaceId> = old_path[prefix_len..]
+                .iter()
+                .filter_map(|node| self.node_surface_map.remove(node))
+                .collect();
+            let mut terminated = Vec::with_capacity(to_destroy.len());
+            for surface_id in to_destroy {
+                terminated.push(self.terminate_surface(surface_id, reason, compositor));
             }
-        }
+            terminated
+        } else {
+            Vec::new()
+        };
 
         // 3. Create surfaces for new_path[prefix_len..].
         for (i, node) in new_path[prefix_len..].iter().enumerate() {
@@ -261,11 +318,13 @@ impl NavigationSurfaceOrchestrator {
             .and_then(|n| self.node_surface_map.get(n).copied());
 
         // 6. Derive step transition from prefix-diff (RFC-HAL-233).
-        match (removed, added) {
+        let step_transition = match (removed, added) {
             (0, 0) => StepTransition::NoOp,
             (0, 1) => StepTransition::Advance,
             (1, 0) => StepTransition::Retreat,
             _ => StepTransition::Replace { removed, added },
-        }
+        };
+
+        (step_transition, terminated)
     }
 }
