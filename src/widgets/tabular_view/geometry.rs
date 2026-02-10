@@ -262,20 +262,28 @@ impl ColumnGeometryTable {
         // =====================================================================
         // Phase 1: Resolve pinned columns (x starts at 0).
         // Pinned columns use preferred_width clamped by min/max, no flex.
+        //
+        // PIXEL-SNAP: Use snapped accumulator to ensure every column's
+        // x_offset and width are integers. This prevents sub-pixel jitter
+        // during window resize when widget rects have fractional positions.
         // =====================================================================
-        let mut x_offset = 0.0;
+        let mut x_accum = 0.0_f64;
+        let mut x_snapped = 0.0_f32;
         for col in &pinned {
-            let width = col.preferred_width.clamp(col.min_width, col.max_width);
+            let logical_width = col.preferred_width.clamp(col.min_width, col.max_width);
+            x_accum += logical_width as f64;
+            let next_snapped = (x_accum as f32).round();
+            let snapped_width = next_snapped - x_snapped;
             self.entries.push(ResolvedColumnGeometry {
                 column_id: col.id,
-                x_offset,
-                width,
+                x_offset: x_snapped,
+                width: snapped_width,
                 scroll_domain: ColumnScrollDomain::PinnedLeft,
             });
-            x_offset += width;
+            x_snapped = next_snapped;
         }
         self.pinned_count = pinned.len();
-        self.pinned_width = x_offset;
+        self.pinned_width = x_snapped;
 
         // =====================================================================
         // Phase 2: Resolve scrollable columns (x starts at pinned_width).
@@ -303,7 +311,7 @@ impl ColumnGeometryTable {
         let remaining_space = (scrollable_available - fixed_width_total).max(0.0);
 
         for col in &scrollable {
-            let width = if let Some(flex) = col.flex {
+            let logical_width = if let Some(flex) = col.flex {
                 if total_flex > 0.0 {
                     let flex_width = (flex / total_flex) * remaining_space;
                     flex_width.clamp(col.min_width, col.max_width)
@@ -314,17 +322,21 @@ impl ColumnGeometryTable {
                 col.preferred_width.clamp(col.min_width, col.max_width)
             };
 
+            x_accum += logical_width as f64;
+            let next_snapped = (x_accum as f32).round();
+            let snapped_width = next_snapped - x_snapped;
+
             self.entries.push(ResolvedColumnGeometry {
                 column_id: col.id,
-                x_offset,
-                width,
+                x_offset: x_snapped,
+                width: snapped_width,
                 scroll_domain: ColumnScrollDomain::Scrollable,
             });
 
-            x_offset += width;
+            x_snapped = next_snapped;
         }
 
-        self.total_width = x_offset;
+        self.total_width = x_snapped;
 
         self.model_version = model.version();
         self.evaluation_epoch = evaluation_epoch;

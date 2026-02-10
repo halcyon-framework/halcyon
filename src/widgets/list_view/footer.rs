@@ -145,6 +145,10 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
             .as_ref()
             .map_or(0.0, |l| l.get());
 
+        // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
+        // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
+        let base_x = (rect.x + root_inset).floor();
+
         // =====================================================================
         // INV-SEP-Z-PRIORITY: Active > Hovered > Border > Normal separators
         //
@@ -182,8 +186,8 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
 
         // ---- Scrollable separators: clip to area right of pinned boundary ----
         {
-            let scrollable_clip_x = rect.x + root_inset + pinned_width;
-            let scrollable_clip_w = (rect.width - root_inset - pinned_width).max(0.0);
+            let scrollable_clip_x = base_x + pinned_width;
+            let scrollable_clip_w = (rect.x + rect.width - scrollable_clip_x).max(0.0);
             let scrollable_clip =
                 RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, rect.height);
             cx.scene.begin_clip(scrollable_clip, None);
@@ -198,7 +202,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
+                let sep_x = base_x + slot.x + slot.width - 1.0 - scroll_x;
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
                 cx.scene
                     .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -217,7 +221,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
             if is_active || is_hovered {
                 continue;
             }
-            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
+            let sep_x = base_x + slot.x + slot.width - 1.0;
             let is_boundary = boundary_column_id == Some(slot.column_id);
             let sep_color = if is_boundary {
                 cx.theme.colors.borders.strong
@@ -236,8 +240,8 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         // Phase 3: Hovered/active separators (above border).
         // ---- Scrollable hovered/active: clip to scrollable area ----
         {
-            let scrollable_clip_x = rect.x + root_inset + pinned_width;
-            let scrollable_clip_w = (rect.width - root_inset - pinned_width).max(0.0);
+            let scrollable_clip_x = base_x + pinned_width;
+            let scrollable_clip_w = (rect.x + rect.width - scrollable_clip_x).max(0.0);
             let scrollable_clip =
                 RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, rect.height);
             cx.scene.begin_clip(scrollable_clip, None);
@@ -251,7 +255,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 if !is_active && !is_hovered {
                     continue;
                 }
-                let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
+                let sep_x = base_x + slot.x + slot.width - 1.0 - scroll_x;
                 let (sep_width, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
                 } else {
@@ -274,7 +278,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
             if !is_active && !is_hovered {
                 continue;
             }
-            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
+            let sep_x = base_x + slot.x + slot.width - 1.0;
             let (sep_width, sep_color) = if is_active {
                 (2.0, cx.theme.colors.borders.focus)
             } else {
