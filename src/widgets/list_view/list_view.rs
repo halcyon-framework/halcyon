@@ -593,6 +593,13 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let all_header_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         let inter_column_slots = &all_header_slots[..all_header_slots.len().saturating_sub(1)];
 
+        // Boundary separator: last PinnedLeft slot = pinned→scrollable transition.
+        let boundary_column_id = inter_column_slots
+            .iter()
+            .rev()
+            .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+            .map(|s| s.column_id);
+
         // ---- Scrollable domain: clip to area right of pinned boundary ----
         {
             let scrollable_clip_x = rect.x + root_inset + pinned_width;
@@ -646,6 +653,18 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         // ---- Pinned domain: paints in pinned area (no scroll_x) ----
         {
+            // Pinned background tint: subtle differentiation from scrollable columns.
+            if pinned_width > 0.0 {
+                let pinned_tint = cx.theme.colors.surfaces.level2.with_alpha(0.08);
+                let pinned_bg = RectF::new(
+                    rect.x,
+                    header_y,
+                    root_inset + pinned_width,
+                    self.header_height,
+                );
+                cx.scene.push_rect(pinned_bg, pinned_tint, 0, None);
+            }
+
             // Paint pinned header cells.
             for slot in core.substrate.geometry_view().pinned_slots() {
                 let cell_x = rect.x + root_inset + slot.x;
@@ -677,9 +696,14 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     continue;
                 }
                 let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
-                let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
-                cx.scene
-                    .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+                let is_boundary = boundary_column_id == Some(slot.column_id);
+                let (sep_w, sep_color) = if is_boundary {
+                    (2.0, cx.theme.colors.borders.default)
+                } else {
+                    (1.0, cx.theme.colors.borders.subtle)
+                };
+                let sep_rect = RectF::new(sep_x, rect.y, sep_w, self.header_height);
+                cx.scene.push_rect(sep_rect, sep_color, 0, None);
             }
         }
 

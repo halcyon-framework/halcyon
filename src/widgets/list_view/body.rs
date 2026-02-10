@@ -122,9 +122,10 @@ impl<S: DataSource> ListViewBody<S> {
     /// INV-RESIZE-EXCLUSIVE: PointerDown on separator must NOT trigger row interaction.
     /// This check allows row interaction logic to yield to resize arming.
     ///
-    /// Domain-aware: Body is inside ScrollArea. local_x is in ScrollArea content space.
-    /// - Pinned separators: undo ScrollArea transform (local_x - scroll_x)
-    /// - Scrollable separators: local_x is already content-space
+    /// Domain-aware: widget_global_rect() returns absolute_paint_rect (no scroll baked in),
+    /// so local_x = pe.global_pos.0 - rect.x is viewport-local, NOT content-local.
+    /// - Pinned separators: viewport-local matches pinned position (no adjustment)
+    /// - Scrollable separators: add scroll_x to convert viewport → content
     fn is_in_separator_hit_zone(&self, local_x: f32) -> bool {
         let core = self.core.borrow();
         let scroll_x = core
@@ -136,9 +137,9 @@ impl<S: DataSource> ListViewBody<S> {
         for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
             let sep_x = slot.x + slot.width - 1.0;
             let test_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                local_x - scroll_x // undo ScrollArea transform
+                local_x // pinned: viewport-local matches pinned position
             } else {
-                local_x // already content-space
+                local_x + scroll_x // scrollable: viewport → content
             };
             if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
                 return true;
@@ -285,7 +286,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // =====================================================================
         {
             let scrollable_clip_x = rect.x + pinned_width + scroll_x;
-            let scrollable_clip = RectF::new(scrollable_clip_x, rect.y, rect.width, rect.height);
+            let scrollable_clip_w = (rect.width - pinned_width).max(0.0);
+            let scrollable_clip =
+                RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, rect.height);
             cx.scene.begin_clip(scrollable_clip, None);
 
             for row_projection in realized_rows {
@@ -338,6 +341,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // pinned area. Scrollable clip already prevents scrollable content
         // from appearing in the pinned area.
         // =====================================================================
+        let pinned_tint = cx.theme.colors.surfaces.level2.with_alpha(0.08);
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
@@ -350,6 +354,13 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             } else {
                 list_colors.text
             };
+
+            // Pinned background tint per row: after row background, before cell text.
+            // Selection/focus overlays from Pass 1 remain dominant underneath.
+            if pinned_width > 0.0 {
+                let tint_rect = RectF::new(rect.x + scroll_x, row_y, pinned_width, row_height);
+                cx.scene.push_rect(tint_rect, pinned_tint, 0, None);
+            }
 
             for slot in core.substrate.geometry_view().pinned_slots() {
                 let cell_x = rect.x + slot.x + scroll_x;
@@ -388,10 +399,19 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
+        // Boundary separator: last PinnedLeft slot = pinned→scrollable transition.
+        let boundary_column_id = inter_column_slots
+            .iter()
+            .rev()
+            .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+            .map(|s| s.column_id);
+
         // ---- Scrollable separators (inside scrollable clip) ----
         {
             let scrollable_clip_x = rect.x + pinned_width + scroll_x;
-            let scrollable_clip = RectF::new(scrollable_clip_x, rect.y, rect.width, rect.height);
+            let scrollable_clip_w = (rect.width - pinned_width).max(0.0);
+            let scrollable_clip =
+                RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, rect.height);
             cx.scene.begin_clip(scrollable_clip, None);
 
             for slot in inter_column_slots
@@ -441,9 +461,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 continue;
             }
             let sep_x = rect.x + slot.x + slot.width - 1.0 + scroll_x;
-            let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
-            cx.scene
-                .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+            let is_boundary = boundary_column_id == Some(slot.column_id);
+            let (sep_w, sep_color) = if is_boundary {
+                (2.0, cx.theme.colors.borders.default)
+            } else {
+                (1.0, cx.theme.colors.borders.subtle)
+            };
+            let sep_rect = RectF::new(sep_x, rect.y, sep_w, rect.height);
+            cx.scene.push_rect(sep_rect, sep_color, 0, None);
         }
         for slot in inter_column_slots
             .iter()

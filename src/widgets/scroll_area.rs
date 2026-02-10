@@ -288,8 +288,8 @@ impl ScrollArea {
     /// of any cached separator position.
     fn is_in_separator_hit_band(&self, local_x: f32) -> bool {
         // Convert from ScrollArea-local to content-local.
-        // content_offset is the root_inset offset applied to content.
-        let content_x = local_x - self.content_offset;
+        // content_offset strips root_inset; scroll_x converts viewport → content.
+        let content_x = local_x - self.content_offset + self.horizontal_scroll_offset();
 
         self.cached_separator_bands
             .iter()
