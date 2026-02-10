@@ -33,6 +33,7 @@
 //! - `listview_dirty_enforcement`: row/cell reuse + dirty flag enforcement
 //! - `listview_data_contract`: ListView data contract wiring verification
 //! - `listview_closed_composite_lock`: RFC-HAL-192 forbidden API source scan
+//! - `navigation_projection_boundary_guard`: RFC-HAL-246/248 projection boundary enforcement
 //! - `treeview_smoke`: TreeView skeleton validation (second substrate consumer)
 
 #![cfg(test)]
@@ -45,6 +46,7 @@ mod focus_scroll_neutrality;
 mod interaction_domain_isolation;
 mod linked_scroll_engine;
 mod listview_closed_composite_lock;
+mod navigation_projection_boundary_guard;
 // TODO: These tests call internal ListView methods that were removed during refactoring.
 // Re-enable once ListView internal test APIs are restored or tests are rewritten.
 // mod listview_data_contract;

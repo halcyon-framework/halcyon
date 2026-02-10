@@ -1,6 +1,6 @@
 # RFC-HAL-246: SurfaceStack → Navigation Projection Contract
 
-**Status:** Draft
+**Status:** Binding
 **Series:** RFC-HAL (Navigation)
 **Depends On:** RFC-HAL-233, RFC-HAL-234, RFC-HAL-235, RFC-HAL-236, RFC-HAL-237
 **Layer:** Core / Navigation → Rendering Boundary
@@ -147,3 +147,13 @@ With this contract, SurfaceStack is a mechanical renderer of projection data:
 - It makes no navigation decisions.
 
 SurfaceStack is boring. That is correct.
+
+---
+
+## 8. Stability Declaration
+
+This RFC defines a closed authority boundary. The projection data shape, access API, invariants, and forbidden patterns specified herein are permanent.
+
+Extension of this boundary requires a new RFC. No new RFC may alter the authority ownership defined in this document. No new RFC may add fields to `NavigationProjection` that merge authorities. No new RFC may introduce alternative access patterns (events, observers, subscriptions) to replace or supplement the pull-based `project()` API.
+
+Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce this boundary at the code level. Violations that compile are violations of this RFC.

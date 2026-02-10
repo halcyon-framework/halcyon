@@ -1,6 +1,6 @@
 # RFC-HAL-248: Runtime Navigation Projection Pull Contract
 
-**Status:** Draft
+**Status:** Binding
 **Series:** RFC-HAL (Navigation / Runtime)
 **Layer:** Runtime Frame Loop / Projection Consumption
 **Authority Owner:** Runtime Glue (frame loop in `App::run_ui_loop`)
@@ -181,6 +181,49 @@ The boundary is:
 
 ---
 
-## 9. Non-Normative Summary
+## 9. Stability Declaration
+
+This RFC defines a closed authority boundary. The runtime projection pull pipeline, ScreenHost's sole-consumer role, and all forbidden patterns specified herein are permanent.
+
+Extension of this boundary requires a new RFC. No new RFC may:
+- Add a second consumer of `ProjectedSurfaceView`.
+- Introduce push-based, event-based, or observer-based projection delivery.
+- Allow any widget other than ScreenHost to store or read projection data.
+- Expose `NavigationProjection` outside runtime glue.
+- Cache projection data across frames.
+
+Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce this boundary at the code level. Violations that compile are violations of this RFC.
+
+---
+
+## 10. Projection Flow (Normative)
+
+```
+NavigationHost
+     |
+     v
+NavigationSurfaceOrchestrator
+     |
+     v
+NavigationProjection          (RFC-HAL-246 data shape)
+     |
+     v
+Compositor::apply_projection  (read-only resolution)
+     |
+     v
+ProjectedSurfaceView          (compositor-native)
+     |
+     v
+ScreenHost                    (sole consumer, terminal sink)
+     |
+     v
+Renderer                      (blind executor, reads ScreenHost)
+```
+
+No alternative flows. No optional branches. No feedback loops. Data moves downward. Authority does not move upward.
+
+---
+
+## 11. Non-Normative Summary
 
 Navigation state flows in one direction: NavigationHost decides, NavigationSurfaceOrchestrator translates, Compositor resolves, ScreenHost stores. The runtime glue executes this sequence once per frame as a pull. ScreenHost is the terminal sink. No widget reads navigation state. No event is emitted. No cache persists across frames. The pipeline is deterministic, headless, and reconstructible at any point.
