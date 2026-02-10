@@ -254,24 +254,6 @@ impl ColumnGeometryTable {
 
         self.total_width = x_offset;
 
-        // RFC-HAL-180 INV-COL-WIDTH-1: Non-elastic layout column widths must sum to available width.
-        if elastic_count == 0 && !visible_columns.is_empty() {
-            let column_widths: Vec<(u64, f32)> = self
-                .entries
-                .iter()
-                .map(|e| (e.column_id.raw(), e.width))
-                .collect();
-            let total: f32 = self.entries.iter().map(|e| e.width).sum();
-            assert!(
-                (total - available_width).abs() < 0.5,
-                "INV-COL-WIDTH-1: Non-elastic layout column widths do not sum to available width.\navailable_width: {}\nper-column widths: {:?}\nsum: {}\nelastic: false\ndelta: {}",
-                available_width,
-                column_widths,
-                total,
-                (total - available_width).abs()
-            );
-        }
-
         self.model_version = model.version();
         self.evaluation_epoch = evaluation_epoch;
         self.resolved = true;

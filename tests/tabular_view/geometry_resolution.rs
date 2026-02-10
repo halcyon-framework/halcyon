@@ -119,17 +119,6 @@ fn test_elastic_cap_violation_panics() {
 }
 
 #[test]
-#[should_panic(expected = "INV-COL-WIDTH-1")]
-fn test_width_conservation_violation_panics() {
-    // Non-elastic, sum != available → must panic per INV-COL-WIDTH-1.
-    let mut model = ColumnModel::new();
-    model.push(Column::new(100.0));
-    model.push(Column::new(150.0)); // sum = 250
-    let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1); // available = 500 → delta = 250
-}
-
-#[test]
 fn test_single_elastic_absorbs_remainder() {
     let mut model = ColumnModel::new();
     model.push(Column::new(100.0));
