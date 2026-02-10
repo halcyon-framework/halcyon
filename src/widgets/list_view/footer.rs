@@ -160,26 +160,50 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         // INV-PAINT-HSCROLL-2: Clip footer content to prevent overflow during scroll.
         cx.scene.begin_clip(rect, None);
 
+        let pinned_width = core.substrate.geometry_view().pinned_width();
+
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
-        // Phase 1: Paint normal separators (below border).
-        // Pinned separators: no scroll_x. Scrollable separators: apply -scroll_x.
-        for slot in inter_column_slots {
+        // ---- Scrollable separators: clip to area right of pinned boundary ----
+        {
+            let scrollable_clip_x = rect.x + root_inset + pinned_width;
+            let scrollable_clip_w = (rect.width - root_inset - pinned_width).max(0.0);
+            let scrollable_clip =
+                RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, rect.height);
+            cx.scene.begin_clip(scrollable_clip, None);
+
+            // Phase 1: Normal scrollable separators (below border).
+            for slot in inter_column_slots
+                .iter()
+                .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
+            {
+                let is_active = core.active_resize_separator == Some(slot.column_id);
+                let is_hovered = core.hovered_separator == Some(slot.column_id);
+                if is_active || is_hovered {
+                    continue;
+                }
+                let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
+                let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
+                cx.scene
+                    .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+            }
+
+            cx.scene.end_clip(); // End scrollable clip
+        }
+
+        // ---- Pinned separators: paint in pinned area (no scroll_x) ----
+        for slot in inter_column_slots
+            .iter()
+            .filter(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+        {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
-
-            // Skip hovered/active - painted in phase 3.
             if is_active || is_hovered {
                 continue;
             }
-
-            let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                rect.x + root_inset + slot.x + slot.width - 1.0
-            } else {
-                rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x
-            };
+            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
             cx.scene
                 .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -190,29 +214,53 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         cx.scene
             .push_rect(border_rect, cx.theme.colors.borders.subtle, 0, None);
 
-        // Phase 3: Paint hovered/active separators (above border).
-        for slot in inter_column_slots {
+        // Phase 3: Hovered/active separators (above border).
+        // ---- Scrollable hovered/active: clip to scrollable area ----
+        {
+            let scrollable_clip_x = rect.x + root_inset + pinned_width;
+            let scrollable_clip_w = (rect.width - root_inset - pinned_width).max(0.0);
+            let scrollable_clip =
+                RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, rect.height);
+            cx.scene.begin_clip(scrollable_clip, None);
+
+            for slot in inter_column_slots
+                .iter()
+                .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
+            {
+                let is_active = core.active_resize_separator == Some(slot.column_id);
+                let is_hovered = core.hovered_separator == Some(slot.column_id);
+                if !is_active && !is_hovered {
+                    continue;
+                }
+                let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
+                let (sep_width, sep_color) = if is_active {
+                    (2.0, cx.theme.colors.borders.focus)
+                } else {
+                    (2.0, cx.theme.colors.borders.default)
+                };
+                let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
+                cx.scene.push_rect(sep_rect, sep_color, 0, None);
+            }
+
+            cx.scene.end_clip();
+        }
+
+        // ---- Pinned hovered/active: paint in pinned area ----
+        for slot in inter_column_slots
+            .iter()
+            .filter(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+        {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
-
-            // Only paint hovered or active separators in this phase.
             if !is_active && !is_hovered {
                 continue;
             }
-
-            let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                rect.x + root_inset + slot.x + slot.width - 1.0
-            } else {
-                rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x
-            };
-
-            // INV-RESIZE-VISUAL-PRIORITY: Active resize overrides hover.
+            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
             let (sep_width, sep_color) = if is_active {
                 (2.0, cx.theme.colors.borders.focus)
             } else {
                 (2.0, cx.theme.colors.borders.default)
             };
-
             let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
             cx.scene.push_rect(sep_rect, sep_color, 0, None);
         }

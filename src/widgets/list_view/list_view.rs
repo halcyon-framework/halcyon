@@ -587,68 +587,100 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // INV-PAINT-HSCROLL-2: Clip header content to prevent overflow during scroll.
         cx.scene.begin_clip(header_rect, None);
 
-        // Paint header cells.
-        // Pinned columns: no scroll_x subtraction (fixed at viewport edge).
-        // Scrollable columns: apply -scroll_x for horizontal scroll.
-        for slot in core.substrate.geometry_view().header_slots() {
-            let cell_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                rect.x + root_inset + slot.x
-            } else {
-                rect.x + root_inset + slot.x - scroll_x
-            };
-            let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
+        let pinned_width = core.substrate.geometry_view().pinned_width();
 
-            if let Some(title) = core.column_titles.get(&slot.column_id) {
-                // INV-CLIP-RESOLVED-GEOMETRY: Clip uses slot.width from resolved geometry.
-                // Clip must track live during drag (no frame lag).
-                cx.scene.begin_clip(cell_rect, None);
+        // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
+        let all_header_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let inter_column_slots = &all_header_slots[..all_header_slots.len().saturating_sub(1)];
 
-                let run = cx.text_engine.shape(title, font_size);
-                let text_y = header_y + (self.header_height - run.height) / 2.0;
-                cx.text_engine.draw(
-                    &run,
-                    cell_rect.x + text_padding,
-                    text_y,
-                    cx.theme.colors.typography.secondary,
-                    cx.scene,
-                );
+        // ---- Scrollable domain: clip to area right of pinned boundary ----
+        {
+            let scrollable_clip_x = rect.x + root_inset + pinned_width;
+            let scrollable_clip_w = (rect.width - root_inset - pinned_width).max(0.0);
+            let scrollable_clip = RectF::new(
+                scrollable_clip_x,
+                header_y,
+                scrollable_clip_w,
+                self.header_height,
+            );
+            cx.scene.begin_clip(scrollable_clip, None);
 
-                cx.scene.end_clip();
+            // Paint scrollable header cells.
+            for slot in core.substrate.geometry_view().scrollable_slots() {
+                let cell_x = rect.x + root_inset + slot.x - scroll_x;
+                let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
+
+                if let Some(title) = core.column_titles.get(&slot.column_id) {
+                    cx.scene.begin_clip(cell_rect, None);
+                    let run = cx.text_engine.shape(title, font_size);
+                    let text_y = header_y + (self.header_height - run.height) / 2.0;
+                    cx.text_engine.draw(
+                        &run,
+                        cell_rect.x + text_padding,
+                        text_y,
+                        cx.theme.colors.typography.secondary,
+                        cx.scene,
+                    );
+                    cx.scene.end_clip();
+                }
             }
+
+            // Paint scrollable normal separators.
+            for slot in inter_column_slots
+                .iter()
+                .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
+            {
+                let is_active = core.active_resize_separator == Some(slot.column_id);
+                let is_hovered = core.hovered_separator == Some(slot.column_id);
+                if is_active || is_hovered {
+                    continue;
+                }
+                let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
+                let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
+                cx.scene
+                    .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+            }
+
+            cx.scene.end_clip(); // End scrollable clip
         }
 
-        // =====================================================================
-        // INV-SEP-Z-PRIORITY: Active > Hovered > Border > Normal separators
-        //
-        // Paint order for header separators and border:
-        // 1. Normal separators (not hovered, not active) - lowest
-        // 2. Header bottom border - above normal separators
-        // 3. Hovered/active separators painted in paint_overlay() - highest
-        // =====================================================================
+        // ---- Pinned domain: paints in pinned area (no scroll_x) ----
+        {
+            // Paint pinned header cells.
+            for slot in core.substrate.geometry_view().pinned_slots() {
+                let cell_x = rect.x + root_inset + slot.x;
+                let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
 
-        // Phase 1: Paint normal separators (below border).
-        // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        // Pinned separators: no scroll_x. Scrollable separators: apply -scroll_x.
-        let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
-        for slot in &sep_slots[..sep_slots.len().saturating_sub(1)] {
-            let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                rect.x + root_inset + slot.x + slot.width - 1.0
-            } else {
-                rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x
-            };
-
-            let is_active = core.active_resize_separator == Some(slot.column_id);
-            let is_hovered = core.hovered_separator == Some(slot.column_id);
-
-            // Skip hovered/active - they're painted in paint_overlay() above border.
-            if is_active || is_hovered {
-                continue;
+                if let Some(title) = core.column_titles.get(&slot.column_id) {
+                    cx.scene.begin_clip(cell_rect, None);
+                    let run = cx.text_engine.shape(title, font_size);
+                    let text_y = header_y + (self.header_height - run.height) / 2.0;
+                    cx.text_engine.draw(
+                        &run,
+                        cell_rect.x + text_padding,
+                        text_y,
+                        cx.theme.colors.typography.secondary,
+                        cx.scene,
+                    );
+                    cx.scene.end_clip();
+                }
             }
 
-            // Normal: 1px width, subtle color.
-            let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
-            cx.scene
-                .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+            // Paint pinned normal separators.
+            for slot in inter_column_slots
+                .iter()
+                .filter(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+            {
+                let is_active = core.active_resize_separator == Some(slot.column_id);
+                let is_hovered = core.hovered_separator == Some(slot.column_id);
+                if is_active || is_hovered {
+                    continue;
+                }
+                let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
+                let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
+                cx.scene
+                    .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+            }
         }
 
         // End header clip.
@@ -703,35 +735,60 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let header_rect = RectF::new(rect.x, rect.y, rect.width, self.header_height);
         cx.scene.begin_clip(header_rect, None);
 
+        let pinned_width = core.substrate.geometry_view().pinned_width();
+
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
-        for slot in &sep_slots[..sep_slots.len().saturating_sub(1)] {
-            let is_active = core.active_resize_separator == Some(slot.column_id);
-            let is_hovered = core.hovered_separator == Some(slot.column_id);
+        let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
-            // Only paint hovered or active separators in overlay.
-            // Normal separators are painted in paint() below the border.
-            if !is_active && !is_hovered {
-                continue;
+        // Helper: paint a hovered/active separator.
+        let paint_overlay_sep =
+            |cx: &mut PaintContext, slot: &crate::widgets::tabular_view::geometry::ColumnSlot| {
+                let is_active = core.active_resize_separator == Some(slot.column_id);
+                let is_hovered = core.hovered_separator == Some(slot.column_id);
+                if !is_active && !is_hovered {
+                    return;
+                }
+                let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                    rect.x + root_inset + slot.x + slot.width - 1.0
+                } else {
+                    rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x
+                };
+                let (sep_width, sep_color) = if is_active {
+                    (2.0, cx.theme.colors.borders.focus)
+                } else {
+                    (2.0, cx.theme.colors.borders.default)
+                };
+                let sep_rect = RectF::new(sep_x, rect.y, sep_width, self.header_height);
+                cx.scene.push_rect(sep_rect, sep_color, 0, None);
+            };
+
+        // Scrollable overlay separators: clip to scrollable area.
+        {
+            let scrollable_clip_x = rect.x + root_inset + pinned_width;
+            let scrollable_clip_w = (rect.width - root_inset - pinned_width).max(0.0);
+            let scrollable_clip = RectF::new(
+                scrollable_clip_x,
+                rect.y,
+                scrollable_clip_w,
+                self.header_height,
+            );
+            cx.scene.begin_clip(scrollable_clip, None);
+            for slot in inter_column_slots
+                .iter()
+                .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
+            {
+                paint_overlay_sep(cx, slot);
             }
+            cx.scene.end_clip();
+        }
 
-            let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                rect.x + root_inset + slot.x + slot.width - 1.0
-            } else {
-                rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x
-            };
-
-            // INV-RESIZE-VISUAL-PRIORITY: Active resize overrides hover.
-            let (sep_width, sep_color) = if is_active {
-                // Active resize: 2px width, focus/accent color for clear feedback.
-                (2.0, cx.theme.colors.borders.focus)
-            } else {
-                // Hovered: 2px width, default border color.
-                (2.0, cx.theme.colors.borders.default)
-            };
-
-            let sep_rect = RectF::new(sep_x, rect.y, sep_width, self.header_height);
-            cx.scene.push_rect(sep_rect, sep_color, 0, None);
+        // Pinned overlay separators: paint in pinned area.
+        for slot in inter_column_slots
+            .iter()
+            .filter(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+        {
+            paint_overlay_sep(cx, slot);
         }
 
         cx.scene.end_clip();

@@ -121,13 +121,26 @@ impl<S: DataSource> ListViewBody<S> {
     ///
     /// INV-RESIZE-EXCLUSIVE: PointerDown on separator must NOT trigger row interaction.
     /// This check allows row interaction logic to yield to resize arming.
+    ///
+    /// Domain-aware: Body is inside ScrollArea. local_x is in ScrollArea content space.
+    /// - Pinned separators: undo ScrollArea transform (local_x - scroll_x)
+    /// - Scrollable separators: local_x is already content-space
     fn is_in_separator_hit_zone(&self, local_x: f32) -> bool {
         let core = self.core.borrow();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
             let sep_x = slot.x + slot.width - 1.0;
-            if (local_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+            let test_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                local_x - scroll_x // undo ScrollArea transform
+            } else {
+                local_x // already content-space
+            };
+            if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
                 return true;
             }
         }
@@ -219,25 +232,30 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // stripes cover all columns when scrolled AND fill the viewport when wide.
         let row_bg_width = core.substrate.content_width().max(rect.width);
 
-        // Paint rows at their layout positions.
-        // NO scroll arithmetic here - ScrollArea handles that via scroll_offset().
+        // Read scroll_x for pinned column counteraction and scrollable clip.
+        // Body is inside ScrollArea which applies -scroll_x to everything.
+        // Pinned columns must counteract with +scroll_x to stay fixed.
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let pinned_width = core.substrate.geometry_view().pinned_width();
+
+        // =====================================================================
+        // Pass 1: Row backgrounds and focus outlines (full width, no domain clip)
         // RFC-PM-002: Paint at layout-assigned positions.
+        // =====================================================================
         for row_projection in realized_rows {
-            // Row position in content space (scroll applied by ScrollArea).
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
             let row_rect = RectF::new(rect.x, row_y, row_bg_width, row_height);
 
-            // Check if row is selected.
             let is_selected = core
                 .substrate
                 .ordered_selection()
                 .is_selected(row_projection.row_id);
-
-            // Check if row is focused.
             let is_focused = core.is_row_focused(row_projection.row_id);
 
-            // Background color (matches List priority).
             let bg_color = if is_selected {
                 if list_focused {
                     list_colors.row_selected
@@ -251,36 +269,90 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             };
             cx.scene.push_rect(row_rect, bg_color, 0, None);
 
-            // Paint focus outline (visible when row is focused, regardless of list focus).
             if is_focused {
                 cx.scene
                     .push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 1, None);
             }
+        }
 
-            // Text color.
+        // =====================================================================
+        // Pass 2: Scrollable cells (clipped to area right of pinned boundary)
+        //
+        // In content space, the pinned boundary maps to viewport pinned_width.
+        // Scrollable clip starts at rect.x + pinned_width + scroll_x so that
+        // in viewport coordinates (after ScrollArea's -scroll_x) the clip is
+        // at rect.x + pinned_width.
+        // =====================================================================
+        {
+            let scrollable_clip_x = rect.x + pinned_width + scroll_x;
+            let scrollable_clip = RectF::new(scrollable_clip_x, rect.y, rect.width, rect.height);
+            cx.scene.begin_clip(scrollable_clip, None);
+
+            for row_projection in realized_rows {
+                let row_y = rect.y + row_projection.y_offset;
+                let row_height = row_projection.height;
+                let is_selected = core
+                    .substrate
+                    .ordered_selection()
+                    .is_selected(row_projection.row_id);
+                let text_color = if is_selected {
+                    list_colors.text_selected
+                } else {
+                    list_colors.text
+                };
+
+                for slot in core.substrate.geometry_view().scrollable_slots() {
+                    let cell_x = rect.x + slot.x;
+                    let cell_value = core
+                        .adapter
+                        .read_cell(row_projection.row_id, slot.column_id);
+                    let text = match cell_value {
+                        ValueState::Ready(CellValue::String(s)) => s,
+                        ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
+                        ValueState::Ready(CellValue::Float(f)) => format!("{:.2}", f),
+                        ValueState::Ready(CellValue::Bool(b)) => format!("{}", b),
+                        ValueState::Ready(CellValue::Null) => "—".to_string(),
+                        ValueState::Pending => "...".to_string(),
+                        ValueState::Missing => "".to_string(),
+                        ValueState::Denied { .. } => "[denied]".to_string(),
+                        ValueState::Error { .. } => "[error]".to_string(),
+                    };
+
+                    let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
+                    cx.scene.begin_clip(cell_rect, None);
+                    let run = cx.text_engine.shape(&text, font_size);
+                    let text_y = row_y + (row_height - run.height) / 2.0;
+                    cx.text_engine
+                        .draw(&run, cell_x + text_padding, text_y, text_color, cx.scene);
+                    cx.scene.end_clip();
+                }
+            }
+
+            cx.scene.end_clip(); // End scrollable clip
+        }
+
+        // =====================================================================
+        // Pass 3: Pinned cells (counteract ScrollArea's -scroll_x)
+        //
+        // Painted after scrollable cells so pinned content is on top in the
+        // pinned area. Scrollable clip already prevents scrollable content
+        // from appearing in the pinned area.
+        // =====================================================================
+        for row_projection in realized_rows {
+            let row_y = rect.y + row_projection.y_offset;
+            let row_height = row_projection.height;
+            let is_selected = core
+                .substrate
+                .ordered_selection()
+                .is_selected(row_projection.row_id);
             let text_color = if is_selected {
                 list_colors.text_selected
             } else {
                 list_colors.text
             };
 
-            // Read scroll_x for pinned column counteraction.
-            // Body is inside ScrollArea which applies -scroll_x to everything.
-            // Pinned columns must counteract with +scroll_x to stay fixed.
-            let scroll_x = core
-                .horizontal_scroll_link
-                .as_ref()
-                .map_or(0.0, |l| l.get());
-
-            // Paint cells using geometry slots.
-            for slot in core.substrate.geometry_view().body_slots() {
-                let cell_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                    rect.x + slot.x + scroll_x // counteract ScrollArea's -scroll_x
-                } else {
-                    rect.x + slot.x // ScrollArea handles it
-                };
-
-                // Read cell value.
+            for slot in core.substrate.geometry_view().pinned_slots() {
+                let cell_x = rect.x + slot.x + scroll_x;
                 let cell_value = core
                     .adapter
                     .read_cell(row_projection.row_id, slot.column_id);
@@ -296,88 +368,98 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     ValueState::Error { .. } => "[error]".to_string(),
                 };
 
-                // INV-CLIP-RESOLVED-GEOMETRY: Clip uses slot.width from resolved geometry.
-                // Clip must track live during drag (no frame lag).
                 let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
                 cx.scene.begin_clip(cell_rect, None);
-
-                // Vertically center text.
                 let run = cx.text_engine.shape(&text, font_size);
                 let text_y = row_y + (row_height - run.height) / 2.0;
-
                 cx.text_engine
                     .draw(&run, cell_x + text_padding, text_y, text_color, cx.scene);
-
                 cx.scene.end_clip();
             }
         }
 
         // =====================================================================
-        // INV-SEP-Z-PRIORITY: Active > Hovered > Border > Normal separators
+        // Separators: scrollable in clip, pinned outside
         //
-        // Body has no region border, but follows same two-pass pattern for
-        // visual consistency with header and footer:
-        // 1. Normal separators (not hovered, not active)
-        // 2. Hovered/active separators (on top of all row content)
-        //
+        // INV-SEP-Z-PRIORITY: Active > Hovered > Normal
         // INV-RESIZE-SHARED-READONLY: Body observes resize state but never mutates it.
-        // INV-HOVER-SHARED-READONLY: Body observes hover state but never mutates it.
         // INV-RESIZE-VISUAL-CONSISTENCY: Header, body, footer render identically.
-        // INV-HOVER-VISUAL-CONSISTENCY: Header, body, footer render identically.
         // =====================================================================
-
-        // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        // Body is inside ScrollArea — pinned separators counteract with +scroll_x.
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
         let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
-        // Phase 1: Paint normal separators.
-        for slot in inter_column_slots {
+        // ---- Scrollable separators (inside scrollable clip) ----
+        {
+            let scrollable_clip_x = rect.x + pinned_width + scroll_x;
+            let scrollable_clip = RectF::new(scrollable_clip_x, rect.y, rect.width, rect.height);
+            cx.scene.begin_clip(scrollable_clip, None);
+
+            for slot in inter_column_slots
+                .iter()
+                .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
+            {
+                let is_active = core.active_resize_separator == Some(slot.column_id);
+                let is_hovered = core.hovered_separator == Some(slot.column_id);
+                if is_active || is_hovered {
+                    continue;
+                }
+                let sep_x = rect.x + slot.x + slot.width - 1.0;
+                let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
+                cx.scene
+                    .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+            }
+            for slot in inter_column_slots
+                .iter()
+                .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
+            {
+                let is_active = core.active_resize_separator == Some(slot.column_id);
+                let is_hovered = core.hovered_separator == Some(slot.column_id);
+                if !is_active && !is_hovered {
+                    continue;
+                }
+                let sep_x = rect.x + slot.x + slot.width - 1.0;
+                let (sep_width, sep_color) = if is_active {
+                    (2.0, cx.theme.colors.borders.focus)
+                } else {
+                    (2.0, cx.theme.colors.borders.default)
+                };
+                let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
+                cx.scene.push_rect(sep_rect, sep_color, 0, None);
+            }
+
+            cx.scene.end_clip(); // End scrollable separator clip
+        }
+
+        // ---- Pinned separators (outside scrollable clip) ----
+        for slot in inter_column_slots
+            .iter()
+            .filter(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+        {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
-
-            // Skip hovered/active - painted in phase 2.
             if is_active || is_hovered {
                 continue;
             }
-
-            let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                rect.x + slot.x + slot.width - 1.0 + scroll_x
-            } else {
-                rect.x + slot.x + slot.width - 1.0
-            };
+            let sep_x = rect.x + slot.x + slot.width - 1.0 + scroll_x;
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
             cx.scene
                 .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
         }
-
-        // Phase 2: Paint hovered/active separators (on top of everything).
-        for slot in inter_column_slots {
+        for slot in inter_column_slots
+            .iter()
+            .filter(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+        {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
-
-            // Only paint hovered or active separators in this phase.
             if !is_active && !is_hovered {
                 continue;
             }
-
-            let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                rect.x + slot.x + slot.width - 1.0 + scroll_x
-            } else {
-                rect.x + slot.x + slot.width - 1.0
-            };
-
-            // INV-RESIZE-VISUAL-PRIORITY: Active resize overrides hover.
+            let sep_x = rect.x + slot.x + slot.width - 1.0 + scroll_x;
             let (sep_width, sep_color) = if is_active {
                 (2.0, cx.theme.colors.borders.focus)
             } else {
                 (2.0, cx.theme.colors.borders.default)
             };
-
             let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
             cx.scene.push_rect(sep_rect, sep_color, 0, None);
         }
@@ -577,15 +659,26 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     /// Used by ScrollArea for INV-RESIZE-ARM-FORWARDING: scoped PointerDown bubbling.
     /// ScrollArea adds its own content offset (root_inset) to convert to ScrollArea-local.
     ///
-    /// INV-HSCROLL-AUTHORITY: Body is inside ScrollArea — no scroll_x adjustment.
-    /// ScrollArea owns the viewport transform; body reports pure content geometry.
+    /// Domain-aware: pinned separators are at fixed viewport positions, which in
+    /// content-space shift with scroll_x. Scrollable separators are at fixed
+    /// content-space positions.
     fn separator_hit_bands(&self) -> Option<Vec<f32>> {
         let core = self.core.borrow();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         let bands: Vec<f32> = all_slots[..all_slots.len().saturating_sub(1)]
             .iter()
-            .map(|slot| slot.x + slot.width - 1.0)
+            .map(|slot| {
+                if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                    slot.x + slot.width - 1.0 + scroll_x // fixed viewport → content-space
+                } else {
+                    slot.x + slot.width - 1.0 // already content-space
+                }
+            })
             .collect();
 
         if bands.is_empty() { None } else { Some(bands) }

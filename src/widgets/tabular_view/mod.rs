@@ -1396,42 +1396,14 @@ impl TabularSubstrate {
             } => {
                 self.column_guard.assert_mutation_allowed();
 
-                // Find column and right neighbor in visible order.
-                let visible_ids: Vec<ColumnId> =
-                    self.column_model.visible_columns().map(|c| c.id).collect();
-
-                let Some(idx) = visible_ids.iter().position(|id| *id == *column_id) else {
-                    return; // Unknown column
-                };
-
-                // INV-COL-RESIZE-2: Last column right edge immovable — no right neighbor means reject.
-                let Some(&right_id) = visible_ids.get(idx + 1) else {
+                // Push-right model: only change the resized column's width.
+                // Subsequent columns shift right via geometry re-resolution;
+                // ScrollArea handles any overflow via horizontal scrolling.
+                let Some(col) = self.column_model.get(*column_id) else {
                     return;
                 };
-
-                let left = self.column_model.get(*column_id).unwrap();
-                let right = self.column_model.get(right_id).unwrap();
-
-                let old_left = left.preferred_width;
-                let old_right = right.preferred_width;
-
-                // Clamp proposed to left column's constraints.
-                let new_left = proposed_width.max(left.min_width).min(left.max_width);
-
-                // INV-COL-RESIZE-1: Two-column delta transfer.
-                let delta = new_left - old_left;
-                let new_right_raw = old_right - delta;
-
-                // INV-COL-RESIZE-3: Hard minimum on right neighbor.
-                let new_right = new_right_raw.max(right.min_width).min(right.max_width);
-
-                // If right couldn't absorb full delta, reduce left's change.
-                let actual_delta = old_right - new_right;
-                let final_left = old_left + actual_delta;
-
-                self.column_model
-                    .set_preferred_width(*column_id, final_left);
-                self.column_model.set_preferred_width(right_id, new_right);
+                let new_width = proposed_width.max(col.min_width).min(col.max_width);
+                self.column_model.set_preferred_width(*column_id, new_width);
             }
             _ => {
                 // Begin/Update/Cancel: no mutation
