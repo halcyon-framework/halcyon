@@ -27,6 +27,7 @@ use crate::core::math::{RectF, Size};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::tabular_view::column::ColumnScrollDomain;
 use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, ValueState};
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
@@ -263,9 +264,21 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 list_colors.text
             };
 
+            // Read scroll_x for pinned column counteraction.
+            // Body is inside ScrollArea which applies -scroll_x to everything.
+            // Pinned columns must counteract with +scroll_x to stay fixed.
+            let scroll_x = core
+                .horizontal_scroll_link
+                .as_ref()
+                .map_or(0.0, |l| l.get());
+
             // Paint cells using geometry slots.
             for slot in core.substrate.geometry_view().body_slots() {
-                let cell_x = rect.x + slot.x;
+                let cell_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                    rect.x + slot.x + scroll_x // counteract ScrollArea's -scroll_x
+                } else {
+                    rect.x + slot.x // ScrollArea handles it
+                };
 
                 // Read cell value.
                 let cell_value = core
@@ -314,6 +327,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // =====================================================================
 
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
+        // Body is inside ScrollArea — pinned separators counteract with +scroll_x.
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
         let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
@@ -327,7 +345,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 continue;
             }
 
-            let sep_x = rect.x + slot.x + slot.width - 1.0;
+            let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                rect.x + slot.x + slot.width - 1.0 + scroll_x
+            } else {
+                rect.x + slot.x + slot.width - 1.0
+            };
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
             cx.scene
                 .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -343,7 +365,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 continue;
             }
 
-            let sep_x = rect.x + slot.x + slot.width - 1.0;
+            let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                rect.x + slot.x + slot.width - 1.0 + scroll_x
+            } else {
+                rect.x + slot.x + slot.width - 1.0
+            };
 
             // INV-RESIZE-VISUAL-PRIORITY: Active resize overrides hover.
             let (sep_width, sep_color) = if is_active {

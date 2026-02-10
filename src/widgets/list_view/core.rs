@@ -192,6 +192,14 @@ impl<S: DataSource> ListViewCore<S> {
         column_id
     }
 
+    /// Add a pre-built Column and return its ID.
+    pub fn add_column_raw(&mut self, title: &str, column: Column) -> ColumnId {
+        let column_id = column.id;
+        self.substrate.add_column(column);
+        self.column_titles.insert(column_id, title.to_string());
+        column_id
+    }
+
     /// Get total row count.
     pub fn row_count(&self) -> usize {
         self.row_ids.len()

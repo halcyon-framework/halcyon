@@ -42,6 +42,7 @@ use halcyon::widgets::tabular_view::data_adapter::{
     ValueState,
 };
 use halcyon::widgets::tabular_view::row::RowId;
+use halcyon::widgets::tabular_view::{Column, ColumnScrollDomain};
 
 // =============================================================================
 // Configuration
@@ -226,7 +227,11 @@ impl Screen for ListViewDemoScreen {
         let mut list_view = ListView::new(source);
 
         // Configure 5 columns. Total width > 800px window → horizontal scroll triggers.
-        let col_index = list_view.add_column("Index", COL_INDEX_WIDTH);
+        // Index column is pinned left — it stays fixed during horizontal scroll.
+        let col_index = list_view.add_column_raw(
+            "Index",
+            Column::new(COL_INDEX_WIDTH).with_scroll_domain(ColumnScrollDomain::PinnedLeft),
+        );
         let col_name = list_view.add_column("Name", COL_NAME_WIDTH);
         let col_desc = list_view.add_column("Description", COL_DESC_WIDTH);
         let col_status = list_view.add_column("Status", COL_STATUS_WIDTH);

@@ -14,7 +14,7 @@
 //              In debug builds, this MUST panic.
 // =============================================================================
 
-use super::column::{ColumnId, ColumnModel};
+use super::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 
 /// Resolved geometry for a single column.
 ///
@@ -27,6 +27,8 @@ pub struct ResolvedColumnGeometry {
     pub x_offset: f32,
     /// Resolved width after constraint application.
     pub width: f32,
+    /// Scroll domain this column belongs to.
+    pub scroll_domain: ColumnScrollDomain,
 }
 
 /// Read-only column slot projection.
@@ -42,6 +44,8 @@ pub struct ColumnSlot {
     pub x: f32,
     /// Width.
     pub width: f32,
+    /// Scroll domain this column belongs to.
+    pub scroll_domain: ColumnScrollDomain,
 }
 
 /// Column Geometry Table.
@@ -55,9 +59,14 @@ pub struct ColumnSlot {
 #[derive(Debug)]
 pub struct ColumnGeometryTable {
     /// Resolved geometry per visible column (in display order).
+    /// Layout: entries[0..pinned_count] are PinnedLeft, entries[pinned_count..] are Scrollable.
     entries: Vec<ResolvedColumnGeometry>,
     /// Total content width (sum of all column widths).
     total_width: f32,
+    /// Number of pinned columns (entries[0..pinned_count]).
+    pinned_count: usize,
+    /// Total width of pinned columns.
+    pinned_width: f32,
     /// Version of the ColumnModel this was resolved from.
     model_version: u64,
     /// Evaluation epoch when this was resolved (for staleness detection).
@@ -72,6 +81,8 @@ impl ColumnGeometryTable {
         Self {
             entries: Vec::new(),
             total_width: 0.0,
+            pinned_count: 0,
+            pinned_width: 0.0,
             model_version: 0,
             evaluation_epoch: 0,
             resolved: false,
@@ -125,29 +136,47 @@ impl ColumnGeometryTable {
     /// Get header column slots.
     ///
     /// RFC-HAL-168: Decoupled projection for header domain.
-    /// Identical to body_slots() today; abstraction allows future divergence
-    /// for pinned columns or group headers.
     pub fn header_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.assert_resolved();
         self.entries.iter().map(|e| ColumnSlot {
             column_id: e.column_id,
             x: e.x_offset,
             width: e.width,
+            scroll_domain: e.scroll_domain,
         })
     }
 
     /// Get body column slots.
     ///
     /// RFC-HAL-168: Decoupled projection for body domain.
-    /// Identical to header_slots() today; abstraction allows future divergence
-    /// for tree indentation or inline editors.
     pub fn body_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.assert_resolved();
         self.entries.iter().map(|e| ColumnSlot {
             column_id: e.column_id,
             x: e.x_offset,
             width: e.width,
+            scroll_domain: e.scroll_domain,
         })
+    }
+
+    /// Get pinned column width.
+    pub fn pinned_width(&self) -> f32 {
+        self.pinned_width
+    }
+
+    /// Get pinned column count.
+    pub fn pinned_count(&self) -> usize {
+        self.pinned_count
+    }
+
+    /// Get pinned column entries.
+    pub fn pinned_columns(&self) -> &[ResolvedColumnGeometry] {
+        &self.entries[..self.pinned_count]
+    }
+
+    /// Get scrollable column entries.
+    pub fn scrollable_columns(&self) -> &[ResolvedColumnGeometry] {
+        &self.entries[self.pinned_count..]
     }
 
     /// Get column count.
@@ -164,6 +193,10 @@ impl ColumnGeometryTable {
     ///
     /// RFC-HAL-168: This is the SINGLE resolution point.
     /// Called exactly once per layout pass by TabularSubstrate.
+    ///
+    /// Columns are partitioned into two scroll domains:
+    /// - PinnedLeft columns are resolved first (entries[0..pinned_count])
+    /// - Scrollable columns are resolved second (entries[pinned_count..])
     ///
     /// RFC-HAL-168 INVARIANT-5: Panics if already resolved for this evaluation.
     pub fn resolve(&mut self, model: &ColumnModel, available_width: f32, evaluation_epoch: u64) {
@@ -183,40 +216,81 @@ impl ColumnGeometryTable {
 
         self.entries.clear();
 
-        // Collect visible columns
+        // Collect visible columns and partition by scroll domain.
         let visible_columns: Vec<_> = model.visible_columns().collect();
         if visible_columns.is_empty() {
             self.total_width = 0.0;
+            self.pinned_count = 0;
+            self.pinned_width = 0.0;
             self.model_version = model.version();
             self.evaluation_epoch = evaluation_epoch;
             self.resolved = true;
             return;
         }
 
-        // RFC-HAL-180 INV-COL-ELASTIC-1: At most one elastic column per layout.
-        let elastic_count = visible_columns.iter().filter(|c| c.flex.is_some()).count();
+        let pinned: Vec<_> = visible_columns
+            .iter()
+            .filter(|c| c.scroll_domain == ColumnScrollDomain::PinnedLeft)
+            .collect();
+        let scrollable: Vec<_> = visible_columns
+            .iter()
+            .filter(|c| c.scroll_domain == ColumnScrollDomain::Scrollable)
+            .collect();
+
+        // INV-SCROLL-DOMAIN-ELASTIC: Pinned columns must not be elastic.
+        // Elastic columns must be in the Scrollable domain.
+        let pinned_elastic = pinned.iter().any(|c| c.flex.is_some());
+        assert!(
+            !pinned_elastic,
+            "INV-SCROLL-DOMAIN-ELASTIC: Pinned columns must not be elastic. \
+             Elastic columns must be in the Scrollable domain."
+        );
+
+        // RFC-HAL-180 INV-COL-ELASTIC-1: At most one elastic column per layout (scoped to scrollable).
+        let elastic_count = scrollable.iter().filter(|c| c.flex.is_some()).count();
         assert!(
             elastic_count <= 1,
             "INV-COL-ELASTIC-1: At most one elastic column per layout, found {}. Column IDs with flex: {:?}",
             elastic_count,
-            visible_columns
+            scrollable
                 .iter()
                 .filter(|c| c.flex.is_some())
                 .map(|c| c.id.raw())
                 .collect::<Vec<_>>()
         );
 
-        // RFC-HAL-165 Section 6: Flex Resolution Rules
-        // 1. Fixed-width columns are resolved first
-        // 2. Remaining space is distributed by flex weights
-        // 3. Min/max constraints are enforced strictly
-        // 4. Overflow is clipped, not redistributed
+        // =====================================================================
+        // Phase 1: Resolve pinned columns (x starts at 0).
+        // Pinned columns use preferred_width clamped by min/max, no flex.
+        // =====================================================================
+        let mut x_offset = 0.0;
+        for col in &pinned {
+            let width = col.preferred_width.clamp(col.min_width, col.max_width);
+            self.entries.push(ResolvedColumnGeometry {
+                column_id: col.id,
+                x_offset,
+                width,
+                scroll_domain: ColumnScrollDomain::PinnedLeft,
+            });
+            x_offset += width;
+        }
+        self.pinned_count = pinned.len();
+        self.pinned_width = x_offset;
 
-        // Phase 1: Calculate fixed column widths and total flex
+        // =====================================================================
+        // Phase 2: Resolve scrollable columns (x starts at pinned_width).
+        //
+        // INV-SCROLL-DOMAIN-BUDGET: Scrollable domain available width is computed
+        // after subtracting pinned width. Pinned columns are never considered part
+        // of the scrollable width budget.
+        // =====================================================================
+        let scrollable_available = (available_width - self.pinned_width).max(0.0);
+
+        // Calculate fixed scrollable widths and total flex.
         let mut fixed_width_total = 0.0;
         let mut total_flex = 0.0;
 
-        for col in &visible_columns {
+        for col in &scrollable {
             if col.flex.is_none() {
                 let width = col.preferred_width.clamp(col.min_width, col.max_width);
                 fixed_width_total += width;
@@ -225,13 +299,10 @@ impl ColumnGeometryTable {
             }
         }
 
-        // Phase 2: Distribute remaining space to flex columns
-        let remaining_space = (available_width - fixed_width_total).max(0.0);
+        // Distribute remaining space to flex columns.
+        let remaining_space = (scrollable_available - fixed_width_total).max(0.0);
 
-        // Phase 3: Build geometry entries
-        let mut x_offset = 0.0;
-
-        for col in &visible_columns {
+        for col in &scrollable {
             let width = if let Some(flex) = col.flex {
                 if total_flex > 0.0 {
                     let flex_width = (flex / total_flex) * remaining_space;
@@ -247,6 +318,7 @@ impl ColumnGeometryTable {
                 column_id: col.id,
                 x_offset,
                 width,
+                scroll_domain: ColumnScrollDomain::Scrollable,
             });
 
             x_offset += width;
@@ -361,6 +433,7 @@ impl<'a> GeometryView<'a> {
             column_id: e.column_id,
             x: e.x_offset,
             width: e.width,
+            scroll_domain: e.scroll_domain,
         })
     }
 
@@ -372,12 +445,42 @@ impl<'a> GeometryView<'a> {
             column_id: e.column_id,
             x: e.x_offset,
             width: e.width,
+            scroll_domain: e.scroll_domain,
         })
+    }
+
+    /// Get pinned column slots only.
+    pub fn pinned_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
+        self.table.entries[..self.table.pinned_count]
+            .iter()
+            .map(|e| ColumnSlot {
+                column_id: e.column_id,
+                x: e.x_offset,
+                width: e.width,
+                scroll_domain: e.scroll_domain,
+            })
+    }
+
+    /// Get scrollable column slots only.
+    pub fn scrollable_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
+        self.table.entries[self.table.pinned_count..]
+            .iter()
+            .map(|e| ColumnSlot {
+                column_id: e.column_id,
+                x: e.x_offset,
+                width: e.width,
+                scroll_domain: e.scroll_domain,
+            })
     }
 
     /// Get total content width.
     pub fn total_width(&self) -> f32 {
         self.table.total_width
+    }
+
+    /// Get pinned column width.
+    pub fn pinned_width(&self) -> f32 {
+        self.table.pinned_width
     }
 
     /// Get slot for a specific column by ID.
@@ -390,6 +493,7 @@ impl<'a> GeometryView<'a> {
                 column_id: e.column_id,
                 x: e.x_offset,
                 width: e.width,
+                scroll_domain: e.scroll_domain,
             })
     }
 

@@ -28,7 +28,7 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::scroll_area::ScrollArea;
-use crate::widgets::tabular_view::column::ColumnId;
+use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{ResizeIntent, TabularIntent};
@@ -133,6 +133,15 @@ impl<S: DataSource> ListView<S> {
     /// Add a column with title and width. Returns the ColumnId.
     pub fn add_column(&mut self, title: &str, width: f32) -> ColumnId {
         self.core.borrow_mut().add_column(title, width)
+    }
+
+    /// Add a pre-built Column with title. Returns the ColumnId.
+    pub fn add_column_raw(
+        &mut self,
+        title: &str,
+        column: crate::widgets::tabular_view::column::Column,
+    ) -> ColumnId {
+        self.core.borrow_mut().add_column_raw(title, column)
     }
 
     /// Get mutable access to the data adapter.
@@ -327,7 +336,6 @@ impl<S: DataSource> ListView<S> {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let content_x = local_x + scroll_x;
 
         // INV-SEPARATOR-PLACEMENT: Column resize separators are rendered and hit-tested
         // only between adjacent columns, never after the last column.
@@ -335,8 +343,15 @@ impl<S: DataSource> ListView<S> {
         for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
             let sep_x = self.root_inset + slot.x + slot.width - 1.0;
 
-            // Check if within hit zone (in content space).
-            if (content_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+            // Pinned columns: test in viewport-local space (no scroll adjustment).
+            // Scrollable columns: convert to content-local by adding scroll_x.
+            let test_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                local_x
+            } else {
+                local_x + scroll_x
+            };
+
+            if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
                 return Some(slot.column_id);
             }
         }
@@ -572,14 +587,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // INV-PAINT-HSCROLL-2: Clip header content to prevent overflow during scroll.
         cx.scene.begin_clip(header_rect, None);
 
-        // Paint header cells (offset by root_inset to align with body, minus scroll_x).
+        // Paint header cells.
+        // Pinned columns: no scroll_x subtraction (fixed at viewport edge).
+        // Scrollable columns: apply -scroll_x for horizontal scroll.
         for slot in core.substrate.geometry_view().header_slots() {
-            let cell_rect = RectF::new(
-                rect.x + root_inset + slot.x - scroll_x,
-                header_y,
-                slot.width,
-                self.header_height,
-            );
+            let cell_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                rect.x + root_inset + slot.x
+            } else {
+                rect.x + root_inset + slot.x - scroll_x
+            };
+            let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
 
             if let Some(title) = core.column_titles.get(&slot.column_id) {
                 // INV-CLIP-RESOLVED-GEOMETRY: Clip uses slot.width from resolved geometry.
@@ -611,10 +628,14 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         // Phase 1: Paint normal separators (below border).
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        // INV-PAINT-HSCROLL-3: Separators in content space, then translated by -scroll_x.
+        // Pinned separators: no scroll_x. Scrollable separators: apply -scroll_x.
         let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         for slot in &sep_slots[..sep_slots.len().saturating_sub(1)] {
-            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
+            let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                rect.x + root_inset + slot.x + slot.width - 1.0
+            } else {
+                rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x
+            };
 
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
@@ -694,7 +715,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 continue;
             }
 
-            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
+            let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                rect.x + root_inset + slot.x + slot.width - 1.0
+            } else {
+                rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x
+            };
 
             // INV-RESIZE-VISUAL-PRIORITY: Active resize overrides hover.
             let (sep_width, sep_color) = if is_active {

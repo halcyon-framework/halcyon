@@ -10,6 +10,24 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Scroll domain for a column.
+///
+/// Determines whether a column participates in horizontal scrolling or remains
+/// fixed at the left edge of the viewport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnScrollDomain {
+    /// Column scrolls horizontally with the viewport (default).
+    Scrollable,
+    /// Column is pinned to the left edge and ignores horizontal scroll offset.
+    PinnedLeft,
+}
+
+impl Default for ColumnScrollDomain {
+    fn default() -> Self {
+        Self::Scrollable
+    }
+}
+
 /// Stable, opaque column identifier.
 ///
 /// RFC-HAL-165: Column identity is stable across frames, scrolling, and virtualization.
@@ -54,6 +72,8 @@ pub struct Column {
     pub flex: Option<f32>,
     /// Whether this column is visible.
     pub visible: bool,
+    /// Scroll domain (Scrollable or PinnedLeft).
+    pub scroll_domain: ColumnScrollDomain,
 }
 
 impl Column {
@@ -66,6 +86,7 @@ impl Column {
             preferred_width,
             flex: None,
             visible: true,
+            scroll_domain: ColumnScrollDomain::default(),
         }
     }
 
@@ -78,6 +99,7 @@ impl Column {
             preferred_width,
             flex: None,
             visible: true,
+            scroll_domain: ColumnScrollDomain::default(),
         }
     }
 
@@ -102,6 +124,12 @@ impl Column {
     /// Set visibility.
     pub fn with_visible(mut self, visible: bool) -> Self {
         self.visible = visible;
+        self
+    }
+
+    /// Set scroll domain.
+    pub fn with_scroll_domain(mut self, domain: ColumnScrollDomain) -> Self {
+        self.scroll_domain = domain;
         self
     }
 }

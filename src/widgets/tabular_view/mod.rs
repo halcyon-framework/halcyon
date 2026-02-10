@@ -2348,7 +2348,7 @@ impl Widget for TabularSubstrate {
 
 pub use body::{BodyDomain, BodyHitResult};
 pub use cell_content::{CellContentProjection, project_from_cell};
-pub use column::{Column, ColumnId, ColumnModel};
+pub use column::{Column, ColumnId, ColumnModel, ColumnScrollDomain};
 pub use geometry::{ColumnGeometryTable, ColumnSlot, GeometryView, ResolvedColumnGeometry};
 pub use header::{HeaderCell, HeaderDomain, HeaderHitResult};
 pub use intent_policy::{

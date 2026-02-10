@@ -29,6 +29,7 @@ use crate::core::math::{RectF, Size};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::tabular_view::column::ColumnScrollDomain;
 use crate::widgets::tabular_view::data_adapter::DataSource;
 
 use super::core::ListViewCore;
@@ -72,19 +73,24 @@ impl<S: DataSource> ListViewFooter<S> {
     /// Check if a local X coordinate is within a separator hit zone.
     ///
     /// INV-RESIZE-EXCLUSIVE: Used for yielding to resize arming.
-    /// INV-RESIZE-HSCROLL-3: Converts viewport-local to content-local by adding scroll_x.
+    /// Pinned columns: test in viewport-local space (no scroll adjustment).
+    /// Scrollable columns: convert to content-local by adding scroll_x.
     fn is_in_separator_hit_zone(&self, local_x: f32, root_inset: f32) -> bool {
         let core = self.core.borrow();
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let content_x = local_x + scroll_x;
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
             let sep_x = root_inset + slot.x + slot.width - 1.0;
-            if (content_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+            let test_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                local_x
+            } else {
+                local_x + scroll_x
+            };
+            if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
                 return true;
             }
         }
@@ -159,7 +165,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
         // Phase 1: Paint normal separators (below border).
-        // INV-PAINT-HSCROLL-3: Separators in content space, translated by -scroll_x.
+        // Pinned separators: no scroll_x. Scrollable separators: apply -scroll_x.
         for slot in inter_column_slots {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
@@ -169,7 +175,11 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 continue;
             }
 
-            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
+            let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                rect.x + root_inset + slot.x + slot.width - 1.0
+            } else {
+                rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x
+            };
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
             cx.scene
                 .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -190,7 +200,11 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 continue;
             }
 
-            let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
+            let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                rect.x + root_inset + slot.x + slot.width - 1.0
+            } else {
+                rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x
+            };
 
             // INV-RESIZE-VISUAL-PRIORITY: Active resize overrides hover.
             let (sep_width, sep_color) = if is_active {
