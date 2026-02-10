@@ -254,6 +254,20 @@ impl ColumnModel {
         false
     }
 
+    /// Set scroll domain for a column.
+    ///
+    /// Returns true if the domain was changed, false if column not found or already set.
+    pub fn set_scroll_domain(&mut self, id: ColumnId, domain: ColumnScrollDomain) -> bool {
+        if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
+            if col.scroll_domain != domain {
+                col.scroll_domain = domain;
+                self.version += 1;
+                return true;
+            }
+        }
+        false
+    }
+
     /// Clear all columns.
     pub fn clear(&mut self) {
         self.columns.clear();

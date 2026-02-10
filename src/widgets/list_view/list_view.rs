@@ -359,6 +359,40 @@ impl<S: DataSource> ListView<S> {
         None
     }
 
+    /// Hit-test which column cell a local X coordinate falls within.
+    fn hit_test_column(&self, local_x: f32) -> Option<ColumnId> {
+        let core = self.core.borrow();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        for slot in core.substrate.geometry_view().header_slots() {
+            let slot_left = self.root_inset + slot.x;
+            let slot_right = slot_left + slot.width;
+            let test_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+                local_x
+            } else {
+                local_x + scroll_x
+            };
+            if test_x >= slot_left && test_x < slot_right {
+                return Some(slot.column_id);
+            }
+        }
+        None
+    }
+
+    /// Check if the platform-specific pin modifier is active (CMD on macOS, CTRL elsewhere).
+    fn is_platform_pin_modifier(modifiers: &crate::core::event::Modifiers) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            modifiers.meta && !modifiers.ctrl && !modifiers.alt && !modifiers.shift
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            modifiers.ctrl && !modifiers.meta && !modifiers.alt && !modifiers.shift
+        }
+    }
+
     // =========================================================================
     // Column Resize Interaction
     // =========================================================================
@@ -985,6 +1019,33 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         let Some(rect) = cx.widget_global_rect() else {
                             return false;
                         };
+
+                        // Pin toggle: CMD+Click (macOS) / CTRL+Click on header/footer cell.
+                        if Self::is_platform_pin_modifier(&pe.modifiers) {
+                            let global_y = pe.global_pos.1;
+                            let header_bottom = rect.y + self.header_height;
+                            let footer_top = rect.y + rect.height - self.footer_height;
+                            let in_header = global_y >= rect.y && global_y < header_bottom;
+                            let in_footer = self.footer_height > 0.0 && global_y >= footer_top;
+
+                            if in_header || in_footer {
+                                let local_x = pe.global_pos.0 - rect.x;
+                                if let Some(column_id) = self.hit_test_column(local_x) {
+                                    let action = super::actions::ListViewAction::ToggleColumnPin {
+                                        column_id,
+                                    };
+                                    let body_id = {
+                                        let mut core = self.core.borrow_mut();
+                                        super::actions::resolve(&action, &mut core);
+                                        core.body_widget_id
+                                    };
+                                    if let Some(body_id) = body_id {
+                                        cx.invalidate_layout_by_id(body_id);
+                                    }
+                                    return true;
+                                }
+                            }
+                        }
 
                         let local_x = pe.global_pos.0 - rect.x;
                         let hit_sep = self.hit_test_separator(local_x);

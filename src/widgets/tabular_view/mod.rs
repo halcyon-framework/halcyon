@@ -461,6 +461,11 @@ impl TabularSubstrate {
         &self.column_model
     }
 
+    /// Get mutable reference to column model.
+    pub fn column_model_mut(&mut self) -> &mut ColumnModel {
+        &mut self.column_model
+    }
+
     /// Add a column.
     ///
     /// RFC-HAL-165 INVARIANT-1: Column Model owned exclusively by TabularSubstrate.
