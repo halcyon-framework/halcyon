@@ -1394,6 +1394,8 @@ impl TabularSubstrate {
                 column_id,
                 proposed_width,
             } => {
+                self.column_guard.assert_mutation_allowed();
+
                 // Find column and right neighbor in visible order.
                 let visible_ids: Vec<ColumnId> =
                     self.column_model.visible_columns().map(|c| c.id).collect();

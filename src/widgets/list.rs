@@ -152,8 +152,9 @@ impl List {
     fn new_with_config(selection_mode: SelectionMode, item_count: usize, item_height: f32) -> Self {
         let mut tabular = TabularSubstrate::new();
 
-        // Single column for list.
-        tabular.add_column(Column::new(200.0));
+        // Single column for list — elastic so it absorbs available width.
+        // RFC-HAL-180 INV-COL-WIDTH-1: non-elastic columns must sum to available_width.
+        tabular.add_column(Column::new(200.0).with_flex(1.0));
 
         // Forward selection mode to TabularSubstrate (authoritative).
         tabular.set_selection_mode(selection_mode);
