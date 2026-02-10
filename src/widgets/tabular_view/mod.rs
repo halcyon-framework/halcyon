@@ -472,26 +472,31 @@ impl TabularSubstrate {
 
     /// Set column visibility.
     ///
+    /// RFC-HAL-164 INVARIANT-A1: Routes through intent pipeline.
     /// RFC-HAL-165: Visibility toggling triggers layout invalidation.
-    /// RFC-HAL-174 INV-174-5: Hiding the editing column → Cancel.
+    /// RFC-HAL-174 INV-174-5: Hiding the editing column → Cancel (handled in handle_intent).
     pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
-        if !visible {
-            if let Some(cell_id) = self.edit_state.editing_cell() {
-                if cell_id.column_id == id {
-                    self.cancel_edit_for_destabilization();
-                }
-            }
-        }
-        self.column_guard.assert_mutation_allowed();
-        self.column_model.set_visible(id, visible)
+        let version_before = self.column_model.version();
+        self.handle_intent(&TabularIntent::Visibility(
+            intents::VisibilityIntent::SetVisible {
+                column_id: id,
+                visible,
+            },
+        ));
+        self.column_model.version() != version_before
     }
 
     /// Update column preferred width.
     ///
+    /// RFC-HAL-164 INVARIANT-A1: Routes through intent pipeline.
     /// RFC-HAL-165: Structural mutation, increments version.
     pub fn set_column_width(&mut self, id: ColumnId, width: f32) -> bool {
-        self.column_guard.assert_mutation_allowed();
-        self.column_model.set_preferred_width(id, width)
+        let version_before = self.column_model.version();
+        self.handle_intent(&TabularIntent::Width(intents::WidthIntent::SetWidth {
+            column_id: id,
+            width,
+        }));
+        self.column_model.version() != version_before
     }
 
     // =========================================================================
@@ -1378,18 +1383,80 @@ impl TabularSubstrate {
     }
 
     /// Process a resize intent from header interaction.
+    ///
+    /// RFC-HAL-180 INV-COL-RESIZE-1: Two-column delta transfer.
+    /// RFC-HAL-180 INV-COL-RESIZE-2: Last column right edge immovable.
+    /// RFC-HAL-180 INV-COL-RESIZE-3: Hard minimum on neighbor.
+    /// RFC-HAL-169 INVARIANT-5: Substrate applies clamping, not interaction code.
     fn handle_resize_intent(&mut self, intent: &intents::ResizeIntent) {
         match intent {
             intents::ResizeIntent::Commit {
                 column_id,
-                final_width,
+                proposed_width,
             } => {
-                // Apply the width change to the column model
+                // Find column and right neighbor in visible order.
+                let visible_ids: Vec<ColumnId> =
+                    self.column_model.visible_columns().map(|c| c.id).collect();
+
+                let Some(idx) = visible_ids.iter().position(|id| *id == *column_id) else {
+                    return; // Unknown column
+                };
+
+                // INV-COL-RESIZE-2: Last column right edge immovable — no right neighbor means reject.
+                let Some(&right_id) = visible_ids.get(idx + 1) else {
+                    return;
+                };
+
+                let left = self.column_model.get(*column_id).unwrap();
+                let right = self.column_model.get(right_id).unwrap();
+
+                let old_left = left.preferred_width;
+                let old_right = right.preferred_width;
+
+                // Clamp proposed to left column's constraints.
+                let new_left = proposed_width.max(left.min_width).min(left.max_width);
+
+                // INV-COL-RESIZE-1: Two-column delta transfer.
+                let delta = new_left - old_left;
+                let new_right_raw = old_right - delta;
+
+                // INV-COL-RESIZE-3: Hard minimum on right neighbor.
+                let new_right = new_right_raw.max(right.min_width).min(right.max_width);
+
+                // If right couldn't absorb full delta, reduce left's change.
+                let actual_delta = old_right - new_right;
+                let final_left = old_left + actual_delta;
+
                 self.column_model
-                    .set_preferred_width(*column_id, *final_width);
+                    .set_preferred_width(*column_id, final_left);
+                self.column_model.set_preferred_width(right_id, new_right);
             }
             _ => {
-                // Begin/Update/Cancel don't mutate geometry
+                // Begin/Update/Cancel: no mutation
+            }
+        }
+    }
+
+    /// Process a visibility intent.
+    ///
+    /// RFC-HAL-164 INVARIANT-A1: Visibility mutations route through intent pipeline.
+    fn handle_visibility_intent(&mut self, intent: &intents::VisibilityIntent) {
+        match intent {
+            intents::VisibilityIntent::SetVisible { column_id, visible } => {
+                self.column_guard.assert_mutation_allowed();
+                self.column_model.set_visible(*column_id, *visible);
+            }
+        }
+    }
+
+    /// Process a width intent.
+    ///
+    /// RFC-HAL-164 INVARIANT-A1: Width mutations route through intent pipeline.
+    fn handle_width_intent(&mut self, intent: &intents::WidthIntent) {
+        match intent {
+            intents::WidthIntent::SetWidth { column_id, width } => {
+                self.column_guard.assert_mutation_allowed();
+                self.column_model.set_preferred_width(*column_id, *width);
             }
         }
     }
@@ -1771,6 +1838,24 @@ impl TabularSubstrate {
                 // (ListView, List, etc.) via callback. The substrate does not
                 // handle activation directly — it has no knowledge of what
                 // "activate" means for a given row.
+            }
+            TabularIntent::Visibility(vis) => {
+                // RFC-HAL-174 INV-174-5: Hiding edited column cancels edit.
+                if let intents::VisibilityIntent::SetVisible {
+                    column_id,
+                    visible: false,
+                } = vis
+                {
+                    if let Some(cell_id) = self.edit_state.editing_cell() {
+                        if cell_id.column_id == *column_id {
+                            self.cancel_edit_for_destabilization();
+                        }
+                    }
+                }
+                self.handle_visibility_intent(vis);
+            }
+            TabularIntent::Width(w) => {
+                self.handle_width_intent(w);
             }
         }
     }
@@ -2270,7 +2355,8 @@ pub use intent_policy::{
 };
 pub use intents::{
     ActivationIntent, EditIntent, EditPayload, FocusIntent, NavigationDirection, ResizeIntent,
-    SelectionIntent, SortDirection, SortIntent, TabularIntent, TreeIntent,
+    SelectionIntent, SortDirection, SortIntent, TabularIntent, TreeIntent, VisibilityIntent,
+    WidthIntent,
 };
 pub use row::{CellId, CellProjection, RowId, RowModel, RowProjection, RowRealizationState};
 pub use separators::{

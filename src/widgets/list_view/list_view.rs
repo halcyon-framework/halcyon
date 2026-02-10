@@ -58,13 +58,6 @@ use super::footer::ListViewFooter;
 /// Separator hit zone half-width (±3px from separator center).
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
-/// Minimum column width (absolute floor).
-///
-/// Enforced in apply_column_width. This ensures columns cannot collapse to
-/// widths that break cell layout (2x padding + room for a few characters).
-/// Per-column min_width constraints are checked first; this is the failsafe.
-const MIN_COLUMN_WIDTH: f32 = 40.0;
-
 pub struct ListView<S: DataSource> {
     /// Widget internal ID.
     id: WidgetInternalId,
@@ -364,15 +357,6 @@ impl<S: DataSource> ListView<S> {
             .map(|c| c.preferred_width)
     }
 
-    /// Get the min/max width constraints for a column.
-    fn get_column_constraints(&self, column_id: ColumnId) -> Option<(f32, f32)> {
-        let core = self.core.borrow();
-        core.substrate
-            .column_model()
-            .get(column_id)
-            .map(|c| (c.min_width, c.max_width))
-    }
-
     /// Finalize resize and clean up all resize state.
     ///
     /// INV-RESIZE-CLEAN-EXIT: All state cleared unconditionally.
@@ -416,23 +400,13 @@ impl<S: DataSource> ListView<S> {
     /// Apply column width change via substrate intent.
     ///
     /// INV-RESIZE-OWNERSHIP: Width changes go through substrate intent pipeline.
-    /// INV-MIN-WIDTH: Enforces MIN_COLUMN_WIDTH as absolute floor. Also respects
-    /// per-column constraints if defined.
+    /// RFC-HAL-169 INVARIANT-5: No clamping here — substrate decides.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
-        // Get per-column constraints, then clamp.
-        let clamped_width = if let Some((min_w, max_w)) = self.get_column_constraints(column_id) {
-            width.max(min_w).min(max_w)
-        } else {
-            width
-        };
-        // Absolute floor: no column can go below MIN_COLUMN_WIDTH.
-        let final_width = clamped_width.max(MIN_COLUMN_WIDTH);
-
         let mut core = self.core.borrow_mut();
         core.substrate
             .handle_intent(&TabularIntent::Resize(ResizeIntent::Commit {
                 column_id,
-                final_width,
+                proposed_width: width,
             }));
     }
 

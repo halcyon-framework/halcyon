@@ -44,10 +44,12 @@ pub enum ResizeIntent {
     ///
     /// RFC-HAL-169: On commit, a structural mutation request is emitted,
     /// layout invalidation is triggered upstream.
+    /// RFC-HAL-169 INVARIANT-5: Interaction code emits proposed_width only.
+    /// TabularSubstrate decides final clamped width.
     Commit {
         column_id: ColumnId,
-        /// Final resolved width to apply.
-        final_width: f32,
+        /// Proposed width — substrate applies clamping and two-column logic.
+        proposed_width: f32,
     },
 
     /// Cancel resize operation.
@@ -66,6 +68,35 @@ impl ResizeIntent {
             ResizeIntent::Cancel { column_id } => *column_id,
         }
     }
+}
+
+// =============================================================================
+// RFC-HAL-164 INVARIANT-A1: Visibility Intent
+// =============================================================================
+
+/// Column visibility intent directive.
+///
+/// RFC-HAL-164 INVARIANT-A1: All semantic mutations must flow through handle_intent.
+/// Visibility changes are no exception — they route through the intent pipeline
+/// so that edit-session destabilization and guard checks are centralized.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VisibilityIntent {
+    /// Set column visibility.
+    SetVisible { column_id: ColumnId, visible: bool },
+}
+
+// =============================================================================
+// RFC-HAL-164 INVARIANT-A1: Width Intent
+// =============================================================================
+
+/// Column width intent directive.
+///
+/// RFC-HAL-164 INVARIANT-A1: Programmatic width changes route through handle_intent
+/// so that guard checks are centralized.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WidthIntent {
+    /// Set column preferred width.
+    SetWidth { column_id: ColumnId, width: f32 },
 }
 
 // =============================================================================
@@ -358,6 +389,10 @@ pub enum TabularIntent {
     Selection(SelectionIntent),
     /// RFC-HAL-200: Activation intent (open, run, invoke).
     Activation(ActivationIntent),
+    /// RFC-HAL-164 INVARIANT-A1: Column visibility mutation via intent pipeline.
+    Visibility(VisibilityIntent),
+    /// RFC-HAL-164 INVARIANT-A1: Column width mutation via intent pipeline.
+    Width(WidthIntent),
 }
 
 impl From<ResizeIntent> for TabularIntent {
@@ -399,5 +434,17 @@ impl From<SelectionIntent> for TabularIntent {
 impl From<ActivationIntent> for TabularIntent {
     fn from(intent: ActivationIntent) -> Self {
         TabularIntent::Activation(intent)
+    }
+}
+
+impl From<VisibilityIntent> for TabularIntent {
+    fn from(intent: VisibilityIntent) -> Self {
+        TabularIntent::Visibility(intent)
+    }
+}
+
+impl From<WidthIntent> for TabularIntent {
+    fn from(intent: WidthIntent) -> Self {
+        TabularIntent::Width(intent)
     }
 }

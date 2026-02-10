@@ -24,7 +24,7 @@ fn setup_geometry() -> (ColumnModel, ColumnGeometryTable) {
     model.push(Column::new(150.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 300.0, 1);
+    table.resolve(&model, 250.0, 1);
     (model, table)
 }
 
@@ -178,7 +178,7 @@ fn test_teardown_on_column_hide() {
     model.push(col_b);
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 300.0, 1);
+    table.resolve(&model, 250.0, 1);
 
     let mut body = setup_body(5);
     let indices: Vec<usize> = (0..5).collect();
@@ -193,7 +193,7 @@ fn test_teardown_on_column_hide() {
     // Hide column B, re-resolve geometry
     model.set_visible(col_b_id, false);
     let mut table2 = ColumnGeometryTable::new();
-    table2.resolve(&model, 300.0, 2);
+    table2.resolve(&model, 100.0, 2); // visible: col_a only = 100
 
     let view2 = GeometryView::new(&table2, 2);
     body.realize_viewport_sorted(view2, &indices);
@@ -260,7 +260,7 @@ fn test_no_geometry_mutation() {
     model.push(Column::new(150.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 300.0, 1);
+    table.resolve(&model, 250.0, 1);
 
     // Snapshot geometry before
     let columns_before: Vec<_> = table.columns().to_vec();

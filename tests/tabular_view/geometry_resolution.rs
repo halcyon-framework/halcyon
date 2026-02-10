@@ -16,7 +16,7 @@ fn test_basic_resolution() {
     model.push(Column::new(200.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 450.0, 1);
 
     assert!(table.is_resolved());
     assert_eq!(table.len(), 3);
@@ -35,17 +35,16 @@ fn test_basic_resolution() {
 fn test_flex_distribution() {
     let mut model = ColumnModel::new();
     model.push(Column::new(100.0)); // Fixed
-    model.push(Column::new(0.0).with_flex(1.0)); // Flex 1
-    model.push(Column::new(0.0).with_flex(2.0)); // Flex 2
+    model.push(Column::new(0.0).with_flex(1.0)); // Single flex absorbs remainder
 
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 400.0, 1);
 
     let columns = table.columns();
     assert_eq!(columns[0].width, 100.0);
-    // Remaining 300 distributed 1:2 = 100 and 200
-    assert_eq!(columns[1].width, 100.0);
-    assert_eq!(columns[2].width, 200.0);
+    // Remaining 300 goes to single flex column
+    assert_eq!(columns[1].width, 300.0);
+    assert_eq!(table.total_width(), 400.0);
 }
 
 #[test]
@@ -62,8 +61,8 @@ fn test_double_resolution_panics() {
     model.push(Column::new(100.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
-    table.resolve(&model, 500.0, 1); // Should panic - same frame
+    table.resolve(&model, 100.0, 1);
+    table.resolve(&model, 100.0, 1); // Should panic - same frame
 }
 
 #[test]
@@ -72,9 +71,9 @@ fn test_resolution_different_frames_allowed() {
     model.push(Column::new(100.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 100.0, 1);
     table.invalidate();
-    table.resolve(&model, 500.0, 2); // Different frame - OK
+    table.resolve(&model, 100.0, 2); // Different frame - OK
     assert!(table.is_resolved());
 }
 
@@ -85,7 +84,7 @@ fn test_geometry_view_access() {
     model.push(Column::new(150.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 300.0, 1);
+    table.resolve(&model, 250.0, 1);
 
     let view = GeometryView::new(&table, 1);
     assert_eq!(view.len(), 2);
@@ -102,4 +101,43 @@ fn test_geometry_view_access() {
     assert_eq!(body_slots.len(), 2);
     assert_eq!(body_slots[1].x, 100.0);
     assert_eq!(body_slots[1].width, 150.0);
+}
+
+// =============================================================================
+// RFC-HAL-180 Law Enforcement Tests
+// =============================================================================
+
+#[test]
+#[should_panic(expected = "INV-COL-ELASTIC-1")]
+fn test_elastic_cap_violation_panics() {
+    // Two flex columns → must panic per INV-COL-ELASTIC-1.
+    let mut model = ColumnModel::new();
+    model.push(Column::new(0.0).with_flex(1.0));
+    model.push(Column::new(0.0).with_flex(2.0));
+    let mut table = ColumnGeometryTable::new();
+    table.resolve(&model, 300.0, 1);
+}
+
+#[test]
+#[should_panic(expected = "INV-COL-WIDTH-1")]
+fn test_width_conservation_violation_panics() {
+    // Non-elastic, sum != available → must panic per INV-COL-WIDTH-1.
+    let mut model = ColumnModel::new();
+    model.push(Column::new(100.0));
+    model.push(Column::new(150.0)); // sum = 250
+    let mut table = ColumnGeometryTable::new();
+    table.resolve(&model, 500.0, 1); // available = 500 → delta = 250
+}
+
+#[test]
+fn test_single_elastic_absorbs_remainder() {
+    let mut model = ColumnModel::new();
+    model.push(Column::new(100.0));
+    model.push(Column::new(0.0).with_flex(1.0));
+    let mut table = ColumnGeometryTable::new();
+    table.resolve(&model, 400.0, 1);
+    let cols = table.columns();
+    assert_eq!(cols[0].width, 100.0);
+    assert_eq!(cols[1].width, 300.0);
+    assert_eq!(table.total_width(), 400.0);
 }

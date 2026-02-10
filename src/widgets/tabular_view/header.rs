@@ -194,13 +194,14 @@ impl HeaderDomain {
     /// Commit resize operation.
     ///
     /// RFC-HAL-169: Emits structural mutation request.
-    pub fn commit_resize(&mut self, final_width: f32) -> Option<TabularIntent> {
+    /// RFC-HAL-169 INVARIANT-5: Emits proposed_width only — substrate decides final width.
+    pub fn commit_resize(&mut self, proposed_width: f32) -> Option<TabularIntent> {
         let state = self.resize_state.take()?;
 
         Some(
             ResizeIntent::Commit {
                 column_id: state.column_id,
-                final_width,
+                proposed_width,
             }
             .into(),
         )

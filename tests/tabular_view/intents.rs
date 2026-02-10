@@ -34,7 +34,7 @@ fn test_resize_intent_column_id_extraction() {
 
     let commit = ResizeIntent::Commit {
         column_id: col_id,
-        final_width: 120.0,
+        proposed_width: 120.0,
     };
     assert_eq!(commit.column_id(), col_id);
 

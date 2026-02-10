@@ -193,6 +193,19 @@ impl ColumnGeometryTable {
             return;
         }
 
+        // RFC-HAL-180 INV-COL-ELASTIC-1: At most one elastic column per layout.
+        let elastic_count = visible_columns.iter().filter(|c| c.flex.is_some()).count();
+        assert!(
+            elastic_count <= 1,
+            "INV-COL-ELASTIC-1: At most one elastic column per layout, found {}. Column IDs with flex: {:?}",
+            elastic_count,
+            visible_columns
+                .iter()
+                .filter(|c| c.flex.is_some())
+                .map(|c| c.id.raw())
+                .collect::<Vec<_>>()
+        );
+
         // RFC-HAL-165 Section 6: Flex Resolution Rules
         // 1. Fixed-width columns are resolved first
         // 2. Remaining space is distributed by flex weights
@@ -240,6 +253,25 @@ impl ColumnGeometryTable {
         }
 
         self.total_width = x_offset;
+
+        // RFC-HAL-180 INV-COL-WIDTH-1: Non-elastic layout column widths must sum to available width.
+        if elastic_count == 0 && !visible_columns.is_empty() {
+            let column_widths: Vec<(u64, f32)> = self
+                .entries
+                .iter()
+                .map(|e| (e.column_id.raw(), e.width))
+                .collect();
+            let total: f32 = self.entries.iter().map(|e| e.width).sum();
+            assert!(
+                (total - available_width).abs() < 0.5,
+                "INV-COL-WIDTH-1: Non-elastic layout column widths do not sum to available width.\navailable_width: {}\nper-column widths: {:?}\nsum: {}\nelastic: false\ndelta: {}",
+                available_width,
+                column_widths,
+                total,
+                (total - available_width).abs()
+            );
+        }
+
         self.model_version = model.version();
         self.evaluation_epoch = evaluation_epoch;
         self.resolved = true;

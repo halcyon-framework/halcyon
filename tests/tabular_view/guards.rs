@@ -30,8 +30,8 @@ fn test_double_geometry_resolution_panics() {
     model.push(Column::new(100.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
-    table.resolve(&model, 500.0, 1); // Should panic - same frame
+    table.resolve(&model, 100.0, 1);
+    table.resolve(&model, 100.0, 1); // Should panic - same frame
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn test_geometry_resolution_resets_between_frames() {
     let mut table = ColumnGeometryTable::new();
 
     // Frame 1
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 100.0, 1);
     assert!(table.is_resolved());
 
     // Invalidate for new frame
@@ -59,7 +59,7 @@ fn test_geometry_resolution_resets_between_frames() {
     assert!(!table.is_resolved());
 
     // Frame 2 - should be allowed
-    table.resolve(&model, 500.0, 2);
+    table.resolve(&model, 100.0, 2);
     assert!(table.is_resolved());
 }
 
@@ -70,7 +70,7 @@ fn test_staleness_detection() {
     model.push(Column::new(100.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 100.0, 1);
 
     // Should not be stale for same epoch
     assert!(!table.is_stale(1));
