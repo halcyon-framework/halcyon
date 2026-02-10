@@ -1,6 +1,6 @@
 # RFC-HAL-247: Runtime Authority Map (Post-Navigation)
 
-**Status:** Draft
+**Status:** Binding
 **Series:** RFC-HAL (Governance)
 **Layer:** Runtime / Authority Classification
 **Scope:** Audit and codification of runtime-resident subsystems after Navigation v2 completion
@@ -131,3 +131,46 @@ DAG verified. No cycles.
 - Must not interpret surface semantics (navigation, overlay, focus).
 - Must not initiate navigation decisions.
 - Must not know NavigationHost, NavigationSurfaceOrchestrator, or NavigationRootRegistry exist.
+
+### Renderer
+- Must not import from navigation, orchestrator, or projection modules.
+- Must not reference `NavigationProjection`, `ProjectedSurfaceView`, or any projection type.
+- Must not reference `ScreenHost` or `projected_view`.
+- Must not infer navigation semantics from surface properties (z-order, visibility, count, SceneKey patterns).
+- Must not reorder, filter, or prioritize surfaces based on meaning.
+- Consumes compositor-native `SurfaceStackSnapshot` only. Projection does not enter the renderer domain.
+
+---
+
+## 6. Pipeline Stage Definitions
+
+The navigation-to-rendering pipeline consists of five stages. Each stage has a single authority owner and a precise scope.
+
+| Stage | Authority Owner | Scope |
+|---|---|---|
+| Navigation | NavigationHost | Path resolution, guard evaluation, structural decisions |
+| Orchestration | NavigationSurfaceOrchestrator | Translating navigation decisions into compositor surface lifecycle mutations |
+| Resolution | Compositor (`apply_projection`) | Mapping `SurfaceId` to `SurfaceDescriptor`. Order preserved from projection input. No semantic inference. No reordering. No filtering. |
+| Storage | ScreenHost | Storing the resolved `ProjectedSurfaceView` for the current frame. No interpretation. No comparison. No retained state across frames. |
+| Rendering | Renderer | Consuming compositor-native `SurfaceStackSnapshot` via `Compositor::snapshot()`. No access to projection types. No navigation semantics. Execution-only. |
+
+**Resolution** is defined as mapping-only: the compositor resolves `SurfaceId` values to `SurfaceDescriptor` records, preserving the order received from the projection input. Resolution does not infer, reorder, filter, or interpret. It is a mechanical identity lookup.
+
+**Rendering** is defined as execution-only: the renderer reads `SurfaceStackSnapshot` from the compositor, iterates surfaces in compositor-provided order, and delegates to GPU pipelines. The renderer has no knowledge that projection, navigation, or orchestration exist.
+
+The projection data path (NavigationProjection → ProjectedSurfaceView → ScreenHost) and the rendering data path (SurfaceStackSnapshot → Renderer) are separate. They share no types, no state, and no communication channel.
+
+---
+
+## 7. Sealed Boundary: Navigation vs Rendering
+
+The boundary between navigation authority and rendering execution is sealed. Navigation semantics do not cross into the renderer. Projection types do not enter the renderer domain. The renderer does not infer navigation state from any source.
+
+This boundary is enforced by:
+- Type-level isolation: the renderer imports zero navigation or projection types.
+- Guard tests in `src/tests/navigation_projection_boundary_guard.rs` (RFC-HAL-246, RFC-HAL-248).
+- The governance constitution (RFC-HAL-232 §7).
+
+Any change to this boundary requires an explicit new RFC. No incidental edit, refactor, or "cleanup" may introduce navigation awareness into the renderer.
+
+Cross-references: RFC-HAL-232 §7, RFC-HAL-246 §8, RFC-HAL-248 §9.

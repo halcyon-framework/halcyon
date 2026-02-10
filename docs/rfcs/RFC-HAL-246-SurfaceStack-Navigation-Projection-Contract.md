@@ -148,6 +148,8 @@ With this contract, SurfaceStack is a mechanical renderer of projection data:
 
 SurfaceStack is boring. That is correct.
 
+**Terminology note:** "Resolution" as used in this RFC and in RFC-HAL-247 §6 and RFC-HAL-248 §10 means mapping-only: `Compositor::apply_projection()` maps `SurfaceId` values to `SurfaceDescriptor` records, preserving the order received from the projection input. Resolution does not infer, reorder, filter, or interpret navigation semantics.
+
 ---
 
 ## 8. Stability Declaration

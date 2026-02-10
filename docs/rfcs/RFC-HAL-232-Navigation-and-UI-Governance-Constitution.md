@@ -106,7 +106,23 @@ Any such components must be locked from future projection behavior.
 
 ---
 
-## 7. Enforcement Status
+## 7. Sealed Boundary: Navigation Semantics vs Rendering
+
+Navigation semantics — path resolution, guard evaluation, surface lifecycle decisions, focus routing, and overlay composition — are owned exclusively by the navigation subsystem (NavigationHost and NavigationSurfaceOrchestrator). No rendering code participates in, observes, or infers navigation semantics.
+
+Rendering is execution-only. The renderer consumes compositor-native surface snapshots (`SurfaceStackSnapshot`) produced by `Compositor::snapshot()`. It iterates surfaces in compositor-provided order, delegates to GPU pipelines, and terminates. The renderer does not import, reference, or receive `NavigationProjection`, `ProjectedSurfaceView`, or any type from the navigation or orchestrator modules.
+
+Projection types (`NavigationProjection`, `ProjectedSurfaceView`) exist on a separate data path that terminates at ScreenHost (RFC-HAL-248). They are not part of the renderer domain. The renderer has no knowledge that projection exists.
+
+This boundary is sealed. Any change to it — introducing navigation awareness into the renderer, exposing projection types to rendering code, or allowing the renderer to infer navigation state from surface properties — requires an explicit new RFC that states the new boundary. Incidental edits to existing RFCs do not constitute boundary changes.
+
+Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce this boundary at the code level.
+
+Cross-references: RFC-HAL-246 §7 (terminology note), RFC-HAL-247 §6–§7 (pipeline stage definitions, sealed boundary), RFC-HAL-248 §10 (sealed boundary: projection vs rendering).
+
+---
+
+## 8. Enforcement Status
 
 Binding. Non-optional. Foundational.
 

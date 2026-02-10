@@ -196,7 +196,21 @@ Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce this 
 
 ---
 
-## 10. Projection Flow (Normative)
+## 10. Sealed Boundary: Projection vs Rendering
+
+The projection pipeline terminates at ScreenHost. The renderer operates on a separate data path.
+
+Runtime glue pulls `NavigationProjection` from the orchestrator, passes it to `Compositor::apply_projection()` for resolution (mapping `SurfaceId` to `SurfaceDescriptor`, order preserved, no inference), and stores the resulting `ProjectedSurfaceView` in ScreenHost. This is the projection data path.
+
+The renderer consumes `SurfaceStackSnapshot` produced by `Compositor::snapshot()`. This is the rendering data path. The renderer iterates surfaces in compositor-provided order and delegates to GPU pipelines. The renderer does not import, reference, or receive `NavigationProjection`, `ProjectedSurfaceView`, or any type from the navigation or orchestrator modules. The renderer has no knowledge that projection exists.
+
+These two data paths share no types, no state, and no communication channel. `ProjectedSurfaceView` never enters the renderer. `SurfaceStackSnapshot` is not derived from projection. Resolution (RFC-HAL-246, RFC-HAL-247 §6) is mapping-only and does not introduce navigation semantics into compositor-native types.
+
+This boundary is sealed. It is enforced by guard tests in `src/tests/navigation_projection_boundary_guard.rs` and by the governance constitution (RFC-HAL-232 §7, RFC-HAL-247 §7).
+
+---
+
+## 11. Projection Flow (Normative)
 
 ```
 NavigationHost
@@ -224,6 +238,6 @@ No alternative flows. No optional branches. No feedback loops. Data moves downwa
 
 ---
 
-## 11. Non-Normative Summary
+## 12. Non-Normative Summary
 
 Navigation state flows in one direction: NavigationHost decides, NavigationSurfaceOrchestrator translates, Compositor resolves, ScreenHost stores. The runtime glue executes this sequence once per frame as a pull. ScreenHost is the terminal sink. No widget reads navigation state. No event is emitted. No cache persists across frames. The pipeline is deterministic, headless, and reconstructible at any point.
