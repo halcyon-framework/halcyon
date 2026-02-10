@@ -162,6 +162,13 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
 
         let pinned_width = core.substrate.geometry_view().pinned_width();
 
+        // Pinned background tint: color differentiation from scrollable columns.
+        if pinned_width > 0.0 {
+            let pinned_bg = RectF::new(rect.x, rect.y, root_inset + pinned_width, rect.height);
+            cx.scene
+                .push_rect(pinned_bg, cx.theme.colors.list.pinned_tint, 0, None);
+        }
+
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
@@ -212,12 +219,12 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
             }
             let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
             let is_boundary = boundary_column_id == Some(slot.column_id);
-            let (sep_w, sep_color) = if is_boundary {
-                (2.0, cx.theme.colors.borders.default)
+            let sep_color = if is_boundary {
+                cx.theme.colors.borders.strong
             } else {
-                (1.0, cx.theme.colors.borders.subtle)
+                cx.theme.colors.borders.default
             };
-            let sep_rect = RectF::new(sep_x, rect.y, sep_w, rect.height);
+            let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
             cx.scene.push_rect(sep_rect, sep_color, 0, None);
         }
 

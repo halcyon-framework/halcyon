@@ -341,7 +341,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // pinned area. Scrollable clip already prevents scrollable content
         // from appearing in the pinned area.
         // =====================================================================
-        let pinned_tint = cx.theme.colors.surfaces.level2.with_alpha(0.08);
+        let pinned_tint = cx.theme.colors.list.pinned_tint;
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
@@ -462,12 +462,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
             let sep_x = rect.x + slot.x + slot.width - 1.0 + scroll_x;
             let is_boundary = boundary_column_id == Some(slot.column_id);
-            let (sep_w, sep_color) = if is_boundary {
-                (2.0, cx.theme.colors.borders.default)
+            let sep_color = if is_boundary {
+                cx.theme.colors.borders.strong
             } else {
-                (1.0, cx.theme.colors.borders.subtle)
+                cx.theme.colors.borders.default
             };
-            let sep_rect = RectF::new(sep_x, rect.y, sep_w, rect.height);
+            let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
             cx.scene.push_rect(sep_rect, sep_color, 0, None);
         }
         for slot in inter_column_slots

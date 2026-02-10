@@ -731,6 +731,8 @@ pub struct ListColors {
     pub text_selected: Color,
     /// Left-edge indicator stripe for active selection (neutral grayscale)
     pub selection_indicator: Color,
+    /// Pinned column background tint (transparent overlay for visual distinction)
+    pub pinned_tint: Color,
 }
 
 /// ComboBox input background colors — ambient state signaling.
@@ -841,6 +843,7 @@ impl ColorSpec {
             text: Color::from_hex(0xE8EAED),           // Same as typography.primary
             text_selected: Color::from_hex(0xFFFFFF),  // Bright white on blue selection
             selection_indicator: Color::from_hex(0x4A9FD4), // Blue indicator stripe
+            pinned_tint: Color::from_hex(0x4A5A6A).with_alpha(0.18), // Steel-blue tint for pinned columns
         };
 
         let combo_box_input = ComboBoxInputColors {
@@ -929,6 +932,7 @@ impl ColorSpec {
             text: Color::from_hex(0x1C1E22),           // Same as typography.primary
             text_selected: Color::from_hex(0x1C1E22),  // Dark text on light blue selection
             selection_indicator: Color::from_hex(0x2680C2), // Blue indicator stripe
+            pinned_tint: Color::from_hex(0x8090A8).with_alpha(0.10), // Cool steel-gray tint for pinned columns
         };
 
         let combo_box_input = ComboBoxInputColors {

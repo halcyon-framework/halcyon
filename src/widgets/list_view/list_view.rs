@@ -653,16 +653,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         // ---- Pinned domain: paints in pinned area (no scroll_x) ----
         {
-            // Pinned background tint: subtle differentiation from scrollable columns.
+            // Pinned background tint: color differentiation from scrollable columns.
             if pinned_width > 0.0 {
-                let pinned_tint = cx.theme.colors.surfaces.level2.with_alpha(0.08);
                 let pinned_bg = RectF::new(
                     rect.x,
                     header_y,
                     root_inset + pinned_width,
                     self.header_height,
                 );
-                cx.scene.push_rect(pinned_bg, pinned_tint, 0, None);
+                cx.scene
+                    .push_rect(pinned_bg, cx.theme.colors.list.pinned_tint, 0, None);
             }
 
             // Paint pinned header cells.
@@ -697,12 +697,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 }
                 let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
                 let is_boundary = boundary_column_id == Some(slot.column_id);
-                let (sep_w, sep_color) = if is_boundary {
-                    (2.0, cx.theme.colors.borders.default)
+                let sep_color = if is_boundary {
+                    cx.theme.colors.borders.strong
                 } else {
-                    (1.0, cx.theme.colors.borders.subtle)
+                    cx.theme.colors.borders.default
                 };
-                let sep_rect = RectF::new(sep_x, rect.y, sep_w, self.header_height);
+                let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
                 cx.scene.push_rect(sep_rect, sep_color, 0, None);
             }
         }
