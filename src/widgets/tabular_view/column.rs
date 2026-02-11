@@ -55,6 +55,9 @@ impl Default for ColumnId {
     }
 }
 
+/// Absolute minimum column width (pixels). No column may be resized below this.
+pub const MIN_COL_WIDTH: f32 = 32.0;
+
 /// Column definition with layout constraints.
 ///
 /// RFC-HAL-165: A Column is a first-class structural unit with immutable identity.

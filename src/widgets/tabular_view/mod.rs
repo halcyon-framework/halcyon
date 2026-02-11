@@ -1418,7 +1418,8 @@ impl TabularSubstrate {
                 let Some(col) = self.column_model.get(*column_id) else {
                     return;
                 };
-                let new_width = proposed_width.max(col.min_width).min(col.max_width);
+                let floor = col.min_width.max(column::MIN_COL_WIDTH);
+                let new_width = proposed_width.max(floor).min(col.max_width);
                 self.column_model.set_preferred_width(*column_id, new_width);
             }
             _ => {
@@ -1446,7 +1447,8 @@ impl TabularSubstrate {
         match intent {
             intents::WidthIntent::SetWidth { column_id, width } => {
                 self.column_guard.assert_mutation_allowed();
-                self.column_model.set_preferred_width(*column_id, *width);
+                let clamped = width.max(column::MIN_COL_WIDTH);
+                self.column_model.set_preferred_width(*column_id, clamped);
             }
         }
     }
@@ -2336,7 +2338,7 @@ impl Widget for TabularSubstrate {
 
 pub use body::{BodyDomain, BodyHitResult};
 pub use cell_content::{CellContentProjection, project_from_cell};
-pub use column::{Column, ColumnId, ColumnModel, ColumnScrollDomain};
+pub use column::{Column, ColumnId, ColumnModel, ColumnScrollDomain, MIN_COL_WIDTH};
 pub use geometry::{ColumnGeometryTable, ColumnSlot, GeometryView, ResolvedColumnGeometry};
 pub use header::{HeaderCell, HeaderDomain, HeaderHitResult};
 pub use intent_policy::{
