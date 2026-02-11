@@ -491,6 +491,17 @@ impl TabularSubstrate {
         self.column_model.version() != version_before
     }
 
+    /// Toggle column visibility.
+    pub fn toggle_column_visible(&mut self, id: ColumnId) -> bool {
+        let currently_visible = self.column_model.get(id).map_or(false, |c| c.visible);
+        self.set_column_visible(id, !currently_visible)
+    }
+
+    /// Query column visibility.
+    pub fn is_column_visible(&self, id: ColumnId) -> bool {
+        self.column_model.get(id).map_or(false, |c| c.visible)
+    }
+
     /// Update column preferred width.
     ///
     /// RFC-HAL-164 INVARIANT-A1: Routes through intent pipeline.

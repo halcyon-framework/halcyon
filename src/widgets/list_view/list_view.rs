@@ -144,6 +144,24 @@ impl<S: DataSource> ListView<S> {
         self.core.borrow_mut().add_column_raw(title, column)
     }
 
+    /// Set column visibility. Returns true if changed.
+    pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
+        self.core
+            .borrow_mut()
+            .substrate
+            .set_column_visible(id, visible)
+    }
+
+    /// Toggle column visibility. Returns true if changed.
+    pub fn toggle_column_visible(&mut self, id: ColumnId) -> bool {
+        self.core.borrow_mut().substrate.toggle_column_visible(id)
+    }
+
+    /// Query column visibility.
+    pub fn is_column_visible(&self, id: ColumnId) -> bool {
+        self.core.borrow().substrate.is_column_visible(id)
+    }
+
     /// Get mutable access to the data adapter.
     pub fn adapter_mut(
         &mut self,
