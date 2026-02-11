@@ -181,6 +181,23 @@ impl NativeFontBackend for CoreTextBackend {
             print_font_identity(&font, "metrics");
         }
 
+        // Probe: font_metrics entry (dedup — log only when inputs change)
+        {
+            use std::sync::atomic::{AtomicU32, Ordering as AO};
+            static LAST_SIZE_BITS: AtomicU32 = AtomicU32::new(0);
+            static LAST_SCALE_BITS: AtomicU32 = AtomicU32::new(0);
+            let sz = font_size.to_bits();
+            let sc = _scale.to_bits();
+            if LAST_SIZE_BITS.swap(sz, AO::Relaxed) != sz
+                || LAST_SCALE_BITS.swap(sc, AO::Relaxed) != sc
+            {
+                eprintln!(
+                    "[FONT_DIAG] font_metrics: logical_size={:.1} scale={:.4} ct_font_size={:.1}",
+                    font_size, _scale, font_size,
+                );
+            }
+        }
+
         let ascent = font.ascent() as f32;
         let descent = font.descent() as f32;
         let leading = font.leading() as f32;
@@ -204,6 +221,17 @@ impl NativeFontBackend for CoreTextBackend {
         // Oversampled size for bitmap rasterization
         let font_size_oversampled = font_size_phys * oversample;
         let font = self.create_font(font_size_oversampled);
+
+        // Probe: rasterize_glyph entry (unconditional, every call — only fires on cache miss)
+        eprintln!(
+            "[FONT_DIAG] rasterize_glyph: logical={:.1} scale={:.4} phys={:.1} oversampled={:.1} glyph_id={} key_dpi={:.2}",
+            font_size_logical,
+            scale,
+            font_size_phys,
+            font_size_oversampled,
+            key.glyph_id,
+            key.dpi_scaled as f32 / 100.0,
+        );
 
         // STAGE 1: Font identity verification (only log once per session)
         use std::sync::atomic::{AtomicBool, Ordering};

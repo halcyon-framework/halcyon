@@ -19,6 +19,33 @@ use std::sync::mpsc;
 use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};
 use winit::event_loop::ControlFlow;
 
+// DIAGNOSTIC: macOS live resize detection via NSWindow.inLiveResize
+#[cfg(target_os = "macos")]
+#[link(name = "objc")]
+unsafe extern "C" {
+    fn objc_msgSend(
+        receiver: *mut std::ffi::c_void,
+        sel: *const std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn sel_registerName(name: *const std::ffi::c_char) -> *const std::ffi::c_void;
+}
+
+#[cfg(target_os = "macos")]
+fn is_in_live_resize(ns_view: *mut std::ffi::c_void) -> bool {
+    if ns_view.is_null() {
+        return false;
+    }
+    unsafe {
+        let sel_window = sel_registerName(b"window\0".as_ptr() as *const _);
+        let ns_window = objc_msgSend(ns_view, sel_window);
+        if ns_window.is_null() {
+            return false;
+        }
+        let sel_in_live_resize = sel_registerName(b"inLiveResize\0".as_ptr() as *const _);
+        !objc_msgSend(ns_window, sel_in_live_resize).is_null()
+    }
+}
+
 fn main() {
     tracing_subscriber::fmt::init();
 
@@ -102,6 +129,21 @@ fn main() {
     let mut last_cursor_pos = (0.0, 0.0);
     let mut current_modifiers = Modifiers::default();
 
+    // DIAGNOSTIC: Freeze render target during live resize
+    let mut pending_resize: Option<(u32, u32)> = None;
+    let mut last_resize_instant = std::time::Instant::now();
+
+    // DIAGNOSTIC: macOS live resize state
+    #[cfg(target_os = "macos")]
+    let ns_view_ptr: *mut std::ffi::c_void = {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        match window.window_handle().unwrap().as_raw() {
+            RawWindowHandle::AppKit(handle) => handle.ns_view.as_ptr(),
+            _ => std::ptr::null_mut(),
+        }
+    };
+    let mut live_resizing = false;
+
     event_loop
         .run(move |event, elwt| {
             elwt.set_control_flow(ControlFlow::Poll); // Use Poll for responsiveness
@@ -159,11 +201,9 @@ fn main() {
                             elwt.exit();
                         }
                         WinitWindowEvent::Resized(size) => {
-                            // Resize render target if registered
-                            if let Some(id) = base_surface_id {
-                                let _ =
-                                    renderer.resize_render_target(id, (size.width, size.height));
-                            }
+                            // DIAGNOSTIC: Defer render target resize until resize settles
+                            pending_resize = Some((size.width, size.height));
+                            last_resize_instant = std::time::Instant::now();
 
                             // RFC-HAL-044: Send resize to UI thread for constraint update
                             // INV-SCALE-001: Use per-target scale_factor from registry
@@ -179,6 +219,12 @@ fn main() {
                                 width: logical_w,
                                 height: logical_h,
                             });
+
+                            // Probe A — winit-delivered size
+                            eprintln!(
+                                "[RESIZE_ZOOM] A.winit: physical=({},{}) logical=({:.1},{:.1}) sf={:.4}",
+                                size.width, size.height, logical_w, logical_h, sf,
+                            );
 
                             // INV-RSZ-002: Do NOT request_redraw() here. The UI thread must
                             // process the resize event and update compositor bounds before
@@ -212,6 +258,23 @@ fn main() {
                             window.request_redraw();
                         }
                         WinitWindowEvent::RedrawRequested => {
+                            // DIAGNOSTIC: Gate rendering during live resize
+                            #[cfg(target_os = "macos")]
+                            {
+                                let currently_resizing = is_in_live_resize(ns_view_ptr);
+                                if currently_resizing && !live_resizing {
+                                    eprintln!("[LIVE_RESIZE] START");
+                                    live_resizing = true;
+                                } else if !currently_resizing && live_resizing {
+                                    eprintln!("[LIVE_RESIZE] END");
+                                    live_resizing = false;
+                                    window.request_redraw();
+                                }
+                            }
+                            if live_resizing {
+                                return;
+                            }
+
                             // RFC-HAL-045: Get latest frame from swapchain
                             if let Some(frame) = scene_swapchain.latest() {
                                 // RFC-HAL-081B: Register render target on first frame
@@ -277,6 +340,15 @@ fn main() {
                     window.request_redraw();
                 }
                 WinitEvent::AboutToWait => {
+                    // DIAGNOSTIC: Apply deferred resize after settle (200ms no resize events)
+                    if let Some(pending) = pending_resize {
+                        if last_resize_instant.elapsed().as_millis() > 200 {
+                            if let Some(id) = base_surface_id {
+                                let _ = renderer.resize_render_target(id, pending);
+                            }
+                            pending_resize = None;
+                        }
+                    }
                     // Request redraw if we might have new frames
                     window.request_redraw();
                 }

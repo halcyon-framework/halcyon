@@ -646,24 +646,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             );
             cx.scene.begin_clip(scrollable_clip, None);
 
-            // Paint scrollable header cells.
+            // TEXT ISOLATION: header text killed, geometry preserved
             for slot in core.substrate.geometry_view().scrollable_slots() {
                 let cell_x = rect.x + root_inset + slot.x - scroll_x;
                 let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
-
-                if let Some(title) = core.column_titles.get(&slot.column_id) {
-                    cx.scene.begin_clip(cell_rect, None);
-                    let run = cx.text_engine.shape(title, font_size);
-                    let text_y = header_y + (self.header_height - run.height) / 2.0;
-                    cx.text_engine.draw(
-                        &run,
-                        cell_rect.x + text_padding,
-                        text_y,
-                        cx.theme.colors.typography.secondary,
-                        cx.scene,
-                    );
-                    cx.scene.end_clip();
-                }
+                cx.scene.begin_clip(cell_rect, None);
+                cx.scene.end_clip();
             }
 
             // Paint scrollable normal separators.
@@ -699,24 +687,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     .push_rect(pinned_bg, cx.theme.colors.list.pinned_tint, 0, None);
             }
 
-            // Paint pinned header cells.
+            // TEXT ISOLATION: pinned header text killed, geometry preserved
             for slot in core.substrate.geometry_view().pinned_slots() {
                 let cell_x = rect.x + root_inset + slot.x;
                 let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
-
-                if let Some(title) = core.column_titles.get(&slot.column_id) {
-                    cx.scene.begin_clip(cell_rect, None);
-                    let run = cx.text_engine.shape(title, font_size);
-                    let text_y = header_y + (self.header_height - run.height) / 2.0;
-                    cx.text_engine.draw(
-                        &run,
-                        cell_rect.x + text_padding,
-                        text_y,
-                        cx.theme.colors.typography.secondary,
-                        cx.scene,
-                    );
-                    cx.scene.end_clip();
-                }
+                cx.scene.begin_clip(cell_rect, None);
+                cx.scene.end_clip();
             }
 
             // Paint pinned normal separators.

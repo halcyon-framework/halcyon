@@ -1841,6 +1841,12 @@ impl WgpuRenderer {
             current_sf,
             sf
         );
+        eprintln!(
+            "[FONT_DIAG] SCALE_FACTOR_CHANGED: surface={:?} {:.4} -> {:.4}",
+            surface_id.raw(),
+            current_sf,
+            sf,
+        );
 
         // INV-SCALE-001: Update per-target scale factor in registry
         if let Err(e) = self.multi_targets.set_scale_factor(surface_id, sf) {
@@ -2851,6 +2857,13 @@ impl WgpuRenderer {
         primitives: &[crate::renderer::batcher::FlatPrimitive],
         scale_factor: f32,
     ) -> Vec<TextQuad> {
+        // Probe: per-frame text build entry — log scale_factor and engine scale
+        eprintln!(
+            "[FONT_DIAG] build_text_quads: renderer_sf={:.4} engine_scale={:.4}",
+            scale_factor,
+            self.text_engine.scale(),
+        );
+
         let mut text_quads = Vec::new();
 
         for prim in primitives.iter() {
@@ -3063,6 +3076,28 @@ impl WgpuRenderer {
             let target_scale_factor = descriptor.scale_factor;
             let globals_offset = descriptor.globals_offset;
             let path_clips_offset = descriptor.path_clips_offset;
+
+            // Probe B — render-time size comparison
+            {
+                let tex_w = surface_output.texture.width();
+                let tex_h = surface_output.texture.height();
+                let zoom_x = if logical_size.0 > 0 {
+                    physical_size.0 as f64 / (logical_size.0 as f64 * target_scale_factor as f64)
+                } else {
+                    0.0
+                };
+                eprintln!(
+                    "[RESIZE_ZOOM] B.render: logical=({},{}) physical=({},{}) texture=({},{}) sf={:.4} zoom={:.6}",
+                    logical_size.0,
+                    logical_size.1,
+                    physical_size.0,
+                    physical_size.1,
+                    tex_w,
+                    tex_h,
+                    target_scale_factor,
+                    zoom_x,
+                );
+            }
 
             let view = surface_output
                 .texture

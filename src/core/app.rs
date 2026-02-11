@@ -40,6 +40,36 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 // ============================================================================
+// DIAGNOSTIC: macOS live resize detection via NSWindow.inLiveResize
+// ============================================================================
+
+#[cfg(target_os = "macos")]
+#[link(name = "objc")]
+unsafe extern "C" {
+    fn objc_msgSend(
+        receiver: *mut std::ffi::c_void,
+        sel: *const std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn sel_registerName(name: *const std::ffi::c_char) -> *const std::ffi::c_void;
+}
+
+#[cfg(target_os = "macos")]
+fn is_in_live_resize(ns_view: *mut std::ffi::c_void) -> bool {
+    if ns_view.is_null() {
+        return false;
+    }
+    unsafe {
+        let sel_window = sel_registerName(b"window\0".as_ptr() as *const _);
+        let ns_window = objc_msgSend(ns_view, sel_window);
+        if ns_window.is_null() {
+            return false;
+        }
+        let sel_in_live_resize = sel_registerName(b"inLiveResize\0".as_ptr() as *const _);
+        !objc_msgSend(ns_window, sel_in_live_resize).is_null()
+    }
+}
+
+// ============================================================================
 // HAL Debug Logging Helper
 // ============================================================================
 
@@ -4636,6 +4666,20 @@ impl App {
         // This eliminates the 100-200+ resize events/second on Linux during resize
         let mut pending_resize: Option<winit::dpi::PhysicalSize<u32>> = None;
 
+        // DIAGNOSTIC: macOS live resize surface freeze
+        #[cfg(target_os = "macos")]
+        let ns_view_ptr: *mut std::ffi::c_void = {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            match window.window_handle().unwrap().as_raw() {
+                RawWindowHandle::AppKit(handle) => handle.ns_view.as_ptr(),
+                _ => std::ptr::null_mut(),
+            }
+        };
+        let mut live_resizing = false;
+        let mut force_apply_resize = false;
+        let mut frozen_logical_w = self.config.width;
+        let mut frozen_logical_h = self.config.height;
+
         // Linux resize burst pacing: cap frame rate to 60Hz during active resize
         // to prevent compositor starvation that causes jank
         #[cfg(target_os = "linux")]
@@ -4809,6 +4853,25 @@ impl App {
                                 }
                             }
                             WinitWindowEvent::RedrawRequested => {
+                                // DIAGNOSTIC: macOS live resize surface freeze
+                                #[cfg(target_os = "macos")]
+                                {
+                                    let currently_resizing = is_in_live_resize(ns_view_ptr);
+                                    if currently_resizing && !live_resizing {
+                                        eprintln!("[LIVE_RESIZE] START");
+                                        // Capture current logical size as frozen
+                                        let physical = window.inner_size();
+                                        let sf = renderer.scale_factor(base_surface_id);
+                                        frozen_logical_w = physical.width as f32 / sf;
+                                        frozen_logical_h = physical.height as f32 / sf;
+                                        live_resizing = true;
+                                    } else if !currently_resizing && live_resizing {
+                                        eprintln!("[LIVE_RESIZE] END");
+                                        live_resizing = false;
+                                        force_apply_resize = true;
+                                    }
+                                }
+
                                 // INV-LINUX-REDRAW-2: Skip compositor-injected RedrawRequested during burst
                                 #[cfg(target_os = "linux")]
                                 {
@@ -4835,7 +4898,16 @@ impl App {
 
                                 // Process coalesced resize events (once per frame)
                                 // This reduces 100-200+ resize events/second to 1 per frame
-                                if let Some(size) = pending_resize.take() {
+                                // DIAGNOSTIC: During live resize, skip to freeze surface size.
+                                // On END, force_apply_resize triggers immediate single commit.
+                                if let Some(size) = if force_apply_resize || !live_resizing {
+                                    pending_resize.take()
+                                } else {
+                                    None
+                                } {
+                                    let was_forced = force_apply_resize;
+                                    force_apply_resize = false;
+
                                     let resize_frame_start = Instant::now();
 
                                     // HAL_DEBUG_RESIZE: Log resize ingress (Probe A)
@@ -4847,6 +4919,13 @@ impl App {
                                             size.height
                                         );
                                     }
+
+                                    eprintln!(
+                                        "[LIVE_RESIZE] resize_render_target: ({},{}){}",
+                                        size.width,
+                                        size.height,
+                                        if was_forced { " (post-live-resize commit)" } else { "" }
+                                    );
 
                                     // RFC-HAL-081B: Resize via render target registry
                                     let resize_target_start = Instant::now();
@@ -4886,13 +4965,25 @@ impl App {
                                             logical_w, logical_h
                                         );
                                     }
+
+                                    // Ensure the frame rendered after this resize uses the new size
+                                    if was_forced {
+                                        window.request_redraw();
+                                    }
                                 }
 
+                                // DIAGNOSTIC: During live resize, use frozen sizes
                                 let physical_size = window.inner_size();
                                 // INV-SCALE-001: Per-target scale factor from registry.
                                 let scale = renderer.scale_factor(base_surface_id);
-                                let logical_w = physical_size.width as f32 / scale;
-                                let logical_h = physical_size.height as f32 / scale;
+                                let (logical_w, logical_h) = if live_resizing {
+                                    (frozen_logical_w, frozen_logical_h)
+                                } else {
+                                    (
+                                        physical_size.width as f32 / scale,
+                                        physical_size.height as f32 / scale,
+                                    )
+                                };
                                 let constraints =
                                     Constraints::loose(Size::new(logical_w, logical_h));
 

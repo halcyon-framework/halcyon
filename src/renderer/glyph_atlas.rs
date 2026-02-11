@@ -818,6 +818,10 @@ impl GlyphAtlas {
         );
 
         tracing::info!("Glyph atlas cleared ({}x{})", self.width, self.height);
+        eprintln!(
+            "[FONT_DIAG] ATLAS_CLEAR: size={}x{}",
+            self.width, self.height
+        );
     }
 }
 

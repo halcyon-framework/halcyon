@@ -304,29 +304,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     list_colors.text
                 };
 
+                // TEXT ISOLATION: text killed, geometry preserved
                 for slot in core.substrate.geometry_view().scrollable_slots() {
                     let cell_x = rect.x + slot.x;
-                    let cell_value = core
-                        .adapter
-                        .read_cell(row_projection.row_id, slot.column_id);
-                    let text = match cell_value {
-                        ValueState::Ready(CellValue::String(s)) => s,
-                        ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
-                        ValueState::Ready(CellValue::Float(f)) => format!("{:.2}", f),
-                        ValueState::Ready(CellValue::Bool(b)) => format!("{}", b),
-                        ValueState::Ready(CellValue::Null) => "—".to_string(),
-                        ValueState::Pending => "...".to_string(),
-                        ValueState::Missing => "".to_string(),
-                        ValueState::Denied { .. } => "[denied]".to_string(),
-                        ValueState::Error { .. } => "[error]".to_string(),
-                    };
-
                     let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
                     cx.scene.begin_clip(cell_rect, None);
-                    let run = cx.text_engine.shape(&text, font_size);
-                    let text_y = row_y + (row_height - run.height) / 2.0;
-                    cx.text_engine
-                        .draw(&run, cell_x + text_padding, text_y, text_color, cx.scene);
                     cx.scene.end_clip();
                 }
             }
@@ -362,29 +344,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 cx.scene.push_rect(tint_rect, pinned_tint, 0, None);
             }
 
+            // TEXT ISOLATION: text killed, geometry preserved
             for slot in core.substrate.geometry_view().pinned_slots() {
                 let cell_x = rect.x + slot.x + scroll_x;
-                let cell_value = core
-                    .adapter
-                    .read_cell(row_projection.row_id, slot.column_id);
-                let text = match cell_value {
-                    ValueState::Ready(CellValue::String(s)) => s,
-                    ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
-                    ValueState::Ready(CellValue::Float(f)) => format!("{:.2}", f),
-                    ValueState::Ready(CellValue::Bool(b)) => format!("{}", b),
-                    ValueState::Ready(CellValue::Null) => "—".to_string(),
-                    ValueState::Pending => "...".to_string(),
-                    ValueState::Missing => "".to_string(),
-                    ValueState::Denied { .. } => "[denied]".to_string(),
-                    ValueState::Error { .. } => "[error]".to_string(),
-                };
-
                 let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
                 cx.scene.begin_clip(cell_rect, None);
-                let run = cx.text_engine.shape(&text, font_size);
-                let text_y = row_y + (row_height - run.height) / 2.0;
-                cx.text_engine
-                    .draw(&run, cell_x + text_padding, text_y, text_color, cx.scene);
                 cx.scene.end_clip();
             }
         }
