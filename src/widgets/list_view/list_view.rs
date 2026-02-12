@@ -23,6 +23,7 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -31,7 +32,7 @@ use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
-use crate::widgets::tabular_view::intents::{ResizeIntent, TabularIntent};
+use crate::widgets::tabular_view::intents::{ReorderIntent, ResizeIntent, TabularIntent};
 
 use super::body::ListViewBody;
 use super::column_config_overlay::{ColumnConfigAction, ColumnConfigOverlayPanel};
@@ -61,6 +62,26 @@ use crate::widgets::tabular_view::view_config;
 /// so they don't scroll.
 /// Separator hit zone half-width (±3px from separator center).
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+
+/// Column drag-reorder state machine.
+/// States: Idle → Armed → Active → Idle
+enum ColumnDragState {
+    Idle,
+    Armed {
+        column_id: ColumnId,
+        start_global_x: f32,
+        /// Snapshot of column order at arm time for revert.
+        order_snapshot: Vec<ColumnId>,
+    },
+    Active {
+        column_id: ColumnId,
+        start_global_x: f32,
+        /// Current pointer global X for ghost positioning.
+        current_global_x: f32,
+        /// Snapshot of column order at arm time for revert.
+        order_snapshot: Vec<ColumnId>,
+    },
+}
 
 pub struct ListView<S: DataSource> {
     /// Widget internal ID.
@@ -109,6 +130,9 @@ pub struct ListView<S: DataSource> {
     /// Current resize state (Idle, Armed, or Dragging).
     resize_state: ResizeState,
 
+    /// Column drag-reorder state (Idle, Armed, or Active).
+    drag_state: ColumnDragState,
+
     /// Column configuration overlay panel.
     config_overlay: ColumnConfigOverlayPanel,
 
@@ -138,6 +162,7 @@ impl<S: DataSource> ListView<S> {
             font_size: 14.0,   // Default; updated from theme in layout
             text_padding: 6.0, // Default; updated from theme in layout
             resize_state: ResizeState::Idle,
+            drag_state: ColumnDragState::Idle,
             config_overlay: ColumnConfigOverlayPanel::new(),
             config_snapshot: Vec::new(),
         }
@@ -319,6 +344,14 @@ impl<S: DataSource> ListView<S> {
                     cx.release_pointer();
                 }
                 self.cancel_resize();
+                return true;
+            }
+            // Cancel drag-reorder if active
+            if !matches!(self.drag_state, ColumnDragState::Idle) {
+                if matches!(self.drag_state, ColumnDragState::Active { .. }) {
+                    cx.release_pointer();
+                }
+                self.cancel_drag_reorder(cx);
                 return true;
             }
             return false;
@@ -753,6 +786,135 @@ impl<S: DataSource> ListView<S> {
         // Add padding on both sides.
         max_width + self.text_padding * 2.0
     }
+
+    // =========================================================================
+    // Column Drag-Reorder Interaction
+    // =========================================================================
+
+    /// Compute insertion index from pointer global X.
+    ///
+    /// Iterates visible header slots (excluding dragged column), computes
+    /// viewport midpoints, returns the index where the dragged column
+    /// should be inserted.
+    fn compute_insertion_index(
+        &self,
+        dragged_id: ColumnId,
+        pointer_global_x: f32,
+        rect: &RectF,
+    ) -> usize {
+        let core = self.core.borrow();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let base_x = (rect.x + self.root_inset).floor();
+
+        let slots: Vec<_> = core
+            .substrate
+            .geometry_view()
+            .header_slots()
+            .filter(|s| s.column_id != dragged_id)
+            .collect();
+
+        // Find insertion point based on midpoints
+        for (i, slot) in slots.iter().enumerate() {
+            let viewport_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
+                base_x + slot.x
+            } else {
+                base_x + slot.x - scroll_x
+            };
+            let midpoint = viewport_x + slot.width / 2.0;
+            if pointer_global_x < midpoint {
+                return i;
+            }
+        }
+        slots.len() // After last column
+    }
+
+    /// Commit drag reorder: compute insertion, build new order, call reorder.
+    fn commit_drag_reorder(&mut self, cx: &mut EventContext) {
+        if let ColumnDragState::Active {
+            column_id,
+            current_global_x,
+            ref order_snapshot,
+            ..
+        } = self.drag_state
+        {
+            let order_snapshot = order_snapshot.clone();
+
+            let rect = cx.widget_global_rect();
+            if let Some(rect) = rect {
+                let insertion_idx =
+                    self.compute_insertion_index(column_id, current_global_x, &rect);
+
+                // Build new order: all columns except dragged, then insert dragged at index
+                let core = self.core.borrow();
+                let current_order: Vec<ColumnId> = core
+                    .substrate
+                    .geometry_view()
+                    .header_slots()
+                    .map(|s| s.column_id)
+                    .collect();
+                drop(core);
+
+                let mut new_order: Vec<ColumnId> = current_order
+                    .iter()
+                    .filter(|id| **id != column_id)
+                    .copied()
+                    .collect();
+                let clamped_idx = insertion_idx.min(new_order.len());
+                new_order.insert(clamped_idx, column_id);
+
+                // Check if order actually changed from snapshot
+                if new_order != order_snapshot {
+                    // Commit via reorder intent
+                    let mut core = self.core.borrow_mut();
+                    core.substrate
+                        .handle_intent(&TabularIntent::Reorder(ReorderIntent::Apply { new_order }));
+                    drop(core);
+                    // Invalidate layout
+                    if let Some(body_id) = self.core.borrow().body_widget_id {
+                        cx.invalidate_layout_by_id(body_id);
+                    }
+                }
+                // else: same position → revert is implicit (no change needed)
+            }
+        }
+        // Clean up state
+        self.finalize_drag();
+    }
+
+    /// Cancel drag reorder: restore order from snapshot.
+    fn cancel_drag_reorder(&mut self, cx: &mut EventContext) {
+        if let ColumnDragState::Active {
+            ref order_snapshot, ..
+        }
+        | ColumnDragState::Armed {
+            ref order_snapshot, ..
+        } = self.drag_state
+        {
+            let snapshot = order_snapshot.clone();
+            // Restore original order
+            let mut core = self.core.borrow_mut();
+            core.substrate
+                .handle_intent(&TabularIntent::Reorder(ReorderIntent::Apply {
+                    new_order: snapshot,
+                }));
+            drop(core);
+            if let Some(body_id) = self.core.borrow().body_widget_id {
+                cx.invalidate_layout_by_id(body_id);
+            }
+        }
+        self.finalize_drag();
+    }
+
+    /// Clean up drag state and unfreeze scroll.
+    fn finalize_drag(&mut self) {
+        self.drag_state = ColumnDragState::Idle;
+        if let Some(ref freeze) = self.core.borrow().horizontal_scroll_freeze {
+            freeze.set(false);
+        }
+    }
 }
 
 impl<S: DataSource + 'static> WidgetDowncast for ListView<S> {
@@ -909,6 +1071,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
             // Paint scrollable header cells.
             for slot in core.substrate.geometry_view().scrollable_slots() {
+                // Skip dragged column → placeholder gap
+                if let ColumnDragState::Active { column_id, .. } = &self.drag_state {
+                    if slot.column_id == *column_id {
+                        continue;
+                    }
+                }
                 let cell_x = base_x + slot.x - scroll_x;
                 let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
 
@@ -962,6 +1130,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
             // Paint pinned header cells.
             for slot in core.substrate.geometry_view().pinned_slots() {
+                // Skip dragged column → placeholder gap
+                if let ColumnDragState::Active { column_id, .. } = &self.drag_state {
+                    if slot.column_id == *column_id {
+                        continue;
+                    }
+                }
                 let cell_x = base_x + slot.x;
                 let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
 
@@ -1067,6 +1241,124 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 rect,
             );
         }
+
+        // Drag-reorder ghost + insertion indicator
+        if let ColumnDragState::Active {
+            column_id,
+            current_global_x,
+            ..
+        } = &self.drag_state
+        {
+            let core = self.core.borrow();
+            let scroll_x = core
+                .horizontal_scroll_link
+                .as_ref()
+                .map_or(0.0, |l| l.get());
+            let root_inset = cx.theme.geometry.root_inset;
+            let base_x = (rect.x + root_inset).floor();
+            let font_size = cx.theme.typography.font_size;
+            let text_padding = cx.theme.list_geom.padding_x;
+
+            // Find dragged column slot for width
+            let dragged_slot = core
+                .substrate
+                .geometry_view()
+                .header_slots()
+                .find(|s| s.column_id == *column_id);
+
+            if let Some(slot) = dragged_slot {
+                let ghost_width = slot.width;
+                let ghost_x = current_global_x - ghost_width / 2.0; // Centered on pointer
+                let ghost_y = rect.y;
+
+                // Ghost background
+                let ghost_bg_color = cx.theme.colors.surfaces.level2.with_alpha(0.85);
+
+                // Ghost title text with background span
+                if let Some(title) = core.column_titles.get(column_id) {
+                    let run = cx.text_engine.shape(title, font_size);
+                    let text_y = ghost_y + (self.header_height - run.height) / 2.0;
+                    cx.scene.push_text_with_backgrounds(
+                        &run,
+                        ghost_x + text_padding,
+                        text_y,
+                        cx.theme.colors.typography.primary,
+                        vec![TextBackgroundSpan {
+                            x_offset: -text_padding,
+                            y_offset: ghost_y - text_y,
+                            width: ghost_width,
+                            height: self.header_height,
+                            color: ghost_bg_color,
+                        }],
+                        LAYER_OVERLAY + 1,
+                        None,
+                    );
+                }
+
+                // Ghost border
+                let ghost_rect = RectF::new(ghost_x, ghost_y, ghost_width, self.header_height);
+                cx.scene.push_border_rect(
+                    ghost_rect,
+                    cx.theme.colors.borders.focus,
+                    1.0,
+                    LAYER_OVERLAY + 2,
+                    None,
+                );
+
+                // Insertion indicator: 2px accent bar at computed insertion point
+                let slots: Vec<_> = core
+                    .substrate
+                    .geometry_view()
+                    .header_slots()
+                    .filter(|s| s.column_id != *column_id)
+                    .collect();
+                let mut idx = slots.len();
+                for (i, s) in slots.iter().enumerate() {
+                    let vp_x = if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                        base_x + s.x
+                    } else {
+                        base_x + s.x - scroll_x
+                    };
+                    let midpoint = vp_x + s.width / 2.0;
+                    if *current_global_x < midpoint {
+                        idx = i;
+                        break;
+                    }
+                }
+
+                // Compute indicator X position
+                let indicator_x = if idx == 0 {
+                    base_x // Before first column
+                } else if idx >= slots.len() {
+                    // After last column
+                    let last = &slots[slots.len() - 1];
+                    let vp_x = if last.scroll_domain != ColumnScrollDomain::Scrollable {
+                        base_x + last.x
+                    } else {
+                        base_x + last.x - scroll_x
+                    };
+                    vp_x + last.width
+                } else {
+                    // Between columns: left edge of target slot
+                    let s = &slots[idx];
+                    if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                        base_x + s.x
+                    } else {
+                        base_x + s.x - scroll_x
+                    }
+                };
+
+                let indicator_rect = RectF::new(indicator_x - 1.0, rect.y, 2.0, self.header_height);
+                cx.scene.push_rect(
+                    indicator_rect,
+                    cx.theme.colors.accents.primary,
+                    LAYER_OVERLAY + 2,
+                    None,
+                );
+            }
+            drop(core);
+        }
+
         let core = self.core.borrow();
 
         // Same root_inset offset as header painting to align separators.
@@ -1270,8 +1562,57 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 true
                             }
 
-                            // --- IDLE: Hover detection ---
+                            // --- IDLE: Hover detection + drag reorder ---
                             ResizeState::Idle => {
+                                // Check drag-reorder state first
+                                match &self.drag_state {
+                                    ColumnDragState::Active {
+                                        column_id,
+                                        start_global_x,
+                                        order_snapshot,
+                                        ..
+                                    } => {
+                                        // Update current_global_x
+                                        self.drag_state = ColumnDragState::Active {
+                                            column_id: *column_id,
+                                            start_global_x: *start_global_x,
+                                            current_global_x: pe.global_pos.0,
+                                            order_snapshot: order_snapshot.clone(),
+                                        };
+                                        cx.request_continuous_frames();
+                                        cx.request_cursor(crate::core::event::CursorIcon::Move);
+                                        return true;
+                                    }
+                                    ColumnDragState::Armed {
+                                        column_id,
+                                        start_global_x,
+                                        order_snapshot,
+                                    } => {
+                                        let delta = (pe.global_pos.0 - start_global_x).abs();
+                                        if delta >= 4.0 {
+                                            // Threshold met → transition to Active, capture pointer
+                                            self.drag_state = ColumnDragState::Active {
+                                                column_id: *column_id,
+                                                start_global_x: *start_global_x,
+                                                current_global_x: pe.global_pos.0,
+                                                order_snapshot: order_snapshot.clone(),
+                                            };
+                                            cx.capture_pointer(PointerButton::Primary);
+                                            // Freeze horizontal scroll during drag
+                                            if let Some(ref freeze) =
+                                                self.core.borrow().horizontal_scroll_freeze
+                                            {
+                                                freeze.set(true);
+                                            }
+                                            cx.request_continuous_frames();
+                                            cx.request_cursor(crate::core::event::CursorIcon::Move);
+                                            return true;
+                                        }
+                                        return false; // Below threshold, don't consume
+                                    }
+                                    ColumnDragState::Idle => {} // Fall through to normal hover
+                                }
+
                                 if phase != EventPhase::Target && phase != EventPhase::Bubble {
                                     return false;
                                 }
@@ -1413,6 +1754,37 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             return true; // Consume - prevent row selection.
                         }
 
+                        // SHIFT+Primary on header cell → arm drag reorder
+                        if pe.modifiers.shift
+                            && !pe.modifiers.ctrl
+                            && !pe.modifiers.alt
+                            && !pe.modifiers.meta
+                        {
+                            let global_y = pe.global_pos.1;
+                            let header_bottom = rect.y + self.header_height;
+                            let in_header = global_y >= rect.y && global_y < header_bottom;
+                            if in_header {
+                                let local_x = pe.global_pos.0 - rect.x;
+                                if let Some(column_id) = self.hit_test_column(local_x) {
+                                    // Snapshot current order for revert
+                                    let order_snapshot: Vec<ColumnId> = self
+                                        .core
+                                        .borrow()
+                                        .substrate
+                                        .geometry_view()
+                                        .header_slots()
+                                        .map(|s| s.column_id)
+                                        .collect();
+                                    self.drag_state = ColumnDragState::Armed {
+                                        column_id,
+                                        start_global_x: pe.global_pos.0,
+                                        order_snapshot,
+                                    };
+                                    return true;
+                                }
+                            }
+                        }
+
                         false
                     }
 
@@ -1466,6 +1838,22 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     // Up: Commit resize and return to Idle
                     // =================================================================
                     PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
+                        // Check drag-reorder state first
+                        if let ColumnDragState::Active { .. } = &self.drag_state {
+                            if phase == EventPhase::Capture || phase == EventPhase::Target {
+                                cx.release_pointer();
+                                self.commit_drag_reorder(cx);
+                                return true;
+                            }
+                        }
+                        if let ColumnDragState::Armed { .. } = &self.drag_state {
+                            if phase == EventPhase::Target || phase == EventPhase::Bubble {
+                                // Up before threshold — cancel, no-op
+                                self.drag_state = ColumnDragState::Idle;
+                                return true;
+                            }
+                        }
+
                         match self.resize_state {
                             ResizeState::Dragging { .. } => {
                                 // INV-RESIZE-CAPTURE-ROUTING: Captured events arrive in Target phase.
@@ -1520,6 +1908,14 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 cx.release_pointer();
             }
             self.cancel_resize();
+        }
+
+        // Cancel drag-reorder on focus loss.
+        if !matches!(self.drag_state, ColumnDragState::Idle) {
+            if matches!(self.drag_state, ColumnDragState::Active { .. }) {
+                cx.release_pointer();
+            }
+            self.cancel_drag_reorder(cx);
         }
     }
 
