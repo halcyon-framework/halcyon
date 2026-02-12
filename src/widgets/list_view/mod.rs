@@ -41,6 +41,7 @@
 mod actions;
 mod body;
 mod cell_host;
+mod column_config_overlay;
 mod core;
 mod footer;
 mod list_view;

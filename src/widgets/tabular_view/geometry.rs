@@ -59,14 +59,20 @@ pub struct ColumnSlot {
 #[derive(Debug)]
 pub struct ColumnGeometryTable {
     /// Resolved geometry per visible column (in display order).
-    /// Layout: entries[0..pinned_count] are PinnedLeft, entries[pinned_count..] are Scrollable.
+    /// Layout: entries[0..pinned_count] are PinnedLeft,
+    ///         entries[pinned_count..len-pinned_right_count] are Scrollable,
+    ///         entries[len-pinned_right_count..] are PinnedRight.
     entries: Vec<ResolvedColumnGeometry>,
     /// Total content width (sum of all column widths).
     total_width: f32,
-    /// Number of pinned columns (entries[0..pinned_count]).
+    /// Number of pinned-left columns (entries[0..pinned_count]).
     pinned_count: usize,
-    /// Total width of pinned columns.
+    /// Total width of pinned-left columns.
     pinned_width: f32,
+    /// Number of pinned-right columns (entries[len-pinned_right_count..]).
+    pinned_right_count: usize,
+    /// Total width of pinned-right columns.
+    pinned_right_width: f32,
     /// Version of the ColumnModel this was resolved from.
     model_version: u64,
     /// Evaluation epoch when this was resolved (for staleness detection).
@@ -83,6 +89,8 @@ impl ColumnGeometryTable {
             total_width: 0.0,
             pinned_count: 0,
             pinned_width: 0.0,
+            pinned_right_count: 0,
+            pinned_right_width: 0.0,
             model_version: 0,
             evaluation_epoch: 0,
             resolved: false,
@@ -176,7 +184,24 @@ impl ColumnGeometryTable {
 
     /// Get scrollable column entries.
     pub fn scrollable_columns(&self) -> &[ResolvedColumnGeometry] {
-        &self.entries[self.pinned_count..]
+        let end = self.entries.len() - self.pinned_right_count;
+        &self.entries[self.pinned_count..end]
+    }
+
+    /// Get pinned-right column count.
+    pub fn pinned_right_count(&self) -> usize {
+        self.pinned_right_count
+    }
+
+    /// Get pinned-right column width.
+    pub fn pinned_right_width(&self) -> f32 {
+        self.pinned_right_width
+    }
+
+    /// Get pinned-right column entries.
+    pub fn pinned_right_columns(&self) -> &[ResolvedColumnGeometry] {
+        let start = self.entries.len() - self.pinned_right_count;
+        &self.entries[start..]
     }
 
     /// Get column count.
@@ -222,6 +247,8 @@ impl ColumnGeometryTable {
             self.total_width = 0.0;
             self.pinned_count = 0;
             self.pinned_width = 0.0;
+            self.pinned_right_count = 0;
+            self.pinned_right_width = 0.0;
             self.model_version = model.version();
             self.evaluation_epoch = evaluation_epoch;
             self.resolved = true;
@@ -236,10 +263,15 @@ impl ColumnGeometryTable {
             .iter()
             .filter(|c| c.scroll_domain == ColumnScrollDomain::Scrollable)
             .collect();
+        let pinned_right: Vec<_> = visible_columns
+            .iter()
+            .filter(|c| c.scroll_domain == ColumnScrollDomain::PinnedRight)
+            .collect();
 
-        // INV-SCROLL-DOMAIN-ELASTIC: Pinned columns must not be elastic.
+        // INV-SCROLL-DOMAIN-ELASTIC: Pinned columns (left or right) must not be elastic.
         // Elastic columns must be in the Scrollable domain.
-        let pinned_elastic = pinned.iter().any(|c| c.flex.is_some());
+        let pinned_elastic = pinned.iter().any(|c| c.flex.is_some())
+            || pinned_right.iter().any(|c| c.flex.is_some());
         assert!(
             !pinned_elastic,
             "INV-SCROLL-DOMAIN-ELASTIC: Pinned columns must not be elastic. \
@@ -260,7 +292,7 @@ impl ColumnGeometryTable {
         );
 
         // =====================================================================
-        // Phase 1: Resolve pinned columns (x starts at 0).
+        // Phase 1: Resolve pinned-left columns (x starts at 0).
         // Pinned columns use preferred_width clamped by min/max, no flex.
         // =====================================================================
         let mut x_offset = 0.0;
@@ -277,14 +309,22 @@ impl ColumnGeometryTable {
         self.pinned_count = pinned.len();
         self.pinned_width = x_offset;
 
+        // Compute pinned-right total width for budget calculation.
+        let mut pr_width = 0.0;
+        for col in &pinned_right {
+            pr_width += col.preferred_width.clamp(col.min_width, col.max_width);
+        }
+        self.pinned_right_count = pinned_right.len();
+        self.pinned_right_width = pr_width;
+
         // =====================================================================
         // Phase 2: Resolve scrollable columns (x starts at pinned_width).
         //
         // INV-SCROLL-DOMAIN-BUDGET: Scrollable domain available width is computed
-        // after subtracting pinned width. Pinned columns are never considered part
-        // of the scrollable width budget.
+        // after subtracting pinned-left and pinned-right widths.
         // =====================================================================
-        let scrollable_available = (available_width - self.pinned_width).max(0.0);
+        let scrollable_available =
+            (available_width - self.pinned_width - self.pinned_right_width).max(0.0);
 
         // Calculate fixed scrollable widths and total flex.
         let mut fixed_width_total = 0.0;
@@ -324,7 +364,22 @@ impl ColumnGeometryTable {
             x_offset += width;
         }
 
-        self.total_width = x_offset;
+        // =====================================================================
+        // Phase 3: Resolve pinned-right columns (x starts at available_width - pinned_right_width).
+        // =====================================================================
+        let mut pr_x = available_width - self.pinned_right_width;
+        for col in &pinned_right {
+            let width = col.preferred_width.clamp(col.min_width, col.max_width);
+            self.entries.push(ResolvedColumnGeometry {
+                column_id: col.id,
+                x_offset: pr_x,
+                width,
+                scroll_domain: ColumnScrollDomain::PinnedRight,
+            });
+            pr_x += width;
+        }
+
+        self.total_width = x_offset + self.pinned_right_width;
 
         self.model_version = model.version();
         self.evaluation_epoch = evaluation_epoch;
@@ -463,7 +518,8 @@ impl<'a> GeometryView<'a> {
 
     /// Get scrollable column slots only.
     pub fn scrollable_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
-        self.table.entries[self.table.pinned_count..]
+        let end = self.table.entries.len() - self.table.pinned_right_count;
+        self.table.entries[self.table.pinned_count..end]
             .iter()
             .map(|e| ColumnSlot {
                 column_id: e.column_id,
@@ -471,6 +527,22 @@ impl<'a> GeometryView<'a> {
                 width: e.width,
                 scroll_domain: e.scroll_domain,
             })
+    }
+
+    /// Get pinned-right column slots only.
+    pub fn pinned_right_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
+        let start = self.table.entries.len() - self.table.pinned_right_count;
+        self.table.entries[start..].iter().map(|e| ColumnSlot {
+            column_id: e.column_id,
+            x: e.x_offset,
+            width: e.width,
+            scroll_domain: e.scroll_domain,
+        })
+    }
+
+    /// Get pinned-right total width.
+    pub fn pinned_right_width(&self) -> f32 {
+        self.table.pinned_right_width
     }
 
     /// Get total content width.

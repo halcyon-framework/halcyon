@@ -136,8 +136,8 @@ impl<S: DataSource> ListViewBody<S> {
         let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
             let sep_x = slot.x + slot.width - 1.0;
-            let test_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                local_x // pinned: viewport-local matches pinned position
+            let test_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
+                local_x // pinned (left or right): viewport-local matches pinned position
             } else {
                 local_x + scroll_x // scrollable: viewport → content
             };
@@ -400,11 +400,23 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
         // Boundary separator: last PinnedLeft slot = pinned→scrollable transition.
-        let boundary_column_id = inter_column_slots
+        let boundary_left_column_id = inter_column_slots
             .iter()
             .rev()
             .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
             .map(|s| s.column_id);
+        // Boundary separator: first PinnedRight slot = scrollable→pinned transition.
+        let boundary_right_column_id = inter_column_slots
+            .iter()
+            .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedRight)
+            .and_then(|right_slot| {
+                // The boundary is the scrollable slot just BEFORE the first PinnedRight
+                inter_column_slots
+                    .iter()
+                    .rev()
+                    .find(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
+                    .map(|s| s.column_id)
+            });
 
         // ---- Scrollable separators (inside scrollable clip) ----
         {
@@ -453,7 +465,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // ---- Pinned separators (outside scrollable clip) ----
         for slot in inter_column_slots
             .iter()
-            .filter(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+            .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
         {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
@@ -461,7 +473,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 continue;
             }
             let sep_x = rect.x + slot.x + slot.width - 1.0 + scroll_x;
-            let is_boundary = boundary_column_id == Some(slot.column_id);
+            let is_boundary = boundary_left_column_id == Some(slot.column_id)
+                || boundary_right_column_id == Some(slot.column_id);
             let sep_color = if is_boundary {
                 cx.theme.colors.borders.strong
             } else {
@@ -472,7 +485,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         }
         for slot in inter_column_slots
             .iter()
-            .filter(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+            .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
         {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
@@ -698,8 +711,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let bands: Vec<f32> = all_slots[..all_slots.len().saturating_sub(1)]
             .iter()
             .map(|slot| {
-                if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                    slot.x + slot.width - 1.0 + scroll_x // fixed viewport → content-space
+                if slot.scroll_domain != ColumnScrollDomain::Scrollable {
+                    slot.x + slot.width - 1.0 + scroll_x // pinned viewport → content-space
                 } else {
                     slot.x + slot.width - 1.0 // already content-space
                 }

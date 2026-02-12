@@ -17,10 +17,12 @@ use crate::core::scroll_container::HorizontalScrollLink;
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
+use crate::widgets::tabular_view::column_config::{ColumnConfigurationState, ColumnMetaSnapshot};
 use crate::widgets::tabular_view::data_adapter::{DataAdapter, DataSource};
 use crate::widgets::tabular_view::intent_policy::TabularIntentPolicy;
 use crate::widgets::tabular_view::intents::{FocusIntent, SelectionIntent, TabularIntent};
 pub use crate::widgets::tabular_view::row::RowId;
+use crate::widgets::tabular_view::view_config::{ViewConfigKey, ViewConfigStore};
 
 // =============================================================================
 // Resize State Machine (RFC-HAL-192)
@@ -140,6 +142,21 @@ pub struct ListViewCore<S: DataSource> {
     /// RFC-HAL-200: Declarative intent policy for interaction interpretation.
     /// INV-INTENT-SINGLE-1: Exactly one policy per substrate.
     pub intent_policy: TabularIntentPolicy,
+
+    /// View ID for persistence. None = persistence disabled.
+    pub view_id: Option<String>,
+
+    /// App namespace for persistence scoping.
+    pub app_namespace: Option<String>,
+
+    /// Persistence backend. None = persistence disabled.
+    pub config_store: Option<Box<dyn ViewConfigStore>>,
+
+    /// Baseline column configuration (captured after initial setup).
+    pub default_column_config: Option<ColumnConfigurationState>,
+
+    /// Whether the column config overlay is open.
+    pub config_overlay_open: bool,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -180,6 +197,11 @@ impl<S: DataSource> ListViewCore<S> {
             horizontal_scroll_link: None,
             horizontal_scroll_freeze: None,
             intent_policy: TabularIntentPolicy::multi(),
+            view_id: None,
+            app_namespace: None,
+            config_store: None,
+            default_column_config: None,
+            config_overlay_open: false,
         }
     }
 
@@ -566,5 +588,42 @@ impl<S: DataSource> ListViewCore<S> {
     /// Take requested scroll Y (for ScrollArea consumption).
     pub fn take_requested_scroll_y(&mut self) -> Option<f32> {
         self.requested_scroll_y.take()
+    }
+
+    // =========================================================================
+    // Column Configuration Snapshot
+    // =========================================================================
+
+    /// Build an ordered snapshot of column metadata for overlay display.
+    pub fn build_column_snapshot(&self) -> Vec<ColumnMetaSnapshot> {
+        self.substrate
+            .column_model()
+            .columns()
+            .iter()
+            .enumerate()
+            .map(|(i, col)| ColumnMetaSnapshot {
+                id: col.id,
+                title: self.column_titles.get(&col.id).cloned().unwrap_or_default(),
+                visible: col.visible,
+                domain: col.scroll_domain,
+                order_index: i,
+            })
+            .collect()
+    }
+
+    /// Build the ViewConfigKey for this ListView instance, if persistence is enabled.
+    pub fn view_config_key(&self) -> Option<ViewConfigKey> {
+        let view_id = self.view_id.as_ref()?;
+        if view_id.is_empty() {
+            return None;
+        }
+        Some(ViewConfigKey {
+            app_namespace: self
+                .app_namespace
+                .clone()
+                .unwrap_or_else(|| "default".to_string()),
+            widget_type: "list_view".to_string(),
+            view_id: view_id.clone(),
+        })
     }
 }

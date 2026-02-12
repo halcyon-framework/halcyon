@@ -10,16 +10,20 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde::{Deserialize, Serialize};
+
 /// Scroll domain for a column.
 ///
 /// Determines whether a column participates in horizontal scrolling or remains
 /// fixed at the left edge of the viewport.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ColumnScrollDomain {
     /// Column scrolls horizontally with the viewport (default).
     Scrollable,
     /// Column is pinned to the left edge and ignores horizontal scroll offset.
     PinnedLeft,
+    /// Column is pinned to the right edge and ignores horizontal scroll offset.
+    PinnedRight,
 }
 
 impl Default for ColumnScrollDomain {
@@ -33,7 +37,7 @@ impl Default for ColumnScrollDomain {
 /// RFC-HAL-165: Column identity is stable across frames, scrolling, and virtualization.
 /// This enables header ↔ cell alignment, state externalization, and persistent
 /// user customization.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ColumnId(u64);
 
 impl ColumnId {
@@ -269,6 +273,50 @@ impl ColumnModel {
             }
         }
         false
+    }
+
+    /// Reorder columns according to a new order.
+    ///
+    /// Validates: same length, every ID exists in current model, no duplicates.
+    /// Returns false on validation failure or if already in given order.
+    pub fn reorder(&mut self, new_order: &[ColumnId]) -> bool {
+        if new_order.len() != self.columns.len() {
+            debug_assert!(false, "reorder: new_order length mismatch");
+            return false;
+        }
+
+        // Check for duplicates and existence.
+        let mut seen = std::collections::HashSet::with_capacity(new_order.len());
+        for id in new_order {
+            if !seen.insert(id) {
+                debug_assert!(false, "reorder: duplicate ColumnId {:?}", id);
+                return false;
+            }
+            if self.index_of(*id).is_none() {
+                debug_assert!(false, "reorder: unknown ColumnId {:?}", id);
+                return false;
+            }
+        }
+
+        // Check if already in given order.
+        let already_ordered = self
+            .columns
+            .iter()
+            .zip(new_order.iter())
+            .all(|(c, id)| c.id == *id);
+        if already_ordered {
+            return false;
+        }
+
+        // Build reordered vec.
+        let mut reordered = Vec::with_capacity(self.columns.len());
+        for id in new_order {
+            let idx = self.columns.iter().position(|c| c.id == *id).unwrap();
+            reordered.push(self.columns[idx].clone());
+        }
+        self.columns = reordered;
+        self.version += 1;
+        true
     }
 
     /// Clear all columns.
