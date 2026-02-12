@@ -1481,9 +1481,66 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 // =========================================================================
                 match pe.kind {
                     // =================================================================
-                    // Move: Armed → Dragging transition OR Dragging update OR hover
+                    // Move: Drag-reorder state machine, then resize state machine
                     // =================================================================
                     PointerEventKind::Move => {
+                        // =============================================================
+                        // Column Drag-Reorder: Armed → Active threshold, Active update
+                        //
+                        // Checked before resize state machine. Drag and resize are
+                        // mutually exclusive (drag arms only when resize is Idle).
+                        // =============================================================
+                        match &self.drag_state {
+                            ColumnDragState::Active {
+                                column_id,
+                                start_global_x,
+                                order_snapshot,
+                                ..
+                            } => {
+                                // Update current_global_x
+                                self.drag_state = ColumnDragState::Active {
+                                    column_id: *column_id,
+                                    start_global_x: *start_global_x,
+                                    current_global_x: pe.global_pos.0,
+                                    order_snapshot: order_snapshot.clone(),
+                                };
+                                cx.request_continuous_frames();
+                                cx.request_cursor(crate::core::event::CursorIcon::Move);
+                                return true;
+                            }
+                            ColumnDragState::Armed {
+                                column_id,
+                                start_global_x,
+                                order_snapshot,
+                            } => {
+                                let delta = (pe.global_pos.0 - start_global_x).abs();
+                                if delta >= 4.0 {
+                                    // Threshold met → transition to Active, capture pointer
+                                    self.drag_state = ColumnDragState::Active {
+                                        column_id: *column_id,
+                                        start_global_x: *start_global_x,
+                                        current_global_x: pe.global_pos.0,
+                                        order_snapshot: order_snapshot.clone(),
+                                    };
+                                    cx.capture_pointer(PointerButton::Primary);
+                                    // Freeze horizontal scroll during drag
+                                    if let Some(ref freeze) =
+                                        self.core.borrow().horizontal_scroll_freeze
+                                    {
+                                        freeze.set(true);
+                                    }
+                                    cx.request_continuous_frames();
+                                    cx.request_cursor(crate::core::event::CursorIcon::Move);
+                                    return true;
+                                }
+                                return false; // Below threshold, don't consume
+                            }
+                            ColumnDragState::Idle => {} // Fall through to resize state machine
+                        }
+
+                        // =============================================================
+                        // Column Resize State Machine
+                        // =============================================================
                         match self.resize_state {
                             // --- DRAGGING: Update column width ---
                             // INV-RESIZE-CAPTURE-ROUTING: Captured events are routed directly
@@ -1562,57 +1619,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 true
                             }
 
-                            // --- IDLE: Hover detection + drag reorder ---
+                            // --- IDLE: Separator hover detection ---
                             ResizeState::Idle => {
-                                // Check drag-reorder state first
-                                match &self.drag_state {
-                                    ColumnDragState::Active {
-                                        column_id,
-                                        start_global_x,
-                                        order_snapshot,
-                                        ..
-                                    } => {
-                                        // Update current_global_x
-                                        self.drag_state = ColumnDragState::Active {
-                                            column_id: *column_id,
-                                            start_global_x: *start_global_x,
-                                            current_global_x: pe.global_pos.0,
-                                            order_snapshot: order_snapshot.clone(),
-                                        };
-                                        cx.request_continuous_frames();
-                                        cx.request_cursor(crate::core::event::CursorIcon::Move);
-                                        return true;
-                                    }
-                                    ColumnDragState::Armed {
-                                        column_id,
-                                        start_global_x,
-                                        order_snapshot,
-                                    } => {
-                                        let delta = (pe.global_pos.0 - start_global_x).abs();
-                                        if delta >= 4.0 {
-                                            // Threshold met → transition to Active, capture pointer
-                                            self.drag_state = ColumnDragState::Active {
-                                                column_id: *column_id,
-                                                start_global_x: *start_global_x,
-                                                current_global_x: pe.global_pos.0,
-                                                order_snapshot: order_snapshot.clone(),
-                                            };
-                                            cx.capture_pointer(PointerButton::Primary);
-                                            // Freeze horizontal scroll during drag
-                                            if let Some(ref freeze) =
-                                                self.core.borrow().horizontal_scroll_freeze
-                                            {
-                                                freeze.set(true);
-                                            }
-                                            cx.request_continuous_frames();
-                                            cx.request_cursor(crate::core::event::CursorIcon::Move);
-                                            return true;
-                                        }
-                                        return false; // Below threshold, don't consume
-                                    }
-                                    ColumnDragState::Idle => {} // Fall through to normal hover
-                                }
-
                                 if phase != EventPhase::Target && phase != EventPhase::Bubble {
                                     return false;
                                 }
@@ -1754,11 +1762,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             return true; // Consume - prevent row selection.
                         }
 
-                        // SHIFT+Primary on header cell → arm drag reorder
-                        if pe.modifiers.shift
-                            && !pe.modifiers.ctrl
-                            && !pe.modifiers.alt
-                            && !pe.modifiers.meta
+                        // Header cell action dispatch via input mapping layer.
+                        // Modifier → action mapping is centralized in actions::map_header_click().
                         {
                             let global_y = pe.global_pos.1;
                             let header_bottom = rect.y + self.header_height;
@@ -1766,21 +1771,31 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             if in_header {
                                 let local_x = pe.global_pos.0 - rect.x;
                                 if let Some(column_id) = self.hit_test_column(local_x) {
-                                    // Snapshot current order for revert
-                                    let order_snapshot: Vec<ColumnId> = self
-                                        .core
-                                        .borrow()
-                                        .substrate
-                                        .geometry_view()
-                                        .header_slots()
-                                        .map(|s| s.column_id)
-                                        .collect();
-                                    self.drag_state = ColumnDragState::Armed {
-                                        column_id,
-                                        start_global_x: pe.global_pos.0,
-                                        order_snapshot,
-                                    };
-                                    return true;
+                                    if let Some(action) =
+                                        super::actions::map_header_click(&pe.modifiers, column_id)
+                                    {
+                                        match action {
+                                            super::actions::ListViewAction::BeginColumnReorder {
+                                                column_id,
+                                            } => {
+                                                let order_snapshot: Vec<ColumnId> = self
+                                                    .core
+                                                    .borrow()
+                                                    .substrate
+                                                    .geometry_view()
+                                                    .header_slots()
+                                                    .map(|s| s.column_id)
+                                                    .collect();
+                                                self.drag_state = ColumnDragState::Armed {
+                                                    column_id,
+                                                    start_global_x: pe.global_pos.0,
+                                                    order_snapshot,
+                                                };
+                                                return true;
+                                            }
+                                            _ => {}
+                                        }
+                                    }
                                 }
                             }
                         }
