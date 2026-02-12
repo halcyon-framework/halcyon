@@ -172,6 +172,15 @@ pub struct ListViewCore<S: DataSource> {
     /// Read by ListViewBody to render body cells at shifted positions.
     /// None when drag is not active.
     pub drag_visual_offsets: Option<HashMap<ColumnId, f32>>,
+
+    /// Ghost column occlusion range in slot/content-space X coordinates.
+    ///
+    /// Set by ListView in paint() during Active drag. Consumed by ListViewBody
+    /// to suppress painting cell text that overlaps with the ghost column.
+    /// Format: (start_x, end_x) — cells whose visual_x range intersects this
+    /// are skipped to prevent text bleed-through under the ghost.
+    /// None when drag is not active.
+    pub ghost_occlude_range: Option<(f32, f32)>,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -219,6 +228,7 @@ impl<S: DataSource> ListViewCore<S> {
             config_overlay_open: false,
             dragged_column_id: None,
             drag_visual_offsets: None,
+            ghost_occlude_range: None,
         }
     }
 

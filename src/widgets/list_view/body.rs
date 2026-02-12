@@ -309,6 +309,22 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         .and_then(|o| o.get(&slot.column_id).copied())
                         .unwrap_or(slot.x);
                     let cell_x = base_x + visual_x;
+                    // Compute clip rect trimmed to exclude ghost overlap area.
+                    let text_clip = if let Some((gs, ge)) = core.ghost_occlude_range {
+                        let cs = visual_x;
+                        let ce = visual_x + slot.width;
+                        if cs >= ge || ce <= gs {
+                            None
+                        } else if cs >= gs && ce <= ge {
+                            continue;
+                        } else if cs < gs {
+                            Some(RectF::new(cell_x, row_y, gs - cs, row_height))
+                        } else {
+                            Some(RectF::new(cell_x + (ge - cs), row_y, ce - ge, row_height))
+                        }
+                    } else {
+                        None
+                    };
                     let cell_value = core
                         .adapter
                         .read_cell(row_projection.row_id, slot.column_id);
@@ -325,7 +341,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     };
 
                     let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
-                    cx.scene.begin_clip(cell_rect, None);
+                    cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
                     let run = cx.text_engine.shape(&text, font_size);
                     let text_y = row_y + (row_height - run.height) / 2.0;
                     cx.text_engine
@@ -376,6 +392,22 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .and_then(|o| o.get(&slot.column_id).copied())
                     .unwrap_or(slot.x);
                 let cell_x = base_x + visual_x + scroll_x;
+                // Compute clip rect trimmed to exclude ghost overlap area.
+                let text_clip = if let Some((gs, ge)) = core.ghost_occlude_range {
+                    let cs = visual_x;
+                    let ce = visual_x + slot.width;
+                    if cs >= ge || ce <= gs {
+                        None
+                    } else if cs >= gs && ce <= ge {
+                        continue;
+                    } else if cs < gs {
+                        Some(RectF::new(cell_x, row_y, gs - cs, row_height))
+                    } else {
+                        Some(RectF::new(cell_x + (ge - cs), row_y, ce - ge, row_height))
+                    }
+                } else {
+                    None
+                };
                 let cell_value = core
                     .adapter
                     .read_cell(row_projection.row_id, slot.column_id);
@@ -392,7 +424,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 };
 
                 let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
-                cx.scene.begin_clip(cell_rect, None);
+                cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
                 let run = cx.text_engine.shape(&text, font_size);
                 let text_y = row_y + (row_height - run.height) / 2.0;
                 cx.text_engine

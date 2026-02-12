@@ -949,6 +949,7 @@ impl<S: DataSource> ListView<S> {
         let mut core = self.core.borrow_mut();
         core.dragged_column_id = None;
         core.drag_visual_offsets = None;
+        core.ghost_occlude_range = None;
         if let Some(ref freeze) = core.horizontal_scroll_freeze {
             freeze.set(false);
         }
@@ -1059,7 +1060,7 @@ impl<S: DataSource> ListView<S> {
                 let anim = Animation {
                     from: current,
                     to: *new_target,
-                    duration: 0.15,
+                    duration: 0.22,
                     easing: Easing::EaseOut,
                 };
                 if let Some(handle) = cx.start_animation(anim) {
@@ -1161,7 +1162,13 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Mirrors Button pattern: read cx.get_animation() in paint, cache values.
         // Must happen before the main immutable borrow of core.
         {
-            if let ColumnDragState::Active { .. } = &self.drag_state {
+            if let ColumnDragState::Active {
+                column_id: dragged_id,
+                start_global_x,
+                current_global_x,
+                ..
+            } = &self.drag_state
+            {
                 let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
                 let handles = self.drag_slide_handles.borrow();
                 let mut values = self.drag_slide_values.borrow_mut();
@@ -1183,7 +1190,22 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                 drop(handles);
                 drop(values);
-                self.core.borrow_mut().drag_visual_offsets = Some(offsets);
+
+                // Compute ghost occlusion range in slot/content-space coordinates.
+                // Used by header and body to suppress cell text under the ghost.
+                let delta = current_global_x - start_global_x;
+                let ghost_range = {
+                    let core = self.core.borrow();
+                    core.substrate
+                        .geometry_view()
+                        .header_slots()
+                        .find(|s| s.column_id == *dragged_id)
+                        .map(|slot| (slot.x + delta, slot.x + delta + slot.width))
+                };
+
+                let mut core = self.core.borrow_mut();
+                core.drag_visual_offsets = Some(offsets);
+                core.ghost_occlude_range = ghost_range;
             }
         }
 
@@ -1248,6 +1270,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         // Visual offsets for live column sliding (computed above, stored in core).
         let drag_visual_offsets = &core.drag_visual_offsets;
+        // Ghost occlusion range for suppressing text under the ghost column.
+        let ghost_occlude = core.ghost_occlude_range;
 
         // ---- Scrollable domain: clip to area right of pinned boundary ----
         {
@@ -1269,25 +1293,50 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         continue;
                     }
                 }
-                let cell_x = if let Some(offsets) = drag_visual_offsets {
-                    base_x + offsets.get(&slot.column_id).copied().unwrap_or(slot.x) - scroll_x
+                let visual_x = if let Some(offsets) = drag_visual_offsets {
+                    offsets.get(&slot.column_id).copied().unwrap_or(slot.x)
                 } else {
-                    base_x + slot.x - scroll_x
+                    slot.x
                 };
+                let cell_x = base_x + visual_x - scroll_x;
                 let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
 
-                if let Some(title) = core.column_titles.get(&slot.column_id) {
-                    cx.scene.begin_clip(cell_rect, None);
-                    let run = cx.text_engine.shape(title, font_size);
-                    let text_y = header_y + (self.header_height - run.height) / 2.0;
-                    cx.text_engine.draw(
-                        &run,
-                        cell_rect.x + text_padding,
-                        text_y,
-                        cx.theme.colors.typography.secondary,
-                        cx.scene,
-                    );
-                    cx.scene.end_clip();
+                // Clip text to exclude ghost overlap area (prevents bleed-through
+                // while keeping partially-visible cells).
+                let text_clip = if let Some((gs, ge)) = ghost_occlude {
+                    let cs = visual_x;
+                    let ce = visual_x + slot.width;
+                    if cs >= ge || ce <= gs {
+                        Some(cell_rect)
+                    } else if cs >= gs && ce <= ge {
+                        None
+                    } else if cs < gs {
+                        Some(RectF::new(cell_x, header_y, gs - cs, self.header_height))
+                    } else {
+                        Some(RectF::new(
+                            cell_x + (ge - cs),
+                            header_y,
+                            ce - ge,
+                            self.header_height,
+                        ))
+                    }
+                } else {
+                    Some(cell_rect)
+                };
+                if let Some(clip) = text_clip {
+                    if let Some(title) = core.column_titles.get(&slot.column_id) {
+                        cx.scene.begin_clip(clip, None);
+                        let run = cx.text_engine.shape(title, font_size);
+                        let text_y = header_y + (self.header_height - run.height) / 2.0;
+                        cx.text_engine.draw(
+                            &run,
+                            cell_rect.x + text_padding,
+                            text_y,
+                            cx.theme.colors.typography.secondary,
+                            cx.scene,
+                        );
+                        cx.scene.end_clip();
+                    }
                 }
             }
 
@@ -1337,25 +1386,50 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         continue;
                     }
                 }
-                let cell_x = if let Some(offsets) = drag_visual_offsets {
-                    base_x + offsets.get(&slot.column_id).copied().unwrap_or(slot.x)
+                let visual_x = if let Some(offsets) = drag_visual_offsets {
+                    offsets.get(&slot.column_id).copied().unwrap_or(slot.x)
                 } else {
-                    base_x + slot.x
+                    slot.x
                 };
+                let cell_x = base_x + visual_x;
                 let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
 
-                if let Some(title) = core.column_titles.get(&slot.column_id) {
-                    cx.scene.begin_clip(cell_rect, None);
-                    let run = cx.text_engine.shape(title, font_size);
-                    let text_y = header_y + (self.header_height - run.height) / 2.0;
-                    cx.text_engine.draw(
-                        &run,
-                        cell_rect.x + text_padding,
-                        text_y,
-                        cx.theme.colors.typography.secondary,
-                        cx.scene,
-                    );
-                    cx.scene.end_clip();
+                // Clip text to exclude ghost overlap area (prevents bleed-through
+                // while keeping partially-visible cells).
+                let text_clip = if let Some((gs, ge)) = ghost_occlude {
+                    let cs = visual_x;
+                    let ce = visual_x + slot.width;
+                    if cs >= ge || ce <= gs {
+                        Some(cell_rect)
+                    } else if cs >= gs && ce <= ge {
+                        None
+                    } else if cs < gs {
+                        Some(RectF::new(cell_x, header_y, gs - cs, self.header_height))
+                    } else {
+                        Some(RectF::new(
+                            cell_x + (ge - cs),
+                            header_y,
+                            ce - ge,
+                            self.header_height,
+                        ))
+                    }
+                } else {
+                    Some(cell_rect)
+                };
+                if let Some(clip) = text_clip {
+                    if let Some(title) = core.column_titles.get(&slot.column_id) {
+                        cx.scene.begin_clip(clip, None);
+                        let run = cx.text_engine.shape(title, font_size);
+                        let text_y = header_y + (self.header_height - run.height) / 2.0;
+                        cx.text_engine.draw(
+                            &run,
+                            cell_rect.x + text_padding,
+                            text_y,
+                            cx.theme.colors.typography.secondary,
+                            cx.scene,
+                        );
+                        cx.scene.end_clip();
+                    }
                 }
             }
 
@@ -1497,6 +1571,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 let ghost_full_rect = RectF::new(ghost_x, ghost_y, ghost_width, total_height);
 
                 // Drop shadow: offset dark rect behind the ghost.
+                // Z = LAYER_OVERLAY - 2: main pass, below ghost backgrounds.
                 let shadow_offset_y = 3.0;
                 let shadow_spread = 4.0;
                 let shadow_color = cx.theme.colors.surfaces.base0.with_alpha(0.35);
@@ -1507,12 +1582,14 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     total_height + shadow_spread * 0.5,
                 );
                 cx.scene
-                    .push_rect(shadow_rect, shadow_color, LAYER_OVERLAY, None);
+                    .push_rect(shadow_rect, shadow_color, LAYER_OVERLAY - 2, None);
 
                 // Ghost background: fully opaque elevated surface.
+                // Z = LAYER_OVERLAY - 1: main pass, above normal content, below text pass.
+                // Text rendered via text_engine.draw() (z=0 text pass) appears above these rects.
                 let ghost_bg_color = cx.theme.colors.surfaces.level3;
                 cx.scene
-                    .push_rect(ghost_full_rect, ghost_bg_color, LAYER_OVERLAY + 1, None);
+                    .push_rect(ghost_full_rect, ghost_bg_color, LAYER_OVERLAY - 1, None);
 
                 // Ghost header region: slightly brighter tint.
                 let ghost_header_rect =
@@ -1520,7 +1597,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 cx.scene.push_rect(
                     ghost_header_rect,
                     cx.theme.colors.surfaces.level2,
-                    LAYER_OVERLAY + 1,
+                    LAYER_OVERLAY - 1,
                     None,
                 );
 
@@ -1529,14 +1606,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     cx.scene.begin_clip(ghost_header_rect, None);
                     let run = cx.text_engine.shape(title, font_size);
                     let text_y = ghost_y + (self.header_height - run.height) / 2.0;
-                    cx.scene.push_text_with_backgrounds(
+                    cx.text_engine.draw(
                         &run,
                         ghost_x + text_padding,
                         text_y,
                         cx.theme.colors.typography.primary,
-                        vec![],
-                        LAYER_OVERLAY + 2,
-                        None,
+                        cx.scene,
                     );
                     cx.scene.end_clip();
                 }
@@ -1580,15 +1655,15 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     };
                     let row_rect = RectF::new(ghost_x, row_viewport_y, ghost_width, row_height);
                     cx.scene
-                        .push_rect(row_rect, bg_color, LAYER_OVERLAY + 1, None);
+                        .push_rect(row_rect, bg_color, LAYER_OVERLAY - 1, None);
 
-                    // Focus border on focused row.
+                    // Focus border on focused row (overlay pass, above text).
                     if is_focused_row {
                         cx.scene.push_border_rect(
                             row_rect,
                             cx.theme.colors.borders.focus,
                             1.0,
-                            LAYER_OVERLAY + 2,
+                            LAYER_OVERLAY,
                             None,
                         );
                     }
@@ -1618,14 +1693,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         cx.scene.begin_clip(cell_clip, None);
                         let run = cx.text_engine.shape(&text, font_size);
                         let text_y = row_viewport_y + (row_height - run.height) / 2.0;
-                        cx.scene.push_text_with_backgrounds(
+                        cx.text_engine.draw(
                             &run,
                             ghost_x + text_padding,
                             text_y,
                             text_color,
-                            vec![],
-                            LAYER_OVERLAY + 2,
-                            None,
+                            cx.scene,
                         );
                         cx.scene.end_clip();
                     }
@@ -1633,12 +1706,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                 cx.scene.end_clip(); // End body clip
 
-                // Ghost border: strong accent, fully opaque (above ghost body).
+                // Ghost border: strong accent (overlay pass, above text).
                 cx.scene.push_border_rect(
                     ghost_full_rect,
                     cx.theme.colors.accents.primary,
                     2.0,
-                    LAYER_OVERLAY + 3,
+                    LAYER_OVERLAY,
                     None,
                 );
             }
