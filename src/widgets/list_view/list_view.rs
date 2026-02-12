@@ -806,6 +806,7 @@ impl<S: DataSource> ListView<S> {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
+        let pinned_width = core.substrate.geometry_view().pinned_width();
         let base_x = (rect.x + self.root_inset).floor();
 
         let slots: Vec<_> = core
@@ -815,12 +816,27 @@ impl<S: DataSource> ListView<S> {
             .filter(|s| s.column_id != dragged_id)
             .collect();
 
-        // Find insertion point based on midpoints
-        for (i, slot) in slots.iter().enumerate() {
-            let viewport_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
-                base_x + slot.x
+        // Compute closed-up positions (remaining columns packed as if dragged removed).
+        let mut closed_positions: Vec<f32> = Vec::with_capacity(slots.len());
+        let mut p_acc = 0.0f32;
+        let mut s_acc = pinned_width;
+        for slot in &slots {
+            if slot.scroll_domain != ColumnScrollDomain::Scrollable {
+                closed_positions.push(p_acc);
+                p_acc += slot.width;
             } else {
-                base_x + slot.x - scroll_x
+                closed_positions.push(s_acc);
+                s_acc += slot.width;
+            }
+        }
+
+        // Find insertion point based on closed-up midpoints.
+        for (i, slot) in slots.iter().enumerate() {
+            let closed_x = closed_positions[i];
+            let viewport_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
+                base_x + closed_x
+            } else {
+                base_x + closed_x - scroll_x
             };
             let midpoint = viewport_x + slot.width / 2.0;
             if pointer_global_x < midpoint {
@@ -912,6 +928,7 @@ impl<S: DataSource> ListView<S> {
         self.drag_state = ColumnDragState::Idle;
         let mut core = self.core.borrow_mut();
         core.dragged_column_id = None;
+        core.drag_visual_offsets = None;
         if let Some(ref freeze) = core.horizontal_scroll_freeze {
             freeze.set(false);
         }
@@ -999,6 +1016,99 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
+        // Pre-compute drag visual offsets and store in core for body to read.
+        // Must happen before the main immutable borrow of core.
+        {
+            let root_inset = cx.theme.geometry.root_inset;
+            let base_x = (rect.x + root_inset).floor();
+            let core_ref = self.core.borrow();
+            let scroll_x = core_ref
+                .horizontal_scroll_link
+                .as_ref()
+                .map_or(0.0, |l| l.get());
+            let pinned_width = core_ref.substrate.geometry_view().pinned_width();
+
+            let offsets = if let ColumnDragState::Active {
+                column_id: dragged_id,
+                current_global_x,
+                ..
+            } = &self.drag_state
+            {
+                let all_slots: Vec<_> = core_ref.substrate.geometry_view().header_slots().collect();
+                let dragged_width = all_slots
+                    .iter()
+                    .find(|s| s.column_id == *dragged_id)
+                    .map_or(0.0, |s| s.width);
+                let remaining: Vec<_> = all_slots
+                    .iter()
+                    .filter(|s| s.column_id != *dragged_id)
+                    .collect();
+
+                // Step 1: Compute closed-up positions (remaining columns packed
+                // together as if dragged column was simply removed).
+                let mut closed_positions: Vec<f32> = Vec::with_capacity(remaining.len());
+                let mut pinned_acc = 0.0f32;
+                let mut scrollable_acc = pinned_width;
+                for s in &remaining {
+                    if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                        closed_positions.push(pinned_acc);
+                        pinned_acc += s.width;
+                    } else {
+                        closed_positions.push(scrollable_acc);
+                        scrollable_acc += s.width;
+                    }
+                }
+
+                // Step 2: Compute insertion index using CLOSED-UP viewport midpoints.
+                // This ensures midpoints track the actual visual positions, so all
+                // columns between old and new position shift together.
+                let mut insertion_idx = remaining.len();
+                for (i, s) in remaining.iter().enumerate() {
+                    let closed_x = closed_positions[i];
+                    let vp_x = if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                        base_x + closed_x
+                    } else {
+                        base_x + closed_x - scroll_x
+                    };
+                    let midpoint = vp_x + s.width / 2.0;
+                    if *current_global_x < midpoint {
+                        insertion_idx = i;
+                        break;
+                    }
+                }
+
+                // Step 3: Build final visual positions by inserting a gap
+                // (dragged_width) at insertion_idx into the closed-up layout.
+                let mut map = std::collections::HashMap::new();
+                let mut p_acc = 0.0f32;
+                let mut s_acc = pinned_width;
+                let mut vi = 0usize;
+                for s in &remaining {
+                    if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                        if vi == insertion_idx {
+                            p_acc += dragged_width;
+                        }
+                        map.insert(s.column_id, p_acc);
+                        p_acc += s.width;
+                    } else {
+                        if vi == insertion_idx {
+                            s_acc += dragged_width;
+                        }
+                        map.insert(s.column_id, s_acc);
+                        s_acc += s.width;
+                    }
+                    vi += 1;
+                }
+
+                Some(map)
+            } else {
+                None
+            };
+
+            drop(core_ref);
+            self.core.borrow_mut().drag_visual_offsets = offsets;
+        }
+
         let core = self.core.borrow();
 
         // Paint overall background.
@@ -1058,79 +1168,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     .map(|s| s.column_id)
             });
 
-        // =================================================================
-        // Compute visual X offsets for live column sliding during drag.
-        //
-        // During Active drag: build a shifted visual order that excludes
-        // the dragged column, inserts a gap at the insertion index, and
-        // accumulates widths to produce visual_x for each remaining slot.
-        // This is paint-only — no geometry mutation.
-        // =================================================================
-        let drag_visual_offsets: Option<std::collections::HashMap<ColumnId, f32>> =
-            if let ColumnDragState::Active {
-                column_id: dragged_id,
-                current_global_x,
-                ..
-            } = &self.drag_state
-            {
-                let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
-                let dragged_width = all_slots
-                    .iter()
-                    .find(|s| s.column_id == *dragged_id)
-                    .map_or(0.0, |s| s.width);
-
-                // Slots excluding dragged column, preserving domain grouping.
-                let remaining: Vec<_> = all_slots
-                    .iter()
-                    .filter(|s| s.column_id != *dragged_id)
-                    .collect();
-
-                // Compute insertion index using midpoints (same logic as compute_insertion_index).
-                let mut insertion_idx = remaining.len();
-                for (i, s) in remaining.iter().enumerate() {
-                    let vp_x = if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                        base_x + s.x
-                    } else {
-                        base_x + s.x - scroll_x
-                    };
-                    let midpoint = vp_x + s.width / 2.0;
-                    if *current_global_x < midpoint {
-                        insertion_idx = i;
-                        break;
-                    }
-                }
-
-                // Accumulate visual X per domain, inserting dragged_width gap at insertion_idx.
-                // We compute visual_x in content-space (relative to base_x, before scroll_x).
-                let mut offsets = std::collections::HashMap::new();
-                let mut pinned_x = 0.0f32;
-                let mut scrollable_x = pinned_width; // scrollable starts after pinned
-                let mut visual_idx = 0usize;
-
-                // Walk remaining slots in their original order (pinned first, then scrollable).
-                for s in &remaining {
-                    if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                        // Insert gap before this slot if insertion point is here (pinned domain).
-                        if visual_idx == insertion_idx {
-                            pinned_x += dragged_width;
-                        }
-                        offsets.insert(s.column_id, pinned_x);
-                        pinned_x += s.width;
-                    } else {
-                        // Insert gap before this slot if insertion point is here (scrollable domain).
-                        if visual_idx == insertion_idx {
-                            scrollable_x += dragged_width;
-                        }
-                        offsets.insert(s.column_id, scrollable_x);
-                        scrollable_x += s.width;
-                    }
-                    visual_idx += 1;
-                }
-
-                Some(offsets)
-            } else {
-                None
-            };
+        // Visual offsets for live column sliding (computed above, stored in core).
+        let drag_visual_offsets = &core.drag_visual_offsets;
 
         // ---- Scrollable domain: clip to area right of pinned boundary ----
         {
@@ -1152,7 +1191,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         continue;
                     }
                 }
-                let cell_x = if let Some(ref offsets) = drag_visual_offsets {
+                let cell_x = if let Some(offsets) = drag_visual_offsets {
                     base_x + offsets.get(&slot.column_id).copied().unwrap_or(slot.x) - scroll_x
                 } else {
                     base_x + slot.x - scroll_x
@@ -1184,7 +1223,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = if let Some(ref offsets) = drag_visual_offsets {
+                let sep_x = if let Some(offsets) = drag_visual_offsets {
                     let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
                     (base_x + visual_x + slot.width - 1.0 - scroll_x).round()
                 } else {
@@ -1220,7 +1259,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         continue;
                     }
                 }
-                let cell_x = if let Some(ref offsets) = drag_visual_offsets {
+                let cell_x = if let Some(offsets) = drag_visual_offsets {
                     base_x + offsets.get(&slot.column_id).copied().unwrap_or(slot.x)
                 } else {
                     base_x + slot.x
@@ -1252,7 +1291,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = if let Some(ref offsets) = drag_visual_offsets {
+                let sep_x = if let Some(offsets) = drag_visual_offsets {
                     let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
                     (base_x + visual_x + slot.width - 1.0).round()
                 } else {

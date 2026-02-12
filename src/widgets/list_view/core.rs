@@ -164,6 +164,14 @@ pub struct ListViewCore<S: DataSource> {
     /// Read by ListViewBody to suppress painting the dragged column.
     /// Cleared when drag finalizes (commit, cancel, or blur).
     pub dragged_column_id: Option<ColumnId>,
+
+    /// Visual X offsets for live column sliding during drag-reorder.
+    ///
+    /// Computed by ListView in paint() each frame during Active drag.
+    /// Maps ColumnId → content-space visual X (relative to base_x, before scroll_x).
+    /// Read by ListViewBody to render body cells at shifted positions.
+    /// None when drag is not active.
+    pub drag_visual_offsets: Option<HashMap<ColumnId, f32>>,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -210,6 +218,7 @@ impl<S: DataSource> ListViewCore<S> {
             default_column_config: None,
             config_overlay_open: false,
             dragged_column_id: None,
+            drag_visual_offsets: None,
         }
     }
 

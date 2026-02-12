@@ -303,7 +303,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     if core.dragged_column_id == Some(slot.column_id) {
                         continue;
                     }
-                    let cell_x = base_x + slot.x;
+                    let visual_x = core
+                        .drag_visual_offsets
+                        .as_ref()
+                        .and_then(|o| o.get(&slot.column_id).copied())
+                        .unwrap_or(slot.x);
+                    let cell_x = base_x + visual_x;
                     let cell_value = core
                         .adapter
                         .read_cell(row_projection.row_id, slot.column_id);
@@ -365,7 +370,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 if core.dragged_column_id == Some(slot.column_id) {
                     continue;
                 }
-                let cell_x = base_x + slot.x + scroll_x;
+                let visual_x = core
+                    .drag_visual_offsets
+                    .as_ref()
+                    .and_then(|o| o.get(&slot.column_id).copied())
+                    .unwrap_or(slot.x);
+                let cell_x = base_x + visual_x + scroll_x;
                 let cell_value = core
                     .adapter
                     .read_cell(row_projection.row_id, slot.column_id);
@@ -432,12 +442,21 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .iter()
                 .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
             {
+                // Skip dragged column's separator during drag-reorder.
+                if core.dragged_column_id == Some(slot.column_id) {
+                    continue;
+                }
                 let is_active = core.active_resize_separator == Some(slot.column_id);
                 let is_hovered = core.hovered_separator == Some(slot.column_id);
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = (base_x + slot.x + slot.width - 1.0).round();
+                let visual_x = core
+                    .drag_visual_offsets
+                    .as_ref()
+                    .and_then(|o| o.get(&slot.column_id).copied())
+                    .unwrap_or(slot.x);
+                let sep_x = (base_x + visual_x + slot.width - 1.0).round();
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
                 cx.scene
                     .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -446,12 +465,20 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .iter()
                 .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
             {
+                if core.dragged_column_id == Some(slot.column_id) {
+                    continue;
+                }
                 let is_active = core.active_resize_separator == Some(slot.column_id);
                 let is_hovered = core.hovered_separator == Some(slot.column_id);
                 if !is_active && !is_hovered {
                     continue;
                 }
-                let sep_x = (base_x + slot.x + slot.width - 1.0).round();
+                let visual_x = core
+                    .drag_visual_offsets
+                    .as_ref()
+                    .and_then(|o| o.get(&slot.column_id).copied())
+                    .unwrap_or(slot.x);
+                let sep_x = (base_x + visual_x + slot.width - 1.0).round();
                 let (sep_width, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
                 } else {
@@ -469,12 +496,20 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             .iter()
             .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
         {
+            if core.dragged_column_id == Some(slot.column_id) {
+                continue;
+            }
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
             if is_active || is_hovered {
                 continue;
             }
-            let sep_x = (base_x + slot.x + slot.width - 1.0 + scroll_x).round();
+            let visual_x = core
+                .drag_visual_offsets
+                .as_ref()
+                .and_then(|o| o.get(&slot.column_id).copied())
+                .unwrap_or(slot.x);
+            let sep_x = (base_x + visual_x + slot.width - 1.0 + scroll_x).round();
             let is_boundary = boundary_left_column_id == Some(slot.column_id)
                 || boundary_right_column_id == Some(slot.column_id);
             let sep_color = if is_boundary {
@@ -489,12 +524,20 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             .iter()
             .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
         {
+            if core.dragged_column_id == Some(slot.column_id) {
+                continue;
+            }
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
             if !is_active && !is_hovered {
                 continue;
             }
-            let sep_x = (base_x + slot.x + slot.width - 1.0 + scroll_x).round();
+            let visual_x = core
+                .drag_visual_offsets
+                .as_ref()
+                .and_then(|o| o.get(&slot.column_id).copied())
+                .unwrap_or(slot.x);
+            let sep_x = (base_x + visual_x + slot.width - 1.0 + scroll_x).round();
             let (sep_width, sep_color) = if is_active {
                 (2.0, cx.theme.colors.borders.focus)
             } else {
