@@ -13,7 +13,7 @@ use std::cell::Cell;
 
 use crate::core::event::{Event, KeyCode, PointerButton, PointerEventKind};
 use crate::core::math::RectF;
-use crate::core::paint::LAYER_OVERLAY;
+use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
 use crate::core::widget::PaintContext;
 use crate::core::widget_tree::OverlayHitRegion;
 use crate::utils::id::TreeWidgetId;
@@ -134,13 +134,27 @@ impl ColumnConfigOverlayPanel {
             widget_id: tree_widget_id,
         });
 
-        // Panel background.
-        cx.scene.push_rect(
-            panel_rect,
+        // Panel background — rendered as TextBackgroundSpan in text pass.
+        // The renderer draws: underlay rects → ALL text (sorted by z) → overlay rects.
+        // push_rect at LAYER_OVERLAY goes in the overlay pass which renders AFTER text,
+        // covering overlay text. TextBackgroundSpan renders in the text pass, before glyphs.
+        let bg_run = cx.text_engine.shape(" ", font_size);
+        cx.scene.push_text_with_backgrounds(
+            &bg_run,
+            panel_rect.x,
+            panel_rect.y,
             cx.theme.colors.surfaces.level2,
-            LAYER_OVERLAY,
+            vec![TextBackgroundSpan {
+                x_offset: 0.0,
+                y_offset: 0.0,
+                width: panel_rect.width,
+                height: panel_rect.height,
+                color: cx.theme.colors.surfaces.level2,
+            }],
+            OVERLAY_TEXT_LAYER - 1,
             None,
         );
+        // Panel border — thin stroke in overlay pass (doesn't occlude text).
         cx.scene.push_border_rect(
             panel_rect,
             cx.theme.colors.borders.default,
@@ -161,35 +175,48 @@ impl ColumnConfigOverlayPanel {
                 ROW_HEIGHT,
             );
 
-            // Hover highlight.
-            if hovered == Some(i) {
-                cx.scene
-                    .push_rect(row_rect, list_colors.row_hover, LAYER_OVERLAY + 1, None);
-            }
-
-            // Checkbox area.
-            let check_x = row_rect.x + 4.0;
-            let check_y = row_y + (ROW_HEIGHT - 12.0) / 2.0;
-            let check_rect = RectF::new(check_x, check_y, 12.0, 12.0);
-            cx.scene.push_border_rect(
-                check_rect,
-                cx.theme.colors.borders.default,
-                1.0,
-                OVERLAY_TEXT_LAYER,
-                None,
-            );
+            // Checkbox — themed colors matching Checkbox widget (overlay rect pipeline).
+            let cb_geom = &cx.theme.geometry.checkbox;
+            let box_size = cb_geom.size;
+            let check_x = row_rect.x + (CHECKBOX_WIDTH - box_size) / 2.0;
+            let check_y = row_y + (ROW_HEIGHT - box_size) / 2.0;
+            let check_rect = RectF::new(check_x, check_y, box_size, box_size);
             if snap.visible {
-                // Draw checkmark as filled inner rect.
-                let inner = RectF::new(check_x + 2.0, check_y + 2.0, 8.0, 8.0);
+                // Checked: accent fill + white centered indicator.
                 cx.scene.push_rect(
-                    inner,
-                    cx.theme.colors.typography.primary,
+                    check_rect,
+                    cx.theme.colors.accents.primary,
+                    OVERLAY_TEXT_LAYER,
+                    None,
+                );
+                let dot_size = box_size * 0.4;
+                let dot_x = check_x + (box_size - dot_size) / 2.0;
+                let dot_y = check_y + (box_size - dot_size) / 2.0;
+                let dot_rect = RectF::new(dot_x, dot_y, dot_size, dot_size);
+                cx.scene.push_rect(
+                    dot_rect,
+                    crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 1.0),
+                    OVERLAY_TEXT_LAYER,
+                    None,
+                );
+            } else {
+                // Unchecked: content bg + default border.
+                cx.scene.push_rect(
+                    check_rect,
+                    cx.theme.colors.surfaces.content,
+                    OVERLAY_TEXT_LAYER,
+                    None,
+                );
+                cx.scene.push_border_rect(
+                    check_rect,
+                    cx.theme.colors.borders.default,
+                    cb_geom.border_thickness,
                     OVERLAY_TEXT_LAYER,
                     None,
                 );
             }
 
-            // Column title.
+            // Column title with row hover as TextBackgroundSpan (text pass).
             let title_x = row_rect.x + CHECKBOX_WIDTH;
             let text_color = if snap.visible {
                 cx.theme.colors.typography.primary
@@ -198,8 +225,25 @@ impl ColumnConfigOverlayPanel {
             };
             let run = cx.text_engine.shape(&snap.title, font_size);
             let text_y = row_y + (ROW_HEIGHT - run.height) / 2.0;
-            cx.text_engine
-                .draw(&run, title_x, text_y, text_color, cx.scene);
+            let mut title_backgrounds = Vec::new();
+            if hovered == Some(i) {
+                title_backgrounds.push(TextBackgroundSpan {
+                    x_offset: row_rect.x - title_x,
+                    y_offset: row_y - text_y,
+                    width: row_rect.width,
+                    height: ROW_HEIGHT,
+                    color: list_colors.row_hover,
+                });
+            }
+            cx.scene.push_text_with_backgrounds(
+                &run,
+                title_x,
+                text_y,
+                text_color,
+                title_backgrounds,
+                OVERLAY_TEXT_LAYER,
+                None,
+            );
 
             // Pin indicator.
             let pin_x = row_rect.x + row_rect.width - PIN_WIDTH - ARROW_WIDTH;
@@ -211,12 +255,14 @@ impl ColumnConfigOverlayPanel {
             if !pin_label.is_empty() {
                 let pin_run = cx.text_engine.shape(pin_label, font_size);
                 let pin_y = row_y + (ROW_HEIGHT - pin_run.height) / 2.0;
-                cx.text_engine.draw(
+                cx.scene.push_text_with_backgrounds(
                     &pin_run,
                     pin_x + 4.0,
                     pin_y,
                     cx.theme.colors.typography.secondary,
-                    cx.scene,
+                    Vec::new(),
+                    OVERLAY_TEXT_LAYER,
+                    None,
                 );
             }
 
@@ -225,23 +271,27 @@ impl ColumnConfigOverlayPanel {
             if i > 0 {
                 let up_run = cx.text_engine.shape("\u{25B2}", font_size * 0.7);
                 let up_y = row_y + 2.0;
-                cx.text_engine.draw(
+                cx.scene.push_text_with_backgrounds(
                     &up_run,
                     arrow_x + 4.0,
                     up_y,
                     cx.theme.colors.typography.secondary,
-                    cx.scene,
+                    Vec::new(),
+                    OVERLAY_TEXT_LAYER,
+                    None,
                 );
             }
             if i < snapshot.len() - 1 {
                 let down_run = cx.text_engine.shape("\u{25BC}", font_size * 0.7);
                 let down_y = row_y + ROW_HEIGHT - 12.0;
-                cx.text_engine.draw(
+                cx.scene.push_text_with_backgrounds(
                     &down_run,
                     arrow_x + 4.0,
                     down_y,
                     cx.theme.colors.typography.secondary,
-                    cx.scene,
+                    Vec::new(),
+                    OVERLAY_TEXT_LAYER,
+                    None,
                 );
             }
         }
@@ -250,12 +300,14 @@ impl ColumnConfigOverlayPanel {
         let button_y = panel_rect.y + PANEL_PADDING + (snapshot.len() as f32 * ROW_HEIGHT);
         let reset_run = cx.text_engine.shape("Reset", font_size);
         let reset_y = button_y + (BUTTON_ROW_HEIGHT - reset_run.height) / 2.0;
-        cx.text_engine.draw(
+        cx.scene.push_text_with_backgrounds(
             &reset_run,
             panel_rect.x + PANEL_PADDING + 4.0,
             reset_y,
             cx.theme.colors.typography.secondary,
-            cx.scene,
+            Vec::new(),
+            OVERLAY_TEXT_LAYER,
+            None,
         );
     }
 

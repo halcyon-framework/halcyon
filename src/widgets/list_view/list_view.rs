@@ -933,7 +933,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x;
+                let sep_x = (rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x).round();
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
                 cx.scene
                     .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -986,7 +986,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = rect.x + root_inset + slot.x + slot.width - 1.0;
+                let sep_x = (rect.x + root_inset + slot.x + slot.width - 1.0).round();
                 let is_boundary = boundary_left_column_id == Some(slot.column_id)
                     || boundary_right_column_id == Some(slot.column_id);
                 let sep_color = if is_boundary {
@@ -999,21 +999,23 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             }
         }
 
-        // Config button: small "..." button at right edge of header.
+        // Config button: settings affordance at right edge of header.
         {
-            let btn_size = 20.0;
+            let btn_size = 24.0;
             let btn_x = rect.x + rect.width - btn_size - 4.0;
             let btn_y = header_y + (self.header_height - btn_size) / 2.0;
             let btn_rect = RectF::new(btn_x, btn_y, btn_size, btn_size);
             cx.scene
-                .push_rect(btn_rect, cx.theme.colors.surfaces.level2, 0, None);
-            let dots_run = cx.text_engine.shape("\u{2026}", font_size);
-            let dots_y = btn_y + (btn_size - dots_run.height) / 2.0;
+                .push_rect(btn_rect, cx.theme.colors.surfaces.level3, 0, None);
+            cx.scene
+                .push_border_rect(btn_rect, cx.theme.colors.borders.default, 1.0, 0, None);
+            let icon_run = cx.text_engine.shape("\u{2699}", font_size);
+            let icon_y = btn_y + (btn_size - icon_run.height) / 2.0;
             cx.text_engine.draw(
-                &dots_run,
-                btn_x + (btn_size - dots_run.width) / 2.0,
-                dots_y,
-                cx.theme.colors.typography.secondary,
+                &icon_run,
+                btn_x + (btn_size - icon_run.width) / 2.0,
+                icon_y,
+                cx.theme.colors.typography.primary,
                 cx.scene,
             );
         }
@@ -1098,9 +1100,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     return;
                 }
                 let sep_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
-                    rect.x + root_inset + slot.x + slot.width - 1.0
+                    (rect.x + root_inset + slot.x + slot.width - 1.0).round()
                 } else {
-                    rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x
+                    (rect.x + root_inset + slot.x + slot.width - 1.0 - scroll_x).round()
                 };
                 let (sep_width, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
@@ -1348,13 +1350,13 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             }
                         }
 
-                        // Config button hit test (right edge of header, 20x20).
+                        // Config button hit test (right edge of header, 24x24).
                         {
                             let global_y = pe.global_pos.1;
                             let header_bottom = rect.y + self.header_height;
                             let in_header = global_y >= rect.y && global_y < header_bottom;
                             if in_header {
-                                let btn_size = 20.0;
+                                let btn_size = 24.0;
                                 let btn_x = rect.x + rect.width - btn_size - 4.0;
                                 let btn_y = rect.y + (self.header_height - btn_size) / 2.0;
                                 if pe.global_pos.0 >= btn_x

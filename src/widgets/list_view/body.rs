@@ -435,7 +435,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = rect.x + slot.x + slot.width - 1.0;
+                let sep_x = (rect.x + slot.x + slot.width - 1.0).round();
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
                 cx.scene
                     .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -449,7 +449,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 if !is_active && !is_hovered {
                     continue;
                 }
-                let sep_x = rect.x + slot.x + slot.width - 1.0;
+                let sep_x = (rect.x + slot.x + slot.width - 1.0).round();
                 let (sep_width, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
                 } else {
@@ -472,7 +472,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             if is_active || is_hovered {
                 continue;
             }
-            let sep_x = rect.x + slot.x + slot.width - 1.0 + scroll_x;
+            let sep_x = (rect.x + slot.x + slot.width - 1.0 + scroll_x).round();
             let is_boundary = boundary_left_column_id == Some(slot.column_id)
                 || boundary_right_column_id == Some(slot.column_id);
             let sep_color = if is_boundary {
@@ -492,7 +492,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             if !is_active && !is_hovered {
                 continue;
             }
-            let sep_x = rect.x + slot.x + slot.width - 1.0 + scroll_x;
+            let sep_x = (rect.x + slot.x + slot.width - 1.0 + scroll_x).round();
             let (sep_width, sep_color) = if is_active {
                 (2.0, cx.theme.colors.borders.focus)
             } else {
