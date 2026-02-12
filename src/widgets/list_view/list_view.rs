@@ -18,8 +18,10 @@
 // =============================================================================
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
@@ -133,6 +135,18 @@ pub struct ListView<S: DataSource> {
     /// Column drag-reorder state (Idle, Armed, or Active).
     drag_state: ColumnDragState,
 
+    /// Per-column drag slide animation handles (animation-system-driven).
+    /// Started via cx.start_animation() during PointerMove, read via cx.get_animation() in paint.
+    drag_slide_handles: RefCell<HashMap<ColumnId, TransitionHandle>>,
+
+    /// Per-column drag slide cached values (updated from animation system in paint).
+    /// Used as `from` value when retargeting animations in event handlers.
+    drag_slide_values: RefCell<HashMap<ColumnId, f32>>,
+
+    /// Per-column drag slide target positions (for retarget detection).
+    /// Only mutated in event handlers (where &mut self is available).
+    drag_slide_targets: HashMap<ColumnId, f32>,
+
     /// Column configuration overlay panel.
     config_overlay: ColumnConfigOverlayPanel,
 
@@ -163,6 +177,9 @@ impl<S: DataSource> ListView<S> {
             text_padding: 6.0, // Default; updated from theme in layout
             resize_state: ResizeState::Idle,
             drag_state: ColumnDragState::Idle,
+            drag_slide_handles: RefCell::new(HashMap::new()),
+            drag_slide_values: RefCell::new(HashMap::new()),
+            drag_slide_targets: HashMap::new(),
             config_overlay: ColumnConfigOverlayPanel::new(),
             config_snapshot: Vec::new(),
         }
@@ -923,15 +940,139 @@ impl<S: DataSource> ListView<S> {
         self.finalize_drag();
     }
 
-    /// Clean up drag state and unfreeze scroll.
+    /// Clean up drag state, animation handles, and unfreeze scroll.
     fn finalize_drag(&mut self) {
         self.drag_state = ColumnDragState::Idle;
+        self.drag_slide_handles.get_mut().clear();
+        self.drag_slide_values.get_mut().clear();
+        self.drag_slide_targets.clear();
         let mut core = self.core.borrow_mut();
         core.dragged_column_id = None;
         core.drag_visual_offsets = None;
         if let Some(ref freeze) = core.horizontal_scroll_freeze {
             freeze.set(false);
         }
+    }
+
+    /// Compute target visual offsets and start/retarget per-column animations.
+    ///
+    /// Called from PointerMove during Active drag. Computes where each non-dragged
+    /// column should visually be (with gap for dragged column), then starts
+    /// Animation<f32> via the engine animation system for columns whose target changed.
+    fn update_drag_slide_targets(&mut self, cx: &mut EventContext) {
+        let ColumnDragState::Active {
+            column_id: dragged_id,
+            current_global_x,
+            ..
+        } = &self.drag_state
+        else {
+            return;
+        };
+        let dragged_id = *dragged_id;
+        let current_global_x = *current_global_x;
+
+        let Some(rect) = cx.widget_global_rect() else {
+            return;
+        };
+        let base_x = (rect.x + self.root_inset).floor();
+
+        let core = self.core.borrow();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let pinned_width = core.substrate.geometry_view().pinned_width();
+
+        let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let dragged_width = all_slots
+            .iter()
+            .find(|s| s.column_id == dragged_id)
+            .map_or(0.0, |s| s.width);
+        let remaining: Vec<_> = all_slots
+            .iter()
+            .filter(|s| s.column_id != dragged_id)
+            .collect();
+
+        // Step 1: Compute closed-up positions (remaining columns packed as if dragged removed).
+        let mut closed_positions: Vec<f32> = Vec::with_capacity(remaining.len());
+        let mut pinned_acc = 0.0f32;
+        let mut scrollable_acc = pinned_width;
+        for s in &remaining {
+            if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                closed_positions.push(pinned_acc);
+                pinned_acc += s.width;
+            } else {
+                closed_positions.push(scrollable_acc);
+                scrollable_acc += s.width;
+            }
+        }
+
+        // Step 2: Compute insertion index using closed-up viewport midpoints.
+        let mut insertion_idx = remaining.len();
+        for (i, s) in remaining.iter().enumerate() {
+            let closed_x = closed_positions[i];
+            let vp_x = if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                base_x + closed_x
+            } else {
+                base_x + closed_x - scroll_x
+            };
+            let midpoint = vp_x + s.width / 2.0;
+            if current_global_x < midpoint {
+                insertion_idx = i;
+                break;
+            }
+        }
+
+        // Step 3: Build target visual positions with gap at insertion_idx.
+        let mut target_map = HashMap::with_capacity(remaining.len());
+        let mut p_acc = 0.0f32;
+        let mut s_acc = pinned_width;
+        let mut vi = 0usize;
+        for s in &remaining {
+            if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                if vi == insertion_idx {
+                    p_acc += dragged_width;
+                }
+                target_map.insert(s.column_id, p_acc);
+                p_acc += s.width;
+            } else {
+                if vi == insertion_idx {
+                    s_acc += dragged_width;
+                }
+                target_map.insert(s.column_id, s_acc);
+                s_acc += s.width;
+            }
+            vi += 1;
+        }
+
+        drop(core);
+
+        // Retarget animations where target changed materially.
+        let epsilon = 0.5;
+        let handles = self.drag_slide_handles.get_mut();
+        let values = self.drag_slide_values.get_mut();
+        for (col_id, new_target) in &target_map {
+            let old_target = self.drag_slide_targets.get(col_id).copied();
+            if old_target.map_or(true, |old| (old - new_target).abs() > epsilon) {
+                // Target changed — start new animation from current to new target.
+                let current = values.get(col_id).copied().unwrap_or(*new_target);
+                let anim = Animation {
+                    from: current,
+                    to: *new_target,
+                    duration: 0.15,
+                    easing: Easing::EaseOut,
+                };
+                if let Some(handle) = cx.start_animation(anim) {
+                    handles.insert(*col_id, handle);
+                } else {
+                    // No animation capability — snap to target.
+                    values.insert(*col_id, *new_target);
+                }
+            }
+        }
+        // Remove handles for columns no longer in target map.
+        handles.retain(|id, _| target_map.contains_key(id));
+        self.drag_slide_targets = target_map;
     }
 }
 
@@ -1016,97 +1157,34 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
-        // Pre-compute drag visual offsets and store in core for body to read.
+        // Read animation-system-driven visual offsets and write to core for body to read.
+        // Mirrors Button pattern: read cx.get_animation() in paint, cache values.
         // Must happen before the main immutable borrow of core.
         {
-            let root_inset = cx.theme.geometry.root_inset;
-            let base_x = (rect.x + root_inset).floor();
-            let core_ref = self.core.borrow();
-            let scroll_x = core_ref
-                .horizontal_scroll_link
-                .as_ref()
-                .map_or(0.0, |l| l.get());
-            let pinned_width = core_ref.substrate.geometry_view().pinned_width();
+            if let ColumnDragState::Active { .. } = &self.drag_state {
+                let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+                let handles = self.drag_slide_handles.borrow();
+                let mut values = self.drag_slide_values.borrow_mut();
+                let mut offsets = HashMap::with_capacity(self.drag_slide_targets.len());
 
-            let offsets = if let ColumnDragState::Active {
-                column_id: dragged_id,
-                current_global_x,
-                ..
-            } = &self.drag_state
-            {
-                let all_slots: Vec<_> = core_ref.substrate.geometry_view().header_slots().collect();
-                let dragged_width = all_slots
-                    .iter()
-                    .find(|s| s.column_id == *dragged_id)
-                    .map_or(0.0, |s| s.width);
-                let remaining: Vec<_> = all_slots
-                    .iter()
-                    .filter(|s| s.column_id != *dragged_id)
-                    .collect();
-
-                // Step 1: Compute closed-up positions (remaining columns packed
-                // together as if dragged column was simply removed).
-                let mut closed_positions: Vec<f32> = Vec::with_capacity(remaining.len());
-                let mut pinned_acc = 0.0f32;
-                let mut scrollable_acc = pinned_width;
-                for s in &remaining {
-                    if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                        closed_positions.push(pinned_acc);
-                        pinned_acc += s.width;
+                for (col_id, target) in &self.drag_slide_targets {
+                    let visual_x = if let Some(handle) = handles.get(col_id) {
+                        if let Some(value) = cx.get_animation::<f32>(*handle) {
+                            value
+                        } else {
+                            *target // Animation finished
+                        }
                     } else {
-                        closed_positions.push(scrollable_acc);
-                        scrollable_acc += s.width;
-                    }
-                }
-
-                // Step 2: Compute insertion index using CLOSED-UP viewport midpoints.
-                // This ensures midpoints track the actual visual positions, so all
-                // columns between old and new position shift together.
-                let mut insertion_idx = remaining.len();
-                for (i, s) in remaining.iter().enumerate() {
-                    let closed_x = closed_positions[i];
-                    let vp_x = if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                        base_x + closed_x
-                    } else {
-                        base_x + closed_x - scroll_x
+                        *target // No animation handle (snapped)
                     };
-                    let midpoint = vp_x + s.width / 2.0;
-                    if *current_global_x < midpoint {
-                        insertion_idx = i;
-                        break;
-                    }
+                    values.insert(*col_id, visual_x);
+                    offsets.insert(*col_id, visual_x);
                 }
 
-                // Step 3: Build final visual positions by inserting a gap
-                // (dragged_width) at insertion_idx into the closed-up layout.
-                let mut map = std::collections::HashMap::new();
-                let mut p_acc = 0.0f32;
-                let mut s_acc = pinned_width;
-                let mut vi = 0usize;
-                for s in &remaining {
-                    if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                        if vi == insertion_idx {
-                            p_acc += dragged_width;
-                        }
-                        map.insert(s.column_id, p_acc);
-                        p_acc += s.width;
-                    } else {
-                        if vi == insertion_idx {
-                            s_acc += dragged_width;
-                        }
-                        map.insert(s.column_id, s_acc);
-                        s_acc += s.width;
-                    }
-                    vi += 1;
-                }
-
-                Some(map)
-            } else {
-                None
-            };
-
-            drop(core_ref);
-            self.core.borrow_mut().drag_visual_offsets = offsets;
+                drop(handles);
+                drop(values);
+                self.core.borrow_mut().drag_visual_offsets = Some(offsets);
+            }
         }
 
         let core = self.core.borrow();
@@ -1463,13 +1541,14 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     cx.scene.end_clip();
                 }
 
-                // Ghost body cells: iterate realized rows, paint cell text at ghost position.
+                // Ghost body: row backgrounds + cell text (same pipeline as ListViewBody).
                 let body_global_y = rect.y + self.header_height;
                 let body_clip = RectF::new(ghost_x, body_global_y, ghost_width, body_height);
                 cx.scene.begin_clip(body_clip, None);
 
                 let realized_rows = core.substrate.body().realized_rows();
                 let list_colors = &cx.theme.colors.list;
+                let list_focused = core.focused;
                 for row_projection in realized_rows {
                     let row_viewport_y = body_global_y + row_projection.y_offset - scroll_y;
                     let row_height = row_projection.height;
@@ -1485,6 +1564,35 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         .substrate
                         .ordered_selection()
                         .is_selected(row_projection.row_id);
+                    let is_focused_row = core.is_row_focused(row_projection.row_id);
+
+                    // Row background: selection > zebra > normal (mirrors ListViewBody).
+                    let bg_color = if is_selected {
+                        if list_focused {
+                            list_colors.row_selected
+                        } else {
+                            list_colors.row_selected_inactive
+                        }
+                    } else if row_projection.row_index % 2 == 1 {
+                        list_colors.row_background_alt
+                    } else {
+                        list_colors.row_background
+                    };
+                    let row_rect = RectF::new(ghost_x, row_viewport_y, ghost_width, row_height);
+                    cx.scene
+                        .push_rect(row_rect, bg_color, LAYER_OVERLAY + 1, None);
+
+                    // Focus border on focused row.
+                    if is_focused_row {
+                        cx.scene.push_border_rect(
+                            row_rect,
+                            cx.theme.colors.borders.focus,
+                            1.0,
+                            LAYER_OVERLAY + 2,
+                            None,
+                        );
+                    }
+
                     let text_color = if is_selected {
                         list_colors.text_selected
                     } else {
@@ -1682,7 +1790,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                     current_global_x: pe.global_pos.0,
                                     order_snapshot: order_snapshot.clone(),
                                 };
-                                cx.request_continuous_frames();
+                                // Retarget per-column slide animations via animation system.
+                                self.update_drag_slide_targets(cx);
                                 cx.request_cursor(crate::core::event::CursorIcon::Move);
                                 return true;
                             }
@@ -1719,7 +1828,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                             freeze.set(true);
                                         }
                                     }
-                                    cx.request_continuous_frames();
+                                    // Compute initial slide targets and start animations.
+                                    self.update_drag_slide_targets(cx);
                                     cx.request_cursor(crate::core::event::CursorIcon::Move);
                                     return true;
                                 }
