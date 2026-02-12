@@ -184,16 +184,6 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     ) -> LayoutResult {
         let available_width = constraints.max_width;
 
-        // TEMP DEBUG: Prove layout is called during drag
-        static DEBUG_COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let count = DEBUG_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        eprintln!(
-            "[DEBUG Body.layout] count={} time={:?} available_width={}",
-            count,
-            std::time::Instant::now(),
-            available_width
-        );
-
         // Begin new evaluation epoch and prepare substrate.
         // INV-RESIZE-GEOMETRY-EPOCH: Column width changes via handle_intent require
         // begin_evaluation() to reset geometry_resolved flag before prepare_evaluation
