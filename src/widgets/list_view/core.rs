@@ -157,6 +157,13 @@ pub struct ListViewCore<S: DataSource> {
 
     /// Whether the column config overlay is open.
     pub config_overlay_open: bool,
+
+    /// Column currently being drag-reordered (if any).
+    ///
+    /// Set by ListView when drag transitions to Active state.
+    /// Read by ListViewBody to suppress painting the dragged column.
+    /// Cleared when drag finalizes (commit, cancel, or blur).
+    pub dragged_column_id: Option<ColumnId>,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -202,6 +209,7 @@ impl<S: DataSource> ListViewCore<S> {
             config_store: None,
             default_column_config: None,
             config_overlay_open: false,
+            dragged_column_id: None,
         }
     }
 

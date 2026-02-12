@@ -309,6 +309,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 };
 
                 for slot in core.substrate.geometry_view().scrollable_slots() {
+                    // Skip dragged column — suppressed during drag-reorder.
+                    if core.dragged_column_id == Some(slot.column_id) {
+                        continue;
+                    }
                     let cell_x = base_x + slot.x;
                     let cell_value = core
                         .adapter
@@ -367,6 +371,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
 
             for slot in core.substrate.geometry_view().pinned_slots() {
+                // Skip dragged column — suppressed during drag-reorder.
+                if core.dragged_column_id == Some(slot.column_id) {
+                    continue;
+                }
                 let cell_x = base_x + slot.x + scroll_x;
                 let cell_value = core
                     .adapter

@@ -23,14 +23,14 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
+use crate::core::paint::LAYER_OVERLAY;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
-use crate::widgets::tabular_view::data_adapter::DataSource;
+use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, ValueState};
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{ReorderIntent, ResizeIntent, TabularIntent};
 
@@ -910,7 +910,9 @@ impl<S: DataSource> ListView<S> {
     /// Clean up drag state and unfreeze scroll.
     fn finalize_drag(&mut self) {
         self.drag_state = ColumnDragState::Idle;
-        if let Some(ref freeze) = self.core.borrow().horizontal_scroll_freeze {
+        let mut core = self.core.borrow_mut();
+        core.dragged_column_id = None;
+        if let Some(ref freeze) = core.horizontal_scroll_freeze {
             freeze.set(false);
         }
     }
@@ -1241,9 +1243,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             );
         }
 
-        // Drag-reorder ghost + insertion indicator
+        // Drag-reorder: full-height ghost column + insertion indicator
         if let ColumnDragState::Active {
             column_id,
+            start_global_x,
             current_global_x,
             ..
         } = &self.drag_state
@@ -1253,12 +1256,13 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 .horizontal_scroll_link
                 .as_ref()
                 .map_or(0.0, |l| l.get());
+            let scroll_y = core.substrate.scroll_y();
             let root_inset = cx.theme.geometry.root_inset;
             let base_x = (rect.x + root_inset).floor();
             let font_size = cx.theme.typography.font_size;
             let text_padding = cx.theme.list_geom.padding_x;
 
-            // Find dragged column slot for width
+            // Find dragged column slot for width and original position.
             let dragged_slot = core
                 .substrate
                 .geometry_view()
@@ -1267,14 +1271,31 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
             if let Some(slot) = dragged_slot {
                 let ghost_width = slot.width;
-                let ghost_x = current_global_x - ghost_width / 2.0; // Centered on pointer
+
+                // Ghost X: original painted position + drag delta.
+                let original_painted_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
+                    base_x + slot.x
+                } else {
+                    base_x + slot.x - scroll_x
+                };
+                let delta = current_global_x - start_global_x;
+                let ghost_x = original_painted_x + delta;
+
+                // Full height: header + body + footer.
+                let body_height = self.body_rect.height;
+                let total_height = self.header_height + body_height + self.footer_height;
                 let ghost_y = rect.y;
 
-                // Ghost background
+                // Ghost background (full height, semi-transparent).
                 let ghost_bg_color = cx.theme.colors.surfaces.level2.with_alpha(0.85);
+                let ghost_full_rect = RectF::new(ghost_x, ghost_y, ghost_width, total_height);
+                cx.scene
+                    .push_rect(ghost_full_rect, ghost_bg_color, LAYER_OVERLAY, None);
 
-                // Ghost title text with background span
+                // Ghost header text.
                 if let Some(title) = core.column_titles.get(column_id) {
+                    let header_clip = RectF::new(ghost_x, ghost_y, ghost_width, self.header_height);
+                    cx.scene.begin_clip(header_clip, None);
                     let run = cx.text_engine.shape(title, font_size);
                     let text_y = ghost_y + (self.header_height - run.height) / 2.0;
                     cx.scene.push_text_with_backgrounds(
@@ -1282,29 +1303,85 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         ghost_x + text_padding,
                         text_y,
                         cx.theme.colors.typography.primary,
-                        vec![TextBackgroundSpan {
-                            x_offset: -text_padding,
-                            y_offset: ghost_y - text_y,
-                            width: ghost_width,
-                            height: self.header_height,
-                            color: ghost_bg_color,
-                        }],
+                        vec![],
                         LAYER_OVERLAY + 1,
                         None,
                     );
+                    cx.scene.end_clip();
                 }
 
-                // Ghost border
-                let ghost_rect = RectF::new(ghost_x, ghost_y, ghost_width, self.header_height);
+                // Ghost body cells: iterate realized rows, paint cell text at ghost position.
+                let body_global_y = rect.y + self.header_height;
+                let body_clip = RectF::new(ghost_x, body_global_y, ghost_width, body_height);
+                cx.scene.begin_clip(body_clip, None);
+
+                let realized_rows = core.substrate.body().realized_rows();
+                let list_colors = &cx.theme.colors.list;
+                for row_projection in realized_rows {
+                    let row_viewport_y = body_global_y + row_projection.y_offset - scroll_y;
+                    let row_height = row_projection.height;
+
+                    // Skip rows outside body viewport.
+                    if row_viewport_y + row_height < body_global_y
+                        || row_viewport_y > body_global_y + body_height
+                    {
+                        continue;
+                    }
+
+                    let is_selected = core
+                        .substrate
+                        .ordered_selection()
+                        .is_selected(row_projection.row_id);
+                    let text_color = if is_selected {
+                        list_colors.text_selected
+                    } else {
+                        list_colors.text
+                    };
+
+                    let cell_value = core.adapter.read_cell(row_projection.row_id, *column_id);
+                    let text = match cell_value {
+                        ValueState::Ready(CellValue::String(s)) => s,
+                        ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
+                        ValueState::Ready(CellValue::Float(f)) => format!("{:.2}", f),
+                        ValueState::Ready(CellValue::Bool(b)) => format!("{}", b),
+                        ValueState::Ready(CellValue::Null) => "\u{2014}".to_string(),
+                        ValueState::Pending => "...".to_string(),
+                        ValueState::Missing => String::new(),
+                        ValueState::Denied { .. } => "[denied]".to_string(),
+                        ValueState::Error { .. } => "[error]".to_string(),
+                    };
+
+                    if !text.is_empty() {
+                        let cell_clip =
+                            RectF::new(ghost_x, row_viewport_y, ghost_width, row_height);
+                        cx.scene.begin_clip(cell_clip, None);
+                        let run = cx.text_engine.shape(&text, font_size);
+                        let text_y = row_viewport_y + (row_height - run.height) / 2.0;
+                        cx.scene.push_text_with_backgrounds(
+                            &run,
+                            ghost_x + text_padding,
+                            text_y,
+                            text_color,
+                            vec![],
+                            LAYER_OVERLAY + 1,
+                            None,
+                        );
+                        cx.scene.end_clip();
+                    }
+                }
+
+                cx.scene.end_clip(); // End body clip
+
+                // Ghost border (full height).
                 cx.scene.push_border_rect(
-                    ghost_rect,
+                    ghost_full_rect,
                     cx.theme.colors.borders.focus,
                     1.0,
                     LAYER_OVERLAY + 2,
                     None,
                 );
 
-                // Insertion indicator: 2px accent bar at computed insertion point
+                // Insertion indicator: 2px accent bar (full height).
                 let slots: Vec<_> = core
                     .substrate
                     .geometry_view()
@@ -1325,11 +1402,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     }
                 }
 
-                // Compute indicator X position
+                // Compute indicator X position.
                 let indicator_x = if idx == 0 {
-                    base_x // Before first column
+                    base_x
                 } else if idx >= slots.len() {
-                    // After last column
                     let last = &slots[slots.len() - 1];
                     let vp_x = if last.scroll_domain != ColumnScrollDomain::Scrollable {
                         base_x + last.x
@@ -1338,7 +1414,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     };
                     vp_x + last.width
                 } else {
-                    // Between columns: left edge of target slot
                     let s = &slots[idx];
                     if s.scroll_domain != ColumnScrollDomain::Scrollable {
                         base_x + s.x
@@ -1347,7 +1422,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     }
                 };
 
-                let indicator_rect = RectF::new(indicator_x - 1.0, rect.y, 2.0, self.header_height);
+                let indicator_rect = RectF::new(indicator_x - 1.0, rect.y, 2.0, total_height);
                 cx.scene.push_rect(
                     indicator_rect,
                     cx.theme.colors.accents.primary,
@@ -1514,23 +1589,31 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             } => {
                                 let delta = (pe.global_pos.0 - start_global_x).abs();
                                 #[cfg(debug_assertions)]
-                                eprintln!("[DRAG-DBG Move] Armed: delta={:.1} threshold_met={}", delta, delta >= 4.0);
+                                eprintln!(
+                                    "[DRAG-DBG Move] Armed: delta={:.1} threshold_met={}",
+                                    delta,
+                                    delta >= 4.0
+                                );
                                 if delta >= 4.0 {
                                     // Threshold met → transition to Active.
                                     // Pointer already captured at arm time.
                                     #[cfg(debug_assertions)]
                                     eprintln!("[DRAG-DBG] Transitioning Armed → Active");
+                                    let col_id = *column_id;
                                     self.drag_state = ColumnDragState::Active {
-                                        column_id: *column_id,
+                                        column_id: col_id,
                                         start_global_x: *start_global_x,
                                         current_global_x: pe.global_pos.0,
                                         order_snapshot: order_snapshot.clone(),
                                     };
-                                    // Freeze horizontal scroll during drag
-                                    if let Some(ref freeze) =
-                                        self.core.borrow().horizontal_scroll_freeze
+                                    // Set shared dragged column so body suppresses it during paint.
                                     {
-                                        freeze.set(true);
+                                        let mut core = self.core.borrow_mut();
+                                        core.dragged_column_id = Some(col_id);
+                                        // Freeze horizontal scroll during drag
+                                        if let Some(ref freeze) = core.horizontal_scroll_freeze {
+                                            freeze.set(true);
+                                        }
                                     }
                                     cx.request_continuous_frames();
                                     cx.request_cursor(crate::core::event::CursorIcon::Move);
@@ -1780,14 +1863,29 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 let dbg_hit = self.hit_test_column(dbg_local_x);
                                 eprintln!(
                                     "[DRAG-DBG Down] phase={:?} pos=({:.1},{:.1}) rect_y={:.1} hdr_bot={:.1} in_hdr={} local_x={:.1} hit={:?}",
-                                    phase, pe.global_pos.0, pe.global_pos.1, rect.y, header_bottom, in_header, dbg_local_x, dbg_hit
+                                    phase,
+                                    pe.global_pos.0,
+                                    pe.global_pos.1,
+                                    rect.y,
+                                    header_bottom,
+                                    in_header,
+                                    dbg_local_x,
+                                    dbg_hit
                                 );
                                 if in_header {
                                     let dbg_core = self.core.borrow();
-                                    let dbg_slots: Vec<_> = dbg_core.substrate.geometry_view().header_slots().collect();
-                                    eprintln!("[DRAG-DBG Down] root_inset={:.1} slot_count={}", self.root_inset, dbg_slots.len());
+                                    let dbg_slots: Vec<_> =
+                                        dbg_core.substrate.geometry_view().header_slots().collect();
+                                    eprintln!(
+                                        "[DRAG-DBG Down] root_inset={:.1} slot_count={}",
+                                        self.root_inset,
+                                        dbg_slots.len()
+                                    );
                                     for s in &dbg_slots {
-                                        eprintln!("[DRAG-DBG Down]   slot {:?}: x={:.1} w={:.1} domain={:?}", s.column_id, s.x, s.width, s.scroll_domain);
+                                        eprintln!(
+                                            "[DRAG-DBG Down]   slot {:?}: x={:.1} w={:.1} domain={:?}",
+                                            s.column_id, s.x, s.width, s.scroll_domain
+                                        );
                                     }
                                 }
                             }
