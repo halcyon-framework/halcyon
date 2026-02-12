@@ -373,6 +373,20 @@ pub enum ActivationIntent {
 }
 
 // =============================================================================
+// RFC-HAL-182: Column Reorder Intents
+// =============================================================================
+
+/// Column reorder intent directive.
+///
+/// RFC-HAL-182: Reorder operations are expressed via intent directives.
+/// Upstream resolution applies the new column order via ColumnModel::reorder().
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReorderIntent {
+    /// Apply a new column order.
+    Apply { new_order: Vec<ColumnId> },
+}
+
+// =============================================================================
 // Unified Intent Enum
 // =============================================================================
 
@@ -393,6 +407,8 @@ pub enum TabularIntent {
     Visibility(VisibilityIntent),
     /// RFC-HAL-164 INVARIANT-A1: Column width mutation via intent pipeline.
     Width(WidthIntent),
+    /// RFC-HAL-182: Column reorder via intent pipeline.
+    Reorder(ReorderIntent),
 }
 
 impl From<ResizeIntent> for TabularIntent {
@@ -446,5 +462,11 @@ impl From<VisibilityIntent> for TabularIntent {
 impl From<WidthIntent> for TabularIntent {
     fn from(intent: WidthIntent) -> Self {
         TabularIntent::Width(intent)
+    }
+}
+
+impl From<ReorderIntent> for TabularIntent {
+    fn from(intent: ReorderIntent) -> Self {
+        TabularIntent::Reorder(intent)
     }
 }

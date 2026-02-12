@@ -8,7 +8,9 @@
 
 mod body_virtualization;
 mod cell_content_projection;
+mod column_config;
 mod column_model;
+mod column_visibility;
 mod edit_focus_separation;
 mod focus_navigation;
 mod geometry_resolution;

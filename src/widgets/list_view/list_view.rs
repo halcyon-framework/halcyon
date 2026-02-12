@@ -34,8 +34,12 @@ use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{ResizeIntent, TabularIntent};
 
 use super::body::ListViewBody;
+use super::column_config_overlay::{ColumnConfigAction, ColumnConfigOverlayPanel};
 use super::core::{ListViewCore, ResizeState};
 use super::footer::ListViewFooter;
+
+use crate::widgets::tabular_view::column_config::{ColumnConfigurationState, ColumnMetaSnapshot};
+use crate::widgets::tabular_view::view_config;
 
 // =============================================================================
 // ListView Widget
@@ -104,6 +108,13 @@ pub struct ListView<S: DataSource> {
     // =========================================================================
     /// Current resize state (Idle, Armed, or Dragging).
     resize_state: ResizeState,
+
+    /// Column configuration overlay panel.
+    config_overlay: ColumnConfigOverlayPanel,
+
+    /// Cached column metadata snapshot for overlay display.
+    /// Stored on ListView (not core) to avoid RefCell borrow conflicts during paint/event.
+    config_snapshot: Vec<ColumnMetaSnapshot>,
 }
 
 impl<S: DataSource> ListView<S> {
@@ -127,6 +138,8 @@ impl<S: DataSource> ListView<S> {
             font_size: 14.0,   // Default; updated from theme in layout
             text_padding: 6.0, // Default; updated from theme in layout
             resize_state: ResizeState::Idle,
+            config_overlay: ColumnConfigOverlayPanel::new(),
+            config_snapshot: Vec::new(),
         }
     }
 
@@ -142,6 +155,24 @@ impl<S: DataSource> ListView<S> {
         column: crate::widgets::tabular_view::column::Column,
     ) -> ColumnId {
         self.core.borrow_mut().add_column_raw(title, column)
+    }
+
+    /// Set column visibility. Returns true if changed.
+    pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
+        self.core
+            .borrow_mut()
+            .substrate
+            .set_column_visible(id, visible)
+    }
+
+    /// Toggle column visibility. Returns true if changed.
+    pub fn toggle_column_visible(&mut self, id: ColumnId) -> bool {
+        self.core.borrow_mut().substrate.toggle_column_visible(id)
+    }
+
+    /// Query column visibility.
+    pub fn is_column_visible(&self, id: ColumnId) -> bool {
+        self.core.borrow().substrate.is_column_visible(id)
     }
 
     /// Get mutable access to the data adapter.
@@ -205,6 +236,49 @@ impl<S: DataSource> ListView<S> {
     /// Set > 0 to show footer region with column separators.
     pub fn set_footer_height(&mut self, height: f32) {
         self.footer_height = height;
+    }
+
+    /// Set view_id for persistence (builder-style).
+    pub fn with_view_id(self, view_id: &str) -> Self {
+        self.core.borrow_mut().view_id = Some(view_id.to_string());
+        self
+    }
+
+    /// Set app namespace for persistence (builder-style).
+    pub fn with_app_namespace(self, ns: &str) -> Self {
+        self.core.borrow_mut().app_namespace = Some(ns.to_string());
+        self
+    }
+
+    /// Set persistence store (builder-style).
+    pub fn with_config_store(self, store: Box<dyn view_config::ViewConfigStore>) -> Self {
+        self.core.borrow_mut().config_store = Some(store);
+        self
+    }
+
+    /// Finalize configuration: capture default state and load persisted config.
+    ///
+    /// Call after all columns are added and before first paint.
+    pub fn finalize_config(&mut self) {
+        let mut core = self.core.borrow_mut();
+
+        // Capture baseline.
+        let default_config =
+            ColumnConfigurationState::default_from_model(core.substrate.column_model());
+        core.default_column_config = Some(default_config);
+
+        // Load persisted config if available.
+        // Load raw JSON first, then apply (avoids borrow conflict between store and substrate).
+        if let Some(key) = core.view_config_key() {
+            let raw_json = core.config_store.as_ref().and_then(|s| s.load(&key));
+            if let Some(raw) = raw_json {
+                view_config::apply_raw_config_json(&mut core.substrate, &key, raw);
+            }
+        }
+
+        // Build initial snapshot.
+        drop(core);
+        self.config_snapshot = self.core.borrow().build_column_snapshot();
     }
 
     /// Wire horizontal scroll link and freeze flag for horizontal scrolling.
@@ -325,6 +399,178 @@ impl<S: DataSource> ListView<S> {
     ///
     /// INV-HOVER-NO-CAPTURE: This is detection only, no capture.
     /// INV-HOVER-NO-DRAG: This does not arm any drag state.
+    // =========================================================================
+    // Column Configuration Action Dispatch
+    // =========================================================================
+
+    fn apply_config_action(&mut self, action: ColumnConfigAction, cx: &mut EventContext) {
+        match action {
+            ColumnConfigAction::ToggleVisibility(id) => {
+                let mut core = self.core.borrow_mut();
+                // Guard: don't hide last visible column.
+                let visible_count = core.substrate.column_model().visible_columns().count();
+                let currently_visible = core.substrate.is_column_visible(id);
+                if currently_visible && visible_count <= 1 {
+                    return;
+                }
+                core.substrate.set_column_visible(id, !currently_visible);
+                // Save if persistence enabled.
+                if let Some(key) = core.view_config_key() {
+                    if let Some(ref store) = core.config_store {
+                        view_config::save_column_config(
+                            core.substrate.column_model(),
+                            &key,
+                            store.as_ref(),
+                        );
+                    }
+                }
+                if let Some(body_id) = core.body_widget_id {
+                    drop(core);
+                    cx.invalidate_layout_by_id(body_id);
+                }
+            }
+            ColumnConfigAction::MoveUp(id) => {
+                let mut core = self.core.borrow_mut();
+                let ids: Vec<ColumnId> = core
+                    .substrate
+                    .column_model()
+                    .columns()
+                    .iter()
+                    .map(|c| c.id)
+                    .collect();
+                if let Some(pos) = ids.iter().position(|&cid| cid == id) {
+                    if pos > 0 {
+                        let mut new_order = ids;
+                        new_order.swap(pos, pos - 1);
+                        core.substrate.column_model_mut().reorder(&new_order);
+                        if let Some(key) = core.view_config_key() {
+                            if let Some(ref store) = core.config_store {
+                                view_config::save_column_config(
+                                    core.substrate.column_model(),
+                                    &key,
+                                    store.as_ref(),
+                                );
+                            }
+                        }
+                        if let Some(body_id) = core.body_widget_id {
+                            drop(core);
+                            cx.invalidate_layout_by_id(body_id);
+                        }
+                    }
+                }
+            }
+            ColumnConfigAction::MoveDown(id) => {
+                let mut core = self.core.borrow_mut();
+                let ids: Vec<ColumnId> = core
+                    .substrate
+                    .column_model()
+                    .columns()
+                    .iter()
+                    .map(|c| c.id)
+                    .collect();
+                if let Some(pos) = ids.iter().position(|&cid| cid == id) {
+                    if pos < ids.len() - 1 {
+                        let mut new_order = ids;
+                        new_order.swap(pos, pos + 1);
+                        core.substrate.column_model_mut().reorder(&new_order);
+                        if let Some(key) = core.view_config_key() {
+                            if let Some(ref store) = core.config_store {
+                                view_config::save_column_config(
+                                    core.substrate.column_model(),
+                                    &key,
+                                    store.as_ref(),
+                                );
+                            }
+                        }
+                        if let Some(body_id) = core.body_widget_id {
+                            drop(core);
+                            cx.invalidate_layout_by_id(body_id);
+                        }
+                    }
+                }
+            }
+            ColumnConfigAction::PinLeft(id) => {
+                let mut core = self.core.borrow_mut();
+                core.substrate
+                    .column_model_mut()
+                    .set_scroll_domain(id, ColumnScrollDomain::PinnedLeft);
+                if let Some(key) = core.view_config_key() {
+                    if let Some(ref store) = core.config_store {
+                        view_config::save_column_config(
+                            core.substrate.column_model(),
+                            &key,
+                            store.as_ref(),
+                        );
+                    }
+                }
+                if let Some(body_id) = core.body_widget_id {
+                    drop(core);
+                    cx.invalidate_layout_by_id(body_id);
+                }
+            }
+            ColumnConfigAction::PinRight(id) => {
+                let mut core = self.core.borrow_mut();
+                core.substrate
+                    .column_model_mut()
+                    .set_scroll_domain(id, ColumnScrollDomain::PinnedRight);
+                if let Some(key) = core.view_config_key() {
+                    if let Some(ref store) = core.config_store {
+                        view_config::save_column_config(
+                            core.substrate.column_model(),
+                            &key,
+                            store.as_ref(),
+                        );
+                    }
+                }
+                if let Some(body_id) = core.body_widget_id {
+                    drop(core);
+                    cx.invalidate_layout_by_id(body_id);
+                }
+            }
+            ColumnConfigAction::Unpin(id) => {
+                let mut core = self.core.borrow_mut();
+                core.substrate
+                    .column_model_mut()
+                    .set_scroll_domain(id, ColumnScrollDomain::Scrollable);
+                if let Some(key) = core.view_config_key() {
+                    if let Some(ref store) = core.config_store {
+                        view_config::save_column_config(
+                            core.substrate.column_model(),
+                            &key,
+                            store.as_ref(),
+                        );
+                    }
+                }
+                if let Some(body_id) = core.body_widget_id {
+                    drop(core);
+                    cx.invalidate_layout_by_id(body_id);
+                }
+            }
+            ColumnConfigAction::ResetAll => {
+                let mut core = self.core.borrow_mut();
+                if let Some(default_config) = core.default_column_config.clone() {
+                    core.substrate.apply_column_configuration(&default_config);
+                    // Clear persisted config.
+                    if let Some(key) = core.view_config_key() {
+                        if let Some(ref store) = core.config_store {
+                            store.clear(&key);
+                        }
+                    }
+                }
+                if let Some(body_id) = core.body_widget_id {
+                    drop(core);
+                    cx.invalidate_layout_by_id(body_id);
+                }
+            }
+            ColumnConfigAction::Close => {
+                self.core.borrow_mut().config_overlay_open = false;
+            }
+        }
+
+        // Rebuild snapshot after any action.
+        self.config_snapshot = self.core.borrow().build_column_snapshot();
+    }
+
     fn hit_test_separator(&self, local_x: f32) -> Option<ColumnId> {
         // No Y restriction: separator is active along full column height.
         // Separators visually extend through header and body rows.
@@ -345,10 +591,10 @@ impl<S: DataSource> ListView<S> {
 
             // Pinned columns: test in viewport-local space (no scroll adjustment).
             // Scrollable columns: convert to content-local by adding scroll_x.
-            let test_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                local_x
+            let test_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
+                local_x // pinned (left or right): viewport-local
             } else {
-                local_x + scroll_x
+                local_x + scroll_x // scrollable: viewport → content
             };
 
             if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
@@ -369,7 +615,7 @@ impl<S: DataSource> ListView<S> {
         for slot in core.substrate.geometry_view().header_slots() {
             let slot_left = self.root_inset + slot.x;
             let slot_right = slot_left + slot.width;
-            let test_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
+            let test_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
                 local_x
             } else {
                 local_x + scroll_x
@@ -631,12 +877,23 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let all_header_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         let inter_column_slots = &all_header_slots[..all_header_slots.len().saturating_sub(1)];
 
-        // Boundary separator: last PinnedLeft slot = pinned→scrollable transition.
-        let boundary_column_id = inter_column_slots
+        // Boundary separator: last PinnedLeft slot = pinned_left→scrollable transition.
+        let boundary_left_column_id = inter_column_slots
             .iter()
             .rev()
             .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
             .map(|s| s.column_id);
+        // Boundary: last scrollable slot before PinnedRight = scrollable→pinned_right transition.
+        let boundary_right_column_id = inter_column_slots
+            .iter()
+            .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedRight)
+            .and_then(|_| {
+                inter_column_slots
+                    .iter()
+                    .rev()
+                    .find(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
+                    .map(|s| s.column_id)
+            });
 
         // ---- Scrollable domain: clip to area right of pinned boundary ----
         {
@@ -680,7 +937,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = base_x + slot.x + slot.width - 1.0 - scroll_x;
+                let sep_x = (base_x + slot.x + slot.width - 1.0 - scroll_x).round();
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
                 cx.scene
                     .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -726,15 +983,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             // Paint pinned normal separators.
             for slot in inter_column_slots
                 .iter()
-                .filter(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+                .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
             {
                 let is_active = core.active_resize_separator == Some(slot.column_id);
                 let is_hovered = core.hovered_separator == Some(slot.column_id);
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = base_x + slot.x + slot.width - 1.0;
-                let is_boundary = boundary_column_id == Some(slot.column_id);
+                let sep_x = (base_x + slot.x + slot.width - 1.0).round();
+                let is_boundary = boundary_left_column_id == Some(slot.column_id)
+                    || boundary_right_column_id == Some(slot.column_id);
                 let sep_color = if is_boundary {
                     cx.theme.colors.borders.strong
                 } else {
@@ -743,6 +1001,27 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
                 cx.scene.push_rect(sep_rect, sep_color, 0, None);
             }
+        }
+
+        // Config button: settings affordance at right edge of header.
+        {
+            let btn_size = 24.0;
+            let btn_x = rect.x + rect.width - btn_size - 4.0;
+            let btn_y = header_y + (self.header_height - btn_size) / 2.0;
+            let btn_rect = RectF::new(btn_x, btn_y, btn_size, btn_size);
+            cx.scene
+                .push_rect(btn_rect, cx.theme.colors.surfaces.level3, 0, None);
+            cx.scene
+                .push_border_rect(btn_rect, cx.theme.colors.borders.default, 1.0, 0, None);
+            let icon_run = cx.text_engine.shape("\u{2699}", font_size);
+            let icon_y = btn_y + (btn_size - icon_run.height) / 2.0;
+            cx.text_engine.draw(
+                &icon_run,
+                btn_x + (btn_size - icon_run.width) / 2.0,
+                icon_y,
+                cx.theme.colors.typography.primary,
+                cx.scene,
+            );
         }
 
         // End header clip.
@@ -775,6 +1054,19 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         rect: RectF,
         _tree_widget_id: crate::utils::id::TreeWidgetId,
     ) {
+        // Column config overlay (if open).
+        if self.core.borrow().config_overlay_open && !self.config_snapshot.is_empty() {
+            // Anchor below config button at right edge of header.
+            let anchor_x = (rect.x + rect.width - 180.0).max(rect.x);
+            let anchor_y = rect.y + self.header_height;
+            self.config_overlay.paint(
+                cx,
+                &self.config_snapshot,
+                (anchor_x, anchor_y),
+                _tree_widget_id,
+                rect,
+            );
+        }
         let core = self.core.borrow();
 
         // Same root_inset offset as header painting to align separators.
@@ -815,10 +1107,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 if !is_active && !is_hovered {
                     return;
                 }
-                let sep_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                    base_x + slot.x + slot.width - 1.0
+                let sep_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
+                    (base_x + slot.x + slot.width - 1.0).round()
                 } else {
-                    base_x + slot.x + slot.width - 1.0 - scroll_x
+                    (base_x + slot.x + slot.width - 1.0 - scroll_x).round()
                 };
                 let (sep_width, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
@@ -852,7 +1144,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Pinned overlay separators: paint in pinned area.
         for slot in inter_column_slots
             .iter()
-            .filter(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+            .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
         {
             paint_overlay_sep(cx, slot);
         }
@@ -861,6 +1153,17 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Route events to config overlay if open.
+        if self.core.borrow().config_overlay_open {
+            if let Some(action) = self
+                .config_overlay
+                .handle_event(event, &self.config_snapshot)
+            {
+                self.apply_config_action(action, cx);
+                return true;
+            }
+        }
+
         match event {
             Event::Key(ke) => {
                 // Keyboard only in Target phase.
@@ -1050,6 +1353,30 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                     if let Some(body_id) = body_id {
                                         cx.invalidate_layout_by_id(body_id);
                                     }
+                                    return true;
+                                }
+                            }
+                        }
+
+                        // Config button hit test (right edge of header, 24x24).
+                        {
+                            let global_y = pe.global_pos.1;
+                            let header_bottom = rect.y + self.header_height;
+                            let in_header = global_y >= rect.y && global_y < header_bottom;
+                            if in_header {
+                                let btn_size = 24.0;
+                                let btn_x = rect.x + rect.width - btn_size - 4.0;
+                                let btn_y = rect.y + (self.header_height - btn_size) / 2.0;
+                                if pe.global_pos.0 >= btn_x
+                                    && pe.global_pos.0 <= btn_x + btn_size
+                                    && pe.global_pos.1 >= btn_y
+                                    && pe.global_pos.1 <= btn_y + btn_size
+                                {
+                                    let mut core = self.core.borrow_mut();
+                                    core.config_overlay_open = !core.config_overlay_open;
+                                    drop(core);
+                                    self.config_snapshot =
+                                        self.core.borrow().build_column_snapshot();
                                     return true;
                                 }
                             }

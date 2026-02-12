@@ -44,6 +44,7 @@
 pub mod body;
 pub mod cell_content;
 pub mod column;
+pub mod column_config;
 pub mod data_adapter;
 pub mod geometry;
 pub mod guards;
@@ -55,6 +56,7 @@ pub mod separators;
 pub mod sort;
 pub mod tree;
 pub mod tree_paint;
+pub mod view_config;
 
 use guards::{ColumnModelGuard, EvaluationPhaseGuard, RowModelGuard, SortProcessingGuard};
 use sort::compute_sorted_order;
@@ -491,6 +493,17 @@ impl TabularSubstrate {
         self.column_model.version() != version_before
     }
 
+    /// Toggle column visibility.
+    pub fn toggle_column_visible(&mut self, id: ColumnId) -> bool {
+        let currently_visible = self.column_model.get(id).map_or(false, |c| c.visible);
+        self.set_column_visible(id, !currently_visible)
+    }
+
+    /// Query column visibility.
+    pub fn is_column_visible(&self, id: ColumnId) -> bool {
+        self.column_model.get(id).map_or(false, |c| c.visible)
+    }
+
     /// Update column preferred width.
     ///
     /// RFC-HAL-164 INVARIANT-A1: Routes through intent pipeline.
@@ -502,6 +515,39 @@ impl TabularSubstrate {
             width,
         }));
         self.column_model.version() != version_before
+    }
+
+    /// Apply a column configuration state to this substrate.
+    ///
+    /// Reorders, sets visibility, and sets scroll domain for all columns.
+    /// Returns true if any mutation occurred.
+    pub fn apply_column_configuration(
+        &mut self,
+        config: &column_config::ColumnConfigurationState,
+    ) -> bool {
+        let mut changed = false;
+
+        // Reorder first.
+        if self.column_model.reorder(&config.column_order) {
+            changed = true;
+        }
+
+        // Snapshot IDs to avoid borrow conflicts.
+        let ids: Vec<ColumnId> = self.column_model.columns().iter().map(|c| c.id).collect();
+
+        // Apply visibility and domain.
+        for id in &ids {
+            let visible = config.is_visible(*id);
+            if self.column_model.set_visible(*id, visible) {
+                changed = true;
+            }
+            let domain = config.domain_for(*id);
+            if self.column_model.set_scroll_domain(*id, domain) {
+                changed = true;
+            }
+        }
+
+        changed
     }
 
     // =========================================================================
@@ -1407,7 +1453,8 @@ impl TabularSubstrate {
                 let Some(col) = self.column_model.get(*column_id) else {
                     return;
                 };
-                let new_width = proposed_width.max(col.min_width).min(col.max_width);
+                let floor = col.min_width.max(column::MIN_COL_WIDTH);
+                let new_width = proposed_width.max(floor).min(col.max_width);
                 self.column_model.set_preferred_width(*column_id, new_width);
             }
             _ => {
@@ -1431,11 +1478,21 @@ impl TabularSubstrate {
     /// Process a width intent.
     ///
     /// RFC-HAL-164 INVARIANT-A1: Width mutations route through intent pipeline.
+    fn handle_reorder_intent(&mut self, intent: &intents::ReorderIntent) {
+        match intent {
+            intents::ReorderIntent::Apply { new_order } => {
+                self.column_guard.assert_mutation_allowed();
+                self.column_model.reorder(new_order);
+            }
+        }
+    }
+
     fn handle_width_intent(&mut self, intent: &intents::WidthIntent) {
         match intent {
             intents::WidthIntent::SetWidth { column_id, width } => {
                 self.column_guard.assert_mutation_allowed();
-                self.column_model.set_preferred_width(*column_id, *width);
+                let clamped = width.max(column::MIN_COL_WIDTH);
+                self.column_model.set_preferred_width(*column_id, clamped);
             }
         }
     }
@@ -1835,6 +1892,12 @@ impl TabularSubstrate {
             }
             TabularIntent::Width(w) => {
                 self.handle_width_intent(w);
+            }
+            TabularIntent::Reorder(reorder) => {
+                if self.is_editing() {
+                    self.cancel_edit_for_destabilization();
+                }
+                self.handle_reorder_intent(reorder);
             }
         }
     }
@@ -2325,7 +2388,7 @@ impl Widget for TabularSubstrate {
 
 pub use body::{BodyDomain, BodyHitResult};
 pub use cell_content::{CellContentProjection, project_from_cell};
-pub use column::{Column, ColumnId, ColumnModel, ColumnScrollDomain};
+pub use column::{Column, ColumnId, ColumnModel, ColumnScrollDomain, MIN_COL_WIDTH};
 pub use geometry::{ColumnGeometryTable, ColumnSlot, GeometryView, ResolvedColumnGeometry};
 pub use header::{HeaderCell, HeaderDomain, HeaderHitResult};
 pub use intent_policy::{
@@ -2345,6 +2408,13 @@ pub use separators::{
 pub use sort::{NullComparator, RowComparator, SortState};
 pub use tree::{TreeNodeMeta, TreeProjection};
 pub use tree_paint::{TreeGuideKind, TreeGuideSegment};
+
+pub use column_config::{ColumnConfigurationState, ColumnMetaSnapshot};
+pub use view_config::{
+    ViewConfigEnvelope, ViewConfigKey, ViewConfigSchema, ViewConfigStore, apply_raw_config_json,
+    compute_structure_hash, load_and_apply_column_config, normalize_json, reconcile_json,
+    reset_column_config, save_column_config,
+};
 
 // RFC-HAL-188 Data Adapter exports
 pub use data_adapter::{

@@ -85,10 +85,10 @@ impl<S: DataSource> ListViewFooter<S> {
         let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
             let sep_x = root_inset + slot.x + slot.width - 1.0;
-            let test_x = if slot.scroll_domain == ColumnScrollDomain::PinnedLeft {
-                local_x
+            let test_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
+                local_x // pinned (left or right): viewport-local
             } else {
-                local_x + scroll_x
+                local_x + scroll_x // scrollable: viewport → content
             };
             if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
                 return true;
@@ -177,12 +177,23 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
-        // Boundary separator: last PinnedLeft slot = pinned→scrollable transition.
-        let boundary_column_id = inter_column_slots
+        // Boundary separator: last PinnedLeft slot = pinned_left→scrollable transition.
+        let boundary_left_column_id = inter_column_slots
             .iter()
             .rev()
             .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
             .map(|s| s.column_id);
+        // Boundary: last scrollable slot before PinnedRight = scrollable→pinned_right transition.
+        let boundary_right_column_id = inter_column_slots
+            .iter()
+            .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedRight)
+            .and_then(|_| {
+                inter_column_slots
+                    .iter()
+                    .rev()
+                    .find(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
+                    .map(|s| s.column_id)
+            });
 
         // ---- Scrollable separators: clip to area right of pinned boundary ----
         {
@@ -202,7 +213,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = base_x + slot.x + slot.width - 1.0 - scroll_x;
+                let sep_x = (base_x + slot.x + slot.width - 1.0 - scroll_x).round();
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
                 cx.scene
                     .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -214,15 +225,16 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         // ---- Pinned separators: paint in pinned area (no scroll_x) ----
         for slot in inter_column_slots
             .iter()
-            .filter(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+            .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
         {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
             if is_active || is_hovered {
                 continue;
             }
-            let sep_x = base_x + slot.x + slot.width - 1.0;
-            let is_boundary = boundary_column_id == Some(slot.column_id);
+            let sep_x = (base_x + slot.x + slot.width - 1.0).round();
+            let is_boundary = boundary_left_column_id == Some(slot.column_id)
+                || boundary_right_column_id == Some(slot.column_id);
             let sep_color = if is_boundary {
                 cx.theme.colors.borders.strong
             } else {
@@ -255,7 +267,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 if !is_active && !is_hovered {
                     continue;
                 }
-                let sep_x = base_x + slot.x + slot.width - 1.0 - scroll_x;
+                let sep_x = (base_x + slot.x + slot.width - 1.0 - scroll_x).round();
                 let (sep_width, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
                 } else {
@@ -271,14 +283,14 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         // ---- Pinned hovered/active: paint in pinned area ----
         for slot in inter_column_slots
             .iter()
-            .filter(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+            .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
         {
             let is_active = core.active_resize_separator == Some(slot.column_id);
             let is_hovered = core.hovered_separator == Some(slot.column_id);
             if !is_active && !is_hovered {
                 continue;
             }
-            let sep_x = base_x + slot.x + slot.width - 1.0;
+            let sep_x = (base_x + slot.x + slot.width - 1.0).round();
             let (sep_width, sep_color) = if is_active {
                 (2.0, cx.theme.colors.borders.focus)
             } else {

@@ -25,6 +25,7 @@ pub fn resolve<S: DataSource>(action: &ListViewAction, core: &mut ListViewCore<S
             let new_domain = match current_domain {
                 ColumnScrollDomain::PinnedLeft => ColumnScrollDomain::Scrollable,
                 ColumnScrollDomain::Scrollable => ColumnScrollDomain::PinnedLeft,
+                ColumnScrollDomain::PinnedRight => ColumnScrollDomain::Scrollable,
             };
 
             core.substrate
