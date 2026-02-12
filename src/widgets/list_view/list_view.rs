@@ -1058,6 +1058,80 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     .map(|s| s.column_id)
             });
 
+        // =================================================================
+        // Compute visual X offsets for live column sliding during drag.
+        //
+        // During Active drag: build a shifted visual order that excludes
+        // the dragged column, inserts a gap at the insertion index, and
+        // accumulates widths to produce visual_x for each remaining slot.
+        // This is paint-only — no geometry mutation.
+        // =================================================================
+        let drag_visual_offsets: Option<std::collections::HashMap<ColumnId, f32>> =
+            if let ColumnDragState::Active {
+                column_id: dragged_id,
+                current_global_x,
+                ..
+            } = &self.drag_state
+            {
+                let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+                let dragged_width = all_slots
+                    .iter()
+                    .find(|s| s.column_id == *dragged_id)
+                    .map_or(0.0, |s| s.width);
+
+                // Slots excluding dragged column, preserving domain grouping.
+                let remaining: Vec<_> = all_slots
+                    .iter()
+                    .filter(|s| s.column_id != *dragged_id)
+                    .collect();
+
+                // Compute insertion index using midpoints (same logic as compute_insertion_index).
+                let mut insertion_idx = remaining.len();
+                for (i, s) in remaining.iter().enumerate() {
+                    let vp_x = if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                        base_x + s.x
+                    } else {
+                        base_x + s.x - scroll_x
+                    };
+                    let midpoint = vp_x + s.width / 2.0;
+                    if *current_global_x < midpoint {
+                        insertion_idx = i;
+                        break;
+                    }
+                }
+
+                // Accumulate visual X per domain, inserting dragged_width gap at insertion_idx.
+                // We compute visual_x in content-space (relative to base_x, before scroll_x).
+                let mut offsets = std::collections::HashMap::new();
+                let mut pinned_x = 0.0f32;
+                let mut scrollable_x = pinned_width; // scrollable starts after pinned
+                let mut visual_idx = 0usize;
+
+                // Walk remaining slots in their original order (pinned first, then scrollable).
+                for s in &remaining {
+                    if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                        // Insert gap before this slot if insertion point is here (pinned domain).
+                        if visual_idx == insertion_idx {
+                            pinned_x += dragged_width;
+                        }
+                        offsets.insert(s.column_id, pinned_x);
+                        pinned_x += s.width;
+                    } else {
+                        // Insert gap before this slot if insertion point is here (scrollable domain).
+                        if visual_idx == insertion_idx {
+                            scrollable_x += dragged_width;
+                        }
+                        offsets.insert(s.column_id, scrollable_x);
+                        scrollable_x += s.width;
+                    }
+                    visual_idx += 1;
+                }
+
+                Some(offsets)
+            } else {
+                None
+            };
+
         // ---- Scrollable domain: clip to area right of pinned boundary ----
         {
             let scrollable_clip_x = base_x + pinned_width;
@@ -1072,13 +1146,17 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
             // Paint scrollable header cells.
             for slot in core.substrate.geometry_view().scrollable_slots() {
-                // Skip dragged column → placeholder gap
+                // Skip dragged column during active drag.
                 if let ColumnDragState::Active { column_id, .. } = &self.drag_state {
                     if slot.column_id == *column_id {
                         continue;
                     }
                 }
-                let cell_x = base_x + slot.x - scroll_x;
+                let cell_x = if let Some(ref offsets) = drag_visual_offsets {
+                    base_x + offsets.get(&slot.column_id).copied().unwrap_or(slot.x) - scroll_x
+                } else {
+                    base_x + slot.x - scroll_x
+                };
                 let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
 
                 if let Some(title) = core.column_titles.get(&slot.column_id) {
@@ -1106,7 +1184,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = (base_x + slot.x + slot.width - 1.0 - scroll_x).round();
+                let sep_x = if let Some(ref offsets) = drag_visual_offsets {
+                    let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
+                    (base_x + visual_x + slot.width - 1.0 - scroll_x).round()
+                } else {
+                    (base_x + slot.x + slot.width - 1.0 - scroll_x).round()
+                };
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
                 cx.scene
                     .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -1131,13 +1214,17 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
             // Paint pinned header cells.
             for slot in core.substrate.geometry_view().pinned_slots() {
-                // Skip dragged column → placeholder gap
+                // Skip dragged column during active drag.
                 if let ColumnDragState::Active { column_id, .. } = &self.drag_state {
                     if slot.column_id == *column_id {
                         continue;
                     }
                 }
-                let cell_x = base_x + slot.x;
+                let cell_x = if let Some(ref offsets) = drag_visual_offsets {
+                    base_x + offsets.get(&slot.column_id).copied().unwrap_or(slot.x)
+                } else {
+                    base_x + slot.x
+                };
                 let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
 
                 if let Some(title) = core.column_titles.get(&slot.column_id) {
@@ -1165,7 +1252,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = (base_x + slot.x + slot.width - 1.0).round();
+                let sep_x = if let Some(ref offsets) = drag_visual_offsets {
+                    let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
+                    (base_x + visual_x + slot.width - 1.0).round()
+                } else {
+                    (base_x + slot.x + slot.width - 1.0).round()
+                };
                 let is_boundary = boundary_left_column_id == Some(slot.column_id)
                     || boundary_right_column_id == Some(slot.column_id);
                 let sep_color = if is_boundary {
@@ -1243,7 +1335,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             );
         }
 
-        // Drag-reorder: full-height ghost column + insertion indicator
+        // Drag-reorder: full-height ghost column (elevated, opaque, shadowed)
         if let ColumnDragState::Active {
             column_id,
             start_global_x,
@@ -1285,17 +1377,39 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 let body_height = self.body_rect.height;
                 let total_height = self.header_height + body_height + self.footer_height;
                 let ghost_y = rect.y;
-
-                // Ghost background (full height, semi-transparent).
-                let ghost_bg_color = cx.theme.colors.surfaces.level2.with_alpha(0.85);
                 let ghost_full_rect = RectF::new(ghost_x, ghost_y, ghost_width, total_height);
+
+                // Drop shadow: offset dark rect behind the ghost.
+                let shadow_offset_y = 3.0;
+                let shadow_spread = 4.0;
+                let shadow_color = cx.theme.colors.surfaces.base0.with_alpha(0.35);
+                let shadow_rect = RectF::new(
+                    ghost_x - shadow_spread * 0.5,
+                    ghost_y + shadow_offset_y,
+                    ghost_width + shadow_spread,
+                    total_height + shadow_spread * 0.5,
+                );
                 cx.scene
-                    .push_rect(ghost_full_rect, ghost_bg_color, LAYER_OVERLAY, None);
+                    .push_rect(shadow_rect, shadow_color, LAYER_OVERLAY, None);
+
+                // Ghost background: fully opaque elevated surface.
+                let ghost_bg_color = cx.theme.colors.surfaces.level3;
+                cx.scene
+                    .push_rect(ghost_full_rect, ghost_bg_color, LAYER_OVERLAY + 1, None);
+
+                // Ghost header region: slightly brighter tint.
+                let ghost_header_rect =
+                    RectF::new(ghost_x, ghost_y, ghost_width, self.header_height);
+                cx.scene.push_rect(
+                    ghost_header_rect,
+                    cx.theme.colors.surfaces.level2,
+                    LAYER_OVERLAY + 1,
+                    None,
+                );
 
                 // Ghost header text.
                 if let Some(title) = core.column_titles.get(column_id) {
-                    let header_clip = RectF::new(ghost_x, ghost_y, ghost_width, self.header_height);
-                    cx.scene.begin_clip(header_clip, None);
+                    cx.scene.begin_clip(ghost_header_rect, None);
                     let run = cx.text_engine.shape(title, font_size);
                     let text_y = ghost_y + (self.header_height - run.height) / 2.0;
                     cx.scene.push_text_with_backgrounds(
@@ -1304,7 +1418,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         text_y,
                         cx.theme.colors.typography.primary,
                         vec![],
-                        LAYER_OVERLAY + 1,
+                        LAYER_OVERLAY + 2,
                         None,
                     );
                     cx.scene.end_clip();
@@ -1363,7 +1477,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             text_y,
                             text_color,
                             vec![],
-                            LAYER_OVERLAY + 1,
+                            LAYER_OVERLAY + 2,
                             None,
                         );
                         cx.scene.end_clip();
@@ -1372,61 +1486,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                 cx.scene.end_clip(); // End body clip
 
-                // Ghost border (full height).
+                // Ghost border: strong accent, fully opaque (above ghost body).
                 cx.scene.push_border_rect(
                     ghost_full_rect,
-                    cx.theme.colors.borders.focus,
-                    1.0,
-                    LAYER_OVERLAY + 2,
-                    None,
-                );
-
-                // Insertion indicator: 2px accent bar (full height).
-                let slots: Vec<_> = core
-                    .substrate
-                    .geometry_view()
-                    .header_slots()
-                    .filter(|s| s.column_id != *column_id)
-                    .collect();
-                let mut idx = slots.len();
-                for (i, s) in slots.iter().enumerate() {
-                    let vp_x = if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                        base_x + s.x
-                    } else {
-                        base_x + s.x - scroll_x
-                    };
-                    let midpoint = vp_x + s.width / 2.0;
-                    if *current_global_x < midpoint {
-                        idx = i;
-                        break;
-                    }
-                }
-
-                // Compute indicator X position.
-                let indicator_x = if idx == 0 {
-                    base_x
-                } else if idx >= slots.len() {
-                    let last = &slots[slots.len() - 1];
-                    let vp_x = if last.scroll_domain != ColumnScrollDomain::Scrollable {
-                        base_x + last.x
-                    } else {
-                        base_x + last.x - scroll_x
-                    };
-                    vp_x + last.width
-                } else {
-                    let s = &slots[idx];
-                    if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                        base_x + s.x
-                    } else {
-                        base_x + s.x - scroll_x
-                    }
-                };
-
-                let indicator_rect = RectF::new(indicator_x - 1.0, rect.y, 2.0, total_height);
-                cx.scene.push_rect(
-                    indicator_rect,
                     cx.theme.colors.accents.primary,
-                    LAYER_OVERLAY + 2,
+                    2.0,
+                    LAYER_OVERLAY + 3,
                     None,
                 );
             }
