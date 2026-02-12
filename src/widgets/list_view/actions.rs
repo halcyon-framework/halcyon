@@ -15,18 +15,14 @@ pub enum ListViewAction {
 /// Map a header pointer-down event to a column action.
 ///
 /// This is the input mapping layer for header cell interactions.
-/// Modifier-based gesture mapping is centralized here to resolve
-/// precedence and avoid scattered modifier checks in widget code.
+/// Called AFTER config button, separator, and pin-toggle checks have
+/// already been evaluated and returned None. Any remaining primary
+/// click in a header cell arms column drag-reorder.
 ///
-/// Precedence (first match wins):
-/// 1. SHIFT+click → BeginColumnReorder
-///
-/// Returns None if no action matches the modifier combination.
-pub fn map_header_click(modifiers: &Modifiers, column_id: ColumnId) -> Option<ListViewAction> {
-    if modifiers.shift && !modifiers.ctrl && !modifiers.alt && !modifiers.meta {
-        return Some(ListViewAction::BeginColumnReorder { column_id });
-    }
-    None
+/// Returns None only if no action applies (currently always returns
+/// BeginColumnReorder for the remaining header click).
+pub fn map_header_click(_modifiers: &Modifiers, column_id: ColumnId) -> Option<ListViewAction> {
+    Some(ListViewAction::BeginColumnReorder { column_id })
 }
 
 /// Resolve a ListView action against model state. Returns true if applied.

@@ -346,11 +346,10 @@ impl<S: DataSource> ListView<S> {
                 self.cancel_resize();
                 return true;
             }
-            // Cancel drag-reorder if active
+            // Cancel drag-reorder if armed or active
             if !matches!(self.drag_state, ColumnDragState::Idle) {
-                if matches!(self.drag_state, ColumnDragState::Active { .. }) {
-                    cx.release_pointer();
-                }
+                // Both Armed and Active hold pointer capture.
+                cx.release_pointer();
                 self.cancel_drag_reorder(cx);
                 return true;
             }
@@ -1514,15 +1513,19 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 order_snapshot,
                             } => {
                                 let delta = (pe.global_pos.0 - start_global_x).abs();
+                                #[cfg(debug_assertions)]
+                                eprintln!("[DRAG-DBG Move] Armed: delta={:.1} threshold_met={}", delta, delta >= 4.0);
                                 if delta >= 4.0 {
-                                    // Threshold met → transition to Active, capture pointer
+                                    // Threshold met → transition to Active.
+                                    // Pointer already captured at arm time.
+                                    #[cfg(debug_assertions)]
+                                    eprintln!("[DRAG-DBG] Transitioning Armed → Active");
                                     self.drag_state = ColumnDragState::Active {
                                         column_id: *column_id,
                                         start_global_x: *start_global_x,
                                         current_global_x: pe.global_pos.0,
                                         order_snapshot: order_snapshot.clone(),
                                     };
-                                    cx.capture_pointer(PointerButton::Primary);
                                     // Freeze horizontal scroll during drag
                                     if let Some(ref freeze) =
                                         self.core.borrow().horizontal_scroll_freeze
@@ -1533,7 +1536,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                     cx.request_cursor(crate::core::event::CursorIcon::Move);
                                     return true;
                                 }
-                                return false; // Below threshold, don't consume
+                                // Below threshold: consume to maintain gesture ownership.
+                                // Prevents child widgets from intercepting the drag gesture.
+                                return true;
                             }
                             ColumnDragState::Idle => {} // Fall through to resize state machine
                         }
@@ -1768,6 +1773,25 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             let global_y = pe.global_pos.1;
                             let header_bottom = rect.y + self.header_height;
                             let in_header = global_y >= rect.y && global_y < header_bottom;
+
+                            #[cfg(debug_assertions)]
+                            {
+                                let dbg_local_x = pe.global_pos.0 - rect.x;
+                                let dbg_hit = self.hit_test_column(dbg_local_x);
+                                eprintln!(
+                                    "[DRAG-DBG Down] phase={:?} pos=({:.1},{:.1}) rect_y={:.1} hdr_bot={:.1} in_hdr={} local_x={:.1} hit={:?}",
+                                    phase, pe.global_pos.0, pe.global_pos.1, rect.y, header_bottom, in_header, dbg_local_x, dbg_hit
+                                );
+                                if in_header {
+                                    let dbg_core = self.core.borrow();
+                                    let dbg_slots: Vec<_> = dbg_core.substrate.geometry_view().header_slots().collect();
+                                    eprintln!("[DRAG-DBG Down] root_inset={:.1} slot_count={}", self.root_inset, dbg_slots.len());
+                                    for s in &dbg_slots {
+                                        eprintln!("[DRAG-DBG Down]   slot {:?}: x={:.1} w={:.1} domain={:?}", s.column_id, s.x, s.width, s.scroll_domain);
+                                    }
+                                }
+                            }
+
                             if in_header {
                                 let local_x = pe.global_pos.0 - rect.x;
                                 if let Some(column_id) = self.hit_test_column(local_x) {
@@ -1778,6 +1802,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                             super::actions::ListViewAction::BeginColumnReorder {
                                                 column_id,
                                             } => {
+                                                #[cfg(debug_assertions)]
+                                                eprintln!("[DRAG-DBG] Armed: col={:?} start_x={:.1}", column_id, pe.global_pos.0);
                                                 let order_snapshot: Vec<ColumnId> = self
                                                     .core
                                                     .borrow()
@@ -1791,6 +1817,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                                     start_global_x: pe.global_pos.0,
                                                     order_snapshot,
                                                 };
+                                                // Capture pointer immediately to prevent
+                                                // platform gesture interception (e.g. macOS
+                                                // title bar drag) from stealing the gesture.
+                                                cx.capture_pointer(PointerButton::Primary);
                                                 return true;
                                             }
                                             _ => {}
@@ -1856,17 +1886,19 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         // Check drag-reorder state first
                         if let ColumnDragState::Active { .. } = &self.drag_state {
                             if phase == EventPhase::Capture || phase == EventPhase::Target {
+                                #[cfg(debug_assertions)]
+                                eprintln!("[DRAG-DBG Up] Committing reorder");
                                 cx.release_pointer();
                                 self.commit_drag_reorder(cx);
                                 return true;
                             }
                         }
                         if let ColumnDragState::Armed { .. } = &self.drag_state {
-                            if phase == EventPhase::Target || phase == EventPhase::Bubble {
-                                // Up before threshold — cancel, no-op
-                                self.drag_state = ColumnDragState::Idle;
-                                return true;
-                            }
+                            // Up before threshold — cancel, no-op.
+                            // Release capture (acquired at arm time).
+                            cx.release_pointer();
+                            self.drag_state = ColumnDragState::Idle;
+                            return true;
                         }
 
                         match self.resize_state {
@@ -1926,10 +1958,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         }
 
         // Cancel drag-reorder on focus loss.
+        // Both Armed and Active hold pointer capture.
         if !matches!(self.drag_state, ColumnDragState::Idle) {
-            if matches!(self.drag_state, ColumnDragState::Active { .. }) {
-                cx.release_pointer();
-            }
+            cx.release_pointer();
             self.cancel_drag_reorder(cx);
         }
     }
