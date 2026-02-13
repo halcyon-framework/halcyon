@@ -63,6 +63,17 @@ impl TestAdapter {
         }
         self.rev += 1;
     }
+
+    /// Detach node from its current parent (or roots) and reattach under
+    /// new_parent. Preserves node's own subtree. Caller must ensure no cycle.
+    fn reattach(&mut self, node: TreeNodeId, new_parent: TreeNodeId) {
+        self.roots.retain(|&r| r != node);
+        for children in self.children_map.values_mut() {
+            children.retain(|&c| c != node);
+        }
+        self.children_map.entry(new_parent).or_default().push(node);
+        self.rev += 1;
+    }
 }
 
 impl TreeAdapter for TestAdapter {
@@ -364,6 +375,25 @@ fn revision_increments() {
 }
 
 // =============================================================================
+// Helpers: Reachability (test-side verification, independent of substrate)
+// =============================================================================
+
+fn collect_reachable<A: TreeAdapter>(adapter: &A) -> std::collections::HashSet<TreeNodeId> {
+    let mut reachable = std::collections::HashSet::new();
+    let mut stack: Vec<TreeNodeId> = adapter.roots().to_vec();
+
+    while let Some(node) = stack.pop() {
+        if reachable.insert(node) {
+            for &child in adapter.children(node) {
+                stack.push(child);
+            }
+        }
+    }
+
+    reachable
+}
+
+// =============================================================================
 // 11. Orphan pruning
 // =============================================================================
 
@@ -465,4 +495,232 @@ fn deep_tree_safety() {
     assert_eq!(sub.projection()[999], pn(999, 999));
 
     // No panic — iterative traversal handles deep trees.
+}
+
+// =============================================================================
+// 14. Randomized invariant: Expanded ⊆ Reachable (hardened)
+// =============================================================================
+
+/// Check if `node` is a descendant of `potential_ancestor` via adapter topology.
+fn is_descendant_of<A: TreeAdapter>(
+    adapter: &A,
+    node: TreeNodeId,
+    potential_ancestor: TreeNodeId,
+) -> bool {
+    let mut stack = vec![potential_ancestor];
+    while let Some(current) = stack.pop() {
+        for &child in adapter.children(current) {
+            if child == node {
+                return true;
+            }
+            stack.push(child);
+        }
+    }
+    false
+}
+
+/// Build parent map from adapter topology (test-side, independent of substrate).
+fn build_parent_map<A: TreeAdapter>(adapter: &A) -> HashMap<TreeNodeId, TreeNodeId> {
+    let mut parent_map = HashMap::new();
+    let mut stack: Vec<TreeNodeId> = adapter.roots().to_vec();
+    let mut visited = std::collections::HashSet::new();
+    while let Some(node) = stack.pop() {
+        if visited.insert(node) {
+            for &child in adapter.children(node) {
+                parent_map.insert(child, node);
+                stack.push(child);
+            }
+        }
+    }
+    parent_map
+}
+
+/// Assert all structural invariants (A–G) on the substrate.
+fn assert_all_invariants(sub: &TreeSubstrate<TestAdapter>, last_revision: u64, step: usize) {
+    let reachable = collect_reachable(sub.adapter());
+
+    // A. Projection ⊆ Reachable
+    for p in sub.projection() {
+        assert!(
+            reachable.contains(&p.node_id),
+            "step {step}: projected node {:?} not reachable",
+            p.node_id
+        );
+    }
+
+    // B. Expanded ⊆ Reachable (direct check, not via projection)
+    let expanded = sub.expanded_clone();
+    for id in &expanded {
+        assert!(
+            reachable.contains(id),
+            "step {step}: expanded node {:?} not reachable",
+            id
+        );
+    }
+
+    // C. No duplicate projection entries
+    let mut seen = std::collections::HashSet::with_capacity(sub.projection().len());
+    for p in sub.projection() {
+        assert!(
+            seen.insert(p.node_id),
+            "step {step}: duplicate projection entry {:?}",
+            p.node_id
+        );
+    }
+
+    // D. row_index correctness
+    for p in sub.projection() {
+        let idx = sub
+            .row_index(p.node_id)
+            .unwrap_or_else(|| panic!("step {step}: row_index missing for {:?}", p.node_id));
+        assert_eq!(
+            sub.projection()[idx].node_id,
+            p.node_id,
+            "step {step}: row_index mismatch for {:?}",
+            p.node_id
+        );
+    }
+
+    // E. Depth correctness
+    let parent_map = build_parent_map(sub.adapter());
+    let proj_positions: HashMap<TreeNodeId, usize> = sub
+        .projection()
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.node_id, i))
+        .collect();
+    for (i, p) in sub.projection().iter().enumerate() {
+        if p.depth == 0 {
+            assert!(
+                sub.adapter().roots().contains(&p.node_id),
+                "step {step}: depth-0 node {:?} not in adapter roots",
+                p.node_id
+            );
+            continue;
+        }
+        let parent_id = parent_map.get(&p.node_id).unwrap_or_else(|| {
+            panic!(
+                "step {step}: non-root node {:?} at depth {} has no parent",
+                p.node_id, p.depth
+            )
+        });
+        let parent_pos = proj_positions.get(parent_id).unwrap_or_else(|| {
+            panic!(
+                "step {step}: parent {:?} of {:?} not in projection",
+                parent_id, p.node_id
+            )
+        });
+        assert!(
+            *parent_pos < i,
+            "step {step}: parent {:?} at idx {} not before child {:?} at idx {}",
+            parent_id,
+            parent_pos,
+            p.node_id,
+            i
+        );
+        assert_eq!(
+            p.depth,
+            sub.projection()[*parent_pos].depth + 1,
+            "step {step}: depth mismatch: child {:?} depth {} != parent {:?} depth {} + 1",
+            p.node_id,
+            p.depth,
+            parent_id,
+            sub.projection()[*parent_pos].depth
+        );
+    }
+
+    // F. Revision monotonicity
+    assert!(
+        sub.revision() >= last_revision,
+        "step {step}: revision went backwards: {} < {}",
+        sub.revision(),
+        last_revision
+    );
+}
+
+#[test]
+fn expanded_subset_of_reachable_randomized() {
+    use rand::rngs::StdRng;
+    use rand::{Rng, SeedableRng};
+
+    let mut rng = StdRng::seed_from_u64(0xDEADBEEF);
+
+    const NODE_COUNT: u64 = 50;
+
+    // Build initial hierarchical tree: node 0 is root, each node i>0 gets
+    // a random parent in [0, i-1]. Deterministic via seeded RNG.
+    let mut adapter = TestAdapter::new();
+    adapter.add_root(n(0));
+    for i in 1..NODE_COUNT {
+        let parent = rng.gen_range(0..i);
+        adapter.add_child(n(parent), n(i));
+    }
+
+    let mut sub = TreeSubstrate::new(adapter);
+
+    // Expand all to start with full visibility.
+    sub.apply_expansion(TreeExpansionOp::ExpandAll(n(0)));
+
+    let mut last_revision = sub.revision();
+
+    for step in 0..500 {
+        let op = rng.gen_range(0..7u32);
+
+        match op {
+            0 => {
+                // Expand random node
+                let id = n(rng.gen_range(0..NODE_COUNT));
+                sub.apply_expansion(TreeExpansionOp::Expand(id));
+            }
+            1 => {
+                // Collapse random node
+                let id = n(rng.gen_range(0..NODE_COUNT));
+                sub.apply_expansion(TreeExpansionOp::Collapse(id));
+            }
+            2 => {
+                // Toggle random node
+                let id = n(rng.gen_range(0..NODE_COUNT));
+                sub.apply_expansion(TreeExpansionOp::Toggle(id));
+            }
+            3 => {
+                // Remove random child link (orphan subtree)
+                let parent = n(rng.gen_range(0..NODE_COUNT));
+                let child = n(rng.gen_range(0..NODE_COUNT));
+                sub.adapter_mut().remove_child(parent, child);
+                sub.reconcile_adapter_revision();
+            }
+            4 => {
+                // Remove random subtree
+                let id = n(rng.gen_range(0..NODE_COUNT));
+                sub.adapter_mut().remove_node(id);
+                sub.reconcile_adapter_revision();
+            }
+            5 => {
+                // Reattach subtree under random valid parent (cycle-safe)
+                let node_id = rng.gen_range(0..NODE_COUNT);
+                let new_parent_id = rng.gen_range(0..NODE_COUNT);
+                if node_id != new_parent_id
+                    && !is_descendant_of(sub.adapter(), n(new_parent_id), n(node_id))
+                {
+                    sub.adapter_mut().reattach(n(node_id), n(new_parent_id));
+                    sub.reconcile_adapter_revision();
+                }
+            }
+            6 => {
+                // Replace root set entirely
+                let new_root = n(rng.gen_range(0..NODE_COUNT));
+                {
+                    let adapter = sub.adapter_mut();
+                    adapter.roots.clear();
+                    adapter.roots.push(new_root);
+                    adapter.rev += 1;
+                }
+                sub.reconcile_adapter_revision();
+            }
+            _ => unreachable!(),
+        }
+
+        assert_all_invariants(&sub, last_revision, step);
+        last_revision = sub.revision();
+    }
 }

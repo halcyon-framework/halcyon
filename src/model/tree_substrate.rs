@@ -75,6 +75,12 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
         self.expanded.contains(&node)
     }
 
+    /// Test-only: clone of expanded set for direct invariant verification.
+    #[cfg(test)]
+    pub(crate) fn expanded_clone(&self) -> HashSet<TreeNodeId> {
+        self.expanded.clone()
+    }
+
     /// Apply an expansion operation.
     ///
     /// RFC-HAL-254 §11: Mutate expanded, validate, rebuild.

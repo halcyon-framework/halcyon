@@ -42,3 +42,4 @@ freetype-rs = "0.38.0"
 # Enable test-harness feature for integration tests
 [dev-dependencies]
 halcyon = { path = ".", features = ["test-harness"] }
+rand = "0.8"
