@@ -383,10 +383,15 @@ fn collect_reachable<A: TreeAdapter>(adapter: &A) -> std::collections::HashSet<T
     let mut stack: Vec<TreeNodeId> = adapter.roots().to_vec();
 
     while let Some(node) = stack.pop() {
-        if reachable.insert(node) {
-            for &child in adapter.children(node) {
-                stack.push(child);
-            }
+        if !reachable.insert(node) {
+            // Already visited via another path — cycle or multi-parent.
+            panic!(
+                "collect_reachable: node {:?} reached twice (cycle or multi-parent)",
+                node
+            );
+        }
+        for &child in adapter.children(node) {
+            stack.push(child);
         }
     }
 
@@ -520,16 +525,26 @@ fn is_descendant_of<A: TreeAdapter>(
 }
 
 /// Build parent map from adapter topology (test-side, independent of substrate).
+/// Panics on multi-parent (DAG) or cycle corruption.
 fn build_parent_map<A: TreeAdapter>(adapter: &A) -> HashMap<TreeNodeId, TreeNodeId> {
     let mut parent_map = HashMap::new();
     let mut stack: Vec<TreeNodeId> = adapter.roots().to_vec();
     let mut visited = std::collections::HashSet::new();
     while let Some(node) = stack.pop() {
-        if visited.insert(node) {
-            for &child in adapter.children(node) {
-                parent_map.insert(child, node);
-                stack.push(child);
+        if !visited.insert(node) {
+            panic!(
+                "build_parent_map: cycle detected — node {:?} visited twice",
+                node
+            );
+        }
+        for &child in adapter.children(node) {
+            if let Some(old_parent) = parent_map.insert(child, node) {
+                panic!(
+                    "build_parent_map: node {:?} has multiple parents: {:?} and {:?}",
+                    child, old_parent, node
+                );
             }
+            stack.push(child);
         }
     }
     parent_map
@@ -548,12 +563,17 @@ fn assert_all_invariants(sub: &TreeSubstrate<TestAdapter>, last_revision: u64, s
         );
     }
 
-    // B. Expanded ⊆ Reachable (direct check, not via projection)
+    // B. Expanded ⊆ Reachable ∩ Expandable (direct check, not via projection)
     let expanded = sub.expanded_clone();
     for id in &expanded {
         assert!(
             reachable.contains(id),
             "step {step}: expanded node {:?} not reachable",
+            id
+        );
+        assert!(
+            sub.adapter().has_children(*id),
+            "step {step}: expanded node {:?} is a leaf (has_children = false)",
             id
         );
     }
