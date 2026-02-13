@@ -9,3 +9,4 @@
 
 pub mod column_geometry;
 pub mod row_topology;
+pub mod virtualization;

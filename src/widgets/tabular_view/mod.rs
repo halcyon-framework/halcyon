@@ -405,6 +405,9 @@ pub struct TabularSubstrate {
 
     /// RFC-HAL-256: Row topology engine (placeholder, not yet active).
     row_topology: crate::engines::row_topology::RowTopologyEngine,
+
+    /// RFC-HAL-257: Virtualization engine (placeholder, not yet active).
+    virtualization: crate::engines::virtualization::VirtualizationEngine,
 }
 
 impl TabularSubstrate {
@@ -435,6 +438,7 @@ impl TabularSubstrate {
             on_intent: None,
             engine_dirty: EngineDirtyState::new(),
             row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
+            virtualization: crate::engines::virtualization::VirtualizationEngine::new(),
         }
     }
 
@@ -465,6 +469,7 @@ impl TabularSubstrate {
             on_intent: None,
             engine_dirty: EngineDirtyState::new(),
             row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
+            virtualization: crate::engines::virtualization::VirtualizationEngine::new(),
         }
     }
 
