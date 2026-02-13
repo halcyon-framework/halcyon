@@ -239,9 +239,24 @@ impl SelectionState {
 /// Allowed invalidation direction (INV-IG-3):
 ///   Model/Intent → Substrate flags → Geometry resolve → Viewport realization → Paint
 ///
-/// Forbidden: Geometry → Topology, Geometry → Selection, Selection → Geometry.
+/// Invalidation direction contract (RFC-HAL-258):
+///
+///   ALLOWED:
+///     - COLUMN MODEL change → invalidates GEOMETRY
+///     - WIDTH change         → invalidates GEOMETRY
+///     - TOPOLOGY change      → invalidates VIRTUALIZATION
+///
+///   FORBIDDEN:
+///     - GEOMETRY may NOT invalidate TOPOLOGY
+///     - GEOMETRY may NOT invalidate VIRTUALIZATION
+///     - TOPOLOGY may NOT invalidate GEOMETRY
+///     - VIRTUALIZATION may NOT invalidate GEOMETRY
+///     - SELECTION may NOT invalidate GEOMETRY
+///
+///   Only COLUMN MODEL and WIDTH may invalidate GEOMETRY.
+///   Only TOPOLOGY may invalidate VIRTUALIZATION.
 #[derive(Debug)]
-struct EngineDirtyState {
+struct EngineInvalidation {
     /// Column geometry needs re-resolution.
     geometry_dirty: bool,
     /// Row topology needs recompute (placeholder for RowTopologyEngine).
@@ -258,7 +273,7 @@ struct EngineDirtyState {
     last_geometry_width: f32,
 }
 
-impl EngineDirtyState {
+impl EngineInvalidation {
     fn new() -> Self {
         Self {
             geometry_dirty: true, // initial resolve always required
@@ -400,8 +415,8 @@ pub struct TabularSubstrate {
     /// External intent handler callback.
     on_intent: Option<Box<dyn Fn(&TabularIntent) + Send + Sync>>,
 
-    /// RFC-HAL-258: Engine invalidation state owned by the orchestrator.
-    engine_dirty: EngineDirtyState,
+    /// RFC-HAL-258: Engine invalidation graph owned by the orchestrator.
+    engine_invalidation: EngineInvalidation,
 
     /// RFC-HAL-256: Row topology engine (placeholder, not yet active).
     row_topology: crate::engines::row_topology::RowTopologyEngine,
@@ -436,7 +451,7 @@ impl TabularSubstrate {
             sort_guard: SortProcessingGuard::new(),
             pending_intents: Vec::new(),
             on_intent: None,
-            engine_dirty: EngineDirtyState::new(),
+            engine_invalidation: EngineInvalidation::new(),
             row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
             virtualization: crate::engines::virtualization::VirtualizationEngine::new(),
         }
@@ -467,7 +482,7 @@ impl TabularSubstrate {
             sort_guard: SortProcessingGuard::new(),
             pending_intents: Vec::new(),
             on_intent: None,
-            engine_dirty: EngineDirtyState::new(),
+            engine_invalidation: EngineInvalidation::new(),
             row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
             virtualization: crate::engines::virtualization::VirtualizationEngine::new(),
         }
@@ -530,7 +545,7 @@ impl TabularSubstrate {
     pub fn add_column(&mut self, column: Column) {
         self.column_guard.assert_mutation_allowed();
         self.column_model.push(column);
-        self.engine_dirty.geometry_dirty = true;
+        self.engine_invalidation.geometry_dirty = true;
     }
 
     /// Set column visibility.
@@ -604,7 +619,7 @@ impl TabularSubstrate {
         }
 
         if changed {
-            self.engine_dirty.geometry_dirty = true;
+            self.engine_invalidation.geometry_dirty = true;
         }
         changed
     }
@@ -1516,7 +1531,7 @@ impl TabularSubstrate {
                 let floor = col.min_width.max(column::MIN_COL_WIDTH);
                 let new_width = proposed_width.max(floor).min(col.max_width);
                 self.column_model.set_preferred_width(*column_id, new_width);
-                self.engine_dirty.geometry_dirty = true;
+                self.engine_invalidation.geometry_dirty = true;
             }
             _ => {
                 // Begin/Update/Cancel: no mutation
@@ -1532,7 +1547,7 @@ impl TabularSubstrate {
             intents::VisibilityIntent::SetVisible { column_id, visible } => {
                 self.column_guard.assert_mutation_allowed();
                 self.column_model.set_visible(*column_id, *visible);
-                self.engine_dirty.geometry_dirty = true;
+                self.engine_invalidation.geometry_dirty = true;
             }
         }
     }
@@ -1545,7 +1560,7 @@ impl TabularSubstrate {
             intents::ReorderIntent::Apply { new_order } => {
                 self.column_guard.assert_mutation_allowed();
                 self.column_model.reorder(new_order);
-                self.engine_dirty.geometry_dirty = true;
+                self.engine_invalidation.geometry_dirty = true;
             }
         }
     }
@@ -1556,7 +1571,7 @@ impl TabularSubstrate {
                 self.column_guard.assert_mutation_allowed();
                 let clamped = width.max(column::MIN_COL_WIDTH);
                 self.column_model.set_preferred_width(*column_id, clamped);
-                self.engine_dirty.geometry_dirty = true;
+                self.engine_invalidation.geometry_dirty = true;
             }
         }
     }
@@ -2200,15 +2215,15 @@ impl TabularSubstrate {
     fn resolve_geometry(&mut self, available_width: f32) {
         // RFC-HAL-258: Detect container width change → mark geometry dirty.
         let snapped = available_width.round();
-        if snapped != self.engine_dirty.last_geometry_width {
-            self.engine_dirty.geometry_dirty = true;
-            self.engine_dirty.last_geometry_width = snapped;
+        if snapped != self.engine_invalidation.last_geometry_width {
+            self.engine_invalidation.geometry_dirty = true;
+            self.engine_invalidation.last_geometry_width = snapped;
         }
 
         let epoch = self.evaluation_guard.evaluation_epoch();
 
         // RFC-HAL-258: Substrate decides recompute vs epoch-stamp.
-        if self.engine_dirty.geometry_dirty {
+        if self.engine_invalidation.geometry_dirty {
             self.geometry_table
                 .resolve(&self.column_model, available_width, epoch);
         } else {
@@ -2216,7 +2231,7 @@ impl TabularSubstrate {
         }
 
         self.evaluation_guard.mark_geometry_resolved();
-        self.engine_dirty.geometry_dirty = false;
+        self.engine_invalidation.geometry_dirty = false;
     }
 }
 
@@ -2290,17 +2305,17 @@ impl TabularSubstrate {
 
     /// Test accessor: set topology dirty flag (RFC-HAL-258 placeholder).
     pub(crate) fn test_set_topology_dirty(&mut self, dirty: bool) {
-        self.engine_dirty.topology_dirty = dirty;
+        self.engine_invalidation.topology_dirty = dirty;
     }
 
     /// Test accessor: set virtualization dirty flag (RFC-HAL-258 placeholder).
     pub(crate) fn test_set_virtualization_dirty(&mut self, dirty: bool) {
-        self.engine_dirty.virtualization_dirty = dirty;
+        self.engine_invalidation.virtualization_dirty = dirty;
     }
 
     /// Test accessor: set selection dirty flag (RFC-HAL-258 placeholder).
     pub(crate) fn test_set_selection_dirty(&mut self, dirty: bool) {
-        self.engine_dirty.selection_dirty = dirty;
+        self.engine_invalidation.selection_dirty = dirty;
     }
 }
 
