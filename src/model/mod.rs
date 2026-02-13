@@ -14,6 +14,7 @@ pub mod search_projection_harness;
 pub mod selection_resolver;
 pub mod tab_bar;
 pub mod tooltip;
+pub mod tree;
 pub mod tree_substrate;
 pub mod tree_types;
 pub mod tutorial;
