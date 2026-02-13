@@ -22,7 +22,7 @@ use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::body::BodyHitResult;
 use crate::widgets::tabular_view::column::Column;
 use crate::widgets::tabular_view::intents::{
-    FocusIntent, NavigationDirection, SelectionIntent, TabularIntent,
+    FocusIntent, NavigationDirection, ReorderIntent, ResizeIntent, SelectionIntent, TabularIntent,
 };
 use crate::widgets::tabular_view::row::RowId;
 
@@ -662,4 +662,174 @@ fn inv_e7_range_selection_uses_effective_order() {
             i
         );
     }
+}
+
+// =============================================================================
+// RFC-HAL-255: Geometry Lifecycle Isolation Proof
+// =============================================================================
+
+/// A) Stable frames: full resolve == 1, short-circuits accumulate.
+#[test]
+fn geometry_isolation_stable_frames() {
+    let (mut view, _row_ids) = create_substrate();
+
+    // First realize: full resolve (initial, resolved=false → must compute).
+    realize(&mut view);
+    let (full, short) = view.debug_geometry_counters();
+    assert_eq!(full, 1, "First realize must trigger exactly 1 full resolve");
+    assert_eq!(short, 0, "No short-circuits on first resolve");
+
+    // Subsequent realizes with no changes: all short-circuit.
+    for i in 1..=10 {
+        realize(&mut view);
+        let (full, short) = view.debug_geometry_counters();
+        assert_eq!(full, 1, "Stable frame {i}: full_resolve_count must stay 1");
+        assert_eq!(
+            short, i,
+            "Stable frame {i}: short_circuit_count must be {i}"
+        );
+    }
+}
+
+/// B) Scroll does NOT trigger geometry recompute.
+#[test]
+fn geometry_isolation_scroll() {
+    let (mut view, _row_ids) = create_substrate();
+    realize(&mut view);
+    let (baseline_full, _) = view.debug_geometry_counters();
+
+    // Scroll to various positions and re-realize.
+    for offset in [100.0, 500.0, 2000.0, 0.0] {
+        view.body_mut().set_scroll_y(offset);
+        realize(&mut view);
+    }
+
+    let (full, _) = view.debug_geometry_counters();
+    assert_eq!(
+        full, baseline_full,
+        "Scroll must not trigger geometry recompute (full_resolve stayed at {baseline_full})"
+    );
+}
+
+/// C) Selection does NOT trigger geometry recompute.
+#[test]
+fn geometry_isolation_selection() {
+    let (mut view, row_ids) = create_substrate();
+    realize(&mut view);
+    let (baseline_full, _) = view.debug_geometry_counters();
+
+    // Apply selection intents.
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
+        row_id: row_ids[50],
+    }));
+    realize(&mut view);
+
+    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
+        row_id: row_ids[100],
+    }));
+    realize(&mut view);
+
+    let (full, _) = view.debug_geometry_counters();
+    assert_eq!(
+        full, baseline_full,
+        "Selection must not trigger geometry recompute"
+    );
+}
+
+/// D) Column resize DOES trigger geometry recompute.
+#[test]
+fn geometry_isolation_resize_triggers() {
+    let (mut view, _row_ids) = create_substrate();
+    realize(&mut view);
+    let (baseline_full, _) = view.debug_geometry_counters();
+
+    // Get first column ID.
+    let col_id = {
+        let cols: Vec<_> = view.geometry_view().header_slots().collect();
+        cols[0].column_id
+    };
+
+    // Resize via intent.
+    view.handle_intent(&TabularIntent::Resize(ResizeIntent::Commit {
+        column_id: col_id,
+        proposed_width: 300.0,
+    }));
+    realize(&mut view);
+
+    let (full, _) = view.debug_geometry_counters();
+    assert_eq!(
+        full,
+        baseline_full + 1,
+        "Resize commit must trigger exactly 1 additional full resolve"
+    );
+}
+
+/// E) Container width change DOES trigger geometry recompute.
+#[test]
+fn geometry_isolation_width_change_triggers() {
+    let (mut view, _row_ids) = create_substrate();
+    realize(&mut view);
+    let (baseline_full, _) = view.debug_geometry_counters();
+
+    // Resolve with different available_width.
+    view.test_begin_evaluation();
+    view.test_resolve_geometry(COLUMN_WIDTH + 100.0);
+    view.test_mark_geometry_resolved();
+    view.test_realize_viewport();
+
+    let (full, _) = view.debug_geometry_counters();
+    assert_eq!(
+        full,
+        baseline_full + 1,
+        "Container width change must trigger exactly 1 additional full resolve"
+    );
+}
+
+/// F) Column reorder DOES trigger geometry recompute.
+#[test]
+fn geometry_isolation_reorder_triggers() {
+    // Need 2+ columns for reorder.
+    let mut view = TabularSubstrate::new();
+    view.add_column(Column::new(100.0));
+    view.add_column(Column::new(150.0));
+
+    let row_ids: Vec<RowId> = (0..100).map(|_| RowId::new()).collect();
+    for &id in &row_ids {
+        view.add_row(id);
+    }
+    view.body_mut()
+        .set_viewport(RectF::new(0.0, HEADER_HEIGHT, 250.0, VIEWPORT_HEIGHT));
+    view.set_sorted_indices((0..100).collect());
+
+    // First realize.
+    view.test_begin_evaluation();
+    view.test_resolve_geometry(250.0);
+    view.test_mark_geometry_resolved();
+    view.test_realize_viewport();
+    let (baseline_full, _) = view.debug_geometry_counters();
+    assert_eq!(baseline_full, 1);
+
+    // Get column IDs.
+    let col_ids: Vec<_> = view
+        .geometry_view()
+        .header_slots()
+        .map(|s| s.column_id)
+        .collect();
+
+    // Reorder: swap columns.
+    view.handle_intent(&TabularIntent::Reorder(ReorderIntent::Apply {
+        new_order: vec![col_ids[1], col_ids[0]],
+    }));
+
+    view.test_begin_evaluation();
+    view.test_resolve_geometry(250.0);
+    view.test_mark_geometry_resolved();
+    view.test_realize_viewport();
+
+    let (full, _) = view.debug_geometry_counters();
+    assert_eq!(
+        full,
+        baseline_full + 1,
+        "Column reorder must trigger exactly 1 additional full resolve"
+    );
 }

@@ -2176,6 +2176,15 @@ impl TabularSubstrate {
             .resolve(&self.column_model, available_width, epoch);
     }
 
+    /// Test accessor: debug geometry resolve counters.
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_geometry_counters(&self) -> (u64, u64) {
+        (
+            self.geometry_table.debug_full_resolve_count(),
+            self.geometry_table.debug_short_circuit_count(),
+        )
+    }
+
     /// Test accessor: tree projection reference (for hit_test_with_tree verification).
     pub(crate) fn tree_projection_ref(&self) -> &TreeProjection {
         &self.tree_projection

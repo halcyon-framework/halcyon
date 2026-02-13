@@ -81,6 +81,12 @@ pub struct ColumnGeometryTable {
     resolved: bool,
     /// Pixel-snapped available width from last resolution (for deterministic change detection).
     last_available_width: f32,
+    /// Debug-only: count of full recompute executions (not short-circuits).
+    #[cfg(debug_assertions)]
+    full_resolve_count: u64,
+    /// Debug-only: count of short-circuit hits (epoch stamp only, no recompute).
+    #[cfg(debug_assertions)]
+    short_circuit_count: u64,
 }
 
 /// Snap width to integer pixel grid for deterministic comparison.
@@ -107,6 +113,10 @@ impl ColumnGeometryTable {
             evaluation_epoch: 0,
             resolved: false,
             last_available_width: -1.0,
+            #[cfg(debug_assertions)]
+            full_resolve_count: 0,
+            #[cfg(debug_assertions)]
+            short_circuit_count: 0,
         }
     }
 
@@ -260,8 +270,17 @@ impl ColumnGeometryTable {
             && model.version() == self.model_version
             && snapped_width == self.last_available_width
         {
+            #[cfg(debug_assertions)]
+            {
+                self.short_circuit_count += 1;
+            }
             self.evaluation_epoch = evaluation_epoch;
             return;
+        }
+
+        #[cfg(debug_assertions)]
+        {
+            self.full_resolve_count += 1;
         }
 
         self.entries.clear();
@@ -431,6 +450,18 @@ impl ColumnGeometryTable {
     /// (e.g., initial layout before any model version exists). NOT called per-frame.
     pub fn invalidate(&mut self) {
         self.resolved = false;
+    }
+
+    /// Debug-only: number of full geometry recomputes (not short-circuits).
+    #[cfg(debug_assertions)]
+    pub fn debug_full_resolve_count(&self) -> u64 {
+        self.full_resolve_count
+    }
+
+    /// Debug-only: number of short-circuit hits (epoch stamp only).
+    #[cfg(debug_assertions)]
+    pub fn debug_short_circuit_count(&self) -> u64 {
+        self.short_circuit_count
     }
 
     /// Assert that geometry has been resolved.
