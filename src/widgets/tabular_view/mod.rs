@@ -2185,8 +2185,8 @@ impl TabularSubstrate {
     /// RFC-HAL-168: This is the SINGLE resolution point.
     /// Called exactly once per layout pass.
     ///
-    /// RFC-HAL-258: Width-change detection and dirty flag enforcement.
-    /// INV-IG-4: Full recompute only when explicitly dirty or model/width changed.
+    /// RFC-HAL-258: Substrate decides recompute vs epoch-stamp.
+    /// No engine autonomy — all full recompute triggers are substrate-driven.
     fn resolve_geometry(&mut self, available_width: f32) {
         // RFC-HAL-258: Detect container width change → mark geometry dirty.
         let snapped = available_width.round();
@@ -2195,31 +2195,17 @@ impl TabularSubstrate {
             self.engine_dirty.last_geometry_width = snapped;
         }
 
-        // Snapshot dirty state before resolve.
-        #[cfg(debug_assertions)]
-        let was_dirty = self.engine_dirty.geometry_dirty;
-        #[cfg(debug_assertions)]
-        let pre_full_count = self.geometry_table.debug_full_resolve_count();
-
         let epoch = self.evaluation_guard.evaluation_epoch();
-        self.geometry_table
-            .resolve(&self.column_model, available_width, epoch);
-        self.evaluation_guard.mark_geometry_resolved();
 
-        // INV-IG-4: Full recompute must not happen without dirty flag.
-        #[cfg(debug_assertions)]
-        {
-            let post_full_count = self.geometry_table.debug_full_resolve_count();
-            if post_full_count > pre_full_count {
-                debug_assert!(
-                    was_dirty,
-                    "INV-IG-4 VIOLATION: geometry full recompute executed without dirty flag. \
-                     All geometry invalidation must flow through substrate orchestration."
-                );
-            }
+        // RFC-HAL-258: Substrate decides recompute vs epoch-stamp.
+        if self.engine_dirty.geometry_dirty {
+            self.geometry_table
+                .resolve(&self.column_model, available_width, epoch);
+        } else {
+            self.geometry_table.stamp_epoch(epoch);
         }
 
-        // Clear after successful resolve.
+        self.evaluation_guard.mark_geometry_resolved();
         self.engine_dirty.geometry_dirty = false;
     }
 }
@@ -2255,11 +2241,12 @@ impl TabularSubstrate {
         self.evaluation_guard.mark_geometry_resolved();
     }
 
-    /// Test accessor: resolve geometry.
+    /// Test accessor: resolve geometry (routes through substrate resolve_geometry).
+    ///
+    /// RFC-HAL-258: Uses the substrate's dirty-flag-aware path, not the engine directly.
+    /// This also calls mark_geometry_resolved() internally.
     pub(crate) fn test_resolve_geometry(&mut self, available_width: f32) {
-        let epoch = self.evaluation_guard.evaluation_epoch();
-        self.geometry_table
-            .resolve(&self.column_model, available_width, epoch);
+        self.resolve_geometry(available_width);
     }
 
     /// Test accessor: debug geometry resolve counters.

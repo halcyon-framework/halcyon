@@ -286,16 +286,18 @@ impl ColumnGeometryEngine {
         self.entries.is_empty()
     }
 
-    /// Resolve column geometry from the model.
+    /// Resolve column geometry from the model (full recompute).
     ///
-    /// RFC-HAL-168: This is the SINGLE resolution point.
-    /// Called exactly once per layout pass by TabularSubstrate.
+    /// RFC-HAL-258: Pure execution function — always performs full recompute.
+    /// No internal short-circuit or self-healing logic. The substrate decides
+    /// whether to call resolve() (dirty) or stamp_epoch() (clean).
     ///
     /// Columns are partitioned into two scroll domains:
     /// - PinnedLeft columns are resolved first (entries[0..pinned_count])
     /// - Scrollable columns are resolved second (entries[pinned_count..])
     ///
     /// RFC-HAL-168 INVARIANT-5: Panics if already resolved for this evaluation.
+    /// INV-RESOLVE-PURE (debug): Panics if model version and width are unchanged.
     pub fn resolve(&mut self, model: &ColumnModel, available_width: f32, evaluation_epoch: u64) {
         // INVARIANT-5: Cannot re-resolve within the same evaluation
         if self.resolved && self.evaluation_epoch == evaluation_epoch {
@@ -311,20 +313,30 @@ impl ColumnGeometryEngine {
             );
         }
 
-        // RFC-HAL-255: Model-driven short-circuit.
-        // If column model version and available width are unchanged, geometry is
-        // still valid from the previous frame — just stamp the new epoch.
+        // RFC-HAL-258: Pure execution — no internal short-circuit.
+        // The substrate decides whether to call resolve() or stamp_epoch().
         let snapped_width = snap_width(available_width);
-        if self.resolved
-            && model.version() == self.model_version
-            && snapped_width == self.last_available_width
+
+        // Debug: panic if model version AND width are both unchanged.
+        // This means the substrate should have called stamp_epoch() instead.
+        #[cfg(debug_assertions)]
         {
-            #[cfg(debug_assertions)]
+            if self.resolved
+                && model.version() == self.model_version
+                && snapped_width == self.last_available_width
             {
-                self.short_circuit_count += 1;
+                panic!(
+                    "\n\
+                    ╔══════════════════════════════════════════════════════════════════════╗\n\
+                    ║  INV-RESOLVE-PURE VIOLATION: Unnecessary full recompute              ║\n\
+                    ╠══════════════════════════════════════════════════════════════════════╣\n\
+                    ║  resolve() called but model version ({}) and width ({}) unchanged.  \n\
+                    ║  Substrate must call stamp_epoch() when geometry is not dirty.       ║\n\
+                    ╚══════════════════════════════════════════════════════════════════════╝",
+                    model.version(),
+                    snapped_width
+                );
             }
-            self.evaluation_epoch = evaluation_epoch;
-            return;
         }
 
         #[cfg(debug_assertions)]
@@ -499,6 +511,36 @@ impl ColumnGeometryEngine {
     /// (e.g., initial layout before any model version exists). NOT called per-frame.
     pub fn invalidate(&mut self) {
         self.resolved = false;
+    }
+
+    /// Stamp epoch without recomputing geometry.
+    ///
+    /// RFC-HAL-258: Called by substrate when geometry_dirty is false — model and
+    /// width are unchanged, existing geometry is valid, only epoch needs advancement.
+    ///
+    /// RFC-HAL-168 INVARIANT-5: Panics if already stamped/resolved for this epoch.
+    /// Requires that geometry was previously resolved (debug assertion).
+    pub fn stamp_epoch(&mut self, evaluation_epoch: u64) {
+        // INVARIANT-5: Cannot stamp within the same evaluation.
+        if self.resolved && self.evaluation_epoch == evaluation_epoch {
+            panic!(
+                "\n\
+                ╔══════════════════════════════════════════════════════════════════════╗\n\
+                ║  RFC-HAL-168 INVARIANT-5 VIOLATION: Re-stamp attempted               ║\n\
+                ╠══════════════════════════════════════════════════════════════════════╣\n\
+                ║  Geometry epoch was already stamped for evaluation epoch {}.         \n\
+                ║  Geometry must be resolved or stamped exactly once per layout pass.  ║\n\
+                ╚══════════════════════════════════════════════════════════════════════╝",
+                evaluation_epoch
+            );
+        }
+        debug_assert!(self.resolved, "stamp_epoch called on never-resolved engine");
+
+        #[cfg(debug_assertions)]
+        {
+            self.short_circuit_count += 1;
+        }
+        self.evaluation_epoch = evaluation_epoch;
     }
 
     /// Debug-only: number of full geometry recomputes (not short-circuits).

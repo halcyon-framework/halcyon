@@ -63,7 +63,6 @@ fn create_substrate() -> (TabularSubstrate, Vec<RowId>) {
 fn realize(view: &mut TabularSubstrate) {
     view.test_begin_evaluation();
     view.test_resolve_geometry(COLUMN_WIDTH);
-    view.test_mark_geometry_resolved();
     view.test_realize_viewport();
 }
 
@@ -774,7 +773,6 @@ fn geometry_isolation_width_change_triggers() {
     // Resolve with different available_width.
     view.test_begin_evaluation();
     view.test_resolve_geometry(COLUMN_WIDTH + 100.0);
-    view.test_mark_geometry_resolved();
     view.test_realize_viewport();
 
     let (full, _) = view.debug_geometry_counters();
@@ -804,7 +802,6 @@ fn geometry_isolation_reorder_triggers() {
     // First realize.
     view.test_begin_evaluation();
     view.test_resolve_geometry(250.0);
-    view.test_mark_geometry_resolved();
     view.test_realize_viewport();
     let (baseline_full, _) = view.debug_geometry_counters();
     assert_eq!(baseline_full, 1);
@@ -823,7 +820,6 @@ fn geometry_isolation_reorder_triggers() {
 
     view.test_begin_evaluation();
     view.test_resolve_geometry(250.0);
-    view.test_mark_geometry_resolved();
     view.test_realize_viewport();
 
     let (full, _) = view.debug_geometry_counters();
@@ -923,4 +919,28 @@ fn geometry_barrier_panics_before_resolve() {
 
     // This must panic: geometry was never resolved.
     let _ = view.geometry_view();
+}
+
+// =============================================================================
+// RFC-HAL-258: INV-RESOLVE-PURE Enforcement
+// =============================================================================
+
+/// Proves INV-RESOLVE-PURE: the engine panics if resolve() is called when
+/// model version and width are both unchanged. The substrate must call
+/// stamp_epoch() instead — no hidden internal recompute triggers remain.
+#[test]
+#[should_panic(expected = "INV-RESOLVE-PURE")]
+fn resolve_pure_panics_on_unnecessary_recompute() {
+    use crate::engines::column_geometry::ColumnGeometryEngine;
+    use crate::widgets::tabular_view::column::ColumnModel;
+
+    let mut engine = ColumnGeometryEngine::new();
+    let model = ColumnModel::with_columns(vec![Column::new(200.0)]);
+
+    // First resolve: engine.resolved == false → full recompute is legal.
+    engine.resolve(&model, 800.0, 1);
+
+    // Second resolve with same model version and same width → illegal.
+    // Substrate should have called stamp_epoch() instead.
+    engine.resolve(&model, 800.0, 2);
 }
