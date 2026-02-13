@@ -2118,6 +2118,10 @@ impl TabularSubstrate {
     ///
     /// INV-ROW-ORDER-EPOCH-2: Tags sorted_indices with current base_row_order_epoch.
     fn compute_sorted_indices(&mut self) {
+        if !self.engine_invalidation.topology_dirty {
+            return;
+        }
+
         let base_row_count = self.logical_row_count();
         let tree_active = self.tree_projection.is_active();
         let row_count = self
@@ -2177,6 +2181,9 @@ impl TabularSubstrate {
             );
             self.sort_state.clear_dirty();
         }
+
+        self.engine_invalidation.topology_dirty = false;
+        self.engine_invalidation.virtualization_dirty = true;
     }
 
     /// Sort a set of row indices in-place using the current sort state.
