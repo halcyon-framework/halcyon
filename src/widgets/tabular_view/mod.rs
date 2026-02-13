@@ -257,12 +257,29 @@ impl SelectionState {
 ///   Only TOPOLOGY may invalidate VIRTUALIZATION.
 #[derive(Debug)]
 struct EngineInvalidation {
+    // =========================================================================
+    // INVALIDATION LAYERING (RFC-HAL-258)
+    // =========================================================================
+    //
+    // GEOMETRY invalidation must NOT trigger:
+    //   - TOPOLOGY
+    //   - VIRTUALIZATION
+    //
+    // TOPOLOGY invalidation must trigger:
+    //   - VIRTUALIZATION
+    //
+    // VIRTUALIZATION invalidation must NOT trigger:
+    //   - GEOMETRY
+    //   - TOPOLOGY
+    //
+    // No logic enforcement yet. Structural clarity only.
+    // =========================================================================
     /// Column geometry needs re-resolution.
     geometry_dirty: bool,
-    /// Row topology needs recompute (placeholder for RowTopologyEngine).
+    /// Row topology needs recompute (RowTopologyEngine).
     #[allow(dead_code)]
     topology_dirty: bool,
-    /// Virtualization needs recompute (placeholder).
+    /// Virtualization needs recompute (VirtualizationEngine).
     #[allow(dead_code)]
     virtualization_dirty: bool,
     /// Selection needs recompute (placeholder).
@@ -276,9 +293,9 @@ struct EngineInvalidation {
 impl EngineInvalidation {
     fn new() -> Self {
         Self {
-            geometry_dirty: true, // initial resolve always required
-            topology_dirty: false,
-            virtualization_dirty: false,
+            geometry_dirty: true,       // initial frame must resolve geometry
+            topology_dirty: true,       // initial frame must establish topology
+            virtualization_dirty: true, // initial frame must realize visible rows
             selection_dirty: false,
             last_geometry_width: -1.0, // sentinel: no width seen yet
         }
