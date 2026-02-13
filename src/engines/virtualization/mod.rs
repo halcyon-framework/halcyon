@@ -56,4 +56,12 @@ impl VirtualizationEngine {
     pub(crate) fn visible_range(&self) -> (usize, usize) {
         (0, 0)
     }
+
+    /// Visible range query surface for substrate delegation.
+    ///
+    /// Passthrough: substrate injects the current start/end; virtualization
+    /// engine sits in the query path so future extraction can intercept here.
+    pub(crate) fn visible_range_from(&self, start: usize, end: usize) -> (usize, usize) {
+        (start, end)
+    }
 }

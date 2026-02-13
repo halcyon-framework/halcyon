@@ -2236,10 +2236,19 @@ impl TabularSubstrate {
 
     /// Logical row count — single query surface for all row count reads.
     ///
-    /// RFC-HAL-256: Delegation stub. Currently returns body row model length.
-    /// Will be wired through RowTopologyEngine when extraction completes.
+    /// RFC-HAL-256: Delegates through RowTopologyEngine. The engine is a
+    /// pure passthrough today; future extraction will intercept here.
     fn logical_row_count(&self) -> usize {
-        self.body.row_model().len()
+        let count = self.body.row_model().len();
+        self.row_topology.logical_row_count(count)
+    }
+
+    /// Visible row range — single query surface for virtualization reads.
+    ///
+    /// RFC-HAL-257: Delegates through VirtualizationEngine. The engine is a
+    /// pure passthrough today; future extraction will intercept here.
+    fn visible_row_range(&self, start: usize, end: usize) -> (usize, usize) {
+        self.virtualization.visible_range_from(start, end)
     }
 }
 
