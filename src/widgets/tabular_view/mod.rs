@@ -891,28 +891,8 @@ impl TabularSubstrate {
     /// For widgets like List that don't support sorting, this is identity order `(0..item_count)`.
     /// For sorted views, this reflects the current sort order.
     pub fn set_sorted_indices(&mut self, indices: Vec<usize>) {
-        // INV-TV-ORDERING-PERMUTATION:
-        // Must be a permutation of 0..row_count (no dupes, no out-of-range).
         let row_count = self.logical_row_count();
-
-        debug_assert_eq!(
-            indices.len(),
-            row_count,
-            "sorted_indices.len() must equal row_count"
-        );
-
-        #[cfg(debug_assertions)]
-        {
-            let mut seen = vec![false; row_count];
-            for &i in &indices {
-                assert!(
-                    i < row_count,
-                    "sorted_indices contains out-of-range index {i}"
-                );
-                assert!(!seen[i], "sorted_indices contains duplicate index {i}");
-                seen[i] = true;
-            }
-        }
+        self.row_topology.validate_permutation(&indices, row_count);
 
         self.sorted_indices = indices;
     }

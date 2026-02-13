@@ -64,4 +64,30 @@ impl RowTopologyEngine {
     pub(crate) fn logical_row_count(&self, substrate_count: usize) -> usize {
         substrate_count
     }
+
+    /// Validate that sorted indices form a valid permutation of 0..row_count.
+    ///
+    /// INVARIANT-RT-6: May validate row ordering but must not mutate row storage.
+    /// INVARIANT-RT-7: Must not read geometry or scroll state.
+    /// INVARIANT-RT-8: Validation must be pure (no side effects).
+    pub(crate) fn validate_permutation(&self, indices: &[usize], row_count: usize) {
+        debug_assert_eq!(
+            indices.len(),
+            row_count,
+            "INV-TV-ORDERING-PERMUTATION: length mismatch"
+        );
+
+        #[cfg(debug_assertions)]
+        {
+            let mut seen = vec![false; row_count];
+            for &i in indices {
+                assert!(
+                    i < row_count,
+                    "INV-TV-ORDERING-PERMUTATION: index out of range"
+                );
+                assert!(!seen[i], "INV-TV-ORDERING-PERMUTATION: duplicate index");
+                seen[i] = true;
+            }
+        }
+    }
 }
