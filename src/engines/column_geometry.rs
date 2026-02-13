@@ -140,39 +140,47 @@ impl ColumnGeometryEngine {
     }
 
     /// Get total content width.
-    pub fn total_width(&self) -> f32 {
+    ///
+    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn total_width(&self, epoch: u64) -> f32 {
+        self.assert_resolved_for_epoch(epoch);
         self.total_width
     }
 
     /// Get all resolved column geometries.
     ///
     /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    pub fn columns(&self) -> &[ResolvedColumnGeometry] {
-        self.assert_resolved();
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn columns(&self, epoch: u64) -> &[ResolvedColumnGeometry] {
+        self.assert_resolved_for_epoch(epoch);
         &self.entries
     }
 
     /// Get resolved geometry for a specific column.
     ///
     /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    pub fn get(&self, id: ColumnId) -> Option<&ResolvedColumnGeometry> {
-        self.assert_resolved();
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn get(&self, id: ColumnId, epoch: u64) -> Option<&ResolvedColumnGeometry> {
+        self.assert_resolved_for_epoch(epoch);
         self.entries.iter().find(|e| e.column_id == id)
     }
 
     /// Get column index by ID.
     ///
     /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    pub fn index_of(&self, id: ColumnId) -> Option<usize> {
-        self.assert_resolved();
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn index_of(&self, id: ColumnId, epoch: u64) -> Option<usize> {
+        self.assert_resolved_for_epoch(epoch);
         self.entries.iter().position(|e| e.column_id == id)
     }
 
     /// Get header column slots.
     ///
     /// RFC-HAL-168: Decoupled projection for header domain.
-    pub fn header_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
-        self.assert_resolved();
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn header_slots(&self, epoch: u64) -> impl Iterator<Item = ColumnSlot> + '_ {
+        self.assert_resolved_for_epoch(epoch);
         self.entries.iter().map(|e| ColumnSlot {
             column_id: e.column_id,
             x: e.x_offset,
@@ -184,8 +192,9 @@ impl ColumnGeometryEngine {
     /// Get body column slots.
     ///
     /// RFC-HAL-168: Decoupled projection for body domain.
-    pub fn body_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
-        self.assert_resolved();
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn body_slots(&self, epoch: u64) -> impl Iterator<Item = ColumnSlot> + '_ {
+        self.assert_resolved_for_epoch(epoch);
         self.entries.iter().map(|e| ColumnSlot {
             column_id: e.column_id,
             x: e.x_offset,
@@ -195,49 +204,85 @@ impl ColumnGeometryEngine {
     }
 
     /// Get pinned column width.
-    pub fn pinned_width(&self) -> f32 {
+    ///
+    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn pinned_width(&self, epoch: u64) -> f32 {
+        self.assert_resolved_for_epoch(epoch);
         self.pinned_width
     }
 
     /// Get pinned column count.
-    pub fn pinned_count(&self) -> usize {
+    ///
+    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn pinned_count(&self, epoch: u64) -> usize {
+        self.assert_resolved_for_epoch(epoch);
         self.pinned_count
     }
 
     /// Get pinned column entries.
-    pub fn pinned_columns(&self) -> &[ResolvedColumnGeometry] {
+    ///
+    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn pinned_columns(&self, epoch: u64) -> &[ResolvedColumnGeometry] {
+        self.assert_resolved_for_epoch(epoch);
         &self.entries[..self.pinned_count]
     }
 
     /// Get scrollable column entries.
-    pub fn scrollable_columns(&self) -> &[ResolvedColumnGeometry] {
+    ///
+    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn scrollable_columns(&self, epoch: u64) -> &[ResolvedColumnGeometry] {
+        self.assert_resolved_for_epoch(epoch);
         let end = self.entries.len() - self.pinned_right_count;
         &self.entries[self.pinned_count..end]
     }
 
     /// Get pinned-right column count.
-    pub fn pinned_right_count(&self) -> usize {
+    ///
+    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn pinned_right_count(&self, epoch: u64) -> usize {
+        self.assert_resolved_for_epoch(epoch);
         self.pinned_right_count
     }
 
     /// Get pinned-right column width.
-    pub fn pinned_right_width(&self) -> f32 {
+    ///
+    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn pinned_right_width(&self, epoch: u64) -> f32 {
+        self.assert_resolved_for_epoch(epoch);
         self.pinned_right_width
     }
 
     /// Get pinned-right column entries.
-    pub fn pinned_right_columns(&self) -> &[ResolvedColumnGeometry] {
+    ///
+    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn pinned_right_columns(&self, epoch: u64) -> &[ResolvedColumnGeometry] {
+        self.assert_resolved_for_epoch(epoch);
         let start = self.entries.len() - self.pinned_right_count;
         &self.entries[start..]
     }
 
     /// Get column count.
-    pub fn len(&self) -> usize {
+    ///
+    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn len(&self, epoch: u64) -> usize {
+        self.assert_resolved_for_epoch(epoch);
         self.entries.len()
     }
 
     /// Check if empty.
-    pub fn is_empty(&self) -> bool {
+    ///
+    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    pub fn is_empty(&self, epoch: u64) -> bool {
+        self.assert_resolved_for_epoch(epoch);
         self.entries.is_empty()
     }
 
@@ -485,6 +530,19 @@ impl ColumnGeometryEngine {
         }
     }
 
+    /// Centralized epoch-bound access barrier.
+    ///
+    /// Combines INVARIANT-6 (resolved) and INVARIANT-7 (staleness) into a single
+    /// guard. This is the canonical entry point for ALL geometry read paths:
+    /// both GeometryView and direct engine accessors.
+    ///
+    /// - INVARIANT-6: Always panics if geometry not resolved.
+    /// - INVARIANT-7: Panics in debug builds if geometry is stale (epoch mismatch).
+    fn assert_resolved_for_epoch(&self, epoch: u64) {
+        self.assert_resolved();
+        self.assert_not_stale(epoch);
+    }
+
     /// Check if geometry is stale relative to a given evaluation epoch.
     ///
     /// RFC-HAL-168 INVARIANT-7: Stale geometry reads are illegal.
@@ -548,10 +606,10 @@ pub struct GeometryView<'a> {
 impl<'a> GeometryView<'a> {
     /// Create a new geometry view with epoch enforcement.
     ///
-    /// Immediately validates resolved + not-stale invariants.
+    /// Immediately validates resolved + not-stale invariants via the
+    /// centralized epoch-bound access barrier.
     pub fn new(table: &'a ColumnGeometryEngine, epoch: u64) -> Self {
-        table.assert_resolved();
-        table.assert_not_stale(epoch);
+        table.assert_resolved_for_epoch(epoch);
         Self { table, epoch }
     }
 

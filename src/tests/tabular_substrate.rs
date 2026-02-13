@@ -833,3 +833,21 @@ fn geometry_isolation_reorder_triggers() {
         "Column reorder must trigger exactly 1 additional full resolve"
     );
 }
+
+// =============================================================================
+// Epoch-Bound Access Barrier Tests (INVARIANT-6)
+// =============================================================================
+
+/// Proves that geometry_view() panics if geometry was never resolved.
+/// This is the INVARIANT-6 enforcement: geometry cannot be read before
+/// resolution. The centralized assert_resolved_for_epoch() fires first.
+#[test]
+#[should_panic(expected = "accessed before resolve()")]
+fn geometry_barrier_panics_before_resolve() {
+    let (mut view, _row_ids) = create_substrate();
+    // Begin evaluation but do NOT call resolve_geometry.
+    view.test_begin_evaluation();
+
+    // This must panic: geometry was never resolved.
+    let _ = view.geometry_view();
+}

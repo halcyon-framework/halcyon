@@ -572,7 +572,8 @@ impl TabularSubstrate {
     /// Get total content width.
     pub fn content_width(&self) -> f32 {
         if self.geometry_table.is_resolved() {
-            self.geometry_table.total_width()
+            self.geometry_table
+                .total_width(self.evaluation_guard.evaluation_epoch())
         } else {
             0.0
         }
@@ -2260,7 +2261,7 @@ impl Widget for TabularSubstrate {
         // RFC-HAL-167: Set body viewport and realize visible rows
         let header_height = self.header.height();
         let body_height = (constraints.max_height - header_height).max(0.0);
-        let total_width = self.geometry_table.total_width();
+        let total_width = self.geometry_table.total_width(epoch);
 
         self.body
             .set_viewport(RectF::new(0.0, header_height, total_width, body_height));
@@ -2310,6 +2311,7 @@ impl Widget for TabularSubstrate {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // RFC-HAL-164: Paint phase - geometry is read-only
+        let epoch = self.evaluation_guard.evaluation_epoch();
 
         // RFC-HAL-172: Paint tree guide lines for realized rows.
         // INVARIANT-TREE-2: No mutation of column model, geometry, or header.
@@ -2318,7 +2320,7 @@ impl Widget for TabularSubstrate {
             && !self.body.realized_rows().is_empty()
             && self.geometry_table.is_resolved()
         {
-            if let Some(first_col) = self.geometry_table.columns().first() {
+            if let Some(first_col) = self.geometry_table.columns(epoch).first() {
                 let viewport_y = self.body.viewport().y;
                 let guide_color = crate::core::paint::Color::from_linear(0.5, 0.5, 0.5, 0.4);
                 tree_paint::emit_tree_guide_segments(
@@ -2346,7 +2348,7 @@ impl Widget for TabularSubstrate {
         // INV-170-3: Hard guard — columns() panics if geometry unresolved.
         // INV-170-4: Exactly visible_columns - 1 separators.
         {
-            let columns = self.geometry_table.columns();
+            let columns = self.geometry_table.columns(epoch);
             let total_height = self.header.height() + self.body.content_height();
             let active_resize = self.header.resizing_column();
             separators::emit_column_separators(
