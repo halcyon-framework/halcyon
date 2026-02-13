@@ -46,6 +46,15 @@ impl TestAdapter {
         self.children_map.entry(parent).or_default().push(child);
     }
 
+    /// Remove child from parent's children list but leave child's own
+    /// children_map entry intact (creates orphan subtree).
+    fn remove_child(&mut self, parent: TreeNodeId, child: TreeNodeId) {
+        if let Some(children) = self.children_map.get_mut(&parent) {
+            children.retain(|&c| c != child);
+        }
+        self.rev += 1;
+    }
+
     fn remove_node(&mut self, id: TreeNodeId) {
         self.roots.retain(|&r| r != id);
         self.children_map.remove(&id);
@@ -352,4 +361,108 @@ fn revision_increments() {
     sub.reconcile_adapter_revision();
     let r3 = sub.revision();
     assert!(r3 > r2);
+}
+
+// =============================================================================
+// 11. Orphan pruning
+// =============================================================================
+
+#[test]
+fn orphan_pruning() {
+    //  A
+    //  └ B
+    //    └ C
+    let mut adapter = TestAdapter::new();
+    adapter.add_root(n(1));
+    adapter.add_child(n(1), n(2));
+    adapter.add_child(n(2), n(3));
+
+    let mut sub = TreeSubstrate::new(adapter);
+    sub.apply_expansion(TreeExpansionOp::Expand(n(1)));
+    sub.apply_expansion(TreeExpansionOp::Expand(n(2)));
+    // Projection: A(0), B(1), C(2)
+    assert_eq!(sub.projection().len(), 3);
+
+    // Remove B as child of A, but leave B→C in children_map (orphan).
+    sub.adapter_mut().remove_child(n(1), n(2));
+    sub.reconcile_adapter_revision();
+
+    // B and C are orphans — unreachable from root A.
+    // A has no children now, so it's a leaf.
+    assert_eq!(sub.projection().len(), 1);
+    assert_eq!(sub.projection()[0], pn(1, 0));
+
+    // Expanded must not contain orphans.
+    assert!(!sub.is_expanded(n(1))); // A has no children → pruned.
+    assert!(!sub.is_expanded(n(2))); // Unreachable → pruned.
+}
+
+// =============================================================================
+// 12. Root replacement
+// =============================================================================
+
+#[test]
+fn root_replacement() {
+    //  A
+    //  ├ B
+    //  └ C
+    let mut adapter = TestAdapter::new();
+    adapter.add_root(n(1));
+    adapter.add_child(n(1), n(2));
+    adapter.add_child(n(1), n(3));
+
+    let mut sub = TreeSubstrate::new(adapter);
+    sub.apply_expansion(TreeExpansionOp::Expand(n(1)));
+    // Projection: A(0), B(1), C(2)
+    assert_eq!(sub.projection().len(), 3);
+
+    // Replace root A with new root D→E.
+    {
+        let adapter = sub.adapter_mut();
+        adapter.roots.clear();
+        adapter.roots.push(n(10));
+        adapter.children_map.clear();
+        adapter.children_map.insert(n(10), vec![n(11)]);
+        adapter.rev += 1;
+    }
+    sub.reconcile_adapter_revision();
+
+    // Projection is now just D (collapsed).
+    assert_eq!(sub.projection().len(), 1);
+    assert_eq!(sub.projection()[0], pn(10, 0));
+
+    // Old expanded entries are gone.
+    assert!(!sub.is_expanded(n(1)));
+
+    // Expand D → E visible.
+    sub.apply_expansion(TreeExpansionOp::Expand(n(10)));
+    assert_eq!(sub.projection().len(), 2);
+    assert_eq!(sub.projection()[1], pn(11, 1));
+}
+
+// =============================================================================
+// 13. Deep tree safety
+// =============================================================================
+
+#[test]
+fn deep_tree_safety() {
+    // Build a chain of depth 1000: n(0) → n(1) → ... → n(999)
+    let mut adapter = TestAdapter::new();
+    adapter.add_root(n(0));
+    for i in 0..999u64 {
+        adapter.add_child(n(i), n(i + 1));
+    }
+
+    let mut sub = TreeSubstrate::new(adapter);
+
+    // Expand all nodes.
+    sub.apply_expansion(TreeExpansionOp::ExpandAll(n(0)));
+
+    // All 1000 nodes visible.
+    assert_eq!(sub.projection().len(), 1000);
+
+    // Deepest node at depth 999.
+    assert_eq!(sub.projection()[999], pn(999, 999));
+
+    // No panic — iterative traversal handles deep trees.
 }

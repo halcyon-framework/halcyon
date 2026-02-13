@@ -117,10 +117,21 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
         }
         self.adapter_revision = current_rev;
 
-        // INV-TREE-STATE-001: Every node in expanded must exist and be expandable.
-        // Split borrow: adapter ref separate from expanded mut.
+        // INV-TREE-STATE-001: Every node in expanded must be reachable and expandable.
+        // Compute full reachability from roots via adapter topology.
         let adapter = &self.adapter;
-        self.expanded.retain(|&id| adapter.has_children(id));
+        let mut reachable = HashSet::new();
+        let mut stack: Vec<TreeNodeId> = adapter.roots().to_vec();
+        while let Some(node) = stack.pop() {
+            if reachable.insert(node) {
+                for &child in adapter.children(node) {
+                    stack.push(child);
+                }
+            }
+        }
+        // Node must be reachable from roots AND expandable.
+        self.expanded
+            .retain(|&id| reachable.contains(&id) && adapter.has_children(id));
 
         self.rebuild();
     }
@@ -175,10 +186,25 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
                 let children: &[TreeNodeId] = self.adapter.children(node);
                 // Push in reverse so first child is processed first.
                 for &child in children.iter().rev() {
-                    stack.push((child, depth + 1));
+                    let next_depth = depth.checked_add(1).expect("Tree depth overflow (u16)");
+                    stack.push((child, next_depth));
                 }
             }
         }
+
+        // Reachability pruning: Expanded ⊆ ReachableNodes.
+        // Walk full adapter topology (all children, regardless of expansion)
+        // to find every node reachable from roots. Prune expanded set.
+        let mut reachable = HashSet::with_capacity(self.projection.len());
+        let mut reach_stack: Vec<TreeNodeId> = self.adapter.roots().to_vec();
+        while let Some(node) = reach_stack.pop() {
+            if reachable.insert(node) {
+                for &child in self.adapter.children(node) {
+                    reach_stack.push(child);
+                }
+            }
+        }
+        self.expanded.retain(|id| reachable.contains(id));
 
         self.revision += 1;
 
