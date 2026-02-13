@@ -37,6 +37,7 @@
 //! - `treeview_smoke`: TreeView skeleton validation (second substrate consumer)
 //! - `tree_substrate`: RFC-HAL-251/254 TreeSubstrate projection/expansion invariants
 //! - `tree`: Tree model (substrate + focus + navigation) tests
+//! - `tree_row_provider`: Tree ↔ ListView projection contract + substrate integration
 
 #![cfg(test)]
 
@@ -57,5 +58,6 @@ mod navigation_projection_boundary_guard;
 pub mod oracles;
 mod tabular_substrate;
 mod tree;
+mod tree_row_provider;
 mod tree_substrate;
 mod treeview_smoke;

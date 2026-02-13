@@ -176,6 +176,11 @@ impl<A: TreeAdapter> Tree<A> {
         self.substrate.adapter_mut()
     }
 
+    /// O(1) row index lookup for a node. None if not in projection.
+    pub fn row_index(&self, node: TreeNodeId) -> Option<usize> {
+        self.substrate.row_index(node)
+    }
+
     /// Check if a node is expanded.
     pub fn is_expanded(&self, id: TreeNodeId) -> bool {
         self.substrate.is_expanded(id)
