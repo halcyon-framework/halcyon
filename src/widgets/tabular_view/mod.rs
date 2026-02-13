@@ -2394,6 +2394,7 @@ impl Widget for TabularSubstrate {
 // Re-exports for convenience
 // =============================================================================
 
+pub use crate::engines::column_geometry::ColumnGeometryEngine;
 pub use body::{BodyDomain, BodyHitResult};
 pub use cell_content::{CellContentProjection, project_from_cell};
 pub use column::{Column, ColumnId, ColumnModel, ColumnScrollDomain, MIN_COL_WIDTH};

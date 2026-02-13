@@ -1,0 +1,10 @@
+// =============================================================================
+// RFC-HAL-255: Extracted Structural Engines
+// =============================================================================
+//
+// Engine modules extracted from widget-specific substrate code.
+// Engines own invariants and resolve logic; they have no widget, layout,
+// or rendering dependencies.
+// =============================================================================
+
+pub mod column_geometry;
