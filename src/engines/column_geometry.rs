@@ -298,7 +298,12 @@ impl ColumnGeometryEngine {
     ///
     /// RFC-HAL-168 INVARIANT-5: Panics if already resolved for this evaluation.
     /// INV-RESOLVE-PURE (debug): Panics if model version and width are unchanged.
-    pub fn resolve(&mut self, model: &ColumnModel, available_width: f32, evaluation_epoch: u64) {
+    pub(crate) fn resolve(
+        &mut self,
+        model: &ColumnModel,
+        available_width: f32,
+        evaluation_epoch: u64,
+    ) {
         // INVARIANT-5: Cannot re-resolve within the same evaluation
         if self.resolved && self.evaluation_epoch == evaluation_epoch {
             panic!(
@@ -312,6 +317,13 @@ impl ColumnGeometryEngine {
                 evaluation_epoch
             );
         }
+
+        // Engine must be driven by substrate evaluation cycle (epoch starts at 1).
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            evaluation_epoch != 0,
+            "Engine must be driven by substrate evaluation cycle"
+        );
 
         // RFC-HAL-258: Pure execution — no internal short-circuit.
         // The substrate decides whether to call resolve() or stamp_epoch().
@@ -520,7 +532,7 @@ impl ColumnGeometryEngine {
     ///
     /// RFC-HAL-168 INVARIANT-5: Panics if already stamped/resolved for this epoch.
     /// Requires that geometry was previously resolved (debug assertion).
-    pub fn stamp_epoch(&mut self, evaluation_epoch: u64) {
+    pub(crate) fn stamp_epoch(&mut self, evaluation_epoch: u64) {
         // INVARIANT-5: Cannot stamp within the same evaluation.
         if self.resolved && self.evaluation_epoch == evaluation_epoch {
             panic!(

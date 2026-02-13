@@ -3014,12 +3014,7 @@ mod tests {
 
         // Realize the viewport
         view.evaluation_guard.begin_evaluation();
-        view.geometry_table.resolve(
-            &view.column_model,
-            100.0,
-            view.evaluation_guard.evaluation_epoch(),
-        );
-        view.evaluation_guard.mark_geometry_resolved();
+        view.resolve_geometry(100.0);
         view.body.realize_viewport_sorted(
             geometry::GeometryView::new(
                 &view.geometry_table,

@@ -922,25 +922,38 @@ fn geometry_barrier_panics_before_resolve() {
 }
 
 // =============================================================================
-// RFC-HAL-258: INV-RESOLVE-PURE Enforcement
+// RFC-HAL-258: Substrate Gate Correctness
 // =============================================================================
 
-/// Proves INV-RESOLVE-PURE: the engine panics if resolve() is called when
-/// model version and width are both unchanged. The substrate must call
-/// stamp_epoch() instead — no hidden internal recompute triggers remain.
+/// Proves the substrate gate works: clean frames use stamp_epoch() (short-circuit),
+/// not resolve() (full recompute). The short_circuit_count increments while
+/// full_resolve_count stays at 1.
 #[test]
-#[should_panic(expected = "INV-RESOLVE-PURE")]
-fn resolve_pure_panics_on_unnecessary_recompute() {
-    use crate::engines::column_geometry::ColumnGeometryEngine;
-    use crate::widgets::tabular_view::column::ColumnModel;
+fn stable_frame_stamps_epoch_not_full_recompute() {
+    let (mut view, _row_ids) = create_substrate();
 
-    let mut engine = ColumnGeometryEngine::new();
-    let model = ColumnModel::with_columns(vec![Column::new(200.0)]);
+    // First frame: geometry_dirty starts true → full recompute.
+    view.test_begin_evaluation();
+    view.prepare_evaluation(COLUMN_WIDTH);
 
-    // First resolve: engine.resolved == false → full recompute is legal.
-    engine.resolve(&model, 800.0, 1);
+    let (full, short) = view.debug_geometry_counters();
+    assert_eq!(full, 1, "First frame must trigger exactly one full resolve");
+    assert_eq!(
+        short, 0,
+        "First frame must not trigger any short-circuit stamps"
+    );
 
-    // Second resolve with same model version and same width → illegal.
-    // Substrate should have called stamp_epoch() instead.
-    engine.resolve(&model, 800.0, 2);
+    // Second frame: no mutations, same width → clean path (stamp_epoch).
+    view.test_begin_evaluation();
+    view.prepare_evaluation(COLUMN_WIDTH);
+
+    let (full, short) = view.debug_geometry_counters();
+    assert_eq!(
+        full, 1,
+        "Second frame must NOT trigger another full resolve"
+    );
+    assert_eq!(
+        short, 1,
+        "Second frame must stamp epoch via short-circuit path"
+    );
 }
