@@ -230,6 +230,46 @@ impl SelectionState {
     }
 }
 
+/// Engine invalidation state owned by the substrate orchestrator.
+///
+/// RFC-HAL-258: All engine invalidation must flow through the substrate.
+/// No engine may invalidate another engine directly (INV-IG-1).
+/// The substrate is the single coordination point (INV-IG-2).
+///
+/// Allowed invalidation direction (INV-IG-3):
+///   Model/Intent → Substrate flags → Geometry resolve → Viewport realization → Paint
+///
+/// Forbidden: Geometry → Topology, Geometry → Selection, Selection → Geometry.
+#[derive(Debug)]
+struct EngineDirtyState {
+    /// Column geometry needs re-resolution.
+    geometry_dirty: bool,
+    /// Row topology needs recompute (placeholder for RowTopologyEngine).
+    #[allow(dead_code)]
+    topology_dirty: bool,
+    /// Virtualization needs recompute (placeholder).
+    #[allow(dead_code)]
+    virtualization_dirty: bool,
+    /// Selection needs recompute (placeholder).
+    #[allow(dead_code)]
+    selection_dirty: bool,
+    /// Last available width seen by resolve_geometry (pixel-snapped).
+    /// Used to detect container width changes and set geometry_dirty.
+    last_geometry_width: f32,
+}
+
+impl EngineDirtyState {
+    fn new() -> Self {
+        Self {
+            geometry_dirty: true, // initial resolve always required
+            topology_dirty: false,
+            virtualization_dirty: false,
+            selection_dirty: false,
+            last_geometry_width: -1.0, // sentinel: no width seen yet
+        }
+    }
+}
+
 /// TabularSubstrate widget — root abstraction for columnar views.
 ///
 /// RFC-HAL-164: TabularSubstrate is a structural coordinator, not a content container.
@@ -359,6 +399,9 @@ pub struct TabularSubstrate {
 
     /// External intent handler callback.
     on_intent: Option<Box<dyn Fn(&TabularIntent) + Send + Sync>>,
+
+    /// RFC-HAL-258: Engine invalidation state owned by the orchestrator.
+    engine_dirty: EngineDirtyState,
 }
 
 impl TabularSubstrate {
@@ -387,6 +430,7 @@ impl TabularSubstrate {
             sort_guard: SortProcessingGuard::new(),
             pending_intents: Vec::new(),
             on_intent: None,
+            engine_dirty: EngineDirtyState::new(),
         }
     }
 
@@ -415,6 +459,7 @@ impl TabularSubstrate {
             sort_guard: SortProcessingGuard::new(),
             pending_intents: Vec::new(),
             on_intent: None,
+            engine_dirty: EngineDirtyState::new(),
         }
     }
 
@@ -475,6 +520,7 @@ impl TabularSubstrate {
     pub fn add_column(&mut self, column: Column) {
         self.column_guard.assert_mutation_allowed();
         self.column_model.push(column);
+        self.engine_dirty.geometry_dirty = true;
     }
 
     /// Set column visibility.
@@ -547,6 +593,9 @@ impl TabularSubstrate {
             }
         }
 
+        if changed {
+            self.engine_dirty.geometry_dirty = true;
+        }
         changed
     }
 
@@ -1457,6 +1506,7 @@ impl TabularSubstrate {
                 let floor = col.min_width.max(column::MIN_COL_WIDTH);
                 let new_width = proposed_width.max(floor).min(col.max_width);
                 self.column_model.set_preferred_width(*column_id, new_width);
+                self.engine_dirty.geometry_dirty = true;
             }
             _ => {
                 // Begin/Update/Cancel: no mutation
@@ -1472,6 +1522,7 @@ impl TabularSubstrate {
             intents::VisibilityIntent::SetVisible { column_id, visible } => {
                 self.column_guard.assert_mutation_allowed();
                 self.column_model.set_visible(*column_id, *visible);
+                self.engine_dirty.geometry_dirty = true;
             }
         }
     }
@@ -1484,6 +1535,7 @@ impl TabularSubstrate {
             intents::ReorderIntent::Apply { new_order } => {
                 self.column_guard.assert_mutation_allowed();
                 self.column_model.reorder(new_order);
+                self.engine_dirty.geometry_dirty = true;
             }
         }
     }
@@ -1494,6 +1546,7 @@ impl TabularSubstrate {
                 self.column_guard.assert_mutation_allowed();
                 let clamped = width.max(column::MIN_COL_WIDTH);
                 self.column_model.set_preferred_width(*column_id, clamped);
+                self.engine_dirty.geometry_dirty = true;
             }
         }
     }
@@ -2131,11 +2184,43 @@ impl TabularSubstrate {
     ///
     /// RFC-HAL-168: This is the SINGLE resolution point.
     /// Called exactly once per layout pass.
+    ///
+    /// RFC-HAL-258: Width-change detection and dirty flag enforcement.
+    /// INV-IG-4: Full recompute only when explicitly dirty or model/width changed.
     fn resolve_geometry(&mut self, available_width: f32) {
+        // RFC-HAL-258: Detect container width change → mark geometry dirty.
+        let snapped = available_width.round();
+        if snapped != self.engine_dirty.last_geometry_width {
+            self.engine_dirty.geometry_dirty = true;
+            self.engine_dirty.last_geometry_width = snapped;
+        }
+
+        // Snapshot dirty state before resolve.
+        #[cfg(debug_assertions)]
+        let was_dirty = self.engine_dirty.geometry_dirty;
+        #[cfg(debug_assertions)]
+        let pre_full_count = self.geometry_table.debug_full_resolve_count();
+
         let epoch = self.evaluation_guard.evaluation_epoch();
         self.geometry_table
             .resolve(&self.column_model, available_width, epoch);
         self.evaluation_guard.mark_geometry_resolved();
+
+        // INV-IG-4: Full recompute must not happen without dirty flag.
+        #[cfg(debug_assertions)]
+        {
+            let post_full_count = self.geometry_table.debug_full_resolve_count();
+            if post_full_count > pre_full_count {
+                debug_assert!(
+                    was_dirty,
+                    "INV-IG-4 VIOLATION: geometry full recompute executed without dirty flag. \
+                     All geometry invalidation must flow through substrate orchestration."
+                );
+            }
+        }
+
+        // Clear after successful resolve.
+        self.engine_dirty.geometry_dirty = false;
     }
 }
 
@@ -2204,6 +2289,21 @@ impl TabularSubstrate {
         let geometry = GeometryView::new(&self.geometry_table, epoch);
         self.body
             .realize_viewport_sorted(geometry, &self.sorted_indices);
+    }
+
+    /// Test accessor: set topology dirty flag (RFC-HAL-258 placeholder).
+    pub(crate) fn test_set_topology_dirty(&mut self, dirty: bool) {
+        self.engine_dirty.topology_dirty = dirty;
+    }
+
+    /// Test accessor: set virtualization dirty flag (RFC-HAL-258 placeholder).
+    pub(crate) fn test_set_virtualization_dirty(&mut self, dirty: bool) {
+        self.engine_dirty.virtualization_dirty = dirty;
+    }
+
+    /// Test accessor: set selection dirty flag (RFC-HAL-258 placeholder).
+    pub(crate) fn test_set_selection_dirty(&mut self, dirty: bool) {
+        self.engine_dirty.selection_dirty = dirty;
     }
 }
 

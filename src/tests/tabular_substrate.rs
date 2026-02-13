@@ -835,6 +835,79 @@ fn geometry_isolation_reorder_triggers() {
 }
 
 // =============================================================================
+// RFC-HAL-258: Invalidation Graph Enforcement
+// =============================================================================
+
+/// Proves the engine dirty flag mechanism:
+/// - Initial frame: geometry_dirty starts true → full recompute
+/// - Stable frame without dirty flag → no full recompute (short-circuit)
+/// - Model mutation (resize) sets dirty flag → exactly one full recompute
+/// - After clearing dirty, stable again
+/// - Non-geometry dirty flags (topology, virtualization, selection) do NOT
+///   influence geometry recompute
+#[test]
+fn invalidation_graph_geometry_requires_dirty_flag() {
+    let (mut view, _row_ids) = create_substrate();
+
+    // Initial frame: geometry_dirty starts true → full recompute.
+    view.begin_evaluation();
+    view.prepare_evaluation(COLUMN_WIDTH);
+    let (full, short) = view.debug_geometry_counters();
+    assert_eq!(
+        full, 1,
+        "Initial resolve must trigger exactly 1 full recompute"
+    );
+    assert_eq!(short, 0, "No short-circuits on first resolve");
+
+    // Stable frame: dirty flag cleared, same width → short-circuit.
+    view.begin_evaluation();
+    view.prepare_evaluation(COLUMN_WIDTH);
+    let (full, short) = view.debug_geometry_counters();
+    assert_eq!(full, 1, "Stable frame: no additional full recompute");
+    assert_eq!(short, 1, "Stable frame: one short-circuit");
+
+    // Trigger dirty via resize intent (mutates column model → sets geometry_dirty).
+    let col_id = view
+        .geometry_view()
+        .header_slots()
+        .next()
+        .unwrap()
+        .column_id;
+    view.handle_intent(&TabularIntent::Resize(ResizeIntent::Commit {
+        column_id: col_id,
+        proposed_width: 300.0,
+    }));
+
+    // Dirty flag set → full recompute.
+    view.begin_evaluation();
+    view.prepare_evaluation(COLUMN_WIDTH);
+    let (full, _) = view.debug_geometry_counters();
+    assert_eq!(
+        full, 2,
+        "Dirty flag must trigger exactly 1 additional full recompute"
+    );
+
+    // Verify stable again after dirty cleared.
+    view.begin_evaluation();
+    view.prepare_evaluation(COLUMN_WIDTH);
+    let (full, _) = view.debug_geometry_counters();
+    assert_eq!(full, 2, "After clearing dirty, no more full recomputes");
+
+    // Non-geometry dirty flags must NOT influence geometry recompute (INV-IG-3).
+    view.test_set_topology_dirty(true);
+    view.test_set_virtualization_dirty(true);
+    view.test_set_selection_dirty(true);
+
+    view.begin_evaluation();
+    view.prepare_evaluation(COLUMN_WIDTH);
+    let (full, _) = view.debug_geometry_counters();
+    assert_eq!(
+        full, 2,
+        "Non-geometry dirty flags must not trigger geometry recompute"
+    );
+}
+
+// =============================================================================
 // Epoch-Bound Access Barrier Tests (INVARIANT-6)
 // =============================================================================
 
