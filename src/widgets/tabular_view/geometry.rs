@@ -79,6 +79,18 @@ pub struct ColumnGeometryTable {
     evaluation_epoch: u64,
     /// Whether resolution has completed for this evaluation.
     resolved: bool,
+    /// Pixel-snapped available width from last resolution (for deterministic change detection).
+    last_available_width: f32,
+}
+
+/// Snap width to integer pixel grid for deterministic comparison.
+///
+/// RFC-HAL-255: Float drift in available_width must not defeat the short-circuit.
+/// Rounding to nearest integer pixel matches the layout pixel grid policy used
+/// throughout geometry resolution (all x_offsets and widths are pixel-snapped).
+#[inline]
+fn snap_width(w: f32) -> f32 {
+    w.round()
 }
 
 impl ColumnGeometryTable {
@@ -94,6 +106,7 @@ impl ColumnGeometryTable {
             model_version: 0,
             evaluation_epoch: 0,
             resolved: false,
+            last_available_width: -1.0,
         }
     }
 
@@ -239,6 +252,18 @@ impl ColumnGeometryTable {
             );
         }
 
+        // RFC-HAL-255: Model-driven short-circuit.
+        // If column model version and available width are unchanged, geometry is
+        // still valid from the previous frame — just stamp the new epoch.
+        let snapped_width = snap_width(available_width);
+        if self.resolved
+            && model.version() == self.model_version
+            && snapped_width == self.last_available_width
+        {
+            self.evaluation_epoch = evaluation_epoch;
+            return;
+        }
+
         self.entries.clear();
 
         // Collect visible columns and partition by scroll domain.
@@ -250,6 +275,7 @@ impl ColumnGeometryTable {
             self.pinned_right_count = 0;
             self.pinned_right_width = 0.0;
             self.model_version = model.version();
+            self.last_available_width = snapped_width;
             self.evaluation_epoch = evaluation_epoch;
             self.resolved = true;
             return;
@@ -394,13 +420,15 @@ impl ColumnGeometryTable {
         self.total_width = x_snapped + self.pinned_right_width;
 
         self.model_version = model.version();
+        self.last_available_width = snapped_width;
         self.evaluation_epoch = evaluation_epoch;
         self.resolved = true;
     }
 
-    /// Invalidate for new evaluation.
+    /// Explicitly invalidate geometry, forcing re-resolution on next resolve() call.
     ///
-    /// Called at the start of each layout pass to reset resolution state.
+    /// RFC-HAL-255: Called only when external conditions require forced re-resolution
+    /// (e.g., initial layout before any model version exists). NOT called per-frame.
     pub fn invalidate(&mut self) {
         self.resolved = false;
     }

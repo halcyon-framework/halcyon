@@ -2217,7 +2217,6 @@ impl Widget for TabularSubstrate {
         // RFC-HAL-164: Begin new frame
         self.evaluation_guard.begin_evaluation();
         self.evaluation_guard.enter_layout();
-        self.geometry_table.invalidate();
 
         // Process any pending intents (including sort intents)
         self.process_pending_intents();
