@@ -35,6 +35,7 @@
 //! - `listview_closed_composite_lock`: RFC-HAL-192 forbidden API source scan
 //! - `navigation_projection_boundary_guard`: RFC-HAL-246/248 projection boundary enforcement
 //! - `treeview_smoke`: TreeView skeleton validation (second substrate consumer)
+//! - `tree_substrate`: RFC-HAL-251/254 TreeSubstrate projection/expansion invariants
 
 #![cfg(test)]
 
@@ -54,4 +55,5 @@ mod navigation_projection_boundary_guard;
 // mod listview_smoke;
 pub mod oracles;
 mod tabular_substrate;
+mod tree_substrate;
 mod treeview_smoke;
