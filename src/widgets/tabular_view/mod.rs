@@ -876,7 +876,7 @@ impl TabularSubstrate {
     pub fn set_sorted_indices(&mut self, indices: Vec<usize>) {
         // INV-TV-ORDERING-PERMUTATION:
         // Must be a permutation of 0..row_count (no dupes, no out-of-range).
-        let row_count = self.body.row_model().len();
+        let row_count = self.logical_row_count();
 
         debug_assert_eq!(
             indices.len(),
@@ -2121,7 +2121,7 @@ impl TabularSubstrate {
     ///
     /// INV-ROW-ORDER-EPOCH-2: Tags sorted_indices with current base_row_order_epoch.
     fn compute_sorted_indices(&mut self) {
-        let row_count = self.body.row_model().len();
+        let row_count = self.logical_row_count();
         let tree_active = self.tree_projection.is_active();
         let tree_dirty = self.tree_projection.is_dirty();
 
@@ -2232,6 +2232,14 @@ impl TabularSubstrate {
 
         self.evaluation_guard.mark_geometry_resolved();
         self.engine_invalidation.geometry_dirty = false;
+    }
+
+    /// Logical row count — single query surface for all row count reads.
+    ///
+    /// RFC-HAL-256: Delegation stub. Currently returns body row model length.
+    /// Will be wired through RowTopologyEngine when extraction completes.
+    fn logical_row_count(&self) -> usize {
+        self.body.row_model().len()
     }
 }
 

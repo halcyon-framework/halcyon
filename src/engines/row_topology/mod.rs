@@ -56,4 +56,11 @@ impl RowTopologyEngine {
     pub(crate) fn row_count(&self) -> usize {
         0
     }
+
+    /// Logical row count (query surface for substrate delegation).
+    ///
+    /// Placeholder: returns 0 until row storage is extracted.
+    pub(crate) fn logical_row_count(&self) -> usize {
+        0
+    }
 }
