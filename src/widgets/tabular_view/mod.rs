@@ -2230,6 +2230,13 @@ impl TabularSubstrate {
     /// RFC-HAL-258: Substrate decides recompute vs epoch-stamp.
     /// No engine autonomy — all full recompute triggers are substrate-driven.
     fn resolve_geometry(&mut self, available_width: f32) {
+        // RFC-HAL-258: Topology → Virtualization invalidation invariant.
+        debug_assert!(
+            !self.engine_invalidation.topology_dirty
+                || self.engine_invalidation.virtualization_dirty,
+            "INV-HAL-258: topology_dirty requires virtualization_dirty"
+        );
+
         // RFC-HAL-258: Detect container width change → mark geometry dirty.
         let snapped = available_width.round();
         if snapped != self.engine_invalidation.last_geometry_width {
