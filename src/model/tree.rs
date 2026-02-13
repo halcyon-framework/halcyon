@@ -198,33 +198,27 @@ impl<A: TreeAdapter> Tree<A> {
             return;
         }
 
-        if let Some(id) = self.focused {
-            // Still in projection → nothing to do.
-            if self.substrate.row_index(id).is_some() {
-                return;
+        match self.focused {
+            None => {
+                // Projection non-empty but no focus → force to first visible.
+                self.focused = Some(proj[0].node_id);
             }
+            Some(id) => {
+                // Still in projection → nothing to do.
+                if self.substrate.row_index(id).is_some() {
+                    return;
+                }
 
-            // Not in projection → find nearest visible ancestor.
-            // Walk adapter topology upward using depth-based parent resolution
-            // on the *current* projection.
-            //
-            // Strategy: the old focused node had some depth. Walk the projection
-            // to find the deepest ancestor that is still visible. Since the node
-            // is no longer in projection, we use the adapter to find its parent
-            // chain and check each against the projection.
-            if let Some(ancestor) = self.find_nearest_visible_ancestor(id) {
-                self.focused = Some(ancestor);
-                return;
+                // Not in projection → find nearest visible ancestor.
+                if let Some(ancestor) = self.find_nearest_visible_ancestor(id) {
+                    self.focused = Some(ancestor);
+                    return;
+                }
+
+                // No ancestor found → clamp to first visible.
+                self.focused = Some(proj[0].node_id);
             }
-
-            // No ancestor found → clamp to first visible.
-            self.focused = Some(proj[0].node_id);
         }
-        // focused == None stays None (projection non-empty is fine, we don't force).
-        // Actually, per spec: if projection empty → None. If Some and valid → keep.
-        // If Some and invalid → revalidated above. If None and projection non-empty,
-        // that can only happen if it was None before (empty tree that got nodes added
-        // via reconcile). For now, leave None. The caller can set focus explicitly.
 
         debug_assert!(self.verify_focus_invariant());
     }
@@ -296,13 +290,15 @@ impl<A: TreeAdapter> Tree<A> {
     }
 
     /// Debug-only focus invariant check.
+    /// R5: If projection non-empty, focused must be Some and in projection.
+    ///     If projection empty, focused must be None.
     fn verify_focus_invariant(&self) -> bool {
         let proj = self.substrate.projection();
         if proj.is_empty() {
             return self.focused.is_none();
         }
         match self.focused {
-            None => true, // Allowed: focus not yet set.
+            None => false, // Forbidden: projection non-empty requires focus.
             Some(id) => self.substrate.row_index(id).is_some(),
         }
     }

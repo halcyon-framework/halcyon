@@ -461,6 +461,83 @@ fn reconcile_empties_tree() {
 }
 
 // =============================================================================
+// 6b. Focus Authority: empty → non-empty transitions
+// =============================================================================
+
+#[test]
+fn reconcile_empty_to_nonempty_sets_focus() {
+    // T1: Start empty, mutate adapter to add root, reconcile → focus set.
+    let adapter = TestAdapter::new();
+    let mut tree = Tree::new(adapter);
+
+    assert!(tree.projection().is_empty());
+    assert_eq!(tree.focused(), None);
+
+    // Add a root and bump revision.
+    tree.adapter_mut().add_root(n(100));
+    tree.adapter_mut().rev += 1;
+    tree.reconcile();
+
+    assert_eq!(tree.projection().len(), 1);
+    assert_eq!(tree.focused(), Some(n(100)));
+    assert_eq!(tree.focused_index(), Some(0));
+}
+
+#[test]
+fn reconcile_empty_to_nonempty_then_root_replacement_keeps_focus_valid() {
+    // T2: empty → non-empty → root replacement → reconcile → focus valid and non-None.
+    let adapter = TestAdapter::new();
+    let mut tree = Tree::new(adapter);
+
+    // Phase 1: empty → non-empty.
+    tree.adapter_mut().add_root(n(50));
+    tree.adapter_mut().rev += 1;
+    tree.reconcile();
+    assert_eq!(tree.focused(), Some(n(50)));
+
+    // Phase 2: replace root n(50) with n(60).
+    tree.adapter_mut().roots.retain(|&r| r != n(50));
+    tree.adapter_mut().children_map.remove(&n(50));
+    tree.adapter_mut().roots.push(n(60));
+    tree.adapter_mut().rev += 1;
+    tree.reconcile();
+
+    // n(50) gone, projection has only n(60).
+    assert_eq!(tree.projection().len(), 1);
+    assert!(tree.focused().is_some());
+    assert_eq!(tree.focused(), Some(n(60)));
+    assert_eq!(tree.focused_index(), Some(0));
+}
+
+#[test]
+fn collapse_all_deep_focus_guarantees_non_none() {
+    // T3: collapse_all from deep focused node, projection non-empty ⇒ focused non-None == root.
+    let adapter = build_standard_tree();
+    let mut tree = Tree::new(adapter);
+
+    tree.expand_all(n(1));
+    // Full tree: 1, 2, 4, 5, 3, 6, 7
+
+    // Focus on n(7) (deepest leaf).
+    tree.move_down(); // → n(2)
+    tree.move_down(); // → n(4)
+    tree.move_down(); // → n(5)
+    tree.move_down(); // → n(3)
+    tree.move_down(); // → n(6)
+    tree.move_down(); // → n(7)
+    assert_eq!(tree.focused(), Some(n(7)));
+
+    // CollapseAll from root.
+    tree.collapse_all(n(1));
+    assert_eq!(tree.projection().len(), 1);
+    assert!(
+        tree.focused().is_some(),
+        "focused must be non-None when projection non-empty"
+    );
+    assert_eq!(tree.focused(), Some(n(1)));
+}
+
+// =============================================================================
 // 7. ExpandAll/CollapseAll Preserve Deterministic Navigation
 // =============================================================================
 
