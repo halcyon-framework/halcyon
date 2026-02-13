@@ -402,6 +402,9 @@ pub struct TabularSubstrate {
 
     /// RFC-HAL-258: Engine invalidation state owned by the orchestrator.
     engine_dirty: EngineDirtyState,
+
+    /// RFC-HAL-256: Row topology engine (placeholder, not yet active).
+    row_topology: crate::engines::row_topology::RowTopologyEngine,
 }
 
 impl TabularSubstrate {
@@ -431,6 +434,7 @@ impl TabularSubstrate {
             pending_intents: Vec::new(),
             on_intent: None,
             engine_dirty: EngineDirtyState::new(),
+            row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
         }
     }
 
@@ -460,6 +464,7 @@ impl TabularSubstrate {
             pending_intents: Vec::new(),
             on_intent: None,
             engine_dirty: EngineDirtyState::new(),
+            row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
         }
     }
 
