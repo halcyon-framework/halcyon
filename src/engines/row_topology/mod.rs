@@ -65,6 +65,19 @@ impl RowTopologyEngine {
         substrate_count
     }
 
+    /// Compute the effective row count for sorted index generation.
+    ///
+    /// Passthrough: substrate injects base_row_count and tree_active flag;
+    /// topology engine sits in the decision path so future extraction can
+    /// intercept here without changing substrate code.
+    pub(crate) fn compute_sorted_row_count(
+        &self,
+        base_row_count: usize,
+        _tree_active: bool,
+    ) -> usize {
+        base_row_count
+    }
+
     /// Validate that sorted indices form a valid permutation of 0..row_count.
     ///
     /// INVARIANT-RT-6: May validate row ordering but must not mutate row storage.

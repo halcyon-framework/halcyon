@@ -2118,8 +2118,11 @@ impl TabularSubstrate {
     ///
     /// INV-ROW-ORDER-EPOCH-2: Tags sorted_indices with current base_row_order_epoch.
     fn compute_sorted_indices(&mut self) {
-        let row_count = self.logical_row_count();
+        let base_row_count = self.logical_row_count();
         let tree_active = self.tree_projection.is_active();
+        let row_count = self
+            .row_topology
+            .compute_sorted_row_count(base_row_count, tree_active);
         let tree_dirty = self.tree_projection.is_dirty();
 
         // INV-ROW-ORDER-EPOCH-2: Check if base order epoch changed (invalidates cache)
