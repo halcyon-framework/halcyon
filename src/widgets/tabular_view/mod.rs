@@ -444,6 +444,15 @@ pub struct TabularSubstrate {
     /// Monotonic counter bumped when sorted_indices is recomputed.
     /// Used by VirtualizationEngine to detect prefix-sum staleness.
     topology_version: u64,
+
+    /// Cached visible range from VirtualizationEngine.
+    /// INV-VZ-1: Computed once per frame in update_visible_range_from_scroll,
+    /// consumed by prepare_evaluation. Never recomputed during realization.
+    visible_range_cache: (usize, usize, f32),
+
+    /// Whether visible_range_cache holds a valid, unconsumed result.
+    /// Set true by update_visible_range_from_scroll, set false after realization consumes it.
+    visible_range_valid: bool,
 }
 
 impl TabularSubstrate {
@@ -476,6 +485,8 @@ impl TabularSubstrate {
             row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
             virtualization: crate::engines::virtualization::VirtualizationEngine::new(),
             topology_version: 0,
+            visible_range_cache: (0, 0, 0.0),
+            visible_range_valid: false,
         }
     }
 
@@ -508,6 +519,8 @@ impl TabularSubstrate {
             row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
             virtualization: crate::engines::virtualization::VirtualizationEngine::new(),
             topology_version: 0,
+            visible_range_cache: (0, 0, 0.0),
+            visible_range_valid: false,
         }
     }
 
@@ -816,8 +829,9 @@ impl TabularSubstrate {
         }
 
         // Step 2: Realize visible rows using sorted_indices (gated by virtualization_dirty).
-        // INV-VZ-1/VZ-3: Range computed via VirtualizationEngine (O(1) fixed / O(log N) variable).
-        // Realization iterates only the visible slice — O(visible).
+        // INV-VZ-1: Range was computed once in update_visible_range_from_scroll and cached.
+        // INV-VZ-2: Realization consumes the cached range — no recompute here.
+        // INV-VZ-3: Realization iterates only the visible slice — O(visible).
         if self
             .row_topology
             .should_realize(self.engine_invalidation.virtualization_dirty)
@@ -828,16 +842,12 @@ impl TabularSubstrate {
                 !self.sorted_indices.is_empty(),
                 "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_evaluation"
             );
-
-            let viewport_top = self.body.scroll_y();
-            let viewport_bottom = viewport_top + self.body.viewport().height;
-            let (first, last, y_offset) = self.virtualization.compute_visible_range(
-                viewport_top,
-                viewport_bottom,
-                self.body.row_model(),
-                &self.sorted_indices,
-                self.topology_version,
+            debug_assert!(
+                self.visible_range_valid,
+                "INV-VZ-1: visible_range_cache must be populated before prepare_evaluation"
             );
+
+            let (first, last, y_offset) = self.visible_range_cache;
 
             let epoch = self.evaluation_guard.evaluation_epoch();
             self.body.realize_with_range(
@@ -849,6 +859,7 @@ impl TabularSubstrate {
             );
             self.row_topology.on_realized();
             self.engine_invalidation.virtualization_dirty = false;
+            self.visible_range_valid = false;
         }
     }
 
@@ -907,15 +918,20 @@ impl TabularSubstrate {
         self.body.set_scroll_y(scroll_y);
         self.engine_invalidation.virtualization_dirty = true;
 
-        // Compute visible range via engine (O(1) fixed / O(log N) variable)
+        // Compute visible range via engine (O(1) fixed / O(log N) variable).
+        // INV-VZ-1: This is the SINGLE compute point per frame. Result is cached
+        // for consumption by prepare_evaluation — no recompute there.
         let viewport_bottom = scroll_y + self.body.viewport().height;
-        let (first, last, _) = self.virtualization.compute_visible_range(
+        let (first, last, y_offset) = self.virtualization.compute_visible_range(
             scroll_y,
             viewport_bottom,
             self.body.row_model(),
             &self.sorted_indices,
             self.topology_version,
         );
+
+        self.visible_range_cache = (first, last, y_offset);
+        self.visible_range_valid = true;
 
         self.body.update_cached_visible_range((first, last))
     }
