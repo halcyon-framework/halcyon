@@ -3226,9 +3226,13 @@ mod tests {
     fn test_visible_range_computation_matches_list_pattern() {
         // This test verifies TabularSubstrate visible range follows the List pattern:
         // visible_range = pure function of (scroll_y, viewport_height, row_heights)
+        // INV-VZ-6: Uses VirtualizationEngine as the single visible-range authority.
 
         let mut view = TabularSubstrate::new();
         view.add_column(Column::new(100.0));
+
+        // Set fixed height to 20px BEFORE adding rows (RowModel defaults to 24px)
+        view.body.row_model_mut().set_fixed_height(20.0);
 
         // 50 rows of 20px each = 1000px total content
         let row_ids: Vec<row::RowId> = (0..50).map(|_| row::RowId::new()).collect();
@@ -3241,19 +3245,34 @@ mod tests {
         view.sorted_indices = (0..50).collect();
 
         // Test 1: scroll=0 → should see rows 0-4 (first 5 rows)
-        view.body.set_scroll_y(0.0);
-        let range0 = view.body.compute_visible_range(&view.sorted_indices);
-        assert_eq!(range0.0, 0, "scroll=0: first visible should be 0");
-        assert!(range0.1 >= 5, "scroll=0: should see at least 5 rows");
+        let (first0, last0, _) = view.virtualization.compute_visible_range(
+            0.0,
+            100.0,
+            view.body.row_model(),
+            &view.sorted_indices,
+            view.topology_version,
+        );
+        assert_eq!(first0, 0, "scroll=0: first visible should be 0");
+        assert!(last0 >= 5, "scroll=0: should see at least 5 rows");
 
         // Test 2: scroll=100 (5 rows down) → should see rows 5-9
-        view.body.set_scroll_y(100.0);
-        let range100 = view.body.compute_visible_range(&view.sorted_indices);
-        assert_eq!(range100.0, 5, "scroll=100: first visible should be 5");
+        let (first100, _, _) = view.virtualization.compute_visible_range(
+            100.0,
+            200.0,
+            view.body.row_model(),
+            &view.sorted_indices,
+            view.topology_version,
+        );
+        assert_eq!(first100, 5, "scroll=100: first visible should be 5");
 
         // Test 3: scroll=900 (near bottom) → should see rows 45-49
-        view.body.set_scroll_y(900.0);
-        let range900 = view.body.compute_visible_range(&view.sorted_indices);
-        assert_eq!(range900.0, 45, "scroll=900: first visible should be 45");
+        let (first900, _, _) = view.virtualization.compute_visible_range(
+            900.0,
+            1000.0,
+            view.body.row_model(),
+            &view.sorted_indices,
+            view.topology_version,
+        );
+        assert_eq!(first900, 45, "scroll=900: first visible should be 45");
     }
 }
