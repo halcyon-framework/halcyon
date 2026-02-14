@@ -492,6 +492,11 @@ pub struct TabularSubstrate {
     /// Set by update_visible_range_from_scroll (TokenProduced) or Widget::layout (LayoutHandled).
     /// Checked by prepare_evaluation to determine token consumption vs early return.
     evaluation_mode: EvaluationMode,
+
+    /// Whether this substrate is embedded in a ListViewCore.
+    /// When true, update_visible_range_from_scroll (token path) is forbidden;
+    /// scroll sync must use set_scroll_y_from_scroll_area instead.
+    is_listview_embedded: bool,
 }
 
 impl TabularSubstrate {
@@ -527,6 +532,7 @@ impl TabularSubstrate {
             visible_range: None,
             scroll_epoch: 0,
             evaluation_mode: EvaluationMode::None,
+            is_listview_embedded: false,
         }
     }
 
@@ -562,6 +568,7 @@ impl TabularSubstrate {
             visible_range: None,
             scroll_epoch: 0,
             evaluation_mode: EvaluationMode::None,
+            is_listview_embedded: false,
         }
     }
 
@@ -945,6 +952,19 @@ impl TabularSubstrate {
         self.engine_invalidation.virtualization_dirty = false;
     }
 
+    /// Mark this substrate as embedded in a ListViewCore.
+    ///
+    /// When embedded, the token-based scroll path (update_visible_range_from_scroll)
+    /// is forbidden in debug builds. Scroll sync must use set_scroll_y_from_scroll_area.
+    pub(crate) fn set_listview_embedded(&mut self) {
+        self.is_listview_embedded = true;
+    }
+
+    /// Whether this substrate is embedded in a ListViewCore.
+    pub(crate) fn is_embedded_in_listview(&self) -> bool {
+        self.is_listview_embedded
+    }
+
     /// Layout-phase geometry resolution for embedded TabularSubstrate instances.
     ///
     /// Begins a new evaluation frame, resolves column geometry unconditionally,
@@ -1071,6 +1091,29 @@ impl TabularSubstrate {
         self.body.scroll_y()
     }
 
+    /// Non-token scroll setter for ScrollArea sync.
+    ///
+    /// Updates scroll state (body scroll_y, scroll_epoch, virtualization_dirty)
+    /// WITHOUT producing a VisibleRangeToken. The layout pass
+    /// (resolve_layout_geometry) will realize rows for the new scroll position.
+    ///
+    /// Returns true if scroll_y changed (caller should mark layout dirty).
+    ///
+    /// RFC-HAL-174 INV-174-5: Scroll during editing → Cancel.
+    pub(crate) fn set_scroll_y_from_scroll_area(&mut self, scroll_y: f32) -> bool {
+        if scroll_y == self.body.scroll_y() {
+            return false;
+        }
+        // RFC-HAL-174 INV-174-5: Scroll during editing → Cancel.
+        if self.is_editing() {
+            self.cancel_edit_for_destabilization();
+        }
+        self.body.set_scroll_y(scroll_y);
+        self.scroll_epoch += 1;
+        self.engine_invalidation.virtualization_dirty = true;
+        true
+    }
+
     /// Update visible range from external scroll offset (like List pattern).
     ///
     /// This is called by the scroll sync mechanism (post_layout_sync_scroll_to_tabular_views)
@@ -1086,6 +1129,16 @@ impl TabularSubstrate {
     ///
     /// RFC-HAL-174 INV-174-5: Scroll during editing → Cancel.
     pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            // ListView must not use token-based scroll path.
+            // ListViewBody::sync_scroll must call set_scroll_y_from_scroll_area().
+            debug_assert!(
+                !self.is_embedded_in_listview(),
+                "ListView attempted to use update_visible_range_from_scroll (token path). \
+                 This violates the single-authority layout model."
+            );
+        }
         // Handle edit destabilization
         if self.is_editing() && scroll_y != self.body.scroll_y() {
             self.cancel_edit_for_destabilization();

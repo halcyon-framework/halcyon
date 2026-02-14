@@ -755,15 +755,13 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
     /// Sync scroll position from ScrollArea to substrate.
     ///
-    /// Idempotent: skips if scroll_y matches substrate's current value.
-    /// This prevents double token production when app.rs calls sync_scroll
-    /// in both pre-layout and post-layout phases.
+    /// Uses the non-token scroll setter: updates scroll state without producing
+    /// a VisibleRangeToken. Row realization happens in resolve_layout_geometry()
+    /// during the layout pass. Returning true causes app.rs to mark layout dirty,
+    /// which guarantees resolve_layout_geometry() runs this frame.
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
         let mut core = self.core.borrow_mut();
-        if scroll_y == core.substrate.scroll_y() {
-            return false;
-        }
-        core.substrate.update_visible_range_from_scroll(scroll_y)
+        core.substrate.set_scroll_y_from_scroll_area(scroll_y)
     }
 
     /// Take requested scroll Y for focus-driven auto-scroll.

@@ -1024,8 +1024,8 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
 
     // Phase 2: For each ScrollArea, sync scroll to all descendant widgets via
     // Widget::sync_scroll trait method. This is the SINGLE scroll-sync dispatch point.
-    // List and TabularSubstrate implement sync_scroll via their body widgets, so they
-    // receive exactly one update_visible_range_from_scroll call per frame.
+    // List uses update_visible_range_from_scroll; ListViewBody uses
+    // set_scroll_y_from_scroll_area (non-token setter — layout resolves geometry).
     // CRITICAL: Must happen BEFORE layout so realization uses correct scroll_y.
     for (_scroll_id, scroll_y, content_id) in work {
         let mut to_visit = vec![content_id];

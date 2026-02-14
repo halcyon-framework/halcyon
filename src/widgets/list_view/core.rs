@@ -192,6 +192,7 @@ impl<S: DataSource> ListViewCore<S> {
 
         // Create substrate WITHOUT columns - consumer must configure via add_column().
         let mut substrate = TabularSubstrate::new();
+        substrate.set_listview_embedded();
 
         // Set fixed row height BEFORE adding rows.
         let item_height = 24.0;
