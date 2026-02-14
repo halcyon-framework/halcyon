@@ -302,6 +302,19 @@ impl EngineInvalidation {
     }
 }
 
+/// Single-use range token for cached visible range.
+///
+/// INV-VZ-30: Cached visible range is represented by Option<VisibleRangeToken>.
+/// INV-VZ-31: Range token must be consumed exactly once via take().
+/// INV-VZ-32: token.epoch == scroll_epoch required for validity.
+/// INV-VZ-33: Layout path never produces a token.
+struct VisibleRangeToken {
+    first: usize,
+    last: usize,
+    y_offset: f32,
+    epoch: u64,
+}
+
 /// TabularSubstrate widget — root abstraction for columnar views.
 ///
 /// RFC-HAL-164: TabularSubstrate is a structural coordinator, not a content container.
@@ -445,22 +458,15 @@ pub struct TabularSubstrate {
     /// Used by VirtualizationEngine to detect prefix-sum staleness.
     topology_version: u64,
 
-    /// Cached visible range from VirtualizationEngine.
-    /// INV-VZ-1: Computed once per frame in update_visible_range_from_scroll,
-    /// consumed by prepare_evaluation. Never recomputed during realization.
-    visible_range_cache: (usize, usize, f32),
-
-    /// Whether visible_range_cache holds a valid, unconsumed result.
-    /// Set true by update_visible_range_from_scroll, set false after realization consumes it.
-    visible_range_valid: bool,
+    /// Single-use cached visible range from VirtualizationEngine.
+    /// INV-VZ-30: Represented as Option<VisibleRangeToken>.
+    /// INV-VZ-31: Consumed exactly once via take() in prepare_evaluation.
+    /// INV-VZ-33: Layout path never produces a token.
+    visible_range: Option<VisibleRangeToken>,
 
     /// Monotonic scroll epoch. Incremented on every scroll_y mutation.
-    /// INV-VZ-21: range_epoch must equal scroll_epoch for cached range to be valid.
+    /// INV-VZ-32: token.epoch must equal scroll_epoch for validity.
     scroll_epoch: u64,
-
-    /// Epoch at which visible_range_cache was computed.
-    /// INV-VZ-23: Stale cached range is impossible when range_epoch != scroll_epoch.
-    range_epoch: u64,
 }
 
 impl TabularSubstrate {
@@ -493,10 +499,8 @@ impl TabularSubstrate {
             row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
             virtualization: crate::engines::virtualization::VirtualizationEngine::new(),
             topology_version: 0,
-            visible_range_cache: (0, 0, 0.0),
-            visible_range_valid: false,
+            visible_range: None,
             scroll_epoch: 0,
-            range_epoch: 0,
         }
     }
 
@@ -529,10 +533,8 @@ impl TabularSubstrate {
             row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
             virtualization: crate::engines::virtualization::VirtualizationEngine::new(),
             topology_version: 0,
-            visible_range_cache: (0, 0, 0.0),
-            visible_range_valid: false,
+            visible_range: None,
             scroll_epoch: 0,
-            range_epoch: 0,
         }
     }
 
@@ -841,8 +843,8 @@ impl TabularSubstrate {
         }
 
         // Step 2: Realize visible rows using sorted_indices (gated by virtualization_dirty).
-        // INV-VZ-20: Range was computed once in update_visible_range_from_scroll and cached.
-        // INV-VZ-21: range_epoch == scroll_epoch guarantees range matches current scroll_y.
+        // INV-VZ-30: Range token consumed exactly once via take().
+        // INV-VZ-32: token.epoch == scroll_epoch guarantees range matches current scroll_y.
         // INV-VZ-3: Realization iterates only the visible slice — O(visible).
         if self
             .row_topology
@@ -854,29 +856,29 @@ impl TabularSubstrate {
                 !self.sorted_indices.is_empty(),
                 "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_evaluation"
             );
-            debug_assert!(
-                self.visible_range_valid,
-                "INV-VZ-22: visible_range_cache must be populated before prepare_evaluation"
-            );
-            debug_assert_eq!(
-                self.range_epoch, self.scroll_epoch,
-                "INV-VZ-21: cached range (epoch {}) is stale vs scroll (epoch {})",
-                self.range_epoch, self.scroll_epoch
+
+            // INV-VZ-31: Consume the token exactly once. Panics if no token was produced.
+            let token = self.visible_range.take().expect(
+                "INV-VZ-31: visible_range token must be produced before prepare_evaluation consumes it",
             );
 
-            let (first, last, y_offset) = self.visible_range_cache;
+            // INV-VZ-32: Token epoch must match current scroll epoch.
+            debug_assert_eq!(
+                token.epoch, self.scroll_epoch,
+                "INV-VZ-32: token epoch ({}) is stale vs scroll epoch ({})",
+                token.epoch, self.scroll_epoch
+            );
 
             let epoch = self.evaluation_guard.evaluation_epoch();
             self.body.realize_with_range(
                 GeometryView::new(&self.geometry_table, epoch),
                 &self.sorted_indices,
-                first,
-                last,
-                y_offset,
+                token.first,
+                token.last,
+                token.y_offset,
             );
             self.row_topology.on_realized();
             self.engine_invalidation.virtualization_dirty = false;
-            self.visible_range_valid = false;
         }
     }
 
@@ -949,9 +951,13 @@ impl TabularSubstrate {
             self.topology_version,
         );
 
-        self.visible_range_cache = (first, last, y_offset);
-        self.visible_range_valid = true;
-        self.range_epoch = self.scroll_epoch;
+        // INV-VZ-30: Store as single-use token with current scroll epoch.
+        self.visible_range = Some(VisibleRangeToken {
+            first,
+            last,
+            y_offset,
+            epoch: self.scroll_epoch,
+        });
 
         self.body.update_cached_visible_range((first, last))
     }
@@ -2519,8 +2525,7 @@ impl Widget for TabularSubstrate {
 
         // RFC-HAL-171: Realize with sorted order via VirtualizationEngine.
         // INV-VZ-10: No linear scan from row 0 — engine provides O(1)/O(log N) range.
-        // INV-VZ-22: Layout path computes and consumes range immediately.
-        // Does NOT leave visible_range_valid = true — no stale cache across frames.
+        // INV-VZ-33: Layout path computes and consumes range immediately — never produces a token.
         self.row_guard.unlock();
         let viewport_top = self.body.scroll_y();
         let viewport_bottom = viewport_top + body_height;
@@ -2531,7 +2536,6 @@ impl Widget for TabularSubstrate {
             &self.sorted_indices,
             self.topology_version,
         );
-        self.range_epoch = self.scroll_epoch;
         self.body.realize_with_range(
             GeometryView::new(&self.geometry_table, epoch),
             &self.sorted_indices,
