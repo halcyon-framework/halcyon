@@ -1944,8 +1944,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                     );
 
                                     // Mark Body dirty so it re-resolves geometry with new column width.
-                                    // INV-RESIZE-LAYOUT: Body.layout() calls begin_evaluation +
-                                    // prepare_evaluation which re-resolves geometry from preferred_width.
+                                    // INV-RESIZE-LAYOUT: Body.layout() calls resolve_layout_geometry
+                                    // which re-resolves column geometry from preferred_width.
                                     if let Some(body_id) = self.core.borrow().body_widget_id {
                                         cx.invalidate_layout_by_id(body_id);
                                     }

@@ -945,6 +945,98 @@ impl TabularSubstrate {
         self.engine_invalidation.virtualization_dirty = false;
     }
 
+    /// Layout-phase geometry resolution for embedded TabularSubstrate instances.
+    ///
+    /// Begins a new evaluation frame, resolves column geometry unconditionally,
+    /// projects header, and realizes visible rows from the body's current scroll
+    /// state and viewport.
+    ///
+    /// Called by wrapper layouts (ListViewBody) to guarantee geometry is resolved
+    /// before any paint-phase reads (geometry_view, header_slots, etc.).
+    ///
+    /// Layout phase = resolution phase. No geometry reads may occur until this
+    /// has run. This method also drains any pre-existing VisibleRangeToken to
+    /// prevent INV-VZ-34 in subsequent frames.
+    pub(crate) fn resolve_layout_geometry(&mut self, available_width: f32) {
+        // RFC-HAL-164: Begin new evaluation frame.
+        self.evaluation_guard.begin_evaluation();
+        self.evaluation_guard.enter_layout();
+
+        // Process any pending intents (including sort intents).
+        self.process_pending_intents();
+
+        // RFC-HAL-171/172: Lock RowModel mutation when sort or tree is active.
+        let projection_active = self.sort_state.is_active()
+            || self.sort_state.is_dirty()
+            || self.tree_projection.is_active()
+            || self.tree_projection.is_dirty();
+        if projection_active {
+            self.sort_guard.begin_sort_processing();
+        }
+
+        // RFC-HAL-171: Compute sorted indices if needed.
+        self.compute_sorted_indices();
+
+        // RFC-HAL-168: Resolve column geometry — unconditional, no conditional
+        // based on virtualization or dirty flags.
+        self.resolve_geometry(available_width);
+
+        // RFC-HAL-166: Project header cells from resolved geometry.
+        let epoch = self.evaluation_guard.evaluation_epoch();
+        self.column_guard.lock();
+        self.header
+            .project(GeometryView::new(&self.geometry_table, epoch));
+        self.column_guard.unlock();
+
+        // Layout owns realization this frame. Discard any pre-existing token
+        // from scroll sync to prevent INV-VZ-34 on next frame.
+        self.evaluation_mode = EvaluationMode::LayoutHandled;
+        drop(self.visible_range.take());
+
+        // RFC-HAL-167: Realize visible rows from body's current scroll state.
+        // Body viewport was set by parent widget (ListView::layout) before this runs.
+        self.row_guard.unlock();
+        let body_height = self.body.viewport().height;
+        let viewport_top = self.body.scroll_y();
+        let viewport_bottom = viewport_top + body_height;
+        let (first, last, y_offset) = self.virtualization.compute_visible_range(
+            viewport_top,
+            viewport_bottom,
+            self.body.row_model(),
+            &self.sorted_indices,
+            self.topology_version,
+        );
+        self.body.realize_with_range(
+            GeometryView::new(&self.geometry_table, epoch),
+            &self.sorted_indices,
+            first,
+            last,
+            y_offset,
+        );
+
+        // RFC-HAL-172: Apply tree indentation to first column cell content rects.
+        if self.tree_projection.is_active() {
+            if let Some(first_col) = self.column_model.visible_columns().next() {
+                self.body.apply_tree_indentation(
+                    &self.tree_projection,
+                    first_col.id,
+                    TREE_INDENT_STEP,
+                );
+            }
+        }
+
+        self.row_guard.lock();
+
+        // RFC-HAL-171/172: End sort processing.
+        if projection_active {
+            self.sort_guard.end_sort_processing();
+        }
+        debug_assert!(
+            !self.sort_guard.is_sort_processing(),
+            "RFC-HAL-171: SortProcessingGuard stuck in locked state after layout"
+        );
+    }
+
     // =========================================================================
     // Scroll Control (RFC-HAL-168)
     // =========================================================================

@@ -184,13 +184,19 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     ) -> LayoutResult {
         let available_width = constraints.max_width;
 
-        // Body reads substrate state. Realization authority belongs to TabularSubstrate
-        // (via Widget::layout or token path). ListViewBody must not trigger evaluation.
+        // RFC-HAL-168: Invoke TabularSubstrate layout-phase geometry resolution.
+        // This begins a new evaluation frame, resolves column geometry unconditionally,
+        // projects header, and realizes visible rows. Guarantees geometry is available
+        // for all subsequent paint reads (geometry_view, header_slots, etc.).
+        // Layout phase = resolution phase — structurally guaranteed, not incidental.
+        {
+            let mut core = self.core.borrow_mut();
+            core.substrate.resolve_layout_geometry(available_width);
+        }
+
+        // Read resolved state for layout result.
         let core = self.core.borrow();
         let content_height = core.substrate.body().content_height();
-
-        // Return size: fill width, content height for scrolling.
-        // content_size reports total column width so ScrollArea knows about horizontal overflow.
         let total_width = core.substrate.content_width();
         let size = Size::new(available_width, content_height);
         let content_size = Size::new(total_width, content_height);
