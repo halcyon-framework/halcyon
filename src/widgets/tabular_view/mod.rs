@@ -319,6 +319,22 @@ struct VisibleRangeToken {
     _no_copy_no_clone: UnsafeCell<()>,
 }
 
+/// Per-frame evaluation mode — tracks which path owns realization authority.
+///
+/// Exactly one of these must be set per frame:
+/// - `TokenProduced`: scroll sync produced a token; `prepare_evaluation` consumes it.
+/// - `LayoutHandled`: Widget::layout computed and realized range directly.
+/// - `None`: No realization path ran — contract violation if realization is needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EvaluationMode {
+    /// No realization path has run this frame.
+    None,
+    /// Scroll sync produced a VisibleRangeToken for prepare_evaluation to consume.
+    TokenProduced,
+    /// Widget::layout handled realization directly; prepare_evaluation must skip.
+    LayoutHandled,
+}
+
 /// TabularSubstrate widget — root abstraction for columnar views.
 ///
 /// RFC-HAL-164: TabularSubstrate is a structural coordinator, not a content container.
@@ -471,6 +487,11 @@ pub struct TabularSubstrate {
     /// Monotonic scroll epoch. Incremented on every scroll_y mutation.
     /// INV-VZ-32: token.epoch must equal scroll_epoch for validity.
     scroll_epoch: u64,
+
+    /// Per-frame evaluation mode — which path owns realization authority.
+    /// Set by update_visible_range_from_scroll (TokenProduced) or Widget::layout (LayoutHandled).
+    /// Checked by prepare_evaluation to determine token consumption vs early return.
+    evaluation_mode: EvaluationMode,
 }
 
 impl TabularSubstrate {
@@ -505,6 +526,7 @@ impl TabularSubstrate {
             topology_version: 0,
             visible_range: None,
             scroll_epoch: 0,
+            evaluation_mode: EvaluationMode::None,
         }
     }
 
@@ -539,6 +561,7 @@ impl TabularSubstrate {
             topology_version: 0,
             visible_range: None,
             scroll_epoch: 0,
+            evaluation_mode: EvaluationMode::None,
         }
     }
 
@@ -854,19 +877,35 @@ impl TabularSubstrate {
             .row_topology
             .should_realize(self.engine_invalidation.virtualization_dirty)
         {
-            // INV-VZ-31: Consume the token exactly once. Panics if no token was produced.
-            let token = self.visible_range.take().expect(
-                "INV-VZ-31: visible_range token must be produced before prepare_evaluation consumes it",
-            );
+            match self.evaluation_mode {
+                EvaluationMode::TokenProduced => {
+                    // INV-VZ-31: Consume the token exactly once. Panics if no token was produced.
+                    let token = self.visible_range.take().expect(
+                        "INV-VZ-31: visible_range token must be produced before prepare_evaluation consumes it",
+                    );
 
-            // INV-VZ-32: Token epoch must match current scroll epoch.
-            debug_assert_eq!(
-                token.epoch, self.scroll_epoch,
-                "INV-VZ-32: token epoch ({}) is stale vs scroll epoch ({})",
-                token.epoch, self.scroll_epoch
-            );
+                    // INV-VZ-32: Token epoch must match current scroll epoch.
+                    debug_assert_eq!(
+                        token.epoch, self.scroll_epoch,
+                        "INV-VZ-32: token epoch ({}) is stale vs scroll epoch ({})",
+                        token.epoch, self.scroll_epoch
+                    );
 
-            self.prepare_evaluation_core(token.first, token.last, token.y_offset);
+                    self.prepare_evaluation_core(token.first, token.last, token.y_offset);
+                }
+                EvaluationMode::LayoutHandled => {
+                    // Layout already computed and realized the visible range this frame.
+                    // Nothing to do — realization authority was exercised by Widget::layout.
+                    return;
+                }
+                EvaluationMode::None => {
+                    panic!(
+                        "INV-VZ-31: No realization path ran this frame. \
+                         Neither scroll sync (TokenProduced) nor Widget::layout (LayoutHandled) \
+                         set evaluation_mode before prepare_evaluation was called."
+                    );
+                }
+            }
         }
     }
 
@@ -977,6 +1016,8 @@ impl TabularSubstrate {
             epoch: self.scroll_epoch,
             _no_copy_no_clone: UnsafeCell::new(()),
         });
+
+        self.evaluation_mode = EvaluationMode::TokenProduced;
 
         self.body.update_cached_visible_range((first, last))
     }
@@ -2545,7 +2586,8 @@ impl Widget for TabularSubstrate {
         // RFC-HAL-171: Realize with sorted order via VirtualizationEngine.
         // INV-VZ-10: No linear scan from row 0 — engine provides O(1)/O(log N) range.
         // INV-VZ-33: Layout path computes and consumes range immediately — never produces a token.
-        // Drain any pre-existing token from sync_scroll; layout supersedes it with fresh computation.
+        // Layout owns realization this frame. Discard any pre-existing token from sync_scroll.
+        self.evaluation_mode = EvaluationMode::LayoutHandled;
         drop(self.visible_range.take());
         self.row_guard.unlock();
         let viewport_top = self.body.scroll_y();
