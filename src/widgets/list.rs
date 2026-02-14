@@ -874,10 +874,8 @@ impl Widget for List {
         self.tabular
             .set_body_viewport(RectF::new(0.0, 0.0, width, self.viewport_height));
 
-        // Trigger row realization for the current viewport.
-        // prepare_evaluation guards geometry resolution (won't re-resolve if already done).
-        // Realization updates realized_rows() for paint.
-        self.tabular.prepare_evaluation(width);
+        // Realization authority belongs to TabularSubstrate (Widget::layout or token path).
+        // List must not trigger evaluation directly.
 
         // layout_bounds = viewport height, content_size = full content height.
         // ScrollArea uses content_size for scroll extent calculation.

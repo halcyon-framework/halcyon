@@ -727,6 +727,18 @@ impl TabularSubstrate {
         )
     }
 
+    /// Check if column geometry is resolved for the current evaluation epoch.
+    ///
+    /// Read-only predicate — does not cause resolution or mutate state.
+    /// Used by wrapper widgets to gate geometry reads (e.g., separator_hit_bands)
+    /// so they never access geometry before TabularSubstrate::layout() resolves it.
+    pub(crate) fn geometry_resolved_for_current_epoch(&self) -> bool {
+        self.geometry_table.is_resolved()
+            && !self
+                .geometry_table
+                .is_stale(self.evaluation_guard.evaluation_epoch())
+    }
+
     /// Get total content width.
     pub fn content_width(&self) -> f32 {
         if self.geometry_table.is_resolved() {

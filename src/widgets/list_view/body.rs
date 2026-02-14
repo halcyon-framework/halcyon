@@ -184,17 +184,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     ) -> LayoutResult {
         let available_width = constraints.max_width;
 
-        // Begin new evaluation epoch and prepare substrate.
-        // INV-RESIZE-GEOMETRY-EPOCH: Column width changes via handle_intent require
-        // begin_evaluation() to reset geometry_resolved flag before prepare_evaluation
-        // can re-resolve. These MUST be called together before any geometry reads.
-        {
-            let mut core = self.core.borrow_mut();
-            core.substrate.begin_evaluation();
-            core.substrate.prepare_evaluation(available_width);
-        }
-
-        // Body fills available width, content height from substrate.
+        // Body reads substrate state. Realization authority belongs to TabularSubstrate
+        // (via Widget::layout or token path). ListViewBody must not trigger evaluation.
         let core = self.core.borrow();
         let content_height = core.substrate.body().content_height();
 
@@ -784,6 +775,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     /// content-space positions.
     fn separator_hit_bands(&self) -> Option<Vec<f32>> {
         let core = self.core.borrow();
+        // Guard: geometry must be resolved for the current epoch before reads.
+        // Post-layout sync may call this before TabularSubstrate::layout() has run.
+        if !core.substrate.geometry_resolved_for_current_epoch() {
+            return None;
+        }
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()
