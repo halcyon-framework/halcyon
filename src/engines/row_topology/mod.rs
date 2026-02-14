@@ -78,6 +78,20 @@ impl RowTopologyEngine {
         base_row_count
     }
 
+    /// Whether the viewport should be realized this frame.
+    ///
+    /// Passthrough: returns the virtualization_dirty flag as-is.
+    /// Structural anchor for future ownership of realization gating.
+    pub(crate) fn should_realize(&self, virtualization_dirty: bool) -> bool {
+        virtualization_dirty
+    }
+
+    /// Post-realization hook.
+    ///
+    /// No-op: exists as structural anchor for future ownership.
+    /// Will eventually track realization state within the engine.
+    pub(crate) fn on_realized(&mut self) {}
+
     /// Validate that sorted indices form a valid permutation of 0..row_count.
     ///
     /// INVARIANT-RT-6: May validate row ordering but must not mutate row storage.

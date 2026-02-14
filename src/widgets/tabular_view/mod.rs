@@ -810,7 +810,10 @@ impl TabularSubstrate {
         }
 
         // Step 2: Realize visible rows using sorted_indices (gated by virtualization_dirty).
-        if self.engine_invalidation.virtualization_dirty {
+        if self
+            .row_topology
+            .should_realize(self.engine_invalidation.virtualization_dirty)
+        {
             // INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
             // INV-TS-ORDERING-NONEMPTY: Must have ordering to realize.
             debug_assert!(
@@ -822,6 +825,7 @@ impl TabularSubstrate {
                 GeometryView::new(&self.geometry_table, epoch),
                 &self.sorted_indices,
             );
+            self.row_topology.on_realized();
             self.engine_invalidation.virtualization_dirty = false;
         }
     }
