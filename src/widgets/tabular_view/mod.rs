@@ -58,6 +58,8 @@ pub mod tree;
 pub mod tree_paint;
 pub mod view_config;
 
+use std::cell::UnsafeCell;
+
 use guards::{ColumnModelGuard, EvaluationPhaseGuard, RowModelGuard, SortProcessingGuard};
 use sort::compute_sorted_order;
 
@@ -313,6 +315,7 @@ struct VisibleRangeToken {
     last: usize,
     y_offset: f32,
     epoch: u64,
+    _no_copy_no_clone: UnsafeCell<()>,
 }
 
 /// TabularSubstrate widget — root abstraction for columnar views.
@@ -957,6 +960,7 @@ impl TabularSubstrate {
             last,
             y_offset,
             epoch: self.scroll_epoch,
+            _no_copy_no_clone: UnsafeCell::new(()),
         });
 
         self.body.update_cached_visible_range((first, last))
