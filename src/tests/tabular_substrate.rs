@@ -841,13 +841,25 @@ fn geometry_isolation_reorder_triggers() {
 /// - After clearing dirty, stable again
 /// - Non-geometry dirty flags (topology, virtualization, selection) do NOT
 ///   influence geometry recompute
+///
+/// RFC-HAL-257 alignment: each frame drives the full evaluation protocol
+/// (begin → resolve geometry → produce token → prepare_evaluation) so that
+/// EvaluationMode is never None when prepare_evaluation checks it.
 #[test]
 fn invalidation_graph_geometry_requires_dirty_flag() {
     let (mut view, _row_ids) = create_substrate();
 
+    // Helper: drive one full evaluation frame via the token path.
+    fn eval_frame(view: &mut TabularSubstrate, width: f32) {
+        view.test_begin_evaluation();
+        view.test_resolve_geometry(width);
+        let scroll_y = view.body_ref().scroll_y();
+        let _ = view.update_visible_range_from_scroll(scroll_y);
+        view.prepare_evaluation(width);
+    }
+
     // Initial frame: geometry_dirty starts true → full recompute.
-    view.begin_evaluation();
-    view.prepare_evaluation(COLUMN_WIDTH);
+    eval_frame(&mut view, COLUMN_WIDTH);
     let (full, short) = view.debug_geometry_counters();
     assert_eq!(
         full, 1,
@@ -856,8 +868,7 @@ fn invalidation_graph_geometry_requires_dirty_flag() {
     assert_eq!(short, 0, "No short-circuits on first resolve");
 
     // Stable frame: dirty flag cleared, same width → short-circuit.
-    view.begin_evaluation();
-    view.prepare_evaluation(COLUMN_WIDTH);
+    eval_frame(&mut view, COLUMN_WIDTH);
     let (full, short) = view.debug_geometry_counters();
     assert_eq!(full, 1, "Stable frame: no additional full recompute");
     assert_eq!(short, 1, "Stable frame: one short-circuit");
@@ -875,8 +886,7 @@ fn invalidation_graph_geometry_requires_dirty_flag() {
     }));
 
     // Dirty flag set → full recompute.
-    view.begin_evaluation();
-    view.prepare_evaluation(COLUMN_WIDTH);
+    eval_frame(&mut view, COLUMN_WIDTH);
     let (full, _) = view.debug_geometry_counters();
     assert_eq!(
         full, 2,
@@ -884,8 +894,7 @@ fn invalidation_graph_geometry_requires_dirty_flag() {
     );
 
     // Verify stable again after dirty cleared.
-    view.begin_evaluation();
-    view.prepare_evaluation(COLUMN_WIDTH);
+    eval_frame(&mut view, COLUMN_WIDTH);
     let (full, _) = view.debug_geometry_counters();
     assert_eq!(full, 2, "After clearing dirty, no more full recomputes");
 
@@ -894,8 +903,7 @@ fn invalidation_graph_geometry_requires_dirty_flag() {
     view.test_set_virtualization_dirty(true);
     view.test_set_selection_dirty(true);
 
-    view.begin_evaluation();
-    view.prepare_evaluation(COLUMN_WIDTH);
+    eval_frame(&mut view, COLUMN_WIDTH);
     let (full, _) = view.debug_geometry_counters();
     assert_eq!(
         full, 2,
@@ -928,12 +936,19 @@ fn geometry_barrier_panics_before_resolve() {
 /// Proves the substrate gate works: clean frames use stamp_epoch() (short-circuit),
 /// not resolve() (full recompute). The short_circuit_count increments while
 /// full_resolve_count stays at 1.
+///
+/// RFC-HAL-257 alignment: each frame drives the full evaluation protocol
+/// (begin → resolve geometry → produce token → prepare_evaluation) so that
+/// EvaluationMode is never None when prepare_evaluation checks it.
 #[test]
 fn stable_frame_stamps_epoch_not_full_recompute() {
     let (mut view, _row_ids) = create_substrate();
 
     // First frame: geometry_dirty starts true → full recompute.
     view.test_begin_evaluation();
+    view.test_resolve_geometry(COLUMN_WIDTH);
+    let scroll_y = view.body_ref().scroll_y();
+    let _ = view.update_visible_range_from_scroll(scroll_y);
     view.prepare_evaluation(COLUMN_WIDTH);
 
     let (full, short) = view.debug_geometry_counters();
@@ -945,6 +960,9 @@ fn stable_frame_stamps_epoch_not_full_recompute() {
 
     // Second frame: no mutations, same width → clean path (stamp_epoch).
     view.test_begin_evaluation();
+    view.test_resolve_geometry(COLUMN_WIDTH);
+    let scroll_y = view.body_ref().scroll_y();
+    let _ = view.update_visible_range_from_scroll(scroll_y);
     view.prepare_evaluation(COLUMN_WIDTH);
 
     let (full, short) = view.debug_geometry_counters();
@@ -956,4 +974,135 @@ fn stable_frame_stamps_epoch_not_full_recompute() {
         short, 1,
         "Second frame must stamp epoch via short-circuit path"
     );
+}
+
+// =============================================================================
+// RFC-HAL-257: Token Overwrite + Embedded Scroll Discipline Regression Tests
+// =============================================================================
+
+/// Test 1: Embedded ListView scroll does not produce tokens.
+///
+/// Construct a ListView-embedded substrate, call set_scroll_y_from_scroll_area
+/// repeatedly with changing scroll_y. Assert:
+/// - no panic
+/// - visible_range remains None after each scroll
+/// - virtualization_dirty becomes true when scroll changes
+#[test]
+fn embedded_scroll_does_not_produce_tokens() {
+    let (mut view, _row_ids) = create_substrate();
+    view.set_listview_embedded();
+
+    // Initial realize to establish baseline.
+    realize(&mut view);
+
+    // Scroll to several positions via the non-token setter.
+    for scroll_y in [100.0, 250.0, 0.0, 500.0, 100.0] {
+        let changed = view.set_scroll_y_from_scroll_area(scroll_y);
+
+        // Token must never be produced by the non-token path.
+        assert!(
+            !view.test_has_visible_range_token(),
+            "set_scroll_y_from_scroll_area must not produce a VisibleRangeToken (scroll_y={scroll_y})"
+        );
+
+        // virtualization_dirty must be set when scroll changes.
+        if changed {
+            assert!(
+                view.test_is_virtualization_dirty(),
+                "virtualization_dirty must be true after scroll change (scroll_y={scroll_y})"
+            );
+        }
+
+        // Simulate the layout pass that would follow (resets dirty flags).
+        realize(&mut view);
+    }
+
+    // Same scroll value should not change anything.
+    let changed = view.set_scroll_y_from_scroll_area(100.0);
+    assert!(!changed, "Same scroll_y must return false");
+    assert!(
+        !view.test_has_visible_range_token(),
+        "No token produced even on no-change scroll"
+    );
+}
+
+/// Test 2: resolve_layout_geometry drains any stale token.
+///
+/// Force a token into visible_range on a non-embedded substrate, then
+/// flip to embedded and call resolve_layout_geometry. Assert it drains
+/// the token (visible_range is None afterward) without panic.
+#[test]
+fn resolve_layout_geometry_drains_stale_token() {
+    let (mut view, _row_ids) = create_substrate();
+
+    // Phase 1: Produce a token via the non-embedded token path.
+    view.test_begin_evaluation();
+    view.test_resolve_geometry(COLUMN_WIDTH);
+    let _ = view.update_visible_range_from_scroll(0.0);
+    assert!(
+        view.test_has_visible_range_token(),
+        "Token must be present after update_visible_range_from_scroll"
+    );
+
+    // Phase 2: Now mark as embedded and call resolve_layout_geometry.
+    // This simulates the "stale token from previous frame" scenario.
+    view.set_listview_embedded();
+    view.resolve_layout_geometry(COLUMN_WIDTH);
+
+    // Token must be drained.
+    assert!(
+        !view.test_has_visible_range_token(),
+        "resolve_layout_geometry must drain any pre-existing token"
+    );
+
+    // Rows must be realized (not empty).
+    assert!(
+        !view.body_ref().realized_rows().is_empty(),
+        "resolve_layout_geometry must realize rows"
+    );
+}
+
+/// Test 3: Standalone token path produces, consumes, and realizes.
+///
+/// Create a standalone TabularSubstrate (not embedded), call
+/// update_visible_range_from_scroll once, then prepare_evaluation.
+/// Assert token is consumed (visible_range None after) and rows are realized.
+#[test]
+fn standalone_token_path_produces_consumes_realizes() {
+    let (mut view, _row_ids) = create_substrate();
+    assert!(!view.is_embedded_in_listview(), "Must not be embedded");
+
+    // Frame 1: Initial realize via direct path.
+    realize(&mut view);
+
+    // Frame 2: Token path — scroll sync then prepare_evaluation.
+    view.test_begin_evaluation();
+    view.test_resolve_geometry(COLUMN_WIDTH);
+
+    // Produce token.
+    let changed = view.update_visible_range_from_scroll(200.0);
+    assert!(changed, "Scroll to new position must return true");
+    assert!(
+        view.test_has_visible_range_token(),
+        "Token must be present after update_visible_range_from_scroll"
+    );
+
+    // Consume token via prepare_evaluation.
+    view.prepare_evaluation(COLUMN_WIDTH);
+    assert!(
+        !view.test_has_visible_range_token(),
+        "Token must be consumed after prepare_evaluation"
+    );
+
+    // Rows must be realized.
+    assert!(
+        !view.body_ref().realized_rows().is_empty(),
+        "prepare_evaluation must realize rows"
+    );
+
+    // Frame 3: Same scroll position — no change.
+    view.test_begin_evaluation();
+    view.test_resolve_geometry(COLUMN_WIDTH);
+    let changed2 = view.update_visible_range_from_scroll(200.0);
+    assert!(!changed2, "Same scroll position must not report change");
 }

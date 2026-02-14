@@ -2679,6 +2679,16 @@ impl TabularSubstrate {
     pub(crate) fn test_set_selection_dirty(&mut self, dirty: bool) {
         self.engine_invalidation.selection_dirty = dirty;
     }
+
+    /// Test accessor: check if a VisibleRangeToken is pending.
+    pub(crate) fn test_has_visible_range_token(&self) -> bool {
+        self.visible_range.is_some()
+    }
+
+    /// Test accessor: read virtualization_dirty flag.
+    pub(crate) fn test_is_virtualization_dirty(&self) -> bool {
+        self.engine_invalidation.virtualization_dirty
+    }
 }
 
 impl WidgetDowncast for TabularSubstrate {
