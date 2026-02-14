@@ -760,7 +760,6 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     /// Called by ScrollArea when scroll position changes.
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
         let mut core = self.core.borrow_mut();
-        core.substrate.set_scroll_y(scroll_y);
         core.substrate.update_visible_range_from_scroll(scroll_y)
     }
 

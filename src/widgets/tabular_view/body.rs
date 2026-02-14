@@ -347,6 +347,75 @@ impl BodyDomain {
             .extend(self.realized_cells.iter().map(project_from_cell));
     }
 
+    /// Realize rows for a pre-computed visible range with sorted order.
+    ///
+    /// O(visible) only — no search phase. The range [first..last_exclusive)
+    /// and y_offset_at_first are provided by VirtualizationEngine.
+    ///
+    /// INV-VZ-3: Touches only the visible slice of sorted_indices.
+    pub fn realize_with_range(
+        &mut self,
+        geometry: GeometryView<'_>,
+        sorted_indices: &[usize],
+        first: usize,
+        last_exclusive: usize,
+        y_offset_at_first: f32,
+    ) {
+        self.realized_rows.clear();
+        self.realized_cells.clear();
+        self.content_projections.clear();
+
+        if self.row_model.is_empty() || geometry.is_empty() || sorted_indices.is_empty() {
+            return;
+        }
+
+        if first >= last_exclusive || first >= sorted_indices.len() {
+            return;
+        }
+
+        let end = last_exclusive.min(sorted_indices.len());
+        let row_count = self.row_model.len();
+
+        debug_assert!(
+            sorted_indices[first..end]
+                .iter()
+                .all(|&idx| idx < row_count),
+            "realize_with_range: sorted_indices contains out-of-range index (row_count={})",
+            row_count
+        );
+
+        let slots: Vec<_> = geometry.body_slots().collect();
+
+        let mut y_offset = y_offset_at_first;
+        for &row_index in &sorted_indices[first..end] {
+            let row_id = self.row_model.get(row_index).unwrap();
+            let row_height = self.row_model.height_at(row_index);
+
+            self.realized_rows
+                .push(RowProjection::new(row_id, row_index, y_offset, row_height));
+
+            for slot in &slots {
+                let cell_rect =
+                    RectF::new(slot.x, y_offset + self.viewport.y, slot.width, row_height);
+                self.realized_cells
+                    .push(CellProjection::new(row_id, slot.column_id, cell_rect));
+            }
+
+            y_offset += row_height;
+        }
+
+        self.content_projections
+            .extend(self.realized_cells.iter().map(project_from_cell));
+    }
+
+    /// Update cached visible range from a pre-computed value.
+    /// Returns true if the range changed.
+    pub fn update_cached_visible_range(&mut self, new_range: (usize, usize)) -> bool {
+        let changed = new_range != self.cached_visible_range;
+        self.cached_visible_range = new_range;
+        changed
+    }
+
     /// Compute total content height for sorted order.
     ///
     /// For fixed-height rows this is the same as natural order.

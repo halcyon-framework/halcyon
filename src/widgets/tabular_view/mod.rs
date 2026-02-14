@@ -440,6 +440,10 @@ pub struct TabularSubstrate {
 
     /// RFC-HAL-257: Virtualization engine (placeholder, not yet active).
     virtualization: crate::engines::virtualization::VirtualizationEngine,
+
+    /// Monotonic counter bumped when sorted_indices is recomputed.
+    /// Used by VirtualizationEngine to detect prefix-sum staleness.
+    topology_version: u64,
 }
 
 impl TabularSubstrate {
@@ -471,6 +475,7 @@ impl TabularSubstrate {
             engine_invalidation: EngineInvalidation::new(),
             row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
             virtualization: crate::engines::virtualization::VirtualizationEngine::new(),
+            topology_version: 0,
         }
     }
 
@@ -502,6 +507,7 @@ impl TabularSubstrate {
             engine_invalidation: EngineInvalidation::new(),
             row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
             virtualization: crate::engines::virtualization::VirtualizationEngine::new(),
+            topology_version: 0,
         }
     }
 
@@ -810,6 +816,8 @@ impl TabularSubstrate {
         }
 
         // Step 2: Realize visible rows using sorted_indices (gated by virtualization_dirty).
+        // INV-VZ-1/VZ-3: Range computed via VirtualizationEngine (O(1) fixed / O(log N) variable).
+        // Realization iterates only the visible slice — O(visible).
         if self
             .row_topology
             .should_realize(self.engine_invalidation.virtualization_dirty)
@@ -820,10 +828,24 @@ impl TabularSubstrate {
                 !self.sorted_indices.is_empty(),
                 "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_evaluation"
             );
+
+            let viewport_top = self.body.scroll_y();
+            let viewport_bottom = viewport_top + self.body.viewport().height;
+            let (first, last, y_offset) = self.virtualization.compute_visible_range(
+                viewport_top,
+                viewport_bottom,
+                self.body.row_model(),
+                &self.sorted_indices,
+                self.topology_version,
+            );
+
             let epoch = self.evaluation_guard.evaluation_epoch();
-            self.body.realize_viewport_sorted(
+            self.body.realize_with_range(
                 GeometryView::new(&self.geometry_table, epoch),
                 &self.sorted_indices,
+                first,
+                last,
+                y_offset,
             );
             self.row_topology.on_realized();
             self.engine_invalidation.virtualization_dirty = false;
@@ -873,15 +895,29 @@ impl TabularSubstrate {
     /// INV-SCROLL-SYNC: TabularSubstrate receives scroll from ScrollArea via this method,
     /// matching the List widget's update_visible_range_from_scroll pattern.
     ///
+    /// INV-VZ-1/VZ-5: Uses VirtualizationEngine for O(1) fixed / O(log N) variable
+    /// mapping instead of linear scan from row 0.
+    ///
     /// RFC-HAL-174 INV-174-5: Scroll during editing → Cancel.
     pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
         // Handle edit destabilization
         if self.is_editing() && scroll_y != self.body.scroll_y() {
             self.cancel_edit_for_destabilization();
         }
+        self.body.set_scroll_y(scroll_y);
         self.engine_invalidation.virtualization_dirty = true;
-        self.body
-            .update_visible_range_from_scroll(scroll_y, &self.sorted_indices)
+
+        // Compute visible range via engine (O(1) fixed / O(log N) variable)
+        let viewport_bottom = scroll_y + self.body.viewport().height;
+        let (first, last, _) = self.virtualization.compute_visible_range(
+            scroll_y,
+            viewport_bottom,
+            self.body.row_model(),
+            &self.sorted_indices,
+            self.topology_version,
+        );
+
+        self.body.update_cached_visible_range((first, last))
     }
 
     // =========================================================================
@@ -2192,6 +2228,7 @@ impl TabularSubstrate {
 
             // INV-ROW-ORDER-EPOCH-2: Tag with current epoch
             self.sorted_indices_epoch = self.base_row_order_epoch;
+            self.topology_version += 1;
 
             // RFC-HAL-171: Guard — computed indices must reference valid RowModel positions.
             // Sorting is logically read-only; invalid indices indicate corruption.

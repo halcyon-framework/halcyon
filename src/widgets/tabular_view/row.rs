@@ -162,6 +162,9 @@ pub struct RowModel {
     fixed_height: Option<f32>,
     /// Variable row heights (if non-uniform).
     variable_heights: Vec<f32>,
+    /// Monotonic version counter for height mutations.
+    /// Bumped on any operation that changes row heights or row count.
+    height_version: u64,
 }
 
 impl RowModel {
@@ -171,6 +174,7 @@ impl RowModel {
             rows: Vec::new(),
             fixed_height: Some(height),
             variable_heights: Vec::new(),
+            height_version: 0,
         }
     }
 
@@ -180,6 +184,7 @@ impl RowModel {
             rows: Vec::new(),
             fixed_height: None,
             variable_heights: Vec::new(),
+            height_version: 0,
         }
     }
 
@@ -232,6 +237,7 @@ impl RowModel {
         if self.fixed_height.is_none() {
             self.variable_heights.push(0.0);
         }
+        self.height_version += 1;
     }
 
     /// Add a row with specific height (for variable height mode).
@@ -240,6 +246,7 @@ impl RowModel {
         if self.fixed_height.is_none() {
             self.variable_heights.push(height);
         }
+        self.height_version += 1;
     }
 
     /// Set height for a row (variable height mode only).
@@ -247,6 +254,7 @@ impl RowModel {
         if self.fixed_height.is_none() {
             if let Some(h) = self.variable_heights.get_mut(index) {
                 *h = height;
+                self.height_version += 1;
             }
         }
     }
@@ -258,11 +266,18 @@ impl RowModel {
     /// rows use the correct height.
     pub fn set_fixed_height(&mut self, height: f32) {
         self.fixed_height = Some(height);
+        self.height_version += 1;
     }
 
     /// Get the fixed row height (if using fixed-height mode).
     pub fn fixed_height(&self) -> Option<f32> {
         self.fixed_height
+    }
+
+    /// Monotonic version counter for height/count mutations.
+    /// Used by VirtualizationEngine to detect prefix-sum staleness.
+    pub fn height_version(&self) -> u64 {
+        self.height_version
     }
 
     /// Remove a row by index.
@@ -271,6 +286,7 @@ impl RowModel {
             if self.fixed_height.is_none() {
                 self.variable_heights.remove(index);
             }
+            self.height_version += 1;
             Some(self.rows.remove(index))
         } else {
             None
@@ -281,6 +297,7 @@ impl RowModel {
     pub fn clear(&mut self) {
         self.rows.clear();
         self.variable_heights.clear();
+        self.height_version += 1;
     }
 
     /// Calculate y_offset for a row at given index.
