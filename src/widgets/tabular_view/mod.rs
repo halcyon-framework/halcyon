@@ -3359,4 +3359,182 @@ mod tests {
         );
         assert_eq!(first900, 45, "scroll=900: first visible should be 45");
     }
+
+    // =========================================================================
+    // RFC-HAL-257: Virtualization stress test — multi-mutation single-frame integrity
+    // =========================================================================
+
+    #[test]
+    fn test_virtualization_multi_mutation_single_frame_integrity() {
+        // Setup: 200 rows, fixed 24px height, 2 columns, 240px viewport (~10 visible).
+        let mut view = TabularSubstrate::new();
+        view.add_column(Column::new(100.0));
+        view.add_column(Column::new(100.0));
+
+        let mut row_ids: Vec<row::RowId> = (0..200).map(|_| row::RowId::new()).collect();
+        for &id in &row_ids {
+            view.add_row(id);
+        }
+
+        // Set viewport: 240px tall body
+        view.body.set_viewport(RectF::new(0.0, 0.0, 200.0, 240.0));
+        view.sorted_indices = (0..200).collect();
+        view.topology_version = 1;
+
+        // --- Phase 1: Initial frame at scroll_y=0 ---
+        view.test_begin_evaluation();
+        view.test_resolve_geometry(200.0);
+        let changed = view.update_visible_range_from_scroll(0.0);
+        assert!(changed, "Initial scroll sync should detect change");
+
+        // Manually set topology dirty + virtualization dirty so prepare_evaluation realizes
+        view.engine_invalidation.topology_dirty = false;
+        view.engine_invalidation.virtualization_dirty = true;
+        view.prepare_evaluation(200.0);
+
+        // Assert: visible rows start at row 0
+        let realized = view.body.realized_rows();
+        assert!(!realized.is_empty(), "Must realize at least one row");
+        assert_eq!(
+            realized[0].row_id, row_ids[0],
+            "Initial frame: first realized row should be row_ids[0]"
+        );
+
+        // --- Phase 2: Multi-mutation burst (NO intermediate layout) ---
+
+        // 2a. Scroll jump to 480.0 (row ~20 at 24px/row)
+        view.set_scroll_y(480.0);
+
+        // 2b. Reverse sorted_indices (reorder)
+        view.sorted_indices.reverse();
+        view.topology_version += 1;
+
+        // 2c. Remove 10 rows from the middle (indices 95..105 in original)
+        let removed_ids: Vec<row::RowId> = row_ids[95..105].to_vec();
+        // Remove from RowModel (highest index first to preserve indices)
+        for i in (95..105).rev() {
+            view.body.row_model_mut().remove(i);
+        }
+        view.bump_base_row_order_epoch();
+
+        // Remove from row_ids tracking
+        row_ids.drain(95..105);
+
+        // 2d. Insert 5 new rows
+        let new_ids: Vec<row::RowId> = (0..5).map(|_| row::RowId::new()).collect();
+        for &id in &new_ids {
+            view.add_row(id);
+        }
+        row_ids.extend_from_slice(&new_ids);
+
+        // 2e. Rebuild sorted_indices for new row count (reversed)
+        let row_count = view.body.row_model().len();
+        assert_eq!(row_count, 195, "200 - 10 + 5 = 195 rows");
+        view.sorted_indices = (0..row_count).rev().collect();
+        view.topology_version += 1;
+
+        // --- Phase 3: Compute + consume through token path ---
+        view.test_begin_evaluation();
+        view.test_resolve_geometry(200.0);
+
+        // Token must not exist yet (consumed by phase 1, no new production)
+        assert!(
+            view.visible_range.is_none(),
+            "Token must be None before update_visible_range_from_scroll"
+        );
+
+        let changed2 = view.update_visible_range_from_scroll(480.0);
+        // Range changed because topology and scroll both mutated
+        assert!(changed2, "Multi-mutation scroll sync should detect change");
+
+        // Token must exist now
+        assert!(
+            view.visible_range.is_some(),
+            "Token must be Some after update_visible_range_from_scroll"
+        );
+
+        // Realize
+        view.engine_invalidation.topology_dirty = false;
+        view.engine_invalidation.virtualization_dirty = true;
+        view.prepare_evaluation(200.0);
+
+        // Token must be consumed (None after prepare_evaluation)
+        assert!(
+            view.visible_range.is_none(),
+            "Token must be consumed (None) after prepare_evaluation"
+        );
+
+        // --- Assertions ---
+        let realized = view.body.realized_rows();
+
+        // A) No panic (implicit — we got here)
+
+        // B) Token consumed exactly once (asserted above: Some → None)
+
+        // C) Realized rows within sorted_indices bounds, stable RowId mapping
+        for rp in realized {
+            let row_id = rp.row_id;
+            assert!(
+                row_ids.contains(&row_id),
+                "Realized row {:?} not found in row_ids — mismatched identity",
+                row_id
+            );
+            // Must not be one of the removed rows
+            assert!(
+                !removed_ids.contains(&row_id),
+                "Realized row {:?} was removed — stale identity leak",
+                row_id
+            );
+        }
+
+        // D) First realized row corresponds to expected sorted order after reversal.
+        // sorted_indices is reversed: [194, 193, 192, ...].
+        // scroll_y=480, row_height=24 → first visible sorted index = 480/24 = 20.
+        // sorted_indices[20] = 194 - 20 = 174 → row_ids[174].
+        let expected_first_sorted_idx = (480.0_f32 / 24.0) as usize; // = 20
+        let expected_row_model_idx = view.sorted_indices[expected_first_sorted_idx];
+        let expected_row_id = view.body.row_model().get(expected_row_model_idx).unwrap();
+        assert_eq!(
+            realized[0].row_id, expected_row_id,
+            "First realized row should match expected sorted position after reversal"
+        );
+
+        // E) Hit test at middle of viewport returns consistent row
+        // Viewport: scroll_y=480, height=240. Middle = 120px into viewport.
+        // Middle screen y = 120 (relative to viewport origin).
+        // Content y = 120 + 480 = 600. Row = 600/24 = 25 in sorted space.
+        let hit = view.body.hit_test(100.0, 120.0);
+        if let Some(cell_id) = hit {
+            // Verify hit row is one of the realized rows
+            assert!(
+                realized.iter().any(|rp| rp.row_id == cell_id.row_id),
+                "Hit test row must be among realized rows"
+            );
+            // Verify it's a valid row
+            assert!(
+                row_ids.contains(&cell_id.row_id),
+                "Hit test row must exist in row_ids"
+            );
+        }
+
+        // F) No duplicate realized rows
+        let mut seen_ids = std::collections::HashSet::new();
+        for rp in realized {
+            assert!(
+                seen_ids.insert(rp.row_id),
+                "Duplicate realized row: {:?}",
+                rp.row_id
+            );
+        }
+
+        // G) Realized count ≤ visible capacity + 1
+        let visible_capacity = (240.0_f32 / 24.0).ceil() as usize; // = 10
+        assert!(
+            realized.len() <= visible_capacity + 1,
+            "Realized {} rows, expected at most {} (visible_capacity={} + 1 buffer)",
+            realized.len(),
+            visible_capacity + 1,
+            visible_capacity
+        );
+    }
 }
