@@ -453,6 +453,14 @@ pub struct TabularSubstrate {
     /// Whether visible_range_cache holds a valid, unconsumed result.
     /// Set true by update_visible_range_from_scroll, set false after realization consumes it.
     visible_range_valid: bool,
+
+    /// Monotonic scroll epoch. Incremented on every scroll_y mutation.
+    /// INV-VZ-21: range_epoch must equal scroll_epoch for cached range to be valid.
+    scroll_epoch: u64,
+
+    /// Epoch at which visible_range_cache was computed.
+    /// INV-VZ-23: Stale cached range is impossible when range_epoch != scroll_epoch.
+    range_epoch: u64,
 }
 
 impl TabularSubstrate {
@@ -487,6 +495,8 @@ impl TabularSubstrate {
             topology_version: 0,
             visible_range_cache: (0, 0, 0.0),
             visible_range_valid: false,
+            scroll_epoch: 0,
+            range_epoch: 0,
         }
     }
 
@@ -521,6 +531,8 @@ impl TabularSubstrate {
             topology_version: 0,
             visible_range_cache: (0, 0, 0.0),
             visible_range_valid: false,
+            scroll_epoch: 0,
+            range_epoch: 0,
         }
     }
 
@@ -829,8 +841,8 @@ impl TabularSubstrate {
         }
 
         // Step 2: Realize visible rows using sorted_indices (gated by virtualization_dirty).
-        // INV-VZ-1: Range was computed once in update_visible_range_from_scroll and cached.
-        // INV-VZ-2: Realization consumes the cached range — no recompute here.
+        // INV-VZ-20: Range was computed once in update_visible_range_from_scroll and cached.
+        // INV-VZ-21: range_epoch == scroll_epoch guarantees range matches current scroll_y.
         // INV-VZ-3: Realization iterates only the visible slice — O(visible).
         if self
             .row_topology
@@ -844,7 +856,12 @@ impl TabularSubstrate {
             );
             debug_assert!(
                 self.visible_range_valid,
-                "INV-VZ-1: visible_range_cache must be populated before prepare_evaluation"
+                "INV-VZ-22: visible_range_cache must be populated before prepare_evaluation"
+            );
+            debug_assert_eq!(
+                self.range_epoch, self.scroll_epoch,
+                "INV-VZ-21: cached range (epoch {}) is stale vs scroll (epoch {})",
+                self.range_epoch, self.scroll_epoch
             );
 
             let (first, last, y_offset) = self.visible_range_cache;
@@ -884,6 +901,7 @@ impl TabularSubstrate {
         }
         self.body.set_scroll_y(offset);
         self.engine_invalidation.virtualization_dirty = true;
+        self.scroll_epoch += 1;
     }
 
     /// Get horizontal scroll offset.
@@ -917,10 +935,11 @@ impl TabularSubstrate {
         }
         self.body.set_scroll_y(scroll_y);
         self.engine_invalidation.virtualization_dirty = true;
+        self.scroll_epoch += 1;
 
         // Compute visible range via engine (O(1) fixed / O(log N) variable).
-        // INV-VZ-1: This is the SINGLE compute point per frame. Result is cached
-        // for consumption by prepare_evaluation — no recompute there.
+        // INV-VZ-20: This is the SINGLE compute point per frame for the scroll sync path.
+        // Result is cached for consumption by prepare_evaluation — no recompute there.
         let viewport_bottom = scroll_y + self.body.viewport().height;
         let (first, last, y_offset) = self.virtualization.compute_visible_range(
             scroll_y,
@@ -932,6 +951,7 @@ impl TabularSubstrate {
 
         self.visible_range_cache = (first, last, y_offset);
         self.visible_range_valid = true;
+        self.range_epoch = self.scroll_epoch;
 
         self.body.update_cached_visible_range((first, last))
     }
@@ -2499,6 +2519,8 @@ impl Widget for TabularSubstrate {
 
         // RFC-HAL-171: Realize with sorted order via VirtualizationEngine.
         // INV-VZ-10: No linear scan from row 0 — engine provides O(1)/O(log N) range.
+        // INV-VZ-22: Layout path computes and consumes range immediately.
+        // Does NOT leave visible_range_valid = true — no stale cache across frames.
         self.row_guard.unlock();
         let viewport_top = self.body.scroll_y();
         let viewport_bottom = viewport_top + body_height;
@@ -2509,6 +2531,7 @@ impl Widget for TabularSubstrate {
             &self.sorted_indices,
             self.topology_version,
         );
+        self.range_epoch = self.scroll_epoch;
         self.body.realize_with_range(
             GeometryView::new(&self.geometry_table, epoch),
             &self.sorted_indices,
