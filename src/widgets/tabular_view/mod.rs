@@ -310,6 +310,7 @@ impl EngineInvalidation {
 /// INV-VZ-31: Range token must be consumed exactly once via take().
 /// INV-VZ-32: token.epoch == scroll_epoch required for validity.
 /// INV-VZ-33: Layout path never produces a token.
+#[must_use]
 struct VisibleRangeToken {
     first: usize,
     last: usize,
@@ -952,6 +953,12 @@ impl TabularSubstrate {
             self.body.row_model(),
             &self.sorted_indices,
             self.topology_version,
+        );
+
+        // INV-VZ-34: Must not overwrite an unconsumed token.
+        debug_assert!(
+            self.visible_range.is_none(),
+            "INV-VZ-34: overwriting unconsumed VisibleRangeToken"
         );
 
         // INV-VZ-30: Store as single-use token with current scroll epoch.
