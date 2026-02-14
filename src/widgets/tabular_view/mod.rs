@@ -769,6 +769,7 @@ impl TabularSubstrate {
     /// The viewport defines where the body starts (after header) and its size.
     pub fn set_body_viewport(&mut self, viewport: RectF) {
         self.body.set_viewport(viewport);
+        self.engine_invalidation.virtualization_dirty = true;
     }
 
     /// Prepare TabularSubstrate for geometry evaluation: resolve geometry and realize visible rows.
@@ -838,6 +839,7 @@ impl TabularSubstrate {
             self.cancel_edit_for_destabilization();
         }
         self.body.set_scroll_y(offset);
+        self.engine_invalidation.virtualization_dirty = true;
     }
 
     /// Get horizontal scroll offset.
@@ -866,6 +868,7 @@ impl TabularSubstrate {
         if self.is_editing() && scroll_y != self.body.scroll_y() {
             self.cancel_edit_for_destabilization();
         }
+        self.engine_invalidation.virtualization_dirty = true;
         self.body
             .update_visible_range_from_scroll(scroll_y, &self.sorted_indices)
     }
