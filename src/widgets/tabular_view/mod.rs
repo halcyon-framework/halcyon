@@ -854,13 +854,6 @@ impl TabularSubstrate {
             .row_topology
             .should_realize(self.engine_invalidation.virtualization_dirty)
         {
-            // INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
-            // INV-TS-ORDERING-NONEMPTY: Must have ordering to realize.
-            debug_assert!(
-                !self.sorted_indices.is_empty(),
-                "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_evaluation"
-            );
-
             // INV-VZ-31: Consume the token exactly once. Panics if no token was produced.
             let token = self.visible_range.take().expect(
                 "INV-VZ-31: visible_range token must be produced before prepare_evaluation consumes it",
@@ -873,17 +866,32 @@ impl TabularSubstrate {
                 token.epoch, self.scroll_epoch
             );
 
-            let epoch = self.evaluation_guard.evaluation_epoch();
-            self.body.realize_with_range(
-                GeometryView::new(&self.geometry_table, epoch),
-                &self.sorted_indices,
-                token.first,
-                token.last,
-                token.y_offset,
-            );
-            self.row_topology.on_realized();
-            self.engine_invalidation.virtualization_dirty = false;
+            self.prepare_evaluation_core(token.first, token.last, token.y_offset);
         }
+    }
+
+    /// Core realization: assumes token already extracted and validated.
+    ///
+    /// Only called from prepare_evaluation after token consumption.
+    /// Layout path bypasses this entirely and calls realize_with_range directly.
+    fn prepare_evaluation_core(&mut self, first: usize, last: usize, y_offset: f32) {
+        // INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
+        // INV-TS-ORDERING-NONEMPTY: Must have ordering to realize.
+        debug_assert!(
+            !self.sorted_indices.is_empty(),
+            "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_evaluation"
+        );
+
+        let epoch = self.evaluation_guard.evaluation_epoch();
+        self.body.realize_with_range(
+            GeometryView::new(&self.geometry_table, epoch),
+            &self.sorted_indices,
+            first,
+            last,
+            y_offset,
+        );
+        self.row_topology.on_realized();
+        self.engine_invalidation.virtualization_dirty = false;
     }
 
     // =========================================================================
@@ -2537,6 +2545,8 @@ impl Widget for TabularSubstrate {
         // RFC-HAL-171: Realize with sorted order via VirtualizationEngine.
         // INV-VZ-10: No linear scan from row 0 — engine provides O(1)/O(log N) range.
         // INV-VZ-33: Layout path computes and consumes range immediately — never produces a token.
+        // Drain any pre-existing token from sync_scroll; layout supersedes it with fresh computation.
+        drop(self.visible_range.take());
         self.row_guard.unlock();
         let viewport_top = self.body.scroll_y();
         let viewport_bottom = viewport_top + body_height;

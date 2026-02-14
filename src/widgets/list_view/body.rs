@@ -757,9 +757,15 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     }
 
     /// Sync scroll position from ScrollArea to substrate.
-    /// Called by ScrollArea when scroll position changes.
+    ///
+    /// Idempotent: skips if scroll_y matches substrate's current value.
+    /// This prevents double token production when app.rs calls sync_scroll
+    /// in both pre-layout and post-layout phases.
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
         let mut core = self.core.borrow_mut();
+        if scroll_y == core.substrate.scroll_y() {
+            return false;
+        }
         core.substrate.update_visible_range_from_scroll(scroll_y)
     }
 

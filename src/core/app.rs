@@ -1007,9 +1007,6 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
 /// INV-PRE-SYNC-2: Lists must be in ScrollCompute phase (default state between frames).
 /// INV-PRE-SYNC-3: TabularSubstrate follows same sync pattern as List.
 pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
-    use crate::widgets::list::List;
-    use crate::widgets::tabular_view::TabularSubstrate;
-
     // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
     let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
 
@@ -1025,76 +1022,14 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         }
     }
 
-    // Phase 2: For each ScrollArea, traverse descendants and sync Lists and TabularSubstrates
+    // Phase 2: For each ScrollArea, sync scroll to all descendant widgets via
+    // Widget::sync_scroll trait method. This is the SINGLE scroll-sync dispatch point.
+    // List and TabularSubstrate implement sync_scroll via their body widgets, so they
+    // receive exactly one update_visible_range_from_scroll call per frame.
+    // CRITICAL: Must happen BEFORE layout so realization uses correct scroll_y.
     for (_scroll_id, scroll_y, content_id) in work {
         let mut to_visit = vec![content_id];
-        let mut list_nodes = Vec::new();
-        let mut tabular_nodes = Vec::new();
-
         while let Some(current_id) = to_visit.pop() {
-            if let Some(node) = tree.node(current_id) {
-                // List wraps TabularSubstrate internally - detect it separately
-                if node.widget.as_any().downcast_ref::<List>().is_some() {
-                    list_nodes.push(current_id);
-                }
-                if node
-                    .widget
-                    .as_any()
-                    .downcast_ref::<TabularSubstrate>()
-                    .is_some()
-                {
-                    tabular_nodes.push(current_id);
-                }
-                // Don't descend into nested ScrollAreas
-                if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
-                    continue;
-                }
-            }
-            for child_id in tree.children(current_id) {
-                to_visit.push(child_id);
-            }
-        }
-
-        // Phase 3: Update each List's visible range from scroll offset
-        for list_id in list_nodes {
-            let changed = if let Some(node) = tree.node_mut(list_id) {
-                if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
-                    list.update_visible_range_from_scroll(scroll_y)
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-
-            if changed {
-                tree.mark_layout_dirty(list_id);
-            }
-        }
-
-        // Phase 4: Update each TabularSubstrate's visible range from scroll offset
-        for tabular_id in tabular_nodes {
-            let changed = if let Some(node) = tree.node_mut(tabular_id) {
-                if let Some(tv) = node.widget.as_any_mut().downcast_mut::<TabularSubstrate>() {
-                    tv.update_visible_range_from_scroll(scroll_y)
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-
-            // Mark TabularSubstrate dirty so layout() runs with new visible_range
-            if changed {
-                tree.mark_layout_dirty(tabular_id);
-            }
-        }
-
-        // Phase 5: Sync scroll to all other widgets via Widget::sync_scroll trait method.
-        // This handles generic virtualizing widgets like ListView<S> that can't be downcast.
-        // CRITICAL: Must happen BEFORE layout so realization uses correct scroll_y.
-        let mut sync_visit = vec![content_id];
-        while let Some(current_id) = sync_visit.pop() {
             let changed = if let Some(node) = tree.node_mut(current_id) {
                 // Skip ScrollAreas (they own their own sync)
                 if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
@@ -1111,16 +1046,13 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
 
             // Add children to visit queue
             for child_id in tree.children(current_id) {
-                sync_visit.push(child_id);
+                to_visit.push(child_id);
             }
         }
     }
 }
 
 pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
-    use crate::widgets::list::List;
-    use crate::widgets::tabular_view::TabularSubstrate;
-
     // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
     // Read-only pass to gather scroll offsets and content roots
     let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
@@ -1137,57 +1069,12 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
         }
     }
 
-    // Phase 2: For each ScrollArea, traverse descendants and sync Lists and TabularSubstrates
-    // We need to find all virtualizing widgets under each ScrollArea's content subtree
-    // INV-SCROLL-SYNC-5: Do NOT descend into nested ScrollAreas (they own their own sync)
+    // Phase 2: For each ScrollArea, sync scroll to all descendant widgets via
+    // Widget::sync_scroll trait method. Single dispatch point — same as pre-layout.
+    // INV-SCROLL-SYNC-5: Do NOT descend into nested ScrollAreas (they own their own sync).
     for (scroll_id, scroll_y, content_id) in work {
-        // Collect all descendant node IDs under content_id (including content_id itself)
         let mut to_visit = vec![content_id];
-        let mut list_nodes = Vec::new();
-        let mut tabular_nodes = Vec::new();
-
         while let Some(current_id) = to_visit.pop() {
-            if let Some(node) = tree.node(current_id) {
-                // List wraps TabularSubstrate internally - detect it separately
-                if node.widget.as_any().downcast_ref::<List>().is_some() {
-                    list_nodes.push(current_id);
-                }
-                if node
-                    .widget
-                    .as_any()
-                    .downcast_ref::<TabularSubstrate>()
-                    .is_some()
-                {
-                    tabular_nodes.push(current_id);
-                }
-
-                // INV-SCROLL-SYNC-5: If this is a ScrollArea, do not descend into it.
-                // Each ScrollArea owns its own sync; nested ScrollAreas process independently.
-                if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
-                    continue; // Don't add children of any ScrollArea
-                }
-            }
-            // Add children to visit queue (use tree.children() for linked-list traversal)
-            for child_id in tree.children(current_id) {
-                to_visit.push(child_id);
-            }
-        }
-
-        // Phase 3: Update each List's visible range from scroll offset
-        for list_id in list_nodes {
-            if let Some(node) = tree.node_mut(list_id) {
-                if let Some(list) = node.widget.as_any_mut().downcast_mut::<List>() {
-                    list.update_visible_range_from_scroll(scroll_y);
-                }
-            }
-        }
-
-        // Phase 3c: Sync scroll to all other widgets via Widget::sync_scroll trait method.
-        // This handles generic virtualizing widgets like ListView<S> that can't be downcast
-        // to a concrete type. The default sync_scroll implementation is a no-op.
-        // Re-traverse from content_id to call sync_scroll on all widgets.
-        let mut sync_visit = vec![content_id];
-        while let Some(current_id) = sync_visit.pop() {
             let changed = if let Some(node) = tree.node_mut(current_id) {
                 // Skip ScrollAreas (they own their own sync)
                 if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
@@ -1204,26 +1091,7 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
 
             // Add children to visit queue
             for child_id in tree.children(current_id) {
-                sync_visit.push(child_id);
-            }
-        }
-
-        // Phase 4: Update each TabularSubstrate's visible range from scroll offset
-        // INV-SCROLL-SYNC-TABULAR: TabularSubstrate follows same pattern as List
-        for tabular_id in tabular_nodes {
-            let changed = if let Some(node) = tree.node_mut(tabular_id) {
-                if let Some(tv) = node.widget.as_any_mut().downcast_mut::<TabularSubstrate>() {
-                    tv.update_visible_range_from_scroll(scroll_y)
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-
-            // Mark TabularSubstrate dirty so layout() runs with new visible_range
-            if changed {
-                tree.mark_layout_dirty(tabular_id);
+                to_visit.push(child_id);
             }
         }
 
