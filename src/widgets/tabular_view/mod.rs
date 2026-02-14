@@ -555,6 +555,13 @@ impl TabularSubstrate {
         &mut self.column_model
     }
 
+    /// Mark geometry as dirty (forces re-resolution on next layout).
+    ///
+    /// Call after mutating the column model through `column_model_mut()`.
+    pub fn mark_geometry_dirty(&mut self) {
+        self.engine_invalidation.geometry_dirty = true;
+    }
+
     /// Add a column.
     ///
     /// RFC-HAL-165 INVARIANT-1: Column Model owned exclusively by TabularSubstrate.
@@ -1565,8 +1572,9 @@ impl TabularSubstrate {
         match intent {
             intents::ReorderIntent::Apply { new_order } => {
                 self.column_guard.assert_mutation_allowed();
-                self.column_model.reorder(new_order);
-                self.engine_invalidation.geometry_dirty = true;
+                if self.column_model.reorder(new_order) {
+                    self.engine_invalidation.geometry_dirty = true;
+                }
             }
         }
     }

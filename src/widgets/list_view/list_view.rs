@@ -543,6 +543,7 @@ impl<S: DataSource> ListView<S> {
                 core.substrate
                     .column_model_mut()
                     .set_scroll_domain(id, ColumnScrollDomain::PinnedLeft);
+                core.substrate.mark_geometry_dirty();
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
                         view_config::save_column_config(
@@ -562,6 +563,7 @@ impl<S: DataSource> ListView<S> {
                 core.substrate
                     .column_model_mut()
                     .set_scroll_domain(id, ColumnScrollDomain::PinnedRight);
+                core.substrate.mark_geometry_dirty();
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
                         view_config::save_column_config(
@@ -581,6 +583,7 @@ impl<S: DataSource> ListView<S> {
                 core.substrate
                     .column_model_mut()
                     .set_scroll_domain(id, ColumnScrollDomain::Scrollable);
+                core.substrate.mark_geometry_dirty();
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
                         view_config::save_column_config(

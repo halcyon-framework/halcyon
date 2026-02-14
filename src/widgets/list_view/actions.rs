@@ -48,9 +48,14 @@ pub fn resolve<S: DataSource>(action: &ListViewAction, core: &mut ListViewCore<S
                 ColumnScrollDomain::PinnedRight => ColumnScrollDomain::Scrollable,
             };
 
-            core.substrate
+            let changed = core
+                .substrate
                 .column_model_mut()
-                .set_scroll_domain(*column_id, new_domain)
+                .set_scroll_domain(*column_id, new_domain);
+            if changed {
+                core.substrate.mark_geometry_dirty();
+            }
+            changed
         }
         ListViewAction::BeginColumnReorder { .. } => false, // Widget-local state, not model mutation
     }
