@@ -793,23 +793,29 @@ impl TabularSubstrate {
     /// # Panics
     /// Panics if body viewport has zero height (must call set_body_viewport first).
     pub fn prepare_evaluation(&mut self, available_width: f32) {
+        // Step 0: Process topology (gated by topology_dirty).
+        self.compute_sorted_indices();
+
         // Step 1: Resolve column geometry (only if not already resolved this evaluation)
         if !self.evaluation_guard.is_geometry_resolved() {
             self.resolve_geometry(available_width);
         }
 
-        // Step 2: Realize visible rows using sorted_indices
-        // INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
-        // INV-TS-ORDERING-NONEMPTY: Must have ordering to realize.
-        debug_assert!(
-            !self.sorted_indices.is_empty(),
-            "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_evaluation"
-        );
-        let epoch = self.evaluation_guard.evaluation_epoch();
-        self.body.realize_viewport_sorted(
-            GeometryView::new(&self.geometry_table, epoch),
-            &self.sorted_indices,
-        );
+        // Step 2: Realize visible rows using sorted_indices (gated by virtualization_dirty).
+        if self.engine_invalidation.virtualization_dirty {
+            // INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
+            // INV-TS-ORDERING-NONEMPTY: Must have ordering to realize.
+            debug_assert!(
+                !self.sorted_indices.is_empty(),
+                "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_evaluation"
+            );
+            let epoch = self.evaluation_guard.evaluation_epoch();
+            self.body.realize_viewport_sorted(
+                GeometryView::new(&self.geometry_table, epoch),
+                &self.sorted_indices,
+            );
+            self.engine_invalidation.virtualization_dirty = false;
+        }
     }
 
     // =========================================================================
