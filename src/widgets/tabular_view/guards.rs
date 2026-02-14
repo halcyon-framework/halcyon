@@ -319,7 +319,7 @@ impl SortProcessingGuard {
 
     /// Begin sort processing (locks RowModel mutation).
     ///
-    /// RFC-HAL-171: Called before compute_sorted_indices and realize_viewport_sorted.
+    /// RFC-HAL-171: Called before compute_sorted_indices and realization.
     pub fn begin_sort_processing(&self) {
         self.sort_processing.set(true);
     }

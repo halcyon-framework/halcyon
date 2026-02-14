@@ -828,7 +828,7 @@ fn test_scroll_position_after_base_order_replaced_with_smaller_dataset() {
     list_view.realize_row_host();
 
     // BUG: Current code fails here because scroll_y (20000) >> content_height (120).
-    // realize_viewport_sorted finds no visible rows since all content is above viewport.
+    // Realization finds no visible rows since all content is above viewport.
     //
     // EXPECTED: At least one row should be realized after identity death + rebuild.
     // The scroll position should be clamped or reset so data is visible.

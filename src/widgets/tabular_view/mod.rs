@@ -2401,11 +2401,25 @@ impl TabularSubstrate {
     }
 
     /// Test accessor: realize viewport with current state.
+    /// INV-VZ-11: Uses VirtualizationEngine for range, then realize_with_range.
     pub(crate) fn test_realize_viewport(&mut self) {
+        let viewport_top = self.body.scroll_y();
+        let viewport_bottom = viewport_top + self.body.viewport().height;
+        let (first, last, y_offset) = self.virtualization.compute_visible_range(
+            viewport_top,
+            viewport_bottom,
+            self.body.row_model(),
+            &self.sorted_indices,
+            self.topology_version,
+        );
         let epoch = self.evaluation_guard.evaluation_epoch();
-        let geometry = GeometryView::new(&self.geometry_table, epoch);
-        self.body
-            .realize_viewport_sorted(geometry, &self.sorted_indices);
+        self.body.realize_with_range(
+            GeometryView::new(&self.geometry_table, epoch),
+            &self.sorted_indices,
+            first,
+            last,
+            y_offset,
+        );
     }
 
     /// Test accessor: set topology dirty flag (RFC-HAL-258 placeholder).
@@ -2483,11 +2497,24 @@ impl Widget for TabularSubstrate {
         self.body
             .set_viewport(RectF::new(0.0, header_height, total_width, body_height));
 
-        // RFC-HAL-171: Realize with sorted order
+        // RFC-HAL-171: Realize with sorted order via VirtualizationEngine.
+        // INV-VZ-10: No linear scan from row 0 — engine provides O(1)/O(log N) range.
         self.row_guard.unlock();
-        self.body.realize_viewport_sorted(
+        let viewport_top = self.body.scroll_y();
+        let viewport_bottom = viewport_top + body_height;
+        let (first, last, y_offset) = self.virtualization.compute_visible_range(
+            viewport_top,
+            viewport_bottom,
+            self.body.row_model(),
+            &self.sorted_indices,
+            self.topology_version,
+        );
+        self.body.realize_with_range(
             GeometryView::new(&self.geometry_table, epoch),
             &self.sorted_indices,
+            first,
+            last,
+            y_offset,
         );
 
         // RFC-HAL-172: Apply tree indentation to first column cell content rects.
@@ -3054,14 +3081,24 @@ mod tests {
             .set_viewport(RectF::new(0.0, header_height, 100.0, viewport_height));
         view.sorted_indices = (0..100).collect();
 
-        // Scroll to 0, realize viewport
+        // Scroll to 0, realize viewport via engine
         view.body.set_scroll_y(0.0);
-        view.body.realize_viewport_sorted(
+        let (first, last, y_off) = view.virtualization.compute_visible_range(
+            0.0,
+            viewport_height,
+            view.body.row_model(),
+            &view.sorted_indices,
+            view.topology_version,
+        );
+        view.body.realize_with_range(
             geometry::GeometryView::new(
                 &view.geometry_table,
                 view.evaluation_guard.evaluation_epoch(),
             ),
             &view.sorted_indices,
+            first,
+            last,
+            y_off,
         );
 
         // Hit test at y=15 (middle of first row) should hit row 0
@@ -3076,12 +3113,22 @@ mod tests {
 
         // Now scroll down by 300px (10 rows worth)
         view.body.set_scroll_y(300.0);
-        view.body.realize_viewport_sorted(
+        let (first2, last2, y_off2) = view.virtualization.compute_visible_range(
+            300.0,
+            300.0 + viewport_height,
+            view.body.row_model(),
+            &view.sorted_indices,
+            view.topology_version,
+        );
+        view.body.realize_with_range(
             geometry::GeometryView::new(
                 &view.geometry_table,
                 view.evaluation_guard.evaluation_epoch(),
             ),
             &view.sorted_indices,
+            first2,
+            last2,
+            y_off2,
         );
 
         // Hit test at y=15 (same screen position) should now hit row 10
@@ -3142,15 +3189,25 @@ mod tests {
         let scroll_y = 120.0;
         view.body.set_scroll_y(scroll_y);
 
-        // Realize the viewport
+        // Realize the viewport via engine
         view.evaluation_guard.begin_evaluation();
         view.resolve_geometry(100.0);
-        view.body.realize_viewport_sorted(
+        let (first, last, y_off) = view.virtualization.compute_visible_range(
+            scroll_y,
+            scroll_y + viewport_height,
+            view.body.row_model(),
+            &view.sorted_indices,
+            view.topology_version,
+        );
+        view.body.realize_with_range(
             geometry::GeometryView::new(
                 &view.geometry_table,
                 view.evaluation_guard.evaluation_epoch(),
             ),
             &view.sorted_indices,
+            first,
+            last,
+            y_off,
         );
 
         // Test point: y = header_height + 12 = 42 (12px into the body viewport)
