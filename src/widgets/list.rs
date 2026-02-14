@@ -874,8 +874,11 @@ impl Widget for List {
         self.tabular
             .set_body_viewport(RectF::new(0.0, 0.0, width, self.viewport_height));
 
-        // Realization authority belongs to TabularSubstrate (Widget::layout or token path).
-        // List must not trigger evaluation directly.
+        // Standalone List uses the token path for realization:
+        // sync_scroll stores scroll_y → layout produces token → prepare_evaluation consumes it.
+        self.tabular.begin_evaluation();
+        self.tabular.update_visible_range_from_scroll(self.scroll_y);
+        self.tabular.prepare_evaluation(width);
 
         // layout_bounds = viewport height, content_size = full content height.
         // ScrollArea uses content_size for scroll extent calculation.
@@ -990,6 +993,19 @@ impl Widget for List {
     }
 
     fn hit_testable(&self) -> bool {
+        true
+    }
+
+    /// Standalone List scroll sync: stores scroll_y for the next layout pass.
+    ///
+    /// Called by pre_layout_sync_scroll_to_lists / post_layout_sync_scroll_to_lists.
+    /// Returns true when scroll_y changed so the caller marks layout dirty,
+    /// which triggers List::layout → token path → realization.
+    fn sync_scroll(&mut self, scroll_y: f32) -> bool {
+        if (self.scroll_y - scroll_y).abs() < 0.001 {
+            return false;
+        }
+        self.scroll_y = scroll_y;
         true
     }
 
