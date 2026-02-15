@@ -255,6 +255,50 @@ impl HierarchicalTabularSubstrate {
         result
     }
 
+    /// Query visible rows in the current viewport, plus total visible row count.
+    ///
+    /// Single topology evaluation — no second pass needed.
+    /// Returns `(viewport_visible_rows, total_sorted_count)`.
+    pub fn visible_rows_with_total(&mut self) -> (Vec<VisibleRow>, usize) {
+        self.enforce_row_count_invariant();
+
+        // Phase 1: Ensure topology is current (SINGLE evaluation).
+        let row_count = self.topology.node_count();
+        let no_sort = |_: &mut [usize]| {};
+        self.topology
+            .ensure_sorted_order(row_count, None, false, &no_sort);
+
+        // Read total BEFORE windowing.
+        let sorted = self.topology.sorted_indices();
+        let total_sorted_count = sorted.len();
+
+        // Phase 2: Compute visible range via virtualization.
+        let stamp = self.topology.topology_version();
+        let viewport_bottom = self.scroll_y + self.viewport_height;
+        let (first, last, _y_offset) = self.virtualization.compute_visible_range(
+            self.scroll_y,
+            viewport_bottom,
+            &self.row_model,
+            sorted,
+            stamp,
+        );
+
+        // Phase 3: Build visible row entries.
+        let mut result = Vec::with_capacity(last - first);
+        for i in first..last {
+            let row_index = sorted[i];
+            result.push(VisibleRow {
+                row_index,
+                depth: self.topology.depth(row_index),
+                expanded: self.topology.is_expanded(row_index),
+                has_children: self.topology.has_children(row_index),
+                guide_mask: self.topology.guide_mask(row_index),
+                stem_down: self.topology.stem_down(row_index),
+            });
+        }
+        (result, total_sorted_count)
+    }
+
     /// Resolve column geometry for a given available width.
     ///
     /// Must be called before `column_layout()`. Advances evaluation epoch.

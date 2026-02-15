@@ -4,7 +4,6 @@
 //! and correctly exposes tree state via engine composition.
 //!
 //! INV-TV-1: HTS is sole topology authority.
-//! INV-TV-5: Scroll authority is HTS only.
 //! INV-TV-6: No physical row_index search in hit-test.
 
 #![cfg(test)]
@@ -119,7 +118,6 @@ fn make_tree_view(nodes: Vec<NodeMeta>) -> TreeView {
 #[test]
 fn test_treeview_construction() {
     let tv = TreeView::new();
-    assert_eq!(tv.visible_row_count(), 0);
     assert_eq!(tv.revision(), 0);
 }
 
@@ -297,7 +295,7 @@ fn test_hit_test_control_zone_uses_visible_index() {
 fn test_scroll_authority_is_hts() {
     let mut tv = make_tree_view(build_simple_tree());
 
-    // INV-TV-5: scroll state lives only in HTS.
+    // Scroll offset stored in HTS, synced from ScrollArea via sync_scroll.
     tv.hts_mut().scroll_to(50.0);
     assert_eq!(tv.hts().scroll_offset(), 50.0);
 

@@ -21,6 +21,7 @@ use halcyon::engines::hierarchical::NodeMeta;
 use halcyon::prelude::*;
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
+use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::tabular_view::column::{Column, ColumnModel};
 use halcyon::widgets::tree_view::TreeView;
 
@@ -149,13 +150,41 @@ impl Screen for TreeViewDemoScreen {
         col_model.push(Column::new(WINDOW_WIDTH));
         tree_view.set_columns(col_model);
 
-        // Build widget tree: Root (Flex) → TreeView (flexible).
+        // Create body widget BEFORE moving tree_view (shares Rc state).
+        let body_widget = tree_view.create_body_widget();
+
+        // Build widget tree:
+        // Root (Flex column)
+        //   └─ TreeView (flexible, fills remaining space)
+        //        └─ ScrollArea (scroll state, scrollbars, clipping, smooth scroll)
+        //             └─ TreeViewBody (row content, expand/collapse)
         let tree_root = cx.tree.root.expect("Tree must have root");
         let root = cx
             .tree
             .add_child(tree_root, Box::new(Flex::column()), None, 0);
+
+        // Add TreeView as child of Flex.
         let tree_view_id = cx.tree.add_child(root, Box::new(tree_view), None, 0);
         cx.tree.set_flex(tree_view_id, FlexParams::flexible(1.0));
+
+        // Add ScrollArea (unwired) as child of TreeView.
+        let scroll_area = ScrollArea::new_unwired();
+        let scroll_area_id = cx
+            .tree
+            .add_child(tree_view_id, Box::new(scroll_area), None, 0);
+
+        // Add body widget as child of ScrollArea.
+        let body_id = cx
+            .tree
+            .add_child(scroll_area_id, Box::new(body_widget), None, 0);
+
+        // Wire ScrollArea to its content.
+        if let Some(node) = cx.tree.node_mut(scroll_area_id) {
+            if let Some(scroll_area_widget) = node.widget.as_any_mut().downcast_mut::<ScrollArea>()
+            {
+                scroll_area_widget.wire_content(body_id);
+            }
+        }
 
         &mut self.placeholder
     }
