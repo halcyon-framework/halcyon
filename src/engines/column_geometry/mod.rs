@@ -641,6 +641,55 @@ impl Default for ColumnGeometryEngine {
 }
 
 // =============================================================================
+// GeometryEngine: Documentation-only trait (RFC-HAL-255)
+// =============================================================================
+//
+// This trait documents the engine contract. It is NOT used as Box<dyn>.
+// Substrate field stays concrete: `geometry_table: ColumnGeometryEngine`.
+// GeometryView stays concrete. No re-export.
+// =============================================================================
+
+/// Documentation-only trait for column geometry engine contract.
+///
+/// RFC-HAL-255: Defines the interface contract for column geometry resolution.
+/// Not used polymorphically — ColumnGeometryEngine is the sole implementation
+/// and is used concretely by TabularSubstrate.
+pub(crate) trait GeometryEngine {
+    /// Resolve column geometry from the model (full recompute).
+    fn resolve(&mut self, model: &ColumnModel, available_width: f32, epoch: u64);
+    /// Stamp epoch without recomputing geometry.
+    fn stamp_epoch(&mut self, epoch: u64);
+    /// Check if geometry has been resolved for the current evaluation.
+    fn is_resolved(&self) -> bool;
+    /// Check if geometry is stale relative to a given evaluation epoch.
+    fn is_stale(&self, current_epoch: u64) -> bool;
+    /// Explicitly invalidate geometry, forcing re-resolution on next resolve() call.
+    fn invalidate(&mut self);
+}
+
+impl GeometryEngine for ColumnGeometryEngine {
+    fn resolve(&mut self, model: &ColumnModel, available_width: f32, epoch: u64) {
+        ColumnGeometryEngine::resolve(self, model, available_width, epoch)
+    }
+
+    fn stamp_epoch(&mut self, epoch: u64) {
+        ColumnGeometryEngine::stamp_epoch(self, epoch)
+    }
+
+    fn is_resolved(&self) -> bool {
+        ColumnGeometryEngine::is_resolved(self)
+    }
+
+    fn is_stale(&self, current_epoch: u64) -> bool {
+        ColumnGeometryEngine::is_stale(self, current_epoch)
+    }
+
+    fn invalidate(&mut self) {
+        ColumnGeometryEngine::invalidate(self)
+    }
+}
+
+// =============================================================================
 // GeometryView: Epoch-safe read-only view of column geometry
 // =============================================================================
 

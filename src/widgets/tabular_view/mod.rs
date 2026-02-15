@@ -61,7 +61,6 @@ pub mod view_config;
 use std::cell::UnsafeCell;
 
 use guards::{ColumnModelGuard, EvaluationPhaseGuard, RowModelGuard, SortProcessingGuard};
-use sort::compute_sorted_order;
 
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -278,9 +277,6 @@ struct EngineInvalidation {
     // =========================================================================
     /// Column geometry needs re-resolution.
     geometry_dirty: bool,
-    /// Row topology needs recompute (RowTopologyEngine).
-    #[allow(dead_code)]
-    topology_dirty: bool,
     /// Virtualization needs recompute (VirtualizationEngine).
     #[allow(dead_code)]
     virtualization_dirty: bool,
@@ -296,7 +292,6 @@ impl EngineInvalidation {
     fn new() -> Self {
         Self {
             geometry_dirty: true,       // initial frame must resolve geometry
-            topology_dirty: true,       // initial frame must establish topology
             virtualization_dirty: true, // initial frame must realize visible rows
             selection_dirty: false,
             last_geometry_width: -1.0, // sentinel: no width seen yet
@@ -428,25 +423,6 @@ pub struct TabularSubstrate {
     /// **Reads:** Via `ordered_selection()` accessor
     ordered_selection_state: OrderedSelectionState<row::RowId>,
 
-    /// Cached sorted row indices (recomputed when sort_state.is_dirty()).
-    sorted_indices: Vec<usize>,
-
-    /// Epoch at which sorted_indices was computed.
-    ///
-    /// INV-ROW-ORDER-EPOCH-2: Derived caches must be epoch-tagged.
-    /// sorted_indices is invalid if sorted_indices_epoch != base_row_order_epoch.
-    sorted_indices_epoch: u64,
-
-    /// Base row order epoch (increments on structural row mutations).
-    ///
-    /// INV-ROW-ORDER-EPOCH-1: Increments by exactly +1 whenever the base RowId
-    /// order is replaced or structurally re-authored (provider-driven reorder,
-    /// add_row, clear_rows, remove_row, etc.).
-    ///
-    /// INV-ROW-ORDER-EPOCH-4: Effective row order is a pure derivation of
-    /// (base order at epoch E) → (tree visible projection) → (sort projection).
-    base_row_order_epoch: u64,
-
     /// Frame phase guard for invariant enforcement.
     evaluation_guard: EvaluationPhaseGuard,
 
@@ -468,15 +444,11 @@ pub struct TabularSubstrate {
     /// RFC-HAL-258: Engine invalidation graph owned by the orchestrator.
     engine_invalidation: EngineInvalidation,
 
-    /// RFC-HAL-256: Row topology engine (placeholder, not yet active).
-    row_topology: crate::engines::row_topology::RowTopologyEngine,
+    /// RFC-HAL-256: Row topology engine — owns sorted indices, versions, dirty flag.
+    row_topology: Box<dyn crate::engines::row_topology::TopologyEngine>,
 
-    /// RFC-HAL-257: Virtualization engine (placeholder, not yet active).
-    virtualization: crate::engines::virtualization::VirtualizationEngine,
-
-    /// Monotonic counter bumped when sorted_indices is recomputed.
-    /// Used by VirtualizationEngine to detect prefix-sum staleness.
-    topology_version: u64,
+    /// RFC-HAL-257: Virtualization engine — owns visible range computation.
+    virtualization: Box<dyn crate::engines::virtualization::VirtualizationStrategy>,
 
     /// Single-use cached visible range from VirtualizationEngine.
     /// INV-VZ-30: Represented as Option<VisibleRangeToken>.
@@ -516,9 +488,6 @@ impl TabularSubstrate {
             edit_state: EditState::Idle,
             selection_state: SelectionState::new(),
             ordered_selection_state: OrderedSelectionState::new(SelectionMode::Multi),
-            sorted_indices: Vec::new(),
-            sorted_indices_epoch: 0,
-            base_row_order_epoch: 1, // Start at 1 so epoch 0 means "never computed"
             evaluation_guard: EvaluationPhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
             row_guard: RowModelGuard::new(),
@@ -526,9 +495,8 @@ impl TabularSubstrate {
             pending_intents: Vec::new(),
             on_intent: None,
             engine_invalidation: EngineInvalidation::new(),
-            row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
-            virtualization: crate::engines::virtualization::VirtualizationEngine::new(),
-            topology_version: 0,
+            row_topology: Box::new(crate::engines::row_topology::RowTopologyEngine::new()),
+            virtualization: Box::new(crate::engines::virtualization::VirtualizationEngine::new()),
             visible_range: None,
             scroll_epoch: 0,
             evaluation_mode: EvaluationMode::None,
@@ -552,9 +520,6 @@ impl TabularSubstrate {
             edit_state: EditState::Idle,
             selection_state: SelectionState::new(),
             ordered_selection_state: OrderedSelectionState::new(SelectionMode::Multi),
-            sorted_indices: Vec::new(),
-            sorted_indices_epoch: 0,
-            base_row_order_epoch: 1, // Start at 1 so epoch 0 means "never computed"
             evaluation_guard: EvaluationPhaseGuard::new(),
             column_guard: ColumnModelGuard::new(),
             row_guard: RowModelGuard::new(),
@@ -562,9 +527,8 @@ impl TabularSubstrate {
             pending_intents: Vec::new(),
             on_intent: None,
             engine_invalidation: EngineInvalidation::new(),
-            row_topology: crate::engines::row_topology::RowTopologyEngine::new(),
-            virtualization: crate::engines::virtualization::VirtualizationEngine::new(),
-            topology_version: 0,
+            row_topology: Box::new(crate::engines::row_topology::RowTopologyEngine::new()),
+            virtualization: Box::new(crate::engines::virtualization::VirtualizationEngine::new()),
             visible_range: None,
             scroll_epoch: 0,
             evaluation_mode: EvaluationMode::None,
@@ -777,8 +741,7 @@ impl TabularSubstrate {
     ///
     /// Sets sorted_indices_epoch to 0 to force recompute on next semantic consumption.
     fn bump_base_row_order_epoch(&mut self) {
-        self.base_row_order_epoch += 1;
-        self.sorted_indices_epoch = 0; // Force recompute
+        self.row_topology.increment_base_epoch();
     }
 
     /// Add a row.
@@ -880,8 +843,51 @@ impl TabularSubstrate {
     /// # Panics
     /// Panics if body viewport has zero height (must call set_body_viewport first).
     pub fn prepare_evaluation(&mut self, available_width: f32) {
-        // Step 0: Process topology (gated by topology_dirty).
-        self.compute_sorted_indices();
+        // Step 0: Process topology — engine owns ALL gating (RFC-HAL-258).
+        {
+            let tree_active = self.tree_projection.is_active();
+            let tree_dirty = self.tree_projection.is_dirty();
+            if tree_active && tree_dirty {
+                self.tree_projection.compute_visible_indices();
+            }
+            let tree_visible = if tree_active {
+                Some(self.tree_projection.visible_indices())
+            } else {
+                None
+            };
+            let base_row_count = self.body.row_model().len();
+            let sort_dirty = self.sort_state.is_dirty() || tree_dirty;
+
+            let sort_state = &self.sort_state;
+            let comparator = self.comparator.as_deref();
+            let sorter = |indices: &mut [usize]| {
+                if let (Some(col), Some(dir)) = (sort_state.active_column(), sort_state.direction())
+                {
+                    let cmp: &dyn RowComparator = match comparator {
+                        Some(c) => c,
+                        None => &NullComparator,
+                    };
+                    indices.sort_by(|&a, &b| match cmp.compare_rows(a, b, col) {
+                        Some(ord) => match dir {
+                            intents::SortDirection::Ascending => ord,
+                            intents::SortDirection::Descending => ord.reverse(),
+                        },
+                        None => a.cmp(&b),
+                    });
+                }
+            };
+
+            let recomputed = self.row_topology.ensure_sorted_order(
+                base_row_count,
+                tree_visible,
+                sort_dirty,
+                &sorter,
+            );
+            if recomputed {
+                self.sort_state.clear_dirty();
+                self.engine_invalidation.virtualization_dirty = true;
+            }
+        }
 
         // Step 1: Resolve column geometry (only if not already resolved this evaluation)
         if !self.evaluation_guard.is_geometry_resolved() {
@@ -936,14 +942,14 @@ impl TabularSubstrate {
         // INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
         // INV-TS-ORDERING-NONEMPTY: Must have ordering to realize.
         debug_assert!(
-            !self.sorted_indices.is_empty(),
+            !self.row_topology.sorted_indices().is_empty(),
             "INV-TS-ORDERING-NONEMPTY: sorted_indices must be set before prepare_evaluation"
         );
 
         let epoch = self.evaluation_guard.evaluation_epoch();
         self.body.realize_with_range(
             GeometryView::new(&self.geometry_table, epoch),
-            &self.sorted_indices,
+            self.row_topology.sorted_indices(),
             first,
             last,
             y_offset,
@@ -994,8 +1000,49 @@ impl TabularSubstrate {
             self.sort_guard.begin_sort_processing();
         }
 
-        // RFC-HAL-171: Compute sorted indices if needed.
-        self.compute_sorted_indices();
+        // RFC-HAL-171/258: Ensure sorted order via topology engine.
+        {
+            let tree_active = self.tree_projection.is_active();
+            let tree_dirty = self.tree_projection.is_dirty();
+            if tree_active && tree_dirty {
+                self.tree_projection.compute_visible_indices();
+            }
+            let tree_visible = if tree_active {
+                Some(self.tree_projection.visible_indices())
+            } else {
+                None
+            };
+            let base_row_count = self.body.row_model().len();
+            let sort_dirty = self.sort_state.is_dirty() || tree_dirty;
+            let sort_state = &self.sort_state;
+            let comparator = self.comparator.as_deref();
+            let sorter = |indices: &mut [usize]| {
+                if let (Some(col), Some(dir)) = (sort_state.active_column(), sort_state.direction())
+                {
+                    let cmp: &dyn RowComparator = match comparator {
+                        Some(c) => c,
+                        None => &sort::NullComparator,
+                    };
+                    indices.sort_by(|&a, &b| match cmp.compare_rows(a, b, col) {
+                        Some(ord) => match dir {
+                            intents::SortDirection::Ascending => ord,
+                            intents::SortDirection::Descending => ord.reverse(),
+                        },
+                        None => a.cmp(&b),
+                    });
+                }
+            };
+            let recomputed = self.row_topology.ensure_sorted_order(
+                base_row_count,
+                tree_visible,
+                sort_dirty,
+                &sorter,
+            );
+            if recomputed {
+                self.sort_state.clear_dirty();
+                self.engine_invalidation.virtualization_dirty = true;
+            }
+        }
 
         // RFC-HAL-168: Resolve column geometry — unconditional, no conditional
         // based on virtualization or dirty flags.
@@ -1023,12 +1070,12 @@ impl TabularSubstrate {
             viewport_top,
             viewport_bottom,
             self.body.row_model(),
-            &self.sorted_indices,
-            self.topology_version,
+            self.row_topology.sorted_indices(),
+            self.row_topology.topology_version(),
         );
         self.body.realize_with_range(
             GeometryView::new(&self.geometry_table, epoch),
-            &self.sorted_indices,
+            self.row_topology.sorted_indices(),
             first,
             last,
             y_offset,
@@ -1155,8 +1202,8 @@ impl TabularSubstrate {
             scroll_y,
             viewport_bottom,
             self.body.row_model(),
-            &self.sorted_indices,
-            self.topology_version,
+            self.row_topology.sorted_indices(),
+            self.row_topology.topology_version(),
         );
 
         // INV-VZ-34: Must not overwrite an unconsumed token.
@@ -1195,7 +1242,7 @@ impl TabularSubstrate {
     ///
     /// Returns the current realization order. Empty if no rows exist.
     pub fn sorted_indices(&self) -> &[usize] {
-        &self.sorted_indices
+        self.row_topology.sorted_indices()
     }
 
     /// Set the row ordering for virtualization.
@@ -1206,10 +1253,8 @@ impl TabularSubstrate {
     /// For widgets like List that don't support sorting, this is identity order `(0..item_count)`.
     /// For sorted views, this reflects the current sort order.
     pub fn set_sorted_indices(&mut self, indices: Vec<usize>) {
-        let row_count = self.logical_row_count();
-        self.row_topology.validate_permutation(&indices, row_count);
-
-        self.sorted_indices = indices;
+        let row_count = self.body.row_model().len();
+        self.row_topology.set_sorted_indices(indices, row_count);
     }
 
     // =========================================================================
@@ -1228,7 +1273,8 @@ impl TabularSubstrate {
 
         // Find row's position in current ordering
         let visual_position = self
-            .sorted_indices
+            .row_topology
+            .sorted_indices()
             .iter()
             .position(|&idx| idx == row_index)?;
 
@@ -1236,7 +1282,7 @@ impl TabularSubstrate {
         let row_height = self.body.row_model().height_at(row_index);
         let mut row_top: f32 = 0.0;
         for i in 0..visual_position {
-            let idx = self.sorted_indices[i];
+            let idx = self.row_topology.sorted_indices()[i];
             row_top += self.body.row_model().height_at(idx);
         }
         let row_bottom = row_top + row_height;
@@ -1270,18 +1316,19 @@ impl TabularSubstrate {
     /// Used for Home (index 0) and End (last index) navigation.
     /// Returns `Some(scroll_y)` to make the row visible, `None` if already visible.
     pub fn compute_scroll_to_reveal_index(&self, visual_index: usize) -> Option<f32> {
-        if visual_index >= self.sorted_indices.len() {
+        let sorted = self.row_topology.sorted_indices();
+        if visual_index >= sorted.len() {
             return None;
         }
 
         // Get the row_index from sorted_indices
-        let row_index = self.sorted_indices[visual_index];
+        let row_index = sorted[visual_index];
 
         // Compute cumulative Y offset
         let row_height = self.body.row_model().height_at(row_index);
         let mut row_top: f32 = 0.0;
         for i in 0..visual_index {
-            let idx = self.sorted_indices[i];
+            let idx = sorted[i];
             row_top += self.body.row_model().height_at(idx);
         }
         let row_bottom = row_top + row_height;
@@ -2170,22 +2217,63 @@ impl TabularSubstrate {
     /// For List's common case (no tree), this is acceptable for typical list sizes.
     /// Tree projection case also allocates but must filter/reorder anyway.
     pub(crate) fn effective_row_order(&mut self) -> Vec<usize> {
-        // Fast-path validity check: recompute if needed
-        let needs_recompute = self.sorted_indices.is_empty()
-            || self.sorted_indices_epoch != self.base_row_order_epoch
+        // Fast-path validity check: recompute if needed — engine owns ALL gating (RFC-HAL-258).
+        let needs_recompute = self.row_topology.sorted_indices().is_empty()
+            || self.row_topology.sorted_indices_epoch() != self.row_topology.base_row_order_epoch()
             || self.sort_state.is_dirty()
             || self.tree_projection.is_dirty();
 
         if needs_recompute {
-            self.compute_sorted_indices();
+            let tree_active = self.tree_projection.is_active();
+            let tree_dirty = self.tree_projection.is_dirty();
+            if tree_active && tree_dirty {
+                self.tree_projection.compute_visible_indices();
+            }
+            let tree_visible = if tree_active {
+                Some(self.tree_projection.visible_indices())
+            } else {
+                None
+            };
+            let base_row_count = self.body.row_model().len();
+            let sort_dirty = self.sort_state.is_dirty() || tree_dirty;
+
+            let sort_state = &self.sort_state;
+            let comparator = self.comparator.as_deref();
+            let sorter = |indices: &mut [usize]| {
+                if let (Some(col), Some(dir)) = (sort_state.active_column(), sort_state.direction())
+                {
+                    let cmp: &dyn RowComparator = match comparator {
+                        Some(c) => c,
+                        None => &NullComparator,
+                    };
+                    indices.sort_by(|&a, &b| match cmp.compare_rows(a, b, col) {
+                        Some(ord) => match dir {
+                            intents::SortDirection::Ascending => ord,
+                            intents::SortDirection::Descending => ord.reverse(),
+                        },
+                        None => a.cmp(&b),
+                    });
+                }
+            };
+
+            let recomputed = self.row_topology.ensure_sorted_order(
+                base_row_count,
+                tree_visible,
+                sort_dirty,
+                &sorter,
+            );
+            if recomputed {
+                self.sort_state.clear_dirty();
+                self.engine_invalidation.virtualization_dirty = true;
+            }
         }
 
-        // Postcondition: epoch must now match (compute_sorted_indices tags it)
+        // Postcondition: epoch must now match
         debug_assert!(
-            self.sorted_indices_epoch == self.base_row_order_epoch,
+            self.row_topology.sorted_indices_epoch() == self.row_topology.base_row_order_epoch(),
             "INV-ROW-ORDER-EPOCH-3 POSTCONDITION FAILED: sorted_indices_epoch ({}) != base_row_order_epoch ({}) after recompute",
-            self.sorted_indices_epoch,
-            self.base_row_order_epoch
+            self.row_topology.sorted_indices_epoch(),
+            self.row_topology.base_row_order_epoch()
         );
 
         if self.tree_projection.is_active() {
@@ -2199,8 +2287,7 @@ impl TabularSubstrate {
             indices
         } else {
             // INV-TS-ORDERING-SINGLE-SOURCE: Return sorted_indices — the authoritative ordering.
-            // No inline (0..row_count) generation. List or other owners set sorted_indices.
-            self.sorted_indices.clone()
+            self.row_topology.sorted_indices().to_vec()
         }
     }
 
@@ -2424,85 +2511,6 @@ impl TabularSubstrate {
         self.pending_intents = intents;
     }
 
-    /// Compute realization indices from tree projection and sort state.
-    ///
-    /// Pipeline: tree (filter) → sort (order) → realization.
-    ///
-    /// RFC-HAL-172 INVARIANT-TREE-4: Tree affects which rows are visible.
-    /// RFC-HAL-171 INVARIANT-SORT-3: Sort affects order of visible rows.
-    /// Neither mutates RowModel.
-    ///
-    /// INV-ROW-ORDER-EPOCH-2: Tags sorted_indices with current base_row_order_epoch.
-    fn compute_sorted_indices(&mut self) {
-        if !self.engine_invalidation.topology_dirty {
-            return;
-        }
-
-        let base_row_count = self.logical_row_count();
-        let tree_active = self.tree_projection.is_active();
-        let row_count = self
-            .row_topology
-            .compute_sorted_row_count(base_row_count, tree_active);
-        let tree_dirty = self.tree_projection.is_dirty();
-
-        // INV-ROW-ORDER-EPOCH-2: Check if base order epoch changed (invalidates cache)
-        let epoch_stale = self.sorted_indices_epoch != self.base_row_order_epoch;
-
-        // Phase 1: Compute visible indices from tree state
-        if tree_active && tree_dirty {
-            self.tree_projection.compute_visible_indices();
-        }
-
-        // Determine base indices (tree-filtered or full range)
-        let base_count = if tree_active {
-            self.tree_projection.visible_indices().len()
-        } else {
-            row_count
-        };
-
-        // Phase 2: Apply sort ordering to visible set
-        // INV-ROW-ORDER-EPOCH-2: Also recompute if epoch is stale
-        let needs_recompute = epoch_stale
-            || self.sort_state.is_dirty()
-            || tree_dirty
-            || self.sorted_indices.len() != base_count;
-
-        if needs_recompute {
-            if tree_active {
-                // Start with tree-visible indices
-                let mut indices = self.tree_projection.visible_indices().to_vec();
-                // Sort the visible subset using RowModel indices for comparison
-                self.sort_visible_indices(&mut indices);
-                self.sorted_indices = indices;
-            } else {
-                // No tree: sort all rows (original behavior)
-                if let Some(ref comparator) = self.comparator {
-                    self.sorted_indices =
-                        compute_sorted_order(row_count, &self.sort_state, comparator.as_ref());
-                } else {
-                    self.sorted_indices =
-                        compute_sorted_order(row_count, &self.sort_state, &NullComparator);
-                }
-            }
-
-            // INV-ROW-ORDER-EPOCH-2: Tag with current epoch
-            self.sorted_indices_epoch = self.base_row_order_epoch;
-            self.topology_version += 1;
-
-            // RFC-HAL-171: Guard — computed indices must reference valid RowModel positions.
-            // Sorting is logically read-only; invalid indices indicate corruption.
-            debug_assert!(
-                self.sorted_indices.iter().all(|&idx| idx < row_count),
-                "RFC-HAL-171 INVARIANT-SORT-4 VIOLATION: compute_sorted_indices produced invalid index (row_count={})",
-                row_count
-            );
-            self.sort_state.clear_dirty();
-        }
-
-        self.engine_invalidation.topology_dirty = false;
-        self.engine_invalidation.virtualization_dirty = true;
-    }
-
     /// Sort a set of row indices in-place using the current sort state.
     ///
     /// RFC-HAL-171: Applies sort ordering to an arbitrary index set.
@@ -2539,8 +2547,7 @@ impl TabularSubstrate {
     fn resolve_geometry(&mut self, available_width: f32) {
         // RFC-HAL-258: Topology → Virtualization invalidation invariant.
         debug_assert!(
-            !self.engine_invalidation.topology_dirty
-                || self.engine_invalidation.virtualization_dirty,
+            !self.row_topology.is_topology_dirty() || self.engine_invalidation.virtualization_dirty,
             "INV-HAL-258: topology_dirty requires virtualization_dirty"
         );
 
@@ -2640,7 +2647,7 @@ impl TabularSubstrate {
     ///
     /// INV-ROW-ORDER-EPOCH-1: Increments by exactly +1 on structural row mutations.
     pub(crate) fn base_row_order_epoch_for_test(&self) -> u64 {
-        self.base_row_order_epoch
+        self.row_topology.base_row_order_epoch()
     }
 
     /// Test accessor: realize viewport with current state.
@@ -2648,26 +2655,51 @@ impl TabularSubstrate {
     pub(crate) fn test_realize_viewport(&mut self) {
         let viewport_top = self.body.scroll_y();
         let viewport_bottom = viewport_top + self.body.viewport().height;
+        let sorted = self.row_topology.sorted_indices();
+        let version = self.row_topology.topology_version();
         let (first, last, y_offset) = self.virtualization.compute_visible_range(
             viewport_top,
             viewport_bottom,
             self.body.row_model(),
-            &self.sorted_indices,
-            self.topology_version,
+            sorted,
+            version,
         );
         let epoch = self.evaluation_guard.evaluation_epoch();
+        let sorted = self.row_topology.sorted_indices();
         self.body.realize_with_range(
             GeometryView::new(&self.geometry_table, epoch),
-            &self.sorted_indices,
+            sorted,
             first,
             last,
             y_offset,
         );
     }
 
-    /// Test accessor: set topology dirty flag (RFC-HAL-258 placeholder).
+    /// Test accessor: set topology dirty flag (RFC-HAL-258: engine-owned).
     pub(crate) fn test_set_topology_dirty(&mut self, dirty: bool) {
-        self.engine_invalidation.topology_dirty = dirty;
+        self.row_topology.set_topology_dirty(dirty);
+    }
+
+    /// Test accessor: topology version.
+    pub(crate) fn test_topology_version(&self) -> u64 {
+        self.row_topology.topology_version()
+    }
+
+    /// Test accessor: compute visible range via virtualization engine.
+    pub(crate) fn test_compute_visible_range(
+        &mut self,
+        vp_top: f32,
+        vp_bottom: f32,
+    ) -> (usize, usize, f32) {
+        let sorted = self.row_topology.sorted_indices();
+        let version = self.row_topology.topology_version();
+        self.virtualization.compute_visible_range(
+            vp_top,
+            vp_bottom,
+            self.body.row_model(),
+            sorted,
+            version,
+        )
     }
 
     /// Test accessor: set virtualization dirty flag (RFC-HAL-258 placeholder).
@@ -2727,8 +2759,51 @@ impl Widget for TabularSubstrate {
             self.sort_guard.begin_sort_processing();
         }
 
-        // RFC-HAL-171: Compute sorted indices if needed
-        self.compute_sorted_indices();
+        // RFC-HAL-171/258: Compute sorted indices — engine owns ALL gating.
+        {
+            let tree_active = self.tree_projection.is_active();
+            let tree_dirty = self.tree_projection.is_dirty();
+            if tree_active && tree_dirty {
+                self.tree_projection.compute_visible_indices();
+            }
+            let tree_visible = if tree_active {
+                Some(self.tree_projection.visible_indices())
+            } else {
+                None
+            };
+            let base_row_count = self.body.row_model().len();
+            let sort_dirty = self.sort_state.is_dirty() || tree_dirty;
+
+            let sort_state = &self.sort_state;
+            let comparator = self.comparator.as_deref();
+            let sorter = |indices: &mut [usize]| {
+                if let (Some(col), Some(dir)) = (sort_state.active_column(), sort_state.direction())
+                {
+                    let cmp: &dyn RowComparator = match comparator {
+                        Some(c) => c,
+                        None => &NullComparator,
+                    };
+                    indices.sort_by(|&a, &b| match cmp.compare_rows(a, b, col) {
+                        Some(ord) => match dir {
+                            intents::SortDirection::Ascending => ord,
+                            intents::SortDirection::Descending => ord.reverse(),
+                        },
+                        None => a.cmp(&b),
+                    });
+                }
+            };
+
+            let recomputed = self.row_topology.ensure_sorted_order(
+                base_row_count,
+                tree_visible,
+                sort_dirty,
+                &sorter,
+            );
+            if recomputed {
+                self.sort_state.clear_dirty();
+                self.engine_invalidation.virtualization_dirty = true;
+            }
+        }
 
         // RFC-HAL-168: Resolve column geometry - single resolution point
         let available_width = constraints.max_width;
@@ -2759,16 +2834,19 @@ impl Widget for TabularSubstrate {
         self.row_guard.unlock();
         let viewport_top = self.body.scroll_y();
         let viewport_bottom = viewport_top + body_height;
+        let sorted = self.row_topology.sorted_indices();
+        let version = self.row_topology.topology_version();
         let (first, last, y_offset) = self.virtualization.compute_visible_range(
             viewport_top,
             viewport_bottom,
             self.body.row_model(),
-            &self.sorted_indices,
-            self.topology_version,
+            sorted,
+            version,
         );
+        let sorted = self.row_topology.sorted_indices();
         self.body.realize_with_range(
             GeometryView::new(&self.geometry_table, epoch),
-            &self.sorted_indices,
+            sorted,
             first,
             last,
             y_offset,
@@ -3294,7 +3372,7 @@ mod tests {
         // Simulate first layout to set viewport and sorted_indices
         // (In real usage, layout() does this)
         view.body.set_viewport(RectF::new(0.0, 0.0, 100.0, 300.0)); // 300px viewport = ~10 rows
-        view.sorted_indices = (0..100).collect();
+        view.set_sorted_indices((0..100).collect());
 
         // First call should return true (initial state change)
         let changed1 = view.update_visible_range_from_scroll(0.0);
@@ -3336,23 +3414,26 @@ mod tests {
         let viewport_height = 300.0;
         view.body
             .set_viewport(RectF::new(0.0, header_height, 100.0, viewport_height));
-        view.sorted_indices = (0..100).collect();
+        view.set_sorted_indices((0..100).collect());
 
         // Scroll to 0, realize viewport via engine
         view.body.set_scroll_y(0.0);
+        let sorted = view.row_topology.sorted_indices();
+        let version = view.row_topology.topology_version();
         let (first, last, y_off) = view.virtualization.compute_visible_range(
             0.0,
             viewport_height,
             view.body.row_model(),
-            &view.sorted_indices,
-            view.topology_version,
+            sorted,
+            version,
         );
+        let sorted = view.row_topology.sorted_indices();
         view.body.realize_with_range(
             geometry::GeometryView::new(
                 &view.geometry_table,
                 view.evaluation_guard.evaluation_epoch(),
             ),
-            &view.sorted_indices,
+            sorted,
             first,
             last,
             y_off,
@@ -3370,19 +3451,22 @@ mod tests {
 
         // Now scroll down by 300px (10 rows worth)
         view.body.set_scroll_y(300.0);
+        let sorted = view.row_topology.sorted_indices();
+        let version = view.row_topology.topology_version();
         let (first2, last2, y_off2) = view.virtualization.compute_visible_range(
             300.0,
             300.0 + viewport_height,
             view.body.row_model(),
-            &view.sorted_indices,
-            view.topology_version,
+            sorted,
+            version,
         );
+        let sorted = view.row_topology.sorted_indices();
         view.body.realize_with_range(
             geometry::GeometryView::new(
                 &view.geometry_table,
                 view.evaluation_guard.evaluation_epoch(),
             ),
-            &view.sorted_indices,
+            sorted,
             first2,
             last2,
             y_off2,
@@ -3438,7 +3522,7 @@ mod tests {
         let viewport_height = 240.0;
         view.body
             .set_viewport(RectF::new(0.0, header_height, 100.0, viewport_height));
-        view.sorted_indices = (0..50).collect();
+        view.set_sorted_indices((0..50).collect());
 
         // CRITICAL: Set non-zero scroll offset
         // scroll_y = 120 means we skip 5 rows (5 * 24 = 120)
@@ -3449,19 +3533,22 @@ mod tests {
         // Realize the viewport via engine
         view.evaluation_guard.begin_evaluation();
         view.resolve_geometry(100.0);
+        let sorted = view.row_topology.sorted_indices();
+        let version = view.row_topology.topology_version();
         let (first, last, y_off) = view.virtualization.compute_visible_range(
             scroll_y,
             scroll_y + viewport_height,
             view.body.row_model(),
-            &view.sorted_indices,
-            view.topology_version,
+            sorted,
+            version,
         );
+        let sorted = view.row_topology.sorted_indices();
         view.body.realize_with_range(
             geometry::GeometryView::new(
                 &view.geometry_table,
                 view.evaluation_guard.evaluation_epoch(),
             ),
-            &view.sorted_indices,
+            sorted,
             first,
             last,
             y_off,
@@ -3556,37 +3643,19 @@ mod tests {
 
         // Viewport is 100px (fits 5 rows exactly)
         view.body.set_viewport(RectF::new(0.0, 0.0, 100.0, 100.0));
-        view.sorted_indices = (0..50).collect();
+        view.set_sorted_indices((0..50).collect());
 
         // Test 1: scroll=0 → should see rows 0-4 (first 5 rows)
-        let (first0, last0, _) = view.virtualization.compute_visible_range(
-            0.0,
-            100.0,
-            view.body.row_model(),
-            &view.sorted_indices,
-            view.topology_version,
-        );
+        let (first0, last0, _) = view.test_compute_visible_range(0.0, 100.0);
         assert_eq!(first0, 0, "scroll=0: first visible should be 0");
         assert!(last0 >= 5, "scroll=0: should see at least 5 rows");
 
         // Test 2: scroll=100 (5 rows down) → should see rows 5-9
-        let (first100, _, _) = view.virtualization.compute_visible_range(
-            100.0,
-            200.0,
-            view.body.row_model(),
-            &view.sorted_indices,
-            view.topology_version,
-        );
+        let (first100, _, _) = view.test_compute_visible_range(100.0, 200.0);
         assert_eq!(first100, 5, "scroll=100: first visible should be 5");
 
         // Test 3: scroll=900 (near bottom) → should see rows 45-49
-        let (first900, _, _) = view.virtualization.compute_visible_range(
-            900.0,
-            1000.0,
-            view.body.row_model(),
-            &view.sorted_indices,
-            view.topology_version,
-        );
+        let (first900, _, _) = view.test_compute_visible_range(900.0, 1000.0);
         assert_eq!(first900, 45, "scroll=900: first visible should be 45");
     }
 
@@ -3608,8 +3677,7 @@ mod tests {
 
         // Set viewport: 240px tall body
         view.body.set_viewport(RectF::new(0.0, 0.0, 200.0, 240.0));
-        view.sorted_indices = (0..200).collect();
-        view.topology_version = 1;
+        view.set_sorted_indices((0..200).collect());
 
         // --- Phase 1: Initial frame at scroll_y=0 ---
         view.test_begin_evaluation();
@@ -3617,8 +3685,8 @@ mod tests {
         let changed = view.update_visible_range_from_scroll(0.0);
         assert!(changed, "Initial scroll sync should detect change");
 
-        // Manually set topology dirty + virtualization dirty so prepare_evaluation realizes
-        view.engine_invalidation.topology_dirty = false;
+        // Manually set topology clean + virtualization dirty so prepare_evaluation realizes
+        view.test_set_topology_dirty(false);
         view.engine_invalidation.virtualization_dirty = true;
         view.prepare_evaluation(200.0);
 
@@ -3636,8 +3704,11 @@ mod tests {
         view.set_scroll_y(480.0);
 
         // 2b. Reverse sorted_indices (reorder)
-        view.sorted_indices.reverse();
-        view.topology_version += 1;
+        {
+            let mut idx = view.sorted_indices().to_vec();
+            idx.reverse();
+            view.set_sorted_indices(idx);
+        }
 
         // 2c. Remove 10 rows from the middle (indices 95..105 in original)
         let removed_ids: Vec<row::RowId> = row_ids[95..105].to_vec();
@@ -3660,8 +3731,7 @@ mod tests {
         // 2e. Rebuild sorted_indices for new row count (reversed)
         let row_count = view.body.row_model().len();
         assert_eq!(row_count, 195, "200 - 10 + 5 = 195 rows");
-        view.sorted_indices = (0..row_count).rev().collect();
-        view.topology_version += 1;
+        view.set_sorted_indices((0..row_count).rev().collect());
 
         // --- Phase 3: Compute + consume through token path ---
         view.test_begin_evaluation();
@@ -3669,7 +3739,7 @@ mod tests {
 
         // Token must not exist yet (consumed by phase 1, no new production)
         assert!(
-            view.visible_range.is_none(),
+            !view.test_has_visible_range_token(),
             "Token must be None before update_visible_range_from_scroll"
         );
 
@@ -3679,18 +3749,18 @@ mod tests {
 
         // Token must exist now
         assert!(
-            view.visible_range.is_some(),
+            view.test_has_visible_range_token(),
             "Token must be Some after update_visible_range_from_scroll"
         );
 
         // Realize
-        view.engine_invalidation.topology_dirty = false;
+        view.test_set_topology_dirty(false);
         view.engine_invalidation.virtualization_dirty = true;
         view.prepare_evaluation(200.0);
 
         // Token must be consumed (None after prepare_evaluation)
         assert!(
-            view.visible_range.is_none(),
+            !view.test_has_visible_range_token(),
             "Token must be consumed (None) after prepare_evaluation"
         );
 
@@ -3722,7 +3792,7 @@ mod tests {
         // scroll_y=480, row_height=24 → first visible sorted index = 480/24 = 20.
         // sorted_indices[20] = 194 - 20 = 174 → row_ids[174].
         let expected_first_sorted_idx = (480.0_f32 / 24.0) as usize; // = 20
-        let expected_row_model_idx = view.sorted_indices[expected_first_sorted_idx];
+        let expected_row_model_idx = view.sorted_indices()[expected_first_sorted_idx];
         let expected_row_id = view.body.row_model().get(expected_row_model_idx).unwrap();
         assert_eq!(
             realized[0].row_id, expected_row_id,

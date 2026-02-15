@@ -38,6 +38,55 @@
 
 use crate::widgets::tabular_view::row::RowModel;
 
+/// Virtualization strategy trait.
+///
+/// RFC-HAL-257: Defines the interface contract for visible row windowing.
+/// Substrate delegates visible range computation here; topology provides
+/// ordering, virtualization produces the visible slice.
+pub(crate) trait VirtualizationStrategy {
+    /// Compute [first_visible, last_visible_exclusive) in sorted-index space.
+    ///
+    /// Returns (first, last_exclusive, y_offset_at_first).
+    fn compute_visible_range(
+        &mut self,
+        viewport_top: f32,
+        viewport_bottom: f32,
+        row_model: &RowModel,
+        sorted_indices: &[usize],
+        topology_stamp: u64,
+    ) -> (usize, usize, f32);
+
+    /// Visible range query surface for substrate delegation.
+    ///
+    /// Passthrough: substrate injects the current start/end; virtualization
+    /// engine sits in the query path so future extraction can intercept here.
+    fn visible_range_from(&self, start: usize, end: usize) -> (usize, usize);
+}
+
+impl VirtualizationStrategy for VirtualizationEngine {
+    fn compute_visible_range(
+        &mut self,
+        viewport_top: f32,
+        viewport_bottom: f32,
+        row_model: &RowModel,
+        sorted_indices: &[usize],
+        topology_stamp: u64,
+    ) -> (usize, usize, f32) {
+        VirtualizationEngine::compute_visible_range(
+            self,
+            viewport_top,
+            viewport_bottom,
+            row_model,
+            sorted_indices,
+            topology_stamp,
+        )
+    }
+
+    fn visible_range_from(&self, start: usize, end: usize) -> (usize, usize) {
+        VirtualizationEngine::visible_range_from(self, start, end)
+    }
+}
+
 /// Virtualization engine.
 ///
 /// RFC-HAL-257: Owns visible row windowing and viewport-to-row mapping.
