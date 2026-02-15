@@ -7,7 +7,7 @@
 // Key invariants under test:
 // - INV-178-1: Selection unit is row (RowId). No cell-level selection.
 // - INV-178-2: Selection never mutates focus.
-// - INV-178-3: Selection is identity-sticky across sort/tree/scroll.
+// - INV-178-3: Selection is identity-sticky across sort/scroll.
 // - INV-178-4: Anchor set on SelectRow/first ExtendToRow, cleared on ClearSelection/edit.
 // - INV-178-5: Beginning edit clears selection.
 // - INV-178-6: Selection changes are versioned strictly monotonic.
@@ -23,7 +23,6 @@
 use halcyon::widgets::tabular_view::{
     Column, ColumnId, EditIntent, FocusIntent, NavigationDirection, RowComparator, RowId,
     SelectionIntent, SelectionState, SortDirection, SortIntent, TabularIntent, TabularSubstrate,
-    TreeIntent, TreeNodeMeta,
 };
 use std::cmp::Ordering;
 
@@ -460,49 +459,6 @@ fn test_selection_sticky_across_sort() {
 }
 
 // =============================================================================
-// Test 14: Selection identity-sticky across tree collapse (INV-178-3)
-// =============================================================================
-
-#[test]
-fn test_selection_sticky_across_tree_collapse() {
-    let mut view = TabularSubstrate::new();
-    view.add_column(Column::new(100.0));
-
-    let ids: Vec<RowId> = (0..5)
-        .map(|_| {
-            let id = RowId::new();
-            view.add_row(id);
-            id
-        })
-        .collect();
-
-    view.set_tree_metadata(vec![
-        TreeNodeMeta::root(true),        // 0
-        TreeNodeMeta::child(0, 1, true), // 1 (parent)
-        TreeNodeMeta::leaf(1, 2),        // 2
-        TreeNodeMeta::leaf(1, 2),        // 3
-        TreeNodeMeta::leaf(0, 1),        // 4
-    ]);
-
-    // Select rows 2 and 3 (children of node 1)
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[2],
-    }));
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-        row_id: ids[3],
-    }));
-    let sel_version = view.legacy_selection_state().version();
-
-    // Collapse parent (node 1) — rows 2, 3 become hidden
-    view.handle_intent(&TabularIntent::Tree(TreeIntent::Collapse { row_index: 1 }));
-
-    // Selection still contains ids[2] and ids[3] (identity-sticky)
-    assert_eq!(view.legacy_selection_state().version(), sel_version);
-    assert!(view.legacy_selection_state().is_selected(ids[2]));
-    assert!(view.legacy_selection_state().is_selected(ids[3]));
-}
-
-// =============================================================================
 // Test 15: Selection identity-sticky across scroll (INV-178-3)
 // =============================================================================
 
@@ -574,53 +530,6 @@ fn test_extend_uses_sorted_order() {
     assert!(view.legacy_selection_state().is_selected(ids[2]));
     assert!(!view.legacy_selection_state().is_selected(ids[1]));
     assert!(!view.legacy_selection_state().is_selected(ids[0]));
-}
-
-// =============================================================================
-// Test 17: ExtendToRow uses tree-visible order (INV-178-7)
-// =============================================================================
-
-#[test]
-fn test_extend_uses_tree_visible_order() {
-    let mut view = TabularSubstrate::new();
-    view.add_column(Column::new(100.0));
-
-    let ids: Vec<RowId> = (0..6)
-        .map(|_| {
-            let id = RowId::new();
-            view.add_row(id);
-            id
-        })
-        .collect();
-
-    view.set_tree_metadata(vec![
-        TreeNodeMeta::root(true),        // 0
-        TreeNodeMeta::child(0, 1, true), // 1 (collapsed parent)
-        TreeNodeMeta::leaf(1, 2),        // 2 (hidden)
-        TreeNodeMeta::leaf(1, 2),        // 3 (hidden)
-        TreeNodeMeta::leaf(0, 1),        // 4
-        TreeNodeMeta::leaf(0, 1),        // 5
-    ]);
-    view.tree_collapse(1);
-    // Visible: 0, 1, 4, 5
-
-    // Anchor at ids[0]
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[0],
-    }));
-
-    // Extend to ids[4] — in visible order: 0, 1, 4 (skips hidden 2, 3)
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[4],
-    }));
-
-    assert_eq!(view.legacy_selection_state().count(), 3);
-    assert!(view.legacy_selection_state().is_selected(ids[0]));
-    assert!(view.legacy_selection_state().is_selected(ids[1]));
-    assert!(view.legacy_selection_state().is_selected(ids[4]));
-    // Hidden rows NOT selected
-    assert!(!view.legacy_selection_state().is_selected(ids[2]));
-    assert!(!view.legacy_selection_state().is_selected(ids[3]));
 }
 
 // =============================================================================
@@ -806,38 +715,6 @@ fn test_sort_does_not_clear_selection() {
 }
 
 // =============================================================================
-// Test 23: Tree intent does not clear selection
-// =============================================================================
-
-#[test]
-fn test_tree_does_not_clear_selection() {
-    let mut view = TabularSubstrate::new();
-    view.add_column(Column::new(100.0));
-
-    let ids: Vec<RowId> = (0..3)
-        .map(|_| {
-            let id = RowId::new();
-            view.add_row(id);
-            id
-        })
-        .collect();
-
-    view.set_tree_metadata(vec![
-        TreeNodeMeta::root(true),
-        TreeNodeMeta::child(0, 1, true),
-        TreeNodeMeta::leaf(1, 2),
-    ]);
-
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[0],
-    }));
-
-    view.handle_intent(&TabularIntent::Tree(TreeIntent::Collapse { row_index: 1 }));
-
-    assert!(view.legacy_selection_state().is_selected(ids[0]));
-}
-
-// =============================================================================
 // Test 24: No RowModel mutation from selection (INV-178-8)
 // =============================================================================
 
@@ -873,49 +750,6 @@ fn test_no_row_model_mutation() {
     for (i, &id) in ids.iter().enumerate() {
         assert_eq!(view.body().row_model().get(i), Some(id));
     }
-}
-
-// =============================================================================
-// Test 25: ExtendToRow with anchor not in visible set (tree collapsed)
-// =============================================================================
-
-#[test]
-fn test_extend_anchor_not_in_visible_set() {
-    let mut view = TabularSubstrate::new();
-    view.add_column(Column::new(100.0));
-
-    let ids: Vec<RowId> = (0..5)
-        .map(|_| {
-            let id = RowId::new();
-            view.add_row(id);
-            id
-        })
-        .collect();
-
-    view.set_tree_metadata(vec![
-        TreeNodeMeta::root(true),        // 0
-        TreeNodeMeta::child(0, 1, true), // 1
-        TreeNodeMeta::leaf(1, 2),        // 2
-        TreeNodeMeta::leaf(0, 1),        // 3
-        TreeNodeMeta::leaf(0, 1),        // 4
-    ]);
-
-    // Select row 2 (child of node 1)
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-        row_id: ids[2],
-    }));
-
-    // Collapse node 1 — row 2 becomes hidden
-    view.tree_collapse(1);
-
-    // Extend to row 4 — anchor (ids[2]) not in visible set
-    // Fallback: just select the target
-    view.handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-        row_id: ids[4],
-    }));
-
-    // Should have some selection including ids[4]
-    assert!(view.legacy_selection_state().is_selected(ids[4]));
 }
 
 // =============================================================================

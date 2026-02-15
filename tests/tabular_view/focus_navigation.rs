@@ -6,8 +6,8 @@
 //
 // Key invariants under test:
 // - Focus set via FocusIntent only (no direct mutation in hit-test or paint).
-// - Navigation resolves using effective row order (tree + sort aware).
-// - Sort/tree intents never mutate FocusState.
+// - Navigation resolves using effective row order (sort aware).
+// - Sort intents never mutate FocusState.
 // - Navigation clamps to bounds, never panics.
 // - Deterministic default when focus is None (top-left visible cell).
 //
@@ -16,7 +16,7 @@
 
 use halcyon::widgets::tabular_view::{
     Column, ColumnId, EditIntent, FocusIntent, FocusState, NavigationDirection, RowComparator,
-    RowId, SortDirection, SortIntent, TabularIntent, TabularSubstrate, TreeIntent, TreeNodeMeta,
+    RowId, SortDirection, SortIntent, TabularIntent, TabularSubstrate,
 };
 use std::cmp::Ordering;
 
@@ -343,67 +343,7 @@ fn test_navigate_no_focus_defaults_top_left() {
 }
 
 // =============================================================================
-// Test 11: Tree collapsed — navigation skips hidden rows
-// =============================================================================
-
-#[test]
-fn test_navigate_skips_hidden_tree_rows() {
-    let mut view = TabularSubstrate::new();
-    view.add_column(Column::new(100.0));
-    let col_id = view.column_model().columns()[0].id;
-
-    let ids: Vec<RowId> = (0..6)
-        .map(|_| {
-            let id = RowId::new();
-            view.add_row(id);
-            id
-        })
-        .collect();
-
-    // Tree: root → [child0, parent1 → [hidden0, hidden1], child2]
-    view.set_tree_metadata(vec![
-        TreeNodeMeta::root(true),        // 0: root
-        TreeNodeMeta::leaf(0, 1),        // 1: child0
-        TreeNodeMeta::child(0, 1, true), // 2: parent1 (has children)
-        TreeNodeMeta::leaf(2, 2),        // 3: hidden0
-        TreeNodeMeta::leaf(2, 2),        // 4: hidden1
-        TreeNodeMeta::leaf(0, 1),        // 5: child2
-    ]);
-
-    // Collapse parent1 → rows 3, 4 hidden
-    view.tree_collapse(2);
-
-    // Focus on child0 (row 1)
-    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: ids[1],
-        column_id: col_id,
-    }));
-
-    // Navigate down: should go to parent1 (row 2), not hidden rows
-    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
-        from: None,
-        direction: NavigationDirection::Down,
-    }));
-    assert_eq!(
-        view.focus_state().focused().unwrap().row_id,
-        ids[2],
-        "Down from child0 → parent1"
-    );
-
-    // Navigate down again: should skip hidden rows 3,4, go to child2 (row 5)
-    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
-        from: None,
-        direction: NavigationDirection::Down,
-    }));
-    assert_eq!(
-        view.focus_state().focused().unwrap().row_id,
-        ids[5],
-        "Down from parent1 → child2 (skipping hidden 3,4)"
-    );
-}
-
-// =============================================================================
-// Test 12: Sort active — navigation uses sorted order
+// Test 11: Sort active — navigation uses sorted order
 // =============================================================================
 
 #[test]
@@ -456,7 +396,7 @@ fn test_navigate_uses_sorted_order() {
 }
 
 // =============================================================================
-// Test 13: Sort intent does not mutate FocusState
+// Test 12: Sort intent does not mutate FocusState
 // =============================================================================
 
 #[test]
@@ -488,49 +428,7 @@ fn test_sort_intent_does_not_mutate_focus() {
 }
 
 // =============================================================================
-// Test 14: Tree intent does not mutate FocusState
-// =============================================================================
-
-#[test]
-fn test_tree_intent_does_not_mutate_focus() {
-    let mut view = TabularSubstrate::new();
-    view.add_column(Column::new(100.0));
-    let col_id = view.column_model().columns()[0].id;
-
-    let ids: Vec<RowId> = (0..3)
-        .map(|_| {
-            let id = RowId::new();
-            view.add_row(id);
-            id
-        })
-        .collect();
-
-    view.set_tree_metadata(vec![
-        TreeNodeMeta::root(true),
-        TreeNodeMeta::child(0, 1, true),
-        TreeNodeMeta::leaf(1, 2),
-    ]);
-
-    // Set focus
-    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: ids[0],
-        column_id: col_id,
-    }));
-    let focus_version = view.focus_state().version();
-    let focused_cell = view.focus_state().focused();
-
-    // Apply tree intents
-    view.handle_intent(&TabularIntent::Tree(TreeIntent::Collapse { row_index: 1 }));
-    view.handle_intent(&TabularIntent::Tree(TreeIntent::Expand { row_index: 1 }));
-    view.handle_intent(&TabularIntent::Tree(TreeIntent::Toggle { row_index: 0 }));
-
-    // Focus unchanged
-    assert_eq!(view.focus_state().version(), focus_version);
-    assert_eq!(view.focus_state().focused(), focused_cell);
-}
-
-// =============================================================================
-// Test 15: Hit-test does not mutate focus
+// Test 13: Hit-test does not mutate focus
 // =============================================================================
 
 #[test]
@@ -559,7 +457,7 @@ fn test_hit_test_does_not_mutate_focus() {
 }
 
 // =============================================================================
-// Test 16: Navigation with empty row model
+// Test 14: Navigation with empty row model
 // =============================================================================
 
 #[test]
@@ -576,7 +474,7 @@ fn test_navigate_empty_rows_no_panic() {
 }
 
 // =============================================================================
-// Test 17: Navigation with no columns
+// Test 15: Navigation with no columns
 // =============================================================================
 
 #[test]
@@ -593,120 +491,7 @@ fn test_navigate_no_columns_no_panic() {
 }
 
 // =============================================================================
-// Test 18: Focus on invalid row (not in visible set) falls back to position 0
-// =============================================================================
-
-#[test]
-fn test_focus_invalid_row_navigation_defaults() {
-    let mut view = TabularSubstrate::new();
-    view.add_column(Column::new(100.0));
-    let col_id = view.column_model().columns()[0].id;
-
-    let ids: Vec<RowId> = (0..4)
-        .map(|_| {
-            let id = RowId::new();
-            view.add_row(id);
-            id
-        })
-        .collect();
-
-    view.set_tree_metadata(vec![
-        TreeNodeMeta::root(true),
-        TreeNodeMeta::child(0, 1, true),
-        TreeNodeMeta::leaf(1, 2),
-        TreeNodeMeta::leaf(0, 1),
-    ]);
-    // Collapse node 1 → row 2 hidden
-    view.tree_collapse(1);
-
-    // Focus on hidden row (ids[2]) — invalid in visible set
-    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: ids[2],
-        column_id: col_id,
-    }));
-
-    // Navigate down — should treat position as 0 (fallback), move to position 1
-    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
-        from: None,
-        direction: NavigationDirection::Down,
-    }));
-
-    // Should have focused on some valid visible row
-    assert!(view.focus_state().is_focused());
-    let focused = view.focus_state().focused().unwrap();
-    // The hidden row (ids[2]) should NOT be the result
-    assert_ne!(focused.row_id, ids[2], "Should not focus hidden row");
-}
-
-// =============================================================================
-// Test 19: Sort + tree composition — navigation uses filtered+sorted order
-// =============================================================================
-
-#[test]
-fn test_navigate_sort_plus_tree() {
-    let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
-    view.add_column(Column::new(100.0));
-    let col_id = view.column_model().columns()[0].id;
-
-    let ids: Vec<RowId> = (0..5)
-        .map(|_| {
-            let id = RowId::new();
-            view.add_row(id);
-            id
-        })
-        .collect();
-
-    // Tree: root with children, one collapsed
-    view.set_tree_metadata(vec![
-        TreeNodeMeta::root(true),        // 0
-        TreeNodeMeta::child(0, 1, true), // 1 (collapsed)
-        TreeNodeMeta::leaf(1, 2),        // 2 (hidden)
-        TreeNodeMeta::leaf(0, 1),        // 3
-        TreeNodeMeta::leaf(0, 1),        // 4
-    ]);
-    view.tree_collapse(1);
-
-    // Apply reverse sort
-    view.handle_intent(&TabularIntent::Sort(SortIntent::RequestSort {
-        column_id: col_id,
-        direction: Some(SortDirection::Ascending),
-    }));
-
-    // Visible indices: 0, 1, 3, 4 (row 2 hidden)
-    // Reversed: 4, 3, 1, 0
-
-    // Focus on what ReverseComparator puts first (index 4 = ids[4])
-    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: ids[4],
-        column_id: col_id,
-    }));
-
-    // Navigate down → next in reversed order
-    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
-        from: None,
-        direction: NavigationDirection::Down,
-    }));
-
-    let focused = view.focus_state().focused().unwrap();
-    assert_eq!(
-        focused.row_id, ids[3],
-        "Reversed sort: after ids[4] comes ids[3]"
-    );
-
-    // Navigate down again → ids[1]
-    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
-        from: None,
-        direction: NavigationDirection::Down,
-    }));
-    assert_eq!(
-        view.focus_state().focused().unwrap().row_id,
-        ids[1],
-        "Reversed sort: after ids[3] comes ids[1] (skipping hidden ids[2])"
-    );
-}
-
-// =============================================================================
-// Test 20: PageDown navigates by page size
+// Test 16: PageDown navigates by page size
 // =============================================================================
 
 #[test]
@@ -743,7 +528,7 @@ fn test_navigate_page_down() {
 }
 
 // =============================================================================
-// Test 21: PageUp clamps at top
+// Test 17: PageUp clamps at top
 // =============================================================================
 
 #[test]
@@ -778,7 +563,7 @@ fn test_navigate_page_up_clamps() {
 }
 
 // =============================================================================
-// Test 22: Version increments only on actual focus change
+// Test 18: Version increments only on actual focus change
 // =============================================================================
 
 #[test]
@@ -809,7 +594,7 @@ fn test_version_increments_on_change() {
 }
 
 // =============================================================================
-// Test 23: Hidden column skipped during navigation (INV-175-4)
+// Test 19: Hidden column skipped during navigation (INV-175-4)
 // =============================================================================
 
 #[test]
@@ -858,7 +643,7 @@ fn test_navigate_skips_hidden_column() {
 }
 
 // =============================================================================
-// Test 24: Home/End respect hidden columns (INV-175-4)
+// Test 20: Home/End respect hidden columns (INV-175-4)
 // =============================================================================
 
 #[test]
@@ -907,7 +692,7 @@ fn test_home_end_respect_hidden_columns() {
 }
 
 // =============================================================================
-// Test 25: Virtualization-safe — focus works without viewport realization (INV-175-5)
+// Test 21: Virtualization-safe — focus works without viewport realization (INV-175-5)
 // =============================================================================
 
 #[test]
@@ -949,7 +734,7 @@ fn test_focus_independent_of_realization() {
 }
 
 // =============================================================================
-// Test 26: Focus is identity-sticky, not index-based (INV-175-5)
+// Test 22: Focus is identity-sticky, not index-based (INV-175-5)
 // =============================================================================
 
 #[test]
@@ -1000,7 +785,7 @@ fn test_focus_sticky_across_sort() {
 }
 
 // =============================================================================
-// Test 27: Navigation during edit cancels edit then navigates (INV-175-8)
+// Test 23: Navigation during edit cancels edit then navigates (INV-175-8)
 // =============================================================================
 
 #[test]
@@ -1043,7 +828,7 @@ fn test_navigate_during_edit_cancels_then_navigates() {
 }
 
 // =============================================================================
-// Test 28: RequestFocus during edit cancels edit (INV-175-8)
+// Test 24: RequestFocus during edit cancels edit (INV-175-8)
 // =============================================================================
 
 #[test]
@@ -1082,7 +867,7 @@ fn test_request_focus_during_edit_cancels_edit() {
 }
 
 // =============================================================================
-// Test 29: All 8 directions with 3 columns and 12 rows
+// Test 25: All 8 directions with 3 columns and 12 rows
 // =============================================================================
 
 #[test]
@@ -1166,62 +951,7 @@ fn test_all_directions_multi_column_multi_row() {
 }
 
 // =============================================================================
-// Test 30: Focus sticky across tree collapse — stale focus, fallback on navigate
-// =============================================================================
-
-#[test]
-fn test_focus_sticky_across_tree_collapse() {
-    let mut view = TabularSubstrate::new();
-    view.add_column(Column::new(100.0));
-    let col_id = view.column_model().columns()[0].id;
-
-    let ids: Vec<RowId> = (0..5)
-        .map(|_| {
-            let id = RowId::new();
-            view.add_row(id);
-            id
-        })
-        .collect();
-
-    view.set_tree_metadata(vec![
-        TreeNodeMeta::root(true),        // 0
-        TreeNodeMeta::child(0, 1, true), // 1
-        TreeNodeMeta::leaf(1, 2),        // 2
-        TreeNodeMeta::leaf(1, 2),        // 3
-        TreeNodeMeta::leaf(0, 1),        // 4
-    ]);
-
-    // Focus on row 2 (child of node 1)
-    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-        row_id: ids[2],
-        column_id: col_id,
-    }));
-    assert_eq!(view.focus_state().focused().unwrap().row_id, ids[2]);
-
-    // Collapse node 1 → rows 2, 3 hidden
-    view.tree_collapse(1);
-
-    // Focus is still on ids[2] (identity-sticky, not cleared)
-    assert_eq!(
-        view.focus_state().focused().unwrap().row_id,
-        ids[2],
-        "Focus stays on hidden row (sticky)"
-    );
-
-    // Navigate down — ids[2] not in visible set, fallback to pos (0,0), then Down → position 1
-    view.handle_intent(&TabularIntent::Focus(FocusIntent::RequestNavigate {
-        from: None,
-        direction: NavigationDirection::Down,
-    }));
-
-    let focused = view.focus_state().focused().unwrap();
-    // Should NOT be on hidden row
-    assert_ne!(focused.row_id, ids[2]);
-    assert_ne!(focused.row_id, ids[3]);
-}
-
-// =============================================================================
-// Test 31: Version monotonic — never decreases, never skips
+// Test 26: Version monotonic — never decreases, never skips
 // =============================================================================
 
 #[test]
@@ -1265,7 +995,7 @@ fn test_version_strictly_monotonic() {
 }
 
 // =============================================================================
-// Test 32: Navigation on hidden-column-focused cell falls back correctly
+// Test 27: Navigation on hidden-column-focused cell falls back correctly
 // =============================================================================
 
 #[test]

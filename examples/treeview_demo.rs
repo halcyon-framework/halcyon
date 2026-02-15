@@ -1,26 +1,14 @@
 // =============================================================================
-// TreeView Demo (RFC-HAL-259)
+// TreeView Stress Demo (RFC-HAL-259)
 // =============================================================================
 //
-// Demonstrates TreeView widget driven by HierarchicalTabularSubstrate.
+// 5,000-node tree, depth up to 6, random expansion pattern.
 //
 // Proves:
-// 1. Expand/collapse works on click (tree control zone hit-test)
-// 2. Indentation is visible (depth-based horizontal offset)
-// 3. Guide lines are drawn (continuation, elbow, stem)
-// 4. Scrolling works (mouse wheel)
-//
-// Tree structure:
-//   Root 0
-//     ├─ Child 1
-//     │   ├─ Grandchild 3
-//     │   └─ Grandchild 4
-//     ├─ Child 2
-//     │   └─ Grandchild 5
-//     │       └─ Great-grandchild 8
-//     └─ Child 6
-//         ├─ Grandchild 7
-//         └─ Grandchild 9
+// 1. No O(n²) paint paths (no stutter with 5000 nodes)
+// 2. No resolve panic on repeated frames
+// 3. Expand/collapse works correctly
+// 4. Scroll works at scale
 //
 // =============================================================================
 
@@ -34,73 +22,86 @@ use halcyon::widgets::label::Label;
 use halcyon::widgets::tabular_view::column::{Column, ColumnModel};
 use halcyon::widgets::tree_view::TreeView;
 
-const WINDOW_WIDTH: f32 = 600.0;
-const WINDOW_HEIGHT: f32 = 500.0;
+const WINDOW_WIDTH: f32 = 800.0;
+const WINDOW_HEIGHT: f32 = 600.0;
 
-/// Build a sample tree with 10 nodes.
-fn build_sample_tree() -> Vec<NodeMeta> {
-    vec![
-        // 0: Root (depth 0, no parent, has children)
-        NodeMeta {
-            parent_index: None,
-            depth: 0,
-            has_children: true,
-        },
-        // 1: Child of 0 (depth 1, has children)
-        NodeMeta {
-            parent_index: Some(0),
-            depth: 1,
-            has_children: true,
-        },
-        // 2: Child of 0 (depth 1, has children)
-        NodeMeta {
-            parent_index: Some(0),
-            depth: 1,
-            has_children: true,
-        },
-        // 3: Grandchild of 1 (depth 2, leaf)
-        NodeMeta {
-            parent_index: Some(1),
-            depth: 2,
-            has_children: false,
-        },
-        // 4: Grandchild of 1 (depth 2, leaf)
-        NodeMeta {
-            parent_index: Some(1),
-            depth: 2,
-            has_children: false,
-        },
-        // 5: Grandchild of 2 (depth 2, has children)
-        NodeMeta {
-            parent_index: Some(2),
-            depth: 2,
-            has_children: true,
-        },
-        // 6: Child of 0 (depth 1, has children)
-        NodeMeta {
-            parent_index: Some(0),
-            depth: 1,
-            has_children: true,
-        },
-        // 7: Grandchild of 6 (depth 2, leaf)
-        NodeMeta {
-            parent_index: Some(6),
-            depth: 2,
-            has_children: false,
-        },
-        // 8: Great-grandchild of 5 (depth 3, leaf)
-        NodeMeta {
-            parent_index: Some(5),
-            depth: 3,
-            has_children: false,
-        },
-        // 9: Grandchild of 6 (depth 2, leaf)
-        NodeMeta {
-            parent_index: Some(6),
-            depth: 2,
-            has_children: false,
-        },
-    ]
+/// Total number of nodes to generate.
+const NODE_COUNT: usize = 5000;
+
+/// Maximum tree depth.
+const MAX_DEPTH: u32 = 6;
+
+/// Generate a stress-test tree with NODE_COUNT nodes, depth up to MAX_DEPTH.
+///
+/// Strategy: sequential allocation. Each node is a child of a "recent ancestor"
+/// chosen by a deterministic pattern that produces a realistic tree shape.
+fn build_stress_tree() -> Vec<NodeMeta> {
+    let mut nodes = Vec::with_capacity(NODE_COUNT);
+
+    // Node 0: root
+    nodes.push(NodeMeta {
+        parent_index: None,
+        depth: 0,
+        has_children: true,
+    });
+
+    // Track the most recent node at each depth for parent assignment.
+    let mut latest_at_depth: [usize; (MAX_DEPTH + 1) as usize] = [0; (MAX_DEPTH + 1) as usize];
+    latest_at_depth[0] = 0;
+
+    for i in 1..NODE_COUNT {
+        // Deterministic depth selection: use modular arithmetic for variety.
+        // Pattern: mostly stay at depth 1-3, occasionally go deeper.
+        let target_depth = match i % 17 {
+            0 => 1,                      // reset to shallow
+            1..=4 => 1,                  // depth 1
+            5..=8 => 2,                  // depth 2
+            9..=11 => 3,                 // depth 3
+            12..=13 => 4.min(MAX_DEPTH), // depth 4
+            14 => 5.min(MAX_DEPTH),      // depth 5
+            15 => MAX_DEPTH,             // max depth
+            _ => 2,                      // fallback
+        };
+
+        // Parent is the latest node at (target_depth - 1).
+        // If target_depth is 0, parent is None (but we only have 1 root).
+        let depth = target_depth.min(MAX_DEPTH);
+        let parent_depth = if depth > 0 { depth - 1 } else { 0 };
+        let parent_idx = latest_at_depth[parent_depth as usize];
+
+        // Mark parent as having children.
+        nodes[parent_idx].has_children = true;
+
+        // Determine if this node will have children (nodes near the end don't).
+        let has_children = depth < MAX_DEPTH && i < NODE_COUNT - 100;
+
+        nodes.push(NodeMeta {
+            parent_index: Some(parent_idx),
+            depth,
+            has_children: false, // Will be set to true by future children
+        });
+
+        // Update latest_at_depth for this depth.
+        latest_at_depth[depth as usize] = i;
+
+        // Set has_children based on prediction (we fix parent above already).
+        if has_children {
+            nodes[i].has_children = false; // Children will mark us later
+        }
+    }
+
+    // Second pass: mark has_children correctly.
+    let mut has_child_flags = vec![false; NODE_COUNT];
+    for node in &nodes {
+        if let Some(parent) = node.parent_index {
+            has_child_flags[parent] = true;
+        }
+    }
+    for (i, node) in nodes.iter_mut().enumerate() {
+        node.has_children = has_child_flags[i];
+    }
+
+    nodes
 }
 
 struct TreeViewDemoScreen {
@@ -128,9 +129,20 @@ impl Screen for TreeViewDemoScreen {
         let mut tree_view = TreeView::new();
 
         // Set tree data.
-        tree_view.set_tree_data(build_sample_tree());
+        let nodes = build_stress_tree();
+        println!(
+            "Generated {} tree nodes (max depth {})",
+            nodes.len(),
+            MAX_DEPTH
+        );
 
-        // Set a single column for geometry resolution.
+        // Count nodes with children.
+        let expandable = nodes.iter().filter(|n| n.has_children).count();
+        println!("Expandable nodes: {}", expandable);
+
+        tree_view.set_tree_data(nodes);
+
+        // Set columns.
         let mut col_model = ColumnModel::new();
         col_model.push(Column::new(WINDOW_WIDTH));
         tree_view.set_columns(col_model);
@@ -151,25 +163,19 @@ impl Screen for TreeViewDemoScreen {
     }
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
-        println!("=== TreeView Demo (RFC-HAL-259) ===");
+        println!("=== TreeView Stress Demo (RFC-HAL-259) ===");
         println!();
-        println!("Tree structure: 10 nodes, 4 depth levels");
-        println!("All parent nodes start expanded.");
+        println!("Tree: {} nodes, max depth {}", NODE_COUNT, MAX_DEPTH);
         println!();
-        println!("Controls:");
-        println!("  - Click disclosure indicator (left zone): expand/collapse");
-        println!("  - Mouse wheel: scroll vertically");
-        println!();
-        println!("Visual verification:");
-        println!("  [ ] Root node visible at depth 0");
-        println!("  [ ] Children indented at depth 1");
-        println!("  [ ] Grandchildren indented at depth 2");
-        println!("  [ ] Guide lines connect parents to children");
-        println!("  [ ] Disclosure indicators show expanded (▼) / collapsed (▶)");
-        println!("  [ ] Clicking disclosure toggles subtree visibility");
+        println!("Verification:");
+        println!("  [ ] No stutter during scroll");
+        println!("  [ ] No resolve panic on repeated frames");
+        println!("  [ ] Expand/collapse works");
+        println!("  [ ] Guide lines render correctly");
+        println!("  [ ] Disclosure triangles visible (not rects)");
         println!();
         println!("Close window to exit.");
-        println!("===================================");
+        println!("==========================================");
     }
 
     fn mark_rebuild(&mut self) {}
@@ -185,7 +191,7 @@ fn main() {
         .init();
 
     let app = App::new(
-        AppConfig::new("TreeView Demo (RFC-HAL-259)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        AppConfig::new("TreeView Stress Demo (RFC-HAL-259)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
     );
     app.run(TreeViewDemoScreen::new());
 }

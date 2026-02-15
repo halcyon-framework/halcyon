@@ -6,7 +6,7 @@
 // - INV-174-1: Exactly one CellId at a time (no multi-edit, nested begin rejected).
 // - INV-174-2: Explicit lifecycle Idle → Editing → Idle (commit/cancel).
 // - INV-174-3: EditState owned by TabularSubstrate.
-// - INV-174-5: Sort/Tree/Focus during edit → Cancel, then apply.
+// - INV-174-5: Sort/Focus during edit → Cancel, then apply.
 //              Scroll/column-hide → Cancel (destabilization).
 // - INV-174-6: RowModel identity never mutated by edit lifecycle.
 // - Commit preserves focus on edited cell.
@@ -20,8 +20,7 @@
 #[allow(unused_imports)]
 use halcyon::widgets::tabular_view::{
     Column, ColumnId, EditIntent, EditPayload, EditState, FocusIntent, NavigationDirection,
-    RowComparator, RowId, SortDirection, SortIntent, TabularIntent, TabularSubstrate, TreeIntent,
-    TreeNodeMeta,
+    RowComparator, RowId, SortDirection, SortIntent, TabularIntent, TabularSubstrate,
 };
 use std::cmp::Ordering;
 
@@ -432,66 +431,6 @@ fn test_sort_after_cancel_works() {
 }
 
 // =============================================================================
-// INV-174-5: Destabilization cancel — Tree during edit
-// =============================================================================
-
-#[test]
-fn test_tree_during_edit_cancels_then_applies() {
-    let (mut view, cols, rows) = setup_view();
-
-    // Set up tree
-    view.set_tree_metadata(vec![
-        TreeNodeMeta::root(true),
-        TreeNodeMeta::leaf(0, 1),
-        TreeNodeMeta::leaf(0, 1),
-    ]);
-    view.tree_expand(0);
-    assert!(view.tree_projection().is_expanded(0));
-
-    // Begin edit
-    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[1],
-        column_id: cols[0],
-    }));
-    assert!(view.is_editing());
-
-    // Tree collapse → cancels edit, then applies collapse
-    view.handle_intent(&TabularIntent::Tree(TreeIntent::Collapse { row_index: 0 }));
-
-    assert!(!view.is_editing());
-    assert!(!view.tree_projection().is_expanded(0));
-}
-
-#[test]
-fn test_tree_after_edit_ends_works() {
-    let (mut view, cols, rows) = setup_view();
-
-    // Set up tree
-    view.set_tree_metadata(vec![
-        TreeNodeMeta::root(true),
-        TreeNodeMeta::leaf(0, 1),
-        TreeNodeMeta::leaf(0, 1),
-    ]);
-    view.tree_expand(0);
-    assert!(view.tree_projection().is_expanded(0));
-
-    // Begin + cancel edit
-    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
-        column_id: cols[0],
-    }));
-    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCancelEdit {
-        row_id: rows[0],
-        column_id: cols[0],
-    }));
-
-    // Tree collapse should work
-    view.handle_intent(&TabularIntent::Tree(TreeIntent::Collapse { row_index: 0 }));
-
-    assert!(!view.tree_projection().is_expanded(0));
-}
-
-// =============================================================================
 // INV-174-5: Destabilization cancel — Scroll
 // =============================================================================
 
@@ -621,7 +560,7 @@ fn test_cancel_bumps_version_when_focus_changes() {
 }
 
 // =============================================================================
-// Edit does not leak into sort/tree state
+// Edit does not leak into sort state
 // =============================================================================
 
 #[test]
@@ -652,34 +591,6 @@ fn test_edit_lifecycle_does_not_mutate_sort() {
     assert!(view.sort_state().is_active());
     assert_eq!(view.sort_state().active_column(), sort_col);
     assert_eq!(view.sort_state().direction(), sort_dir);
-}
-
-#[test]
-fn test_edit_lifecycle_does_not_mutate_tree() {
-    let (mut view, cols, rows) = setup_view();
-
-    // Set up tree
-    view.set_tree_metadata(vec![
-        TreeNodeMeta::root(true),
-        TreeNodeMeta::leaf(0, 1),
-        TreeNodeMeta::leaf(0, 1),
-    ]);
-    view.tree_expand(0);
-    let version_before = view.tree_projection().version();
-
-    // Full edit lifecycle
-    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestBeginEdit {
-        row_id: rows[0],
-        column_id: cols[0],
-    }));
-    view.handle_intent(&TabularIntent::Edit(EditIntent::RequestCancelEdit {
-        row_id: rows[0],
-        column_id: cols[0],
-    }));
-
-    // Tree state unchanged: still expanded, version didn't increment
-    assert!(view.tree_projection().is_expanded(0));
-    assert_eq!(view.tree_projection().version(), version_before);
 }
 
 // =============================================================================

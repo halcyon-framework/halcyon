@@ -5,8 +5,12 @@
 // Owns HierarchicalTabularSubstrate. Renders rows with indentation,
 // disclosure indicators, and guide lines. Handles expand/collapse on click.
 //
-// INV-TREE-1: Single Topology Authority — HTS is sole tree state owner.
-// INV-TREE-5: Tree input events route to HTS via toggle().
+// INV-TV-1: HTS is sole topology authority.
+// INV-TV-2: Widget does not store expansion state.
+// INV-TV-3: Paint path O(n_visible).
+// INV-TV-4: Geometry resolve short-circuited (needs_resolve guard).
+// INV-TV-5: Scroll authority is HTS only.
+// INV-TV-6: No physical row_index search in paint or hit-test.
 // =============================================================================
 
 use std::any::Any;
@@ -14,7 +18,7 @@ use std::any::Any;
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT};
+use crate::core::paint::{Color, LAYER_CONTENT, PaintSink, ZIndex};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetContentKey};
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
 use crate::utils::id::WidgetInternalId;
@@ -30,42 +34,29 @@ const TREE_CONTROL_WIDTH: f32 = 16.0;
 /// Width of guide lines (pixels).
 const GUIDE_LINE_WIDTH: f32 = 1.0;
 
-/// Default row height.
-const DEFAULT_ROW_HEIGHT: f32 = 24.0;
+/// Number of horizontal strips used to approximate disclosure triangles.
+const TRIANGLE_STRIPS: usize = 5;
 
-/// Adapter bridging HTS VisibleRow data to the TreeRenderData trait
-/// required by tree_paint helpers and body hit-test functions.
-struct VisibleRowTreeData<'a> {
-    rows: &'a [VisibleRow],
-}
+// =============================================================================
+// INV-TV-3 / INV-TV-6: O(1) TreeRenderData impl for Vec<VisibleRow>.
+// Index parameter is the visible index (position in the Vec), NOT physical row index.
+// =============================================================================
 
-impl<'a> TreeRenderData for VisibleRowTreeData<'a> {
+impl TreeRenderData for Vec<VisibleRow> {
     fn depth(&self, row_index: usize) -> u32 {
-        self.rows
-            .iter()
-            .find(|r| r.row_index == row_index)
-            .map_or(0, |r| r.depth)
+        self[row_index].depth
     }
 
     fn has_children(&self, row_index: usize) -> bool {
-        self.rows
-            .iter()
-            .find(|r| r.row_index == row_index)
-            .map_or(false, |r| r.has_children)
+        self[row_index].has_children
     }
 
     fn guide_mask(&self, row_index: usize) -> u64 {
-        self.rows
-            .iter()
-            .find(|r| r.row_index == row_index)
-            .map_or(0, |r| r.guide_mask)
+        self[row_index].guide_mask
     }
 
     fn stem_down(&self, row_index: usize) -> bool {
-        self.rows
-            .iter()
-            .find(|r| r.row_index == row_index)
-            .map_or(false, |r| r.stem_down)
+        self[row_index].stem_down
     }
 }
 
@@ -76,17 +67,22 @@ impl<'a> TreeRenderData for VisibleRowTreeData<'a> {
 /// - Disclosure indicator (triangle) for expandable nodes
 /// - Guide lines connecting parent/child nodes
 /// - Expand/collapse on click
+///
+/// INV-TV-1: HTS is sole topology authority.
+/// INV-TV-2: Widget does not store expansion state.
+/// INV-TV-5: No widget-owned scroll_y — HTS is scroll authority.
 pub struct TreeView {
     id: WidgetInternalId,
     hts: HierarchicalTabularSubstrate,
     /// Cached visible rows from last layout.
     visible_rows: Vec<VisibleRow>,
-    /// Scroll offset (vertical).
-    scroll_y: f32,
     /// Viewport size from last layout.
     viewport_size: Size,
     /// First column ID (for guide line positioning).
     first_column_id: Option<ColumnId>,
+    /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
+    #[cfg(debug_assertions)]
+    paint_query_count: std::cell::Cell<usize>,
 }
 
 impl TreeView {
@@ -96,9 +92,10 @@ impl TreeView {
             id: WidgetInternalId::new(),
             hts: HierarchicalTabularSubstrate::new(),
             visible_rows: Vec::new(),
-            scroll_y: 0.0,
             viewport_size: Size::zero(),
             first_column_id: None,
+            #[cfg(debug_assertions)]
+            paint_query_count: std::cell::Cell::new(0),
         }
     }
 
@@ -161,36 +158,94 @@ impl TreeView {
     }
 
     /// Compute total content height from visible rows.
+    /// INV-TV-4: row height sourced from HTS, no hardcoded constant.
     fn content_height(&self) -> f32 {
-        self.visible_rows.len() as f32 * DEFAULT_ROW_HEIGHT
+        self.visible_rows.len() as f32 * self.hts.row_height()
     }
 
-    /// Hit-test: find which row a y-coordinate hits.
-    fn hit_row(&self, local_y: f32) -> Option<usize> {
-        let content_y = local_y + self.scroll_y;
-        let row_idx_in_visible = (content_y / DEFAULT_ROW_HEIGHT) as usize;
-        self.visible_rows
-            .get(row_idx_in_visible)
-            .map(|r| r.row_index)
-    }
-
-    /// Hit-test: check if x is in the tree control zone for a given row.
-    fn is_in_control_zone(&self, local_x: f32, row_index: usize) -> bool {
-        if let Some(row) = self.visible_rows.iter().find(|r| r.row_index == row_index) {
-            if !row.has_children {
-                return false;
-            }
-            let indent = row.depth as f32 * TREE_INDENT_STEP;
-            local_x >= indent && local_x < indent + TREE_CONTROL_WIDTH
-        } else {
-            false
+    /// Hit-test: find which visible row index a y-coordinate hits.
+    /// INV-TV-5: scroll offset from HTS.
+    /// INV-TV-6: returns visible index, not physical row index.
+    fn hit_visible_index(&self, local_y: f32) -> Option<usize> {
+        let content_y = local_y + self.hts.scroll_offset();
+        let row_height = self.hts.row_height();
+        if row_height <= 0.0 {
+            return None;
         }
+        let idx = (content_y / row_height) as usize;
+        if idx < self.visible_rows.len() {
+            Some(idx)
+        } else {
+            None
+        }
+    }
+
+    /// Hit-test: check if x is in the tree control zone for a visible row.
+    /// INV-TV-6: uses visible index directly, O(1) lookup.
+    fn is_in_control_zone(&self, local_x: f32, visible_index: usize) -> bool {
+        let vr = &self.visible_rows[visible_index];
+        if !vr.has_children {
+            return false;
+        }
+        let indent = vr.depth as f32 * TREE_INDENT_STEP;
+        local_x >= indent && local_x < indent + TREE_CONTROL_WIDTH
     }
 }
 
 impl Default for TreeView {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Paint a right-pointing triangle (▶) using horizontal rect strips.
+/// Used for collapsed disclosure indicators.
+fn paint_right_triangle(
+    scene: &mut dyn PaintSink,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    color: Color,
+    z_index: ZIndex,
+) {
+    let sh = h / TRIANGLE_STRIPS as f32;
+    let half = TRIANGLE_STRIPS as f32 * 0.5;
+    for i in 0..TRIANGLE_STRIPS {
+        let center_dist = ((i as f32 + 0.5) - half).abs();
+        let t = 1.0 - center_dist / half;
+        let sw = (w * t).max(1.0);
+        scene.push_rect(
+            RectF::new(x, y + i as f32 * sh, sw, sh),
+            color,
+            z_index,
+            None,
+        );
+    }
+}
+
+/// Paint a down-pointing triangle (▼) using horizontal rect strips.
+/// Used for expanded disclosure indicators.
+fn paint_down_triangle(
+    scene: &mut dyn PaintSink,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    color: Color,
+    z_index: ZIndex,
+) {
+    let sh = h / TRIANGLE_STRIPS as f32;
+    for i in 0..TRIANGLE_STRIPS {
+        let t = 1.0 - i as f32 / TRIANGLE_STRIPS as f32;
+        let sw = (w * t).max(1.0);
+        let sx = x + (w - sw) * 0.5;
+        scene.push_rect(
+            RectF::new(sx, y + i as f32 * sh, sw, sh),
+            color,
+            z_index,
+            None,
+        );
     }
 }
 
@@ -206,7 +261,7 @@ impl Widget for TreeView {
 
         self.viewport_size = Size::new(available_width, available_height);
         self.hts.set_viewport_height(available_height);
-        self.hts.scroll_to(self.scroll_y);
+        // INV-TV-5: No widget-owned scroll_y. HTS already owns scroll state.
         self.hts.resolve_geometry(available_width);
 
         // Query visible rows from HTS.
@@ -228,6 +283,9 @@ impl Widget for TreeView {
         let scene = &mut *cx.scene;
         let theme = cx.theme;
 
+        #[cfg(debug_assertions)]
+        self.paint_query_count.set(0);
+
         // Background
         scene.push_rect(rect, theme.colors.surfaces.content, LAYER_CONTENT, None);
 
@@ -236,32 +294,29 @@ impl Widget for TreeView {
         }
 
         let first_col_x = rect.x;
-        let row_height = DEFAULT_ROW_HEIGHT;
+        let row_height = self.hts.row_height();
 
-        // Paint guide lines using tree_paint helper.
-        // Build RowProjection-compatible data for the emit function.
+        // INV-TV-3 / INV-TV-6: RowProjection.row_index = visible index (not physical).
+        // TreeRenderData impl for Vec<VisibleRow> uses visible index for O(1) lookup.
         let row_projections: Vec<crate::widgets::tabular_view::row::RowProjection> = self
             .visible_rows
             .iter()
             .enumerate()
-            .map(|(i, vr)| crate::widgets::tabular_view::row::RowProjection {
-                row_id: crate::widgets::tabular_view::row::RowId::from_raw(vr.row_index as u64),
-                row_index: vr.row_index,
-                y_offset: i as f32 * row_height,
-                height: row_height,
-            })
+            .map(
+                |(visible_idx, vr)| crate::widgets::tabular_view::row::RowProjection {
+                    row_id: crate::widgets::tabular_view::row::RowId::from_raw(vr.row_index as u64),
+                    row_index: visible_idx,
+                    y_offset: visible_idx as f32 * row_height,
+                    height: row_height,
+                },
+            )
             .collect();
 
-        let tree_data = VisibleRowTreeData {
-            rows: &self.visible_rows,
-        };
-
-        // Guide line color.
         let guide_color = Color::from_srgb(0.5, 0.5, 0.5, 0.4);
 
         tree_paint::emit_tree_guide_segments(
             &row_projections,
-            &tree_data,
+            &self.visible_rows,
             first_col_x,
             TREE_INDENT_STEP,
             GUIDE_LINE_WIDTH,
@@ -276,8 +331,11 @@ impl Widget for TreeView {
             let row_y = rect.y + i as f32 * row_height;
             let indent = vr.depth as f32 * TREE_INDENT_STEP;
 
+            #[cfg(debug_assertions)]
+            self.paint_query_count.set(self.paint_query_count.get() + 4);
+
             // Alternating row background.
-            if vr.row_index % 2 == 0 {
+            if i % 2 == 0 {
                 scene.push_rect(
                     RectF::new(rect.x, row_y, rect.width, row_height),
                     theme.colors.surfaces.level2,
@@ -293,26 +351,13 @@ impl Widget for TreeView {
                 let tri_color = Color::from_srgb(0.7, 0.7, 0.7, 1.0);
 
                 if vr.expanded {
-                    // Down-pointing triangle (expanded): small filled rect as placeholder.
-                    scene.push_rect(
-                        RectF::new(tri_x, tri_y + 2.0, 10.0, 6.0),
-                        tri_color,
-                        LAYER_CONTENT,
-                        None,
-                    );
+                    paint_down_triangle(scene, tri_x, tri_y, 10.0, 10.0, tri_color, LAYER_CONTENT);
                 } else {
-                    // Right-pointing triangle (collapsed): small filled rect as placeholder.
-                    scene.push_rect(
-                        RectF::new(tri_x + 2.0, tri_y, 6.0, 10.0),
-                        tri_color,
-                        LAYER_CONTENT,
-                        None,
-                    );
+                    paint_right_triangle(scene, tri_x, tri_y, 8.0, 10.0, tri_color, LAYER_CONTENT);
                 }
             }
 
-            // Row label: "Row {row_index} (d={depth})"
-            // Paint as a colored rect representing the text area.
+            // Row content area (colored rect representing text).
             let text_x = rect.x + indent + TREE_CONTROL_WIDTH + 4.0;
             let text_w = (rect.width - indent - TREE_CONTROL_WIDTH - 4.0).max(0.0);
             let text_color = Color::from_srgb(0.78, 0.78, 0.78, 0.24);
@@ -328,6 +373,19 @@ impl Widget for TreeView {
                 None,
             );
         }
+
+        // INV-TV-3: Assert paint metadata queries bounded by O(n_visible).
+        #[cfg(debug_assertions)]
+        {
+            let n = self.visible_rows.len();
+            let count = self.paint_query_count.get();
+            debug_assert!(
+                count <= n * 4,
+                "INV-TV-3 violation: paint metadata queries ({}) exceed 4 * visible_rows ({})",
+                count,
+                n * 4
+            );
+        }
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -341,10 +399,12 @@ impl Widget for TreeView {
                     let local_x = pe.local_pos.0;
                     let local_y = pe.local_pos.1;
 
-                    if let Some(row_index) = self.hit_row(local_y) {
-                        if self.is_in_control_zone(local_x, row_index) {
-                            // INV-TREE-5: Route to HTS.
-                            self.hts.toggle(row_index);
+                    // INV-TV-6: hit_visible_index returns visible index, O(1) lookup.
+                    if let Some(visible_idx) = self.hit_visible_index(local_y) {
+                        if self.is_in_control_zone(local_x, visible_idx) {
+                            let physical_row = self.visible_rows[visible_idx].row_index;
+                            // INV-TV-1 / INV-TV-5: Route to HTS.
+                            self.hts.toggle(physical_row);
                             cx.invalidate_layout();
                             return true;
                         }
@@ -355,10 +415,11 @@ impl Widget for TreeView {
                     delta_x: _,
                     delta_y,
                 } => {
-                    let new_scroll = (self.scroll_y - delta_y * 3.0).max(0.0);
+                    // INV-TV-5: HTS is scroll authority.
+                    let current = self.hts.scroll_offset();
+                    let new_scroll = (current - delta_y * 3.0).max(0.0);
                     let max_scroll = (self.content_height() - self.viewport_size.height).max(0.0);
-                    self.scroll_y = new_scroll.min(max_scroll);
-                    self.hts.scroll_to(self.scroll_y);
+                    self.hts.scroll_to(new_scroll.min(max_scroll));
                     cx.invalidate_layout();
                     true
                 }

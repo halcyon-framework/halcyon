@@ -54,7 +54,6 @@ pub mod intents;
 pub mod row;
 pub mod separators;
 pub mod sort;
-pub mod tree;
 pub mod tree_paint;
 pub mod view_config;
 

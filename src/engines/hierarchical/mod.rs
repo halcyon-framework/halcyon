@@ -263,8 +263,15 @@ impl HierarchicalTabularSubstrate {
     /// trigger topology rebuild.
     pub fn resolve_geometry(&mut self, available_width: f32) {
         self.evaluation_epoch += 1;
-        self.geometry
-            .resolve(&self.column_model, available_width, self.evaluation_epoch);
+        if self
+            .geometry
+            .needs_resolve(&self.column_model, available_width)
+        {
+            self.geometry
+                .resolve(&self.column_model, available_width, self.evaluation_epoch);
+        } else {
+            self.geometry.stamp_epoch(self.evaluation_epoch);
+        }
     }
 
     /// Query column layout.
@@ -275,6 +282,20 @@ impl HierarchicalTabularSubstrate {
     /// Requires `resolve_geometry()` to have been called this evaluation.
     pub fn column_layout(&self) -> GeometryView<'_> {
         GeometryView::new(&self.geometry, self.evaluation_epoch)
+    }
+
+    /// Query current scroll offset.
+    ///
+    /// INV-TV-5: HTS is the single scroll authority.
+    pub fn scroll_offset(&self) -> f32 {
+        self.scroll_y
+    }
+
+    /// Query row height.
+    ///
+    /// Returns the fixed row height used for layout and virtualization.
+    pub fn row_height(&self) -> f32 {
+        self.row_model.fixed_height().unwrap_or(24.0)
     }
 
     /// Query revision counter.

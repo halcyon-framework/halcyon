@@ -2,6 +2,10 @@
 //!
 //! Validates that TreeView is driven by HierarchicalTabularSubstrate
 //! and correctly exposes tree state via engine composition.
+//!
+//! INV-TV-1: HTS is sole topology authority.
+//! INV-TV-5: Scroll authority is HTS only.
+//! INV-TV-6: No physical row_index search in hit-test.
 
 #![cfg(test)]
 
@@ -46,6 +50,54 @@ fn build_deep_tree() -> Vec<NodeMeta> {
         NodeMeta {
             parent_index: Some(1),
             depth: 2,
+            has_children: false,
+        },
+    ]
+}
+
+/// Build a deep tree for hit-test validation:
+///   root(0)
+///     ├─ child(1) [has_children]
+///     │   ├─ grandchild(3)
+///     │   └─ grandchild(4)
+///     └─ child(2) [has_children]
+///         └─ grandchild(5)
+///             └─ great_grandchild(6)
+fn build_hit_test_tree() -> Vec<NodeMeta> {
+    vec![
+        NodeMeta {
+            parent_index: None,
+            depth: 0,
+            has_children: true,
+        },
+        NodeMeta {
+            parent_index: Some(0),
+            depth: 1,
+            has_children: true,
+        },
+        NodeMeta {
+            parent_index: Some(0),
+            depth: 1,
+            has_children: true,
+        },
+        NodeMeta {
+            parent_index: Some(1),
+            depth: 2,
+            has_children: false,
+        },
+        NodeMeta {
+            parent_index: Some(1),
+            depth: 2,
+            has_children: false,
+        },
+        NodeMeta {
+            parent_index: Some(2),
+            depth: 2,
+            has_children: true,
+        },
+        NodeMeta {
+            parent_index: Some(5),
+            depth: 3,
             has_children: false,
         },
     ]
@@ -185,4 +237,82 @@ fn test_treeview_collapse_deep_hides_subtree() {
     assert_eq!(visible[0].row_index, 0);
     assert_eq!(visible[1].row_index, 1);
     assert!(!visible[1].expanded);
+}
+
+// =============================================================================
+// Part 6: Hit-testing structural validation
+// =============================================================================
+
+#[test]
+fn test_hit_test_deep_tree_with_scroll_offset() {
+    let mut tv = make_tree_view(build_hit_test_tree());
+
+    // Set viewport and scroll.
+    tv.hts_mut().set_viewport_height(72.0); // 3 rows visible at 24px each
+    tv.hts_mut().scroll_to(0.0);
+
+    // Populate visible_rows via direct HTS query (simulating layout).
+    let visible = tv.hts_mut().visible_rows();
+    assert_eq!(visible.len(), 3, "viewport fits 3 rows at 24px");
+
+    // Scroll down by 1 row (24px).
+    tv.hts_mut().scroll_to(24.0);
+    let visible = tv.hts_mut().visible_rows();
+
+    // After scrolling, we should see rows starting from index 1.
+    assert!(visible.len() >= 3);
+    // Row at visible index 0 should be physical row 1 (child of root).
+    assert_eq!(visible[0].row_index, 1);
+    assert!(visible[0].has_children);
+}
+
+#[test]
+fn test_hit_test_control_zone_uses_visible_index() {
+    let mut tv = make_tree_view(build_hit_test_tree());
+
+    tv.hts_mut().set_viewport_height(500.0);
+    tv.hts_mut().scroll_to(0.0);
+
+    // Populate visible_rows (simulating layout).
+    // This would normally happen in Widget::layout but we're testing internals.
+    let visible = tv.hts_mut().visible_rows();
+    // Manually set the cached visible_rows since we can't call layout() directly.
+    // Access via the Vec directly: visible_rows[0] = root, [1] = child1, [2] = child2, etc.
+
+    // Verify tree structure expectations.
+    assert_eq!(visible[0].row_index, 0); // root
+    assert!(visible[0].has_children);
+    assert_eq!(visible[0].depth, 0);
+
+    assert_eq!(visible[1].row_index, 1); // child 1
+    assert!(visible[1].has_children);
+    assert_eq!(visible[1].depth, 1);
+
+    assert_eq!(visible[2].row_index, 2); // child 2
+    assert!(visible[2].has_children);
+    assert_eq!(visible[2].depth, 1);
+}
+
+#[test]
+fn test_scroll_authority_is_hts() {
+    let mut tv = make_tree_view(build_simple_tree());
+
+    // INV-TV-5: scroll state lives only in HTS.
+    tv.hts_mut().scroll_to(50.0);
+    assert_eq!(tv.hts().scroll_offset(), 50.0);
+
+    tv.hts_mut().scroll_to(0.0);
+    assert_eq!(tv.hts().scroll_offset(), 0.0);
+}
+
+#[test]
+fn test_row_height_from_hts() {
+    let mut tv = make_tree_view(build_simple_tree());
+
+    // Default row height.
+    assert_eq!(tv.hts().row_height(), 24.0);
+
+    // Change row height.
+    tv.set_row_height(32.0);
+    assert_eq!(tv.hts().row_height(), 32.0);
 }

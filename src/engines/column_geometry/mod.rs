@@ -517,6 +517,16 @@ impl ColumnGeometryEngine {
         self.resolved = true;
     }
 
+    /// Check if geometry needs a full resolve (model or width changed, or never resolved).
+    ///
+    /// Returns true if `resolve()` should be called, false if `stamp_epoch()` suffices.
+    /// Uses the exact same dirty condition as the INV-RESOLVE-PURE guard.
+    pub(crate) fn needs_resolve(&self, model: &ColumnModel, available_width: f32) -> bool {
+        !self.resolved
+            || model.version() != self.model_version
+            || snap_width(available_width) != self.last_available_width
+    }
+
     /// Explicitly invalidate geometry, forcing re-resolution on next resolve() call.
     ///
     /// RFC-HAL-255: Called only when external conditions require forced re-resolution
