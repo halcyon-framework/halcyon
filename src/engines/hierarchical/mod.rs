@@ -127,6 +127,7 @@ impl HierarchicalTabularSubstrate {
     /// HierarchicalRowTopology (topology_dirty + tree_dirty).
     pub fn set_tree_data(&mut self, nodes: Vec<NodeMeta>) {
         self.topology.set_tree_data(nodes);
+        self.enforce_row_count_invariant();
         self.revision_counter += 1;
     }
 
@@ -141,6 +142,7 @@ impl HierarchicalTabularSubstrate {
     /// row count is derived from topology's sorted indices.
     pub fn set_row_model(&mut self, row_model: RowModel) {
         self.row_model = row_model;
+        self.enforce_row_count_invariant();
         self.revision_counter += 1;
     }
 
@@ -211,6 +213,8 @@ impl HierarchicalTabularSubstrate {
     ///
     /// Phase order: Topology → Virtualization (geometry not needed for row queries).
     pub fn visible_rows(&mut self) -> Vec<VisibleRow> {
+        self.enforce_row_count_invariant();
+
         // Phase 1: Ensure topology is current.
         let row_count = self.topology.node_count();
         let no_sort = |_: &mut [usize]| {};
@@ -271,6 +275,37 @@ impl HierarchicalTabularSubstrate {
     /// Monotonically increasing counter bumped on any state mutation.
     pub fn revision(&self) -> u64 {
         self.revision_counter
+    }
+
+    // =========================================================================
+    // Invariant enforcement
+    // =========================================================================
+
+    /// INVARIANT-HTS-ROW-COUNT: row_model.len() == topology.node_count()
+    /// whenever tree is active.
+    fn enforce_row_count_invariant(&self) {
+        let node_count = self.topology.node_count();
+        if node_count == 0 {
+            return; // Case A: tree inactive — no constraint.
+        }
+        let row_len = self.row_model.len();
+        if row_len == 0 {
+            // Case B: tree active, zero-length RowModel.
+            // Allowed for fixed-height mode (row count derived from topology).
+            assert!(
+                self.row_model.fixed_height().is_some(),
+                "INVARIANT-HTS-ROW-COUNT: tree active with {} nodes but RowModel has 0 rows and no fixed_height",
+                node_count
+            );
+            return;
+        }
+        // Case C: both non-zero — must match exactly.
+        assert!(
+            row_len == node_count,
+            "INVARIANT-HTS-ROW-COUNT: row_model.len() ({}) != topology.node_count() ({})",
+            row_len,
+            node_count
+        );
     }
 
     // =========================================================================

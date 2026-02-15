@@ -595,3 +595,44 @@ fn replace_tree_data_resets_projection() {
     assert_eq!(rows.len(), 2);
     assert_eq!(visible_indices(&rows), vec![0, 1]);
 }
+
+// =============================================================================
+// 19. INVARIANT-HTS-ROW-COUNT enforcement
+// =============================================================================
+
+#[test]
+#[should_panic(expected = "INVARIANT-HTS-ROW-COUNT")]
+fn mismatch_short_panics() {
+    let mut hts = HierarchicalTabularSubstrate::new();
+    // Inject RowModel with 3 rows (shorter than tree).
+    let mut rm = RowModel::with_fixed_height(24.0);
+    for _ in 0..3 {
+        rm.push(RowId::new());
+    }
+    hts.set_row_model(rm);
+    // Set tree with 5 nodes → mismatch (3 != 5) → panic.
+    hts.set_tree_data(simple_tree());
+}
+
+#[test]
+#[should_panic(expected = "INVARIANT-HTS-ROW-COUNT")]
+fn mismatch_long_panics() {
+    let mut hts = HierarchicalTabularSubstrate::new();
+    // Inject RowModel with 10 rows (longer than tree).
+    let mut rm = RowModel::with_fixed_height(24.0);
+    for _ in 0..10 {
+        rm.push(RowId::new());
+    }
+    hts.set_row_model(rm);
+    // Set tree with 5 nodes → mismatch (10 != 5) → panic.
+    hts.set_tree_data(simple_tree());
+}
+
+#[test]
+fn fixed_height_zero_len_allowed() {
+    // Default RowModel: fixed_height(24.0), len() == 0.
+    // Tree active with 5 nodes → Case B: zero-len RowModel + fixed_height → allowed.
+    let mut hts = make_hts_with_tree(simple_tree());
+    let rows = hts.visible_rows();
+    assert_eq!(rows.len(), 5);
+}
