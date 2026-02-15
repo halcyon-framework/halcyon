@@ -216,6 +216,7 @@ impl HierarchicalTabularSubstrate {
         self.enforce_row_count_invariant();
 
         // Phase 1: Ensure topology is current.
+        // row_count is node_count; HTS forbids RowModel/tree divergence by invariant.
         let row_count = self.topology.node_count();
         let no_sort = |_: &mut [usize]| {};
         self.topology
@@ -289,22 +290,21 @@ impl HierarchicalTabularSubstrate {
             return; // Case A: tree inactive — no constraint.
         }
         let row_len = self.row_model.len();
-        if row_len == 0 {
-            // Case B: tree active, zero-length RowModel.
-            // Allowed for fixed-height mode (row count derived from topology).
-            assert!(
-                self.row_model.fixed_height().is_some(),
-                "INVARIANT-HTS-ROW-COUNT: tree active with {} nodes but RowModel has 0 rows and no fixed_height",
-                node_count
-            );
-            return;
+        let has_fixed = self.row_model.fixed_height().is_some();
+        if row_len == 0 && has_fixed {
+            return; // Case B: zero-len fixed-height RowModel — row count derived from topology.
         }
-        // Case C: both non-zero — must match exactly.
-        assert!(
-            row_len == node_count,
-            "INVARIANT-HTS-ROW-COUNT: row_model.len() ({}) != topology.node_count() ({})",
-            row_len,
-            node_count
+        if row_len != node_count {
+            Self::row_count_invariant_fail(node_count, row_len, has_fixed);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn row_count_invariant_fail(node_count: usize, row_len: usize, has_fixed_height: bool) -> ! {
+        panic!(
+            "INVARIANT-HTS-ROW-COUNT: node_count={}, row_model.len()={}, fixed_height={}",
+            node_count, row_len, has_fixed_height
         );
     }
 
