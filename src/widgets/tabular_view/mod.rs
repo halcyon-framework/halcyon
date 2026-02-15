@@ -837,6 +837,56 @@ impl TabularSubstrate {
         self.evaluation_guard.begin_evaluation();
     }
 
+    /// Centralized topology orchestration.
+    ///
+    /// RFC-HAL-261 INVARIANT-261-RT-1: Engine owns ALL gating.
+    /// This is the single place that builds the sorting closure,
+    /// calls ensure_sorted_order, clears sort_state, and sets
+    /// virtualization_dirty.
+    fn ensure_topology(&mut self) {
+        let tree_active = self.tree_projection.is_active();
+        let tree_dirty = self.tree_projection.is_dirty();
+        if tree_active && tree_dirty {
+            self.tree_projection.compute_visible_indices();
+        }
+        let tree_visible = if tree_active {
+            Some(self.tree_projection.visible_indices())
+        } else {
+            None
+        };
+        let base_row_count = self.body.row_model().len();
+        let sort_dirty = self.sort_state.is_dirty() || tree_dirty;
+
+        let sort_state = &self.sort_state;
+        let comparator = self.comparator.as_deref();
+        let sorter = |indices: &mut [usize]| {
+            if let (Some(col), Some(dir)) = (sort_state.active_column(), sort_state.direction()) {
+                let cmp: &dyn RowComparator = match comparator {
+                    Some(c) => c,
+                    None => &NullComparator,
+                };
+                indices.sort_by(|&a, &b| match cmp.compare_rows(a, b, col) {
+                    Some(ord) => match dir {
+                        intents::SortDirection::Ascending => ord,
+                        intents::SortDirection::Descending => ord.reverse(),
+                    },
+                    None => a.cmp(&b),
+                });
+            }
+        };
+
+        let recomputed = self.row_topology.ensure_sorted_order(
+            base_row_count,
+            tree_visible,
+            sort_dirty,
+            &sorter,
+        );
+        if recomputed {
+            self.sort_state.clear_dirty();
+            self.engine_invalidation.virtualization_dirty = true;
+        }
+    }
+
     /// # Arguments
     /// * `available_width` - The width available for column layout
     ///
@@ -844,50 +894,7 @@ impl TabularSubstrate {
     /// Panics if body viewport has zero height (must call set_body_viewport first).
     pub fn prepare_evaluation(&mut self, available_width: f32) {
         // Step 0: Process topology — engine owns ALL gating (RFC-HAL-258).
-        {
-            let tree_active = self.tree_projection.is_active();
-            let tree_dirty = self.tree_projection.is_dirty();
-            if tree_active && tree_dirty {
-                self.tree_projection.compute_visible_indices();
-            }
-            let tree_visible = if tree_active {
-                Some(self.tree_projection.visible_indices())
-            } else {
-                None
-            };
-            let base_row_count = self.body.row_model().len();
-            let sort_dirty = self.sort_state.is_dirty() || tree_dirty;
-
-            let sort_state = &self.sort_state;
-            let comparator = self.comparator.as_deref();
-            let sorter = |indices: &mut [usize]| {
-                if let (Some(col), Some(dir)) = (sort_state.active_column(), sort_state.direction())
-                {
-                    let cmp: &dyn RowComparator = match comparator {
-                        Some(c) => c,
-                        None => &NullComparator,
-                    };
-                    indices.sort_by(|&a, &b| match cmp.compare_rows(a, b, col) {
-                        Some(ord) => match dir {
-                            intents::SortDirection::Ascending => ord,
-                            intents::SortDirection::Descending => ord.reverse(),
-                        },
-                        None => a.cmp(&b),
-                    });
-                }
-            };
-
-            let recomputed = self.row_topology.ensure_sorted_order(
-                base_row_count,
-                tree_visible,
-                sort_dirty,
-                &sorter,
-            );
-            if recomputed {
-                self.sort_state.clear_dirty();
-                self.engine_invalidation.virtualization_dirty = true;
-            }
-        }
+        self.ensure_topology();
 
         // Step 1: Resolve column geometry (only if not already resolved this evaluation)
         if !self.evaluation_guard.is_geometry_resolved() {
@@ -1001,48 +1008,7 @@ impl TabularSubstrate {
         }
 
         // RFC-HAL-171/258: Ensure sorted order via topology engine.
-        {
-            let tree_active = self.tree_projection.is_active();
-            let tree_dirty = self.tree_projection.is_dirty();
-            if tree_active && tree_dirty {
-                self.tree_projection.compute_visible_indices();
-            }
-            let tree_visible = if tree_active {
-                Some(self.tree_projection.visible_indices())
-            } else {
-                None
-            };
-            let base_row_count = self.body.row_model().len();
-            let sort_dirty = self.sort_state.is_dirty() || tree_dirty;
-            let sort_state = &self.sort_state;
-            let comparator = self.comparator.as_deref();
-            let sorter = |indices: &mut [usize]| {
-                if let (Some(col), Some(dir)) = (sort_state.active_column(), sort_state.direction())
-                {
-                    let cmp: &dyn RowComparator = match comparator {
-                        Some(c) => c,
-                        None => &sort::NullComparator,
-                    };
-                    indices.sort_by(|&a, &b| match cmp.compare_rows(a, b, col) {
-                        Some(ord) => match dir {
-                            intents::SortDirection::Ascending => ord,
-                            intents::SortDirection::Descending => ord.reverse(),
-                        },
-                        None => a.cmp(&b),
-                    });
-                }
-            };
-            let recomputed = self.row_topology.ensure_sorted_order(
-                base_row_count,
-                tree_visible,
-                sort_dirty,
-                &sorter,
-            );
-            if recomputed {
-                self.sort_state.clear_dirty();
-                self.engine_invalidation.virtualization_dirty = true;
-            }
-        }
+        self.ensure_topology();
 
         // RFC-HAL-168: Resolve column geometry — unconditional, no conditional
         // based on virtualization or dirty flags.
@@ -2218,51 +2184,7 @@ impl TabularSubstrate {
     /// Tree projection case also allocates but must filter/reorder anyway.
     pub(crate) fn effective_row_order(&mut self) -> Vec<usize> {
         // RFC-HAL-261 INVARIANT-261-RT-1: Engine owns ALL gating.
-        // No substrate-side pre-gate — always call ensure_sorted_order.
-        {
-            let tree_active = self.tree_projection.is_active();
-            let tree_dirty = self.tree_projection.is_dirty();
-            if tree_active && tree_dirty {
-                self.tree_projection.compute_visible_indices();
-            }
-            let tree_visible = if tree_active {
-                Some(self.tree_projection.visible_indices())
-            } else {
-                None
-            };
-            let base_row_count = self.body.row_model().len();
-            let sort_dirty = self.sort_state.is_dirty() || tree_dirty;
-
-            let sort_state = &self.sort_state;
-            let comparator = self.comparator.as_deref();
-            let sorter = |indices: &mut [usize]| {
-                if let (Some(col), Some(dir)) = (sort_state.active_column(), sort_state.direction())
-                {
-                    let cmp: &dyn RowComparator = match comparator {
-                        Some(c) => c,
-                        None => &NullComparator,
-                    };
-                    indices.sort_by(|&a, &b| match cmp.compare_rows(a, b, col) {
-                        Some(ord) => match dir {
-                            intents::SortDirection::Ascending => ord,
-                            intents::SortDirection::Descending => ord.reverse(),
-                        },
-                        None => a.cmp(&b),
-                    });
-                }
-            };
-
-            let recomputed = self.row_topology.ensure_sorted_order(
-                base_row_count,
-                tree_visible,
-                sort_dirty,
-                &sorter,
-            );
-            if recomputed {
-                self.sort_state.clear_dirty();
-                self.engine_invalidation.virtualization_dirty = true;
-            }
-        }
+        self.ensure_topology();
 
         // Postcondition: epoch must now match
         debug_assert!(
@@ -2756,50 +2678,7 @@ impl Widget for TabularSubstrate {
         }
 
         // RFC-HAL-171/258: Compute sorted indices — engine owns ALL gating.
-        {
-            let tree_active = self.tree_projection.is_active();
-            let tree_dirty = self.tree_projection.is_dirty();
-            if tree_active && tree_dirty {
-                self.tree_projection.compute_visible_indices();
-            }
-            let tree_visible = if tree_active {
-                Some(self.tree_projection.visible_indices())
-            } else {
-                None
-            };
-            let base_row_count = self.body.row_model().len();
-            let sort_dirty = self.sort_state.is_dirty() || tree_dirty;
-
-            let sort_state = &self.sort_state;
-            let comparator = self.comparator.as_deref();
-            let sorter = |indices: &mut [usize]| {
-                if let (Some(col), Some(dir)) = (sort_state.active_column(), sort_state.direction())
-                {
-                    let cmp: &dyn RowComparator = match comparator {
-                        Some(c) => c,
-                        None => &NullComparator,
-                    };
-                    indices.sort_by(|&a, &b| match cmp.compare_rows(a, b, col) {
-                        Some(ord) => match dir {
-                            intents::SortDirection::Ascending => ord,
-                            intents::SortDirection::Descending => ord.reverse(),
-                        },
-                        None => a.cmp(&b),
-                    });
-                }
-            };
-
-            let recomputed = self.row_topology.ensure_sorted_order(
-                base_row_count,
-                tree_visible,
-                sort_dirty,
-                &sorter,
-            );
-            if recomputed {
-                self.sort_state.clear_dirty();
-                self.engine_invalidation.virtualization_dirty = true;
-            }
-        }
+        self.ensure_topology();
 
         // RFC-HAL-168: Resolve column geometry - single resolution point
         let available_width = constraints.max_width;
