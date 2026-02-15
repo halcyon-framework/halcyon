@@ -2217,13 +2217,9 @@ impl TabularSubstrate {
     /// For List's common case (no tree), this is acceptable for typical list sizes.
     /// Tree projection case also allocates but must filter/reorder anyway.
     pub(crate) fn effective_row_order(&mut self) -> Vec<usize> {
-        // Fast-path validity check: recompute if needed — engine owns ALL gating (RFC-HAL-258).
-        let needs_recompute = self.row_topology.sorted_indices().is_empty()
-            || self.row_topology.sorted_indices_epoch() != self.row_topology.base_row_order_epoch()
-            || self.sort_state.is_dirty()
-            || self.tree_projection.is_dirty();
-
-        if needs_recompute {
+        // RFC-HAL-261 INVARIANT-261-RT-1: Engine owns ALL gating.
+        // No substrate-side pre-gate — always call ensure_sorted_order.
+        {
             let tree_active = self.tree_projection.is_active();
             let tree_dirty = self.tree_projection.is_dirty();
             if tree_active && tree_dirty {

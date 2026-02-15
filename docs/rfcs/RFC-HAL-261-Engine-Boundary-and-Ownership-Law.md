@@ -1,6 +1,6 @@
 # RFC-HAL-261: TabularSubstrate Orchestration Boundary & Engine Contract Law
 
-**Status:** Draft (Binding upon adoption)
+**Status:** Binding
 **Layer:** Substrate / Engine Boundary Law
 **Depends On:**
 - RFC-HAL-255 (Column Geometry Engine Extraction)
@@ -300,3 +300,35 @@ After adoption:
 - Gating-authoritative within their domain
 
 This stabilizes the engine boundary and prevents regression into substrate-centralized state.
+
+---
+
+## 10. Compliance Record
+
+**Audit date:** 2026-02-15
+**Audit scope:** Full structural compliance against all invariants.
+
+**Files audited:**
+- `src/widgets/tabular_view/mod.rs` (TabularSubstrate, EngineInvalidation)
+- `src/engines/row_topology/mod.rs` (RowTopologyEngine, TopologyEngine trait)
+- `src/engines/column_geometry/mod.rs` (ColumnGeometryEngine, GeometryEngine trait)
+- `src/engines/virtualization/mod.rs` (VirtualizationEngine, VirtualizationStrategy trait)
+
+**Results:**
+
+| Checklist Item | Result |
+|---|---|
+| 1. Topology ownership (5 fields in engine, 0 in substrate/invalidation) | PASS |
+| 2. Gating authority (no substrate pre-gates) | PASS (after fix) |
+| 3. Closure contract (zero widget imports in engine) | PASS |
+| 4. Virtualization isolation (no cross-layer access) | PASS |
+| 5. Invalidation graph law (topology_dirty not in EngineInvalidation) | PASS |
+| 6. Evaluation sequence (Topology → Geometry → Virtualization → Realization) | PASS |
+| 7. Forbidden patterns (none found) | PASS |
+
+**Violation found and resolved:**
+- `effective_row_order()` contained substrate-side topology pre-gate (epoch comparison,
+  sort_dirty check, tree_dirty check) that duplicated engine gating and omitted
+  `topology_dirty` and length-mismatch checks. Violated INVARIANT-261-RT-1.
+- Fix: removed outer `needs_recompute` guard; `ensure_sorted_order()` called
+  unconditionally, matching all other call sites. 35/35 tests pass.
