@@ -715,6 +715,8 @@ pub struct ControlColors {
 /// by luminance/value contrast only — no accent hues, no brand colors.
 #[derive(Debug, Clone, Copy)]
 pub struct ListColors {
+    /// Header and footer background (distinct from content rows)
+    pub header_background: Color,
     /// Default row background (alternates with row_background_alt for zebra)
     pub row_background: Color,
     /// Alternate row background for zebra striping (odd rows)
@@ -835,13 +837,14 @@ impl ColorSpec {
         };
         // List colors: blue-tinted selection for clear distinction from zebra stripes
         let list = ListColors {
-            row_background: Color::from_hex(0x1E2024), // Same as surfaces.content
+            header_background: Color::from_hex(0x2A2E35), // Distinct from content rows
+            row_background: Color::from_hex(0x1E2024),    // Same as surfaces.content
             row_background_alt: Color::from_hex(0x1A1C1F), // Zebra stripe (slightly darker)
-            row_hover: Color::from_hex(0x282C32),      // Subtle lift on hover
-            row_selected: Color::from_hex(0x264F78),   // Blue-tinted selection (clearly distinct)
+            row_hover: Color::from_hex(0x282C32),         // Subtle lift on hover
+            row_selected: Color::from_hex(0x264F78), // Blue-tinted selection (clearly distinct)
             row_selected_inactive: Color::from_hex(0x1E3A50), // Subdued blue when unfocused
-            text: Color::from_hex(0xE8EAED),           // Same as typography.primary
-            text_selected: Color::from_hex(0xFFFFFF),  // Bright white on blue selection
+            text: Color::from_hex(0xE8EAED),         // Same as typography.primary
+            text_selected: Color::from_hex(0xFFFFFF), // Bright white on blue selection
             selection_indicator: Color::from_hex(0x4A9FD4), // Blue indicator stripe
             pinned_tint: Color::from_hex(0x4A5A6A).with_alpha(0.18), // Steel-blue tint for pinned columns
         };
@@ -924,13 +927,14 @@ impl ColorSpec {
         };
         // List colors: blue-tinted selection for clear distinction from zebra stripes
         let list = ListColors {
-            row_background: Color::from_hex(0xF5F6F7), // Same as surfaces.content
+            header_background: Color::from_hex(0xDFE1E5), // Distinct from content rows
+            row_background: Color::from_hex(0xF5F6F7),    // Same as surfaces.content
             row_background_alt: Color::from_hex(0xECEEF0), // Zebra stripe (slightly darker)
-            row_hover: Color::from_hex(0xEBEDEF),      // Subtle darken on hover
-            row_selected: Color::from_hex(0xCCE4F7),   // Light blue selection (clearly distinct)
+            row_hover: Color::from_hex(0xEBEDEF),         // Subtle darken on hover
+            row_selected: Color::from_hex(0xCCE4F7),      // Light blue selection (clearly distinct)
             row_selected_inactive: Color::from_hex(0xDCE8F0), // Subdued blue when unfocused
-            text: Color::from_hex(0x1C1E22),           // Same as typography.primary
-            text_selected: Color::from_hex(0x1C1E22),  // Dark text on light blue selection
+            text: Color::from_hex(0x1C1E22),              // Same as typography.primary
+            text_selected: Color::from_hex(0x1C1E22),     // Dark text on light blue selection
             selection_indicator: Color::from_hex(0x2680C2), // Blue indicator stripe
             pinned_tint: Color::from_hex(0x8090A8).with_alpha(0.26), // Cool steel-gray tint for pinned columns
         };

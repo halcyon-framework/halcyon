@@ -1232,7 +1232,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let header_y = rect.y;
         let header_rect = RectF::new(rect.x, header_y, rect.width, self.header_height);
         cx.scene
-            .push_rect(header_rect, cx.theme.colors.surfaces.level2, 0, None);
+            .push_rect(header_rect, cx.theme.colors.list.header_background, 0, None);
 
         // INV-PAINT-HSCROLL-1: Read scroll_x for header alignment with body.
         let scroll_x = core
@@ -1361,7 +1361,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 };
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
                 cx.scene
-                    .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+                    .push_rect(sep_rect, cx.theme.colors.borders.default, 0, None);
             }
 
             cx.scene.end_clip(); // End scrollable clip
@@ -1492,7 +1492,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let header_border_rect =
             RectF::new(rect.x, header_y + self.header_height - 1.0, rect.width, 1.0);
         cx.scene
-            .push_rect(header_border_rect, cx.theme.colors.borders.subtle, 0, None);
+            .push_rect(header_border_rect, cx.theme.colors.borders.default, 0, None);
 
         // =====================================================================
         // BODY REGION (painted by ScrollArea child via tree traversal)
