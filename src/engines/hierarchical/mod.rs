@@ -23,7 +23,7 @@ use crate::engines::column_geometry::{ColumnGeometryEngine, GeometryView};
 use crate::engines::row_topology::TopologyEngine;
 use crate::engines::virtualization::VirtualizationStrategy;
 use crate::widgets::tabular_view::column::ColumnModel;
-use crate::widgets::tabular_view::row::{RowId, RowModel};
+use crate::widgets::tabular_view::row::RowModel;
 
 pub use topology::NodeMeta;
 
@@ -77,6 +77,9 @@ pub struct HierarchicalTabularSubstrate {
     column_model: ColumnModel,
 
     // --- Row model (height queries for virtualization) ---
+    // RowModel is externally injected, not recreated by tree mutations.
+    // For fixed-height mode (default), only the height value matters;
+    // row count is derived from topology's sorted indices.
     row_model: RowModel,
 
     // --- Scroll state (RFC-HAL-259 §5.5) ---
@@ -116,17 +119,28 @@ impl HierarchicalTabularSubstrate {
     /// Replaces the entire tree structure. Each row gets a NodeMeta
     /// describing its position in the hierarchy.
     ///
+    /// Does NOT recreate or mutate the RowModel. Tree metadata describes
+    /// structure over a pre-existing dataset; the row model is injected
+    /// separately via `set_row_model()` or `set_row_height()`.
+    ///
     /// Invalidation flows through engine-owned gating in
     /// HierarchicalRowTopology (topology_dirty + tree_dirty).
     pub fn set_tree_data(&mut self, nodes: Vec<NodeMeta>) {
-        let count = nodes.len();
         self.topology.set_tree_data(nodes);
-        // Sync row model with correct row count for virtualization.
-        let height = self.row_model.fixed_height().unwrap_or(24.0);
-        self.row_model = RowModel::with_fixed_height(height);
-        for _ in 0..count {
-            self.row_model.push(RowId::new());
-        }
+        self.revision_counter += 1;
+    }
+
+    /// Set the row model (external dataset injection).
+    ///
+    /// RFC-HAL-259: Tree metadata describes structure over a pre-existing
+    /// dataset. The row model provides row identity and height queries
+    /// for virtualization. Caller is responsible for ensuring row count
+    /// alignment with tree data when using variable-height mode.
+    ///
+    /// For fixed-height mode (default), only the height value matters;
+    /// row count is derived from topology's sorted indices.
+    pub fn set_row_model(&mut self, row_model: RowModel) {
+        self.row_model = row_model;
         self.revision_counter += 1;
     }
 

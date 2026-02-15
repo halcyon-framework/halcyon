@@ -41,6 +41,19 @@ pub struct NodeMeta {
 /// (topology_dirty + tree_dirty), not substrate-side epoch hacks.
 ///
 /// INV-HTS-004: Topology changes do not force column geometry recompute.
+///
+/// ## Epoch Semantics (Coherence Note)
+///
+/// `base_row_order_epoch` means "physical row model structural change"
+/// (new rows added/removed). Tree reshaping (set_tree_data, expand,
+/// collapse) flows through `tree_dirty + topology_dirty` instead,
+/// NOT through base epoch bumps. This is intentional: the hierarchical
+/// engine owns tree structure internally, and tree mutations are a
+/// projection concern, not a physical row identity concern.
+///
+/// This diverges from flat RowTopologyEngine where base epoch is bumped
+/// by external row model mutations. Both engines agree on the semantic:
+/// base_row_order_epoch = physical row model change only.
 #[derive(Debug)]
 pub(crate) struct HierarchicalRowTopology {
     // --- TopologyEngine state ---

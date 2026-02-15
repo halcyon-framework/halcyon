@@ -46,6 +46,7 @@ mod authority_probe;
 mod authority_probe_engine;
 mod authority_projection;
 mod focus_scroll_neutrality;
+mod hierarchical_substrate;
 mod interaction_domain_isolation;
 mod linked_scroll_engine;
 mod listview_closed_composite_lock;
