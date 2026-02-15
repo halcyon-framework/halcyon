@@ -83,6 +83,9 @@ pub struct TreeView {
     /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
     #[cfg(debug_assertions)]
     paint_query_count: std::cell::Cell<usize>,
+    /// Debug-only: scroll event counter (INV-TV-7 enforcement).
+    #[cfg(debug_assertions)]
+    scroll_event_count: usize,
 }
 
 impl TreeView {
@@ -96,6 +99,8 @@ impl TreeView {
             first_column_id: None,
             #[cfg(debug_assertions)]
             paint_query_count: std::cell::Cell::new(0),
+            #[cfg(debug_assertions)]
+            scroll_event_count: 0,
         }
     }
 
@@ -259,6 +264,15 @@ impl Widget for TreeView {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
 
+        // INV-TV-7: If HTS has non-zero scroll, scroll events must have arrived.
+        #[cfg(debug_assertions)]
+        if self.hts.scroll_offset() > 0.0 {
+            debug_assert!(
+                self.scroll_event_count > 0,
+                "INV-TV-7 violation: TreeView scrolled but no scroll events were registered"
+            );
+        }
+
         self.viewport_size = Size::new(available_width, available_height);
         self.hts.set_viewport_height(available_height);
         // INV-TV-5: No widget-owned scroll_y. HTS already owns scroll state.
@@ -389,13 +403,13 @@ impl Widget for TreeView {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        if phase != EventPhase::Bubble {
-            return false;
-        }
-
         match event {
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
+                    // Down events arrive in Bubble phase from standard dispatch.
+                    if phase != EventPhase::Bubble {
+                        return false;
+                    }
                     let local_x = pe.local_pos.0;
                     let local_y = pe.local_pos.1;
 
@@ -415,11 +429,21 @@ impl Widget for TreeView {
                     delta_x: _,
                     delta_y,
                 } => {
+                    // Scroll events arrive in Target phase from dispatch_pointer_event.
+                    #[cfg(debug_assertions)]
+                    {
+                        self.scroll_event_count += 1;
+                        eprintln!(
+                            "TreeView scroll: delta_y={delta_y}, offset={}",
+                            self.hts.scroll_offset()
+                        );
+                    }
                     // INV-TV-5: HTS is scroll authority.
+                    // Input fusion already normalizes to logical pixels (no extra scaling).
                     let current = self.hts.scroll_offset();
-                    let new_scroll = (current - delta_y * 3.0).max(0.0);
                     let max_scroll = (self.content_height() - self.viewport_size.height).max(0.0);
-                    self.hts.scroll_to(new_scroll.min(max_scroll));
+                    let new_scroll = (current - delta_y).clamp(0.0, max_scroll);
+                    self.hts.scroll_to(new_scroll);
                     cx.invalidate_layout();
                     true
                 }
@@ -427,6 +451,10 @@ impl Widget for TreeView {
             },
             _ => false,
         }
+    }
+
+    fn wants_scroll(&self) -> bool {
+        true
     }
 
     fn id(&self) -> WidgetInternalId {

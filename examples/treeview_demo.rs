@@ -4,6 +4,8 @@
 //
 // 5,000-node tree, depth up to 6, random expansion pattern.
 //
+// NOTE: Row content is placeholder rectangles, not real text rendering.
+//
 // Proves:
 // 1. No O(n²) paint paths (no stutter with 5000 nodes)
 // 2. No resolve panic on repeated frames
