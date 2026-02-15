@@ -32,7 +32,7 @@ use super::column::ColumnId;
 use super::geometry::GeometryView;
 use super::intents::{EditIntent, EditPayload, FocusIntent, NavigationDirection, TabularIntent};
 use super::row::{CellId, CellProjection, RowId, RowModel, RowProjection};
-use super::tree::TreeProjection;
+use super::tree_paint::TreeRenderData;
 use crate::core::math::RectF;
 
 /// Result of body hit-testing with tree awareness.
@@ -330,18 +330,18 @@ impl BodyDomain {
 
     /// Hit-test a point with tree-aware control zone detection.
     ///
-    /// RFC-HAL-172: If tree projection is active and the point hits the tree
-    /// control zone (left side of first column, `control_width` pixels wide),
+    /// If tree data is provided and the point hits the tree control zone
+    /// (left side of first column, `control_width` pixels wide),
     /// returns `TreeControl` instead of `Cell`.
     ///
     /// The tree control zone is active only when:
-    /// - `tree.is_active()` is true, AND
-    /// - `tree.has_children(row_index)` is true for the hit row.
+    /// - `tree_data` is provided (Some), AND
+    /// - `tree_data.has_children(row_index)` is true for the hit row.
     pub fn hit_test_with_tree(
         &self,
         x: f32,
         y: f32,
-        tree: &TreeProjection,
+        tree_data: &dyn TreeRenderData,
         first_column_id: ColumnId,
         control_width: f32,
     ) -> Option<BodyHitResult> {
@@ -365,7 +365,7 @@ impl BodyDomain {
             let row_id = row_proj.row_id;
 
             // Check tree control zone first (higher priority than cell)
-            if tree.is_active() && tree.has_children(row_index) {
+            if tree_data.has_children(row_index) {
                 if let Some(cell) = self
                     .realized_cells
                     .iter()
@@ -388,10 +388,7 @@ impl BodyDomain {
                 }
             }
 
-            // Row-level hit zone fallback: if we found a row but no cell matched,
-            // return the first cell of that row. This ensures clicks anywhere
-            // within the row's vertical bounds register as hits.
-            // (Covers row background areas outside cell geometry.)
+            // Row-level hit zone fallback
             if let Some(first_cell) = self.realized_cells.iter().find(|c| c.row_id() == row_id) {
                 return Some(BodyHitResult::Cell(first_cell.cell_id));
             }
@@ -402,20 +399,17 @@ impl BodyDomain {
 
     /// Apply tree indentation to realized cells.
     ///
-    /// RFC-HAL-172 INVARIANT-TREE-3: Indentation does not modify column geometry.
+    /// INVARIANT-TREE-3: Indentation does not modify column geometry.
     /// It only offsets the cell content rect for the first visible column.
     ///
     /// For column `first_column_id`, each cell's x is shifted right by
     /// `depth * indent_step` and its width is reduced accordingly.
     pub fn apply_tree_indentation(
         &mut self,
-        tree: &TreeProjection,
+        tree_data: &dyn TreeRenderData,
         first_column_id: ColumnId,
         indent_step: f32,
     ) {
-        if !tree.is_active() {
-            return;
-        }
         // RFC-HAL-173 INV-173-6: Content projections mutated lockstep with realized_cells.
         for (cell, proj) in self
             .realized_cells
@@ -424,7 +418,7 @@ impl BodyDomain {
         {
             if cell.column_id() == first_column_id {
                 if let Some(row_index) = self.row_model.index_of(cell.row_id()) {
-                    let depth = tree.depth(row_index);
+                    let depth = tree_data.depth(row_index);
                     let indent = depth as f32 * indent_step;
                     cell.rect.x += indent;
                     cell.rect.width = (cell.rect.width - indent).max(0.0);

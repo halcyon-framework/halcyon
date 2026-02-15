@@ -6,7 +6,10 @@
 //
 // Categories:
 // 1. TreeRowProvider accessor correctness
-// 2. Smoke: Tree projection → TabularSubstrate row population + tree metadata
+// 2. Smoke: Tree projection → RowId identity mapping
+//
+// NOTE: TabularSubstrate no longer owns tree projection (RFC-HAL-259).
+// Tree-aware substrate tests live in hierarchical_substrate.rs.
 // =============================================================================
 
 use std::collections::HashMap;
@@ -14,9 +17,7 @@ use std::collections::HashMap;
 use crate::model::tree::Tree;
 use crate::model::tree_row_provider::{TreeListProjection, TreeRowProvider};
 use crate::model::tree_types::{TreeAdapter, TreeNodeId};
-use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::row::RowId;
-use crate::widgets::tabular_view::tree::TreeNodeMeta;
 
 // =============================================================================
 // Test Adapter (same shape as tree.rs tests)
@@ -86,38 +87,11 @@ fn build_tree() -> TestAdapter {
     a
 }
 
-/// Convert a TreeListProjection into (Vec<RowId>, Vec<TreeNodeMeta>)
-/// suitable for TabularSubstrate population.
-///
-/// Maps TreeNodeId → RowId via raw value identity.
-/// Computes parent_index by backward depth walk in the projection.
-fn materialize_for_substrate(provider: &dyn TreeRowProvider) -> (Vec<RowId>, Vec<TreeNodeMeta>) {
-    let count = provider.row_count();
-    let mut row_ids = Vec::with_capacity(count);
-    let mut metas = Vec::with_capacity(count);
-
-    for i in 0..count {
-        let node_id = provider.node_id_at(i);
-        let depth = provider.depth_at(i);
-
-        row_ids.push(RowId::from_raw(node_id.raw()));
-
-        let parent_index = if depth == 0 {
-            None
-        } else {
-            let target_depth = depth - 1;
-            (0..i).rev().find(|&j| provider.depth_at(j) == target_depth)
-        };
-
-        metas.push(TreeNodeMeta {
-            parent_index,
-            depth: depth as u32,
-            expanded: provider.is_expanded(i),
-            has_children: provider.is_expandable(i),
-        });
-    }
-
-    (row_ids, metas)
+/// Materialize RowIds from a TreeRowProvider (for row identity verification).
+fn materialize_row_ids(provider: &dyn TreeRowProvider) -> Vec<RowId> {
+    (0..provider.row_count())
+        .map(|i| RowId::from_raw(provider.node_id_at(i).raw()))
+        .collect()
 }
 
 // =============================================================================
@@ -196,97 +170,42 @@ fn provider_fully_expanded() {
 }
 
 // =============================================================================
-// 2. Smoke: Tree projection → TabularSubstrate
+// 2. Smoke: Tree projection → RowId materialization
 // =============================================================================
+//
+// NOTE: TabularSubstrate no longer owns tree projection (RFC-HAL-259).
+// Tree-aware substrate tests live in hierarchical_substrate.rs.
+// These tests verify TreeRowProvider → RowId identity mapping only.
 
 #[test]
-fn smoke_tree_projection_feeds_tabular_substrate() {
-    // Build tree, expand root.
+fn smoke_tree_row_ids_match_projection() {
     let mut tree = Tree::new(build_tree());
     tree.expand(n(1));
 
     let proj = TreeListProjection::new(&tree);
     assert_eq!(proj.row_count(), 3);
 
-    // Materialize for substrate.
-    let (row_ids, metas) = materialize_for_substrate(&proj);
-
+    let row_ids = materialize_row_ids(&proj);
     assert_eq!(row_ids.len(), 3);
-    assert_eq!(metas.len(), 3);
 
-    // Populate TabularSubstrate.
-    let mut substrate = TabularSubstrate::new();
-    for &id in &row_ids {
-        substrate.add_row(id);
-    }
-    substrate.set_sorted_indices((0..row_ids.len()).collect());
-    substrate.set_tree_metadata(metas.clone());
-
-    // Assert: row order in substrate matches Tree projection.
-    let substrate_rows = substrate.body().row_model().rows();
-    assert_eq!(substrate_rows.len(), proj.row_count());
-    for i in 0..proj.row_count() {
-        let expected_raw = proj.node_id_at(i).raw();
-        assert_eq!(substrate_rows[i].raw(), expected_raw, "Row {i} mismatch");
-    }
-
-    // Assert: tree metadata matches projection.
-    let tree_proj = substrate.tree_projection();
-    for i in 0..proj.row_count() {
-        assert_eq!(
-            tree_proj.depth(i),
-            proj.depth_at(i) as u32,
-            "Depth {i} mismatch"
-        );
-        assert_eq!(
-            tree_proj.has_children(i),
-            proj.is_expandable(i),
-            "Expandable {i} mismatch"
-        );
-        assert_eq!(
-            tree_proj.is_expanded(i),
-            proj.is_expanded(i),
-            "Expanded {i} mismatch"
-        );
-    }
-
-    // Assert: parent_index correctness.
-    // root(d=0) → None, child_a(d=1) → 0, child_b(d=1) → 0
-    assert_eq!(metas[0].parent_index, None);
-    assert_eq!(metas[1].parent_index, Some(0));
-    assert_eq!(metas[2].parent_index, Some(0));
+    // RowId raw values match TreeNodeId raw values.
+    assert_eq!(row_ids[0].raw(), n(1).raw());
+    assert_eq!(row_ids[1].raw(), n(2).raw());
+    assert_eq!(row_ids[2].raw(), n(3).raw());
 }
 
 #[test]
-fn smoke_fully_expanded_tree_feeds_substrate() {
+fn smoke_fully_expanded_tree_row_ids() {
     let mut tree = Tree::new(build_tree());
     tree.expand_all(n(1));
 
     let proj = TreeListProjection::new(&tree);
-    let (row_ids, metas) = materialize_for_substrate(&proj);
+    let row_ids = materialize_row_ids(&proj);
 
-    let mut substrate = TabularSubstrate::new();
-    for &id in &row_ids {
-        substrate.add_row(id);
+    // DFS pre-order: 1, 2, 4, 5, 3, 6
+    assert_eq!(row_ids.len(), 6);
+    let expected: Vec<u64> = vec![1, 2, 4, 5, 3, 6];
+    for (i, &expected_raw) in expected.iter().enumerate() {
+        assert_eq!(row_ids[i].raw(), expected_raw, "Row {i} id mismatch");
     }
-    substrate.set_sorted_indices((0..row_ids.len()).collect());
-    substrate.set_tree_metadata(metas.clone());
-
-    // DFS pre-order: 1(d0), 2(d1), 4(d2), 5(d2), 3(d1), 6(d2)
-    let substrate_rows = substrate.body().row_model().rows();
-    assert_eq!(substrate_rows.len(), 6);
-
-    let expected_ids: Vec<u64> = vec![1, 2, 4, 5, 3, 6];
-    for (i, &expected) in expected_ids.iter().enumerate() {
-        assert_eq!(substrate_rows[i].raw(), expected, "Row {i} id mismatch");
-    }
-
-    // Parent indices for full expansion:
-    // 1(None), 2(0), 4(1), 5(1), 3(0), 6(4)
-    assert_eq!(metas[0].parent_index, None);
-    assert_eq!(metas[1].parent_index, Some(0));
-    assert_eq!(metas[2].parent_index, Some(1));
-    assert_eq!(metas[3].parent_index, Some(1));
-    assert_eq!(metas[4].parent_index, Some(0));
-    assert_eq!(metas[5].parent_index, Some(4));
 }

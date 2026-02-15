@@ -19,7 +19,6 @@
 
 use crate::core::math::RectF;
 use crate::widgets::tabular_view::TabularSubstrate;
-use crate::widgets::tabular_view::body::BodyHitResult;
 use crate::widgets::tabular_view::column::Column;
 use crate::widgets::tabular_view::intents::{
     FocusIntent, NavigationDirection, ReorderIntent, ResizeIntent, SelectionIntent, TabularIntent,
@@ -122,55 +121,9 @@ fn inv_a2_scroll_hit_test_consistency() {
     }
 }
 
-#[test]
-fn inv_a3_hit_test_tree_consistency() {
-    let (mut view, row_ids) = create_substrate();
-    let col_id = view.column_model().columns()[0].id;
-
-    let scroll_positions: [f32; 4] = [0.0, 2400.0, 12000.0, 50000.0];
-
-    for scroll_y in scroll_positions {
-        view.body_mut().set_scroll_y(scroll_y);
-        realize(&mut view);
-
-        let test_y = HEADER_HEIGHT + 12.0;
-        let test_x = COLUMN_WIDTH / 2.0;
-
-        let hit_result = view.body_ref().hit_test(test_x, test_y);
-        let hit_tree_result = view.body_ref().hit_test_with_tree(
-            test_x,
-            test_y,
-            view.tree_projection_ref(),
-            col_id,
-            16.0,
-        );
-
-        assert!(
-            hit_result.is_some(),
-            "hit_test returned None at scroll_y={}",
-            scroll_y
-        );
-        assert!(
-            hit_tree_result.is_some(),
-            "hit_test_with_tree returned None at scroll_y={}",
-            scroll_y
-        );
-
-        let cell_id = hit_result.unwrap();
-        let tree_row_id = match hit_tree_result.unwrap() {
-            BodyHitResult::Cell(c) => c.row_id,
-            BodyHitResult::TreeControl { row_index } => {
-                view.body_ref().row_model().get(row_index).unwrap()
-            }
-        };
-
-        assert_eq!(
-            cell_id.row_id, tree_row_id,
-            "hit_test and hit_test_with_tree disagree at scroll_y={}",
-            scroll_y
-        );
-    }
-}
+// inv_a3_hit_test_tree_consistency: REMOVED
+// Tree-aware hit-testing is now handled by TreeView (RFC-HAL-259).
+// TabularSubstrate is flat-only; no tree_projection_ref() exists.
 
 // =============================================================================
 // INV-C: Focus & Navigation Invariants

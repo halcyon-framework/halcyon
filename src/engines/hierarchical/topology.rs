@@ -70,6 +70,16 @@ pub(crate) struct HierarchicalRowTopology {
     expanded: Vec<bool>,
     /// Cached visible row indices (computed from expansion state).
     visible_indices: Vec<usize>,
+    /// Per-row guide mask: bit `d` set means "draw vertical continuation line at depth d".
+    ///
+    /// Indexed by physical row index (parallel to nodes[]).
+    /// Computed in O(n) per recompute alongside visible_indices.
+    guide_masks: Vec<u64>,
+    /// Per-row stem-down flag: true when node is expanded and has children.
+    ///
+    /// Indicates "draw vertical stem down from this node at its depth level".
+    /// Indexed by physical row index (parallel to nodes[]).
+    stem_down_flags: Vec<bool>,
     /// Whether tree projection needs recomputation.
     tree_dirty: bool,
 }
@@ -85,6 +95,8 @@ impl HierarchicalRowTopology {
             nodes: Vec::new(),
             expanded: Vec::new(),
             visible_indices: Vec::new(),
+            guide_masks: Vec::new(),
+            stem_down_flags: Vec::new(),
             tree_dirty: false,
         }
     }
@@ -108,6 +120,8 @@ impl HierarchicalRowTopology {
         self.nodes.clear();
         self.expanded.clear();
         self.visible_indices.clear();
+        self.guide_masks.clear();
+        self.stem_down_flags.clear();
         self.tree_dirty = true;
         self.topology_dirty = true;
     }
@@ -171,6 +185,26 @@ impl HierarchicalRowTopology {
         self.nodes.get(row_index).map_or(false, |n| n.has_children)
     }
 
+    /// Get the guide mask for a row.
+    ///
+    /// Bit `d` set means "draw vertical continuation line at depth d".
+    /// Returns 0 for inactive/out-of-range indices.
+    pub(crate) fn guide_mask(&self, row_index: usize) -> u64 {
+        self.guide_masks.get(row_index).copied().unwrap_or(0)
+    }
+
+    /// Get the stem-down flag for a row.
+    ///
+    /// True means "draw vertical stem down from this node at its depth level"
+    /// (the node is expanded and has children).
+    /// Returns false for inactive/out-of-range indices.
+    pub(crate) fn stem_down(&self, row_index: usize) -> bool {
+        self.stem_down_flags
+            .get(row_index)
+            .copied()
+            .unwrap_or(false)
+    }
+
     /// Whether tree data is loaded.
     pub(crate) fn is_tree_active(&self) -> bool {
         !self.nodes.is_empty()
@@ -181,9 +215,10 @@ impl HierarchicalRowTopology {
         self.nodes.len()
     }
 
-    /// Compute visible row indices from current expansion state.
+    /// Compute visible row indices and guide caches from current expansion state.
     ///
     /// A row is visible if all ancestors up to root are expanded.
+    /// Also computes guide_masks and stem_down_flags (O(n) total).
     fn compute_visible_indices(&mut self, row_count: usize) {
         self.visible_indices.clear();
         let limit = row_count.min(self.nodes.len());
@@ -192,7 +227,77 @@ impl HierarchicalRowTopology {
                 self.visible_indices.push(i);
             }
         }
+        self.compute_guide_caches();
         self.tree_dirty = false;
+    }
+
+    /// Compute guide_masks and stem_down_flags for all nodes.
+    ///
+    /// Algorithm (O(n) total — no per-query ancestor walks):
+    /// 1. Reverse pass: determine last-child status for each node.
+    /// 2. Forward pass: compute guide_masks top-down by inheriting parent mask.
+    /// 3. Linear pass: compute stem_down from expanded + has_children.
+    fn compute_guide_caches(&mut self) {
+        let n = self.nodes.len();
+        if n == 0 {
+            self.guide_masks.clear();
+            self.stem_down_flags.clear();
+            return;
+        }
+
+        // Phase 1: Determine last-child status per node.
+        let mut is_last_child = vec![false; n];
+        let mut seen_child_of: Vec<bool> = vec![false; n];
+        let mut seen_root_group = false;
+
+        for i in (0..n).rev() {
+            let effective_parent = match self.nodes[i].parent_index {
+                Some(p) if p < n && p < i => Some(p),
+                _ => None,
+            };
+            match effective_parent {
+                None => {
+                    if !seen_root_group {
+                        is_last_child[i] = true;
+                        seen_root_group = true;
+                    }
+                }
+                Some(p) => {
+                    if !seen_child_of[p] {
+                        is_last_child[i] = true;
+                        seen_child_of[p] = true;
+                    }
+                }
+            }
+        }
+
+        // Phase 2: Compute guide masks top-down.
+        self.guide_masks.clear();
+        self.guide_masks.resize(n, 0);
+
+        for i in 0..n {
+            let effective_parent = match self.nodes[i].parent_index {
+                Some(p) if p < n && p < i => Some(p),
+                _ => None,
+            };
+            self.guide_masks[i] = match effective_parent {
+                None => 0,
+                Some(p) => {
+                    let mut mask = self.guide_masks[p];
+                    if !is_last_child[p] {
+                        mask |= 1u64 << self.nodes[p].depth.min(63);
+                    }
+                    mask
+                }
+            };
+        }
+
+        // Phase 3: Compute stem_down flags.
+        self.stem_down_flags.clear();
+        self.stem_down_flags.resize(n, false);
+        for i in 0..n {
+            self.stem_down_flags[i] = self.nodes[i].has_children && self.expanded[i];
+        }
     }
 
     /// Check if a row is visible (all ancestors expanded).

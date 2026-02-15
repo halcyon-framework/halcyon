@@ -373,12 +373,6 @@ pub struct TabularSubstrate {
     /// Applied immediately when edit session ends (commit or cancel).
     pending_comparator: Option<Box<dyn RowComparator + Send + Sync>>,
 
-    /// Tree projection state (RFC-HAL-172).
-    ///
-    /// RFC-HAL-172 INVARIANT-TREE-1: Tree behavior is a row-level projection.
-    /// Produces visible_indices consumed by realization pipeline.
-    tree_projection: TreeProjection,
-
     /// Cell focus state (RFC-HAL-175).
     ///
     /// RFC-HAL-175: Only mutated via FocusIntent in handle_intent().
@@ -483,7 +477,6 @@ impl TabularSubstrate {
             sort_state: SortState::new(),
             comparator: None,
             pending_comparator: None,
-            tree_projection: TreeProjection::new(),
             focus_state: FocusState::new(),
             edit_state: EditState::Idle,
             selection_state: SelectionState::new(),
@@ -515,7 +508,6 @@ impl TabularSubstrate {
             sort_state: SortState::new(),
             comparator: None,
             pending_comparator: None,
-            tree_projection: TreeProjection::new(),
             focus_state: FocusState::new(),
             edit_state: EditState::Idle,
             selection_state: SelectionState::new(),
@@ -844,18 +836,8 @@ impl TabularSubstrate {
     /// calls ensure_sorted_order, clears sort_state, and sets
     /// virtualization_dirty.
     fn ensure_topology(&mut self) {
-        let tree_active = self.tree_projection.is_active();
-        let tree_dirty = self.tree_projection.is_dirty();
-        if tree_active && tree_dirty {
-            self.tree_projection.compute_visible_indices();
-        }
-        let tree_visible = if tree_active {
-            Some(self.tree_projection.visible_indices())
-        } else {
-            None
-        };
         let base_row_count = self.body.row_model().len();
-        let sort_dirty = self.sort_state.is_dirty() || tree_dirty;
+        let sort_dirty = self.sort_state.is_dirty();
 
         let sort_state = &self.sort_state;
         let comparator = self.comparator.as_deref();
@@ -875,12 +857,9 @@ impl TabularSubstrate {
             }
         };
 
-        let recomputed = self.row_topology.ensure_sorted_order(
-            base_row_count,
-            tree_visible,
-            sort_dirty,
-            &sorter,
-        );
+        let recomputed =
+            self.row_topology
+                .ensure_sorted_order(base_row_count, None, sort_dirty, &sorter);
         if recomputed {
             self.sort_state.clear_dirty();
             self.engine_invalidation.virtualization_dirty = true;
@@ -998,11 +977,8 @@ impl TabularSubstrate {
         // Process any pending intents (including sort intents).
         self.process_pending_intents();
 
-        // RFC-HAL-171/172: Lock RowModel mutation when sort or tree is active.
-        let projection_active = self.sort_state.is_active()
-            || self.sort_state.is_dirty()
-            || self.tree_projection.is_active()
-            || self.tree_projection.is_dirty();
+        // RFC-HAL-171: Lock RowModel mutation when sort is active.
+        let projection_active = self.sort_state.is_active() || self.sort_state.is_dirty();
         if projection_active {
             self.sort_guard.begin_sort_processing();
         }
@@ -1047,20 +1023,9 @@ impl TabularSubstrate {
             y_offset,
         );
 
-        // RFC-HAL-172: Apply tree indentation to first column cell content rects.
-        if self.tree_projection.is_active() {
-            if let Some(first_col) = self.column_model.visible_columns().next() {
-                self.body.apply_tree_indentation(
-                    &self.tree_projection,
-                    first_col.id,
-                    TREE_INDENT_STEP,
-                );
-            }
-        }
-
         self.row_guard.lock();
 
-        // RFC-HAL-171/172: End sort processing.
+        // RFC-HAL-171: End sort processing.
         if projection_active {
             self.sort_guard.end_sort_processing();
         }
@@ -1357,62 +1322,6 @@ impl TabularSubstrate {
     }
 
     // =========================================================================
-    // Tree Projection (RFC-HAL-172)
-    // =========================================================================
-
-    /// Get tree projection state (read-only).
-    ///
-    /// RFC-HAL-172 INVARIANT-TREE-1: Tree is a row-level projection.
-    pub fn tree_projection(&self) -> &TreeProjection {
-        &self.tree_projection
-    }
-
-    /// Set tree metadata for all rows.
-    ///
-    /// RFC-HAL-172 INVARIANT-TREE-5: Does NOT mutate RowModel.
-    /// Length of `nodes` must match RowModel length.
-    ///
-    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
-    pub fn set_tree_metadata(&mut self, nodes: Vec<tree::TreeNodeMeta>) {
-        self.sort_guard.assert_row_mutation_allowed();
-        self.tree_projection.set_metadata(nodes);
-    }
-
-    /// Clear tree metadata (deactivates tree projection).
-    ///
-    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
-    pub fn clear_tree(&mut self) {
-        self.sort_guard.assert_row_mutation_allowed();
-        self.tree_projection.clear();
-    }
-
-    /// Expand a tree node (make its children visible).
-    ///
-    /// RFC-HAL-172 INVARIANT-TREE-4: Only affects realization indices.
-    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
-    pub fn tree_expand(&mut self, row_index: usize) {
-        self.sort_guard.assert_row_mutation_allowed();
-        self.tree_projection.expand(row_index);
-    }
-
-    /// Collapse a tree node (hide its children).
-    ///
-    /// RFC-HAL-172 INVARIANT-TREE-4: Only affects realization indices.
-    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
-    pub fn tree_collapse(&mut self, row_index: usize) {
-        self.sort_guard.assert_row_mutation_allowed();
-        self.tree_projection.collapse(row_index);
-    }
-
-    /// Toggle a tree node's expansion state.
-    ///
-    /// RFC-HAL-172 INVARIANT-TREE-4: Only affects realization indices.
-    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
-    pub fn tree_toggle(&mut self, row_index: usize) {
-        self.sort_guard.assert_row_mutation_allowed();
-        self.tree_projection.toggle(row_index);
-    }
-
     // =========================================================================
     // Focus State (RFC-HAL-175)
     // =========================================================================
@@ -1689,23 +1598,12 @@ impl TabularSubstrate {
     // Hit Testing (RFC-HAL-172)
     // =========================================================================
 
-    /// Hit-test the body domain with tree-aware control zone detection.
+    /// Hit-test the body domain.
     ///
-    /// RFC-HAL-172: Returns `BodyHitResult::TreeControl` if the point hits
-    /// the tree disclosure zone (first column, left side), otherwise returns
-    /// `BodyHitResult::Cell` for regular cell hits.
-    ///
-    /// The caller should convert `TreeControl` results into `TreeIntent`
-    /// and pass through `handle_intent`. Hit-test paths must NOT mutate
-    /// tree state directly.
+    /// Returns `BodyHitResult::Cell` for cell hits, None for misses.
+    /// Tree-aware hit testing is handled by TreeView, not TabularSubstrate.
     pub fn body_hit_test(&self, x: f32, y: f32) -> Option<body::BodyHitResult> {
-        let first_col_id = self.column_model.visible_columns().next().map(|c| c.id);
-        if let Some(col_id) = first_col_id {
-            self.body
-                .hit_test_with_tree(x, y, &self.tree_projection, col_id, TREE_CONTROL_WIDTH)
-        } else {
-            self.body.hit_test(x, y).map(body::BodyHitResult::Cell)
-        }
+        self.body.hit_test(x, y).map(body::BodyHitResult::Cell)
     }
 
     // =========================================================================
@@ -1909,20 +1807,6 @@ impl TabularSubstrate {
     /// not during paint/input phases.
     fn handle_sort_intent(&mut self, intent: &intents::SortIntent) {
         self.sort_state.apply_intent(intent);
-    }
-
-    /// Process a tree intent.
-    ///
-    /// RFC-HAL-172: Tree expansion/collapse via intent pipeline.
-    /// INVARIANT-TREE-4: Only affects realization indices, not RowModel.
-    fn handle_tree_intent(&mut self, intent: &intents::TreeIntent) {
-        match intent {
-            intents::TreeIntent::Toggle { row_index } => self.tree_projection.toggle(*row_index),
-            intents::TreeIntent::Expand { row_index } => self.tree_projection.expand(*row_index),
-            intents::TreeIntent::Collapse { row_index } => {
-                self.tree_projection.collapse(*row_index)
-            }
-        }
     }
 
     /// Process a focus/navigation intent.
@@ -2160,28 +2044,15 @@ impl TabularSubstrate {
         Some(row::CellId::new(target_row_id, target_col_id))
     }
 
-    /// Check if tree projection is active.
-    ///
-    /// Used to determine if navigation needs tree-filtered ordering.
-    fn has_active_tree_projection(&self) -> bool {
-        self.tree_projection.is_active()
-    }
-
-    /// Compute effective row order from tree + sort state.
+    /// Compute effective row order from sort state.
     ///
     /// RFC-HAL-175/178: Navigation and selection use this ordering.
-    /// Tree active → use visible_indices; sort active → sort visible subset.
-    /// Ensures tree visible indices are fresh before reading.
     ///
     /// INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
-    /// This method returns sorted_indices (or tree-derived order) — never generates implicit ordering.
+    /// This method returns sorted_indices — never generates implicit ordering.
     ///
     /// INV-ROW-ORDER-EPOCH-3: Self-healing — recomputes if stale, never panics from
     /// caller forgetting to precompute. Postcondition asserts epoch correctness.
-    ///
-    /// Performance: When tree projection is NOT active, this clones sorted_indices (O(N)).
-    /// For List's common case (no tree), this is acceptable for typical list sizes.
-    /// Tree projection case also allocates but must filter/reorder anyway.
     pub(crate) fn effective_row_order(&mut self) -> Vec<usize> {
         // RFC-HAL-261 INVARIANT-261-RT-1: Engine owns ALL gating.
         self.ensure_topology();
@@ -2194,19 +2065,8 @@ impl TabularSubstrate {
             self.row_topology.base_row_order_epoch()
         );
 
-        if self.tree_projection.is_active() {
-            if self.tree_projection.is_dirty() {
-                self.tree_projection.compute_visible_indices();
-            }
-            let mut indices = self.tree_projection.visible_indices().to_vec();
-            if self.sort_state.is_active() {
-                self.sort_visible_indices(&mut indices);
-            }
-            indices
-        } else {
-            // INV-TS-ORDERING-SINGLE-SOURCE: Return sorted_indices — the authoritative ordering.
-            self.row_topology.sorted_indices().to_vec()
-        }
+        // INV-TS-ORDERING-SINGLE-SOURCE: Return sorted_indices — the authoritative ordering.
+        self.row_topology.sorted_indices().to_vec()
     }
 
     /// Compute page size for PageUp/PageDown navigation.
@@ -2247,11 +2107,9 @@ impl TabularSubstrate {
                 }
                 self.handle_sort_intent(sort);
             }
-            TabularIntent::Tree(tree) => {
-                if self.is_editing() {
-                    self.cancel_edit_for_destabilization();
-                }
-                self.handle_tree_intent(tree);
+            TabularIntent::Tree(_) => {
+                // Tree intents are handled by TreeView, not flat TabularSubstrate.
+                // No-op here. TreeView uses HierarchicalTabularSubstrate directly.
             }
             TabularIntent::Focus(focus) => {
                 if self.is_editing() {
@@ -2556,11 +2414,6 @@ impl TabularSubstrate {
         )
     }
 
-    /// Test accessor: tree projection reference (for hit_test_with_tree verification).
-    pub(crate) fn tree_projection_ref(&self) -> &TreeProjection {
-        &self.tree_projection
-    }
-
     /// Test accessor: base row order epoch for invariant verification.
     ///
     /// INV-ROW-ORDER-EPOCH-1: Increments by exactly +1 on structural row mutations.
@@ -2665,14 +2518,8 @@ impl Widget for TabularSubstrate {
         // Process any pending intents (including sort intents)
         self.process_pending_intents();
 
-        // RFC-HAL-171/172: Lock RowModel mutation when sort or tree is active.
-        // INVARIANT-SORT-4: Row identity must be stable during sort → realization.
-        // INVARIANT-TREE-4: Row identity must be stable during tree → realization.
-        // When neither is active, RowModelGuard already protects the realization window.
-        let projection_active = self.sort_state.is_active()
-            || self.sort_state.is_dirty()
-            || self.tree_projection.is_active()
-            || self.tree_projection.is_dirty();
+        // RFC-HAL-171: Lock RowModel mutation when sort is active.
+        let projection_active = self.sort_state.is_active() || self.sort_state.is_dirty();
         if projection_active {
             self.sort_guard.begin_sort_processing();
         }
@@ -2701,9 +2548,6 @@ impl Widget for TabularSubstrate {
             .set_viewport(RectF::new(0.0, header_height, total_width, body_height));
 
         // RFC-HAL-171: Realize with sorted order via VirtualizationEngine.
-        // INV-VZ-10: No linear scan from row 0 — engine provides O(1)/O(log N) range.
-        // INV-VZ-33: Layout path computes and consumes range immediately — never produces a token.
-        // Layout owns realization this frame. Discard any pre-existing token from sync_scroll.
         self.evaluation_mode = EvaluationMode::LayoutHandled;
         drop(self.visible_range.take());
         self.row_guard.unlock();
@@ -2727,22 +2571,9 @@ impl Widget for TabularSubstrate {
             y_offset,
         );
 
-        // RFC-HAL-172: Apply tree indentation to first column cell content rects.
-        // INVARIANT-TREE-3: Does not modify column geometry.
-        if self.tree_projection.is_active() {
-            if let Some(first_col) = self.column_model.visible_columns().next() {
-                self.body.apply_tree_indentation(
-                    &self.tree_projection,
-                    first_col.id,
-                    TREE_INDENT_STEP,
-                );
-            }
-        }
-
         self.row_guard.lock();
 
-        // RFC-HAL-171/172: End sort processing - unlocks RowModel mutation.
-        // No early returns exist between begin and end in this code path.
+        // RFC-HAL-171: End sort processing - unlocks RowModel mutation.
         if projection_active {
             self.sort_guard.end_sort_processing();
         }
@@ -2766,35 +2597,6 @@ impl Widget for TabularSubstrate {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // RFC-HAL-164: Paint phase - geometry is read-only
         let epoch = self.evaluation_guard.evaluation_epoch();
-
-        // RFC-HAL-172: Paint tree guide lines for realized rows.
-        // INVARIANT-TREE-2: No mutation of column model, geometry, or header.
-        // INVARIANT-TREE-GUIDE-3: No alteration of any RectF / cell rect.
-        if self.tree_projection.is_active()
-            && !self.body.realized_rows().is_empty()
-            && self.geometry_table.is_resolved()
-        {
-            if let Some(first_col) = self.geometry_table.columns(epoch).first() {
-                let viewport_y = self.body.viewport().y;
-                let guide_color = crate::core::paint::Color::from_linear(0.5, 0.5, 0.5, 0.4);
-                tree_paint::emit_tree_guide_segments(
-                    self.body.realized_rows(),
-                    &self.tree_projection,
-                    first_col.x_offset,
-                    TREE_INDENT_STEP,
-                    TREE_GUIDE_LINE_WIDTH,
-                    viewport_y,
-                    |segment| {
-                        cx.scene.push_rect(
-                            segment.rect,
-                            guide_color,
-                            crate::core::paint::LAYER_CONTENT,
-                            None,
-                        );
-                    },
-                );
-            }
-        }
 
         // RFC-HAL-170: Paint column separators.
         // INV-170-1: Derived from Column Geometry Table only.
@@ -2871,8 +2673,7 @@ pub use separators::{
     emit_column_separators,
 };
 pub use sort::{NullComparator, RowComparator, SortState};
-pub use tree::{TreeNodeMeta, TreeProjection};
-pub use tree_paint::{TreeGuideKind, TreeGuideSegment};
+pub use tree_paint::{TreeGuideKind, TreeGuideSegment, TreeRenderData};
 
 pub use column_config::{ColumnConfigurationState, ColumnMetaSnapshot};
 pub use view_config::{
@@ -3361,51 +3162,26 @@ mod tests {
     }
 
     #[test]
-    fn test_hit_test_with_tree_after_scroll_matches_hit_test() {
-        // RFC-HAL-024 INVARIANT: hit_test_with_tree() must produce the same RowId
-        // as hit_test() for any (x,y) given identical state, including non-zero scroll_y.
-        //
-        // This test would have caught the bug where hit_test_with_tree() compared
-        // viewport-space y against content-space row positions.
-
+    fn test_hit_test_after_scroll_correct_row() {
+        // Verify hit_test coordinate transformation with non-zero scroll.
         let mut view = TabularSubstrate::new();
         view.add_column(Column::new(100.0));
-        let col_id = view.column_model().columns()[0].id;
 
-        // Create 50 rows. Default RowModel uses fixed 24px height.
-        // Total content height = 50 * 24 = 1200px
         let row_ids: Vec<row::RowId> = (0..50).map(|_| row::RowId::new()).collect();
         for &id in &row_ids {
             view.add_row(id);
         }
-        let row_height = 24.0; // Default fixed height
+        let row_height = 24.0;
 
-        // Activate tree projection with some rows having children
-        // Use root nodes (parent_index = None) for simplicity
-        let tree_meta: Vec<tree::TreeNodeMeta> = (0..50)
-            .map(|i| tree::TreeNodeMeta {
-                parent_index: None,
-                depth: 0,
-                has_children: i < 25, // First 25 rows have children (enables tree control zone)
-                expanded: true,
-            })
-            .collect();
-        view.set_tree_metadata(tree_meta);
-
-        // Header height = 30px, viewport = 240px (fits 10 rows of 24px)
         let header_height = 30.0;
         let viewport_height = 240.0;
         view.body
             .set_viewport(RectF::new(0.0, header_height, 100.0, viewport_height));
         view.set_sorted_indices((0..50).collect());
 
-        // CRITICAL: Set non-zero scroll offset
-        // scroll_y = 120 means we skip 5 rows (5 * 24 = 120)
-        // First visible row should be row 5
         let scroll_y = 120.0;
         view.body.set_scroll_y(scroll_y);
 
-        // Realize the viewport via engine
         view.evaluation_guard.begin_evaluation();
         view.resolve_geometry(100.0);
         let sorted = view.row_topology.sorted_indices();
@@ -3429,13 +3205,10 @@ mod tests {
             y_off,
         );
 
-        // Test point: y = header_height + 12 = 42 (12px into the body viewport)
-        // Transform to content space: local_y = 42 - 30 + 120 = 132
-        // Row at y=132: floor(132 / 24) = 5 → row 5 (spans 120-144)
         let test_x = 50.0;
         let test_y = header_height + 12.0;
         let expected_row_index = 5_usize;
-        let expected_content_y = test_y - header_height + scroll_y; // 132.0
+        let expected_content_y = test_y - header_height + scroll_y;
         assert_eq!(
             (expected_content_y / row_height).floor() as usize,
             expected_row_index,
@@ -3444,15 +3217,7 @@ mod tests {
             expected_row_index
         );
 
-        // hit_test() result
         let hit_test_result = view.body.hit_test(test_x, test_y);
-
-        // hit_test_with_tree() result
-        let hit_test_tree_result =
-            view.body
-                .hit_test_with_tree(test_x, test_y, &view.tree_projection, col_id, 16.0);
-
-        // INVARIANT: Both must return the same row
         assert!(
             hit_test_result.is_some(),
             "hit_test() should find a row at y={} with scroll_y={}",
@@ -3465,36 +3230,6 @@ mod tests {
             cell_id.row_id, row_ids[expected_row_index],
             "hit_test() at y={} with scroll_y={} should hit row {} (content y={})",
             test_y, scroll_y, expected_row_index, expected_content_y
-        );
-
-        assert!(
-            hit_test_tree_result.is_some(),
-            "hit_test_with_tree() should find a row at y={} with scroll_y={}",
-            test_y,
-            scroll_y
-        );
-
-        // Extract RowId from tree result
-        let tree_row_id = match hit_test_tree_result.unwrap() {
-            body::BodyHitResult::Cell(cell_id) => cell_id.row_id,
-            body::BodyHitResult::TreeControl { row_index } => {
-                view.body.row_model().get(row_index).unwrap()
-            }
-        };
-
-        // CRITICAL ASSERTION: Both hit-test paths must agree
-        assert_eq!(
-            tree_row_id, cell_id.row_id,
-            "INVARIANT VIOLATION: hit_test_with_tree() returned different row than hit_test() \
-             (tree={:?}, non-tree={:?}) at y={} with scroll_y={}",
-            tree_row_id, cell_id.row_id, test_y, scroll_y
-        );
-
-        // Additional check: verify the row is actually the expected row
-        assert_eq!(
-            tree_row_id, row_ids[expected_row_index],
-            "hit_test_with_tree() at y={} with scroll_y={} should hit row {}",
-            test_y, scroll_y, expected_row_index
         );
     }
 

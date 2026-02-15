@@ -1,9 +1,13 @@
 // =============================================================================
-// RFC-HAL-172: Tree Guide Paint Helper
+// RFC-HAL-172/259: Tree Guide Paint Helper
 // =============================================================================
 //
-// Paint-layer helper that maps TreeProjection guide data (guide_mask, stem_down,
-// elbow_depth) to renderable line segments for realized rows.
+// Paint-layer helper that maps tree guide data (guide_mask, stem_down, depth)
+// to renderable line segments for realized rows.
+//
+// Engine-driven: accepts any implementation of TreeRenderData trait,
+// not a specific TreeProjection type. Guide data is computed by the
+// hierarchical engine (RFC-HAL-259) and provided at paint time.
 //
 // INVARIANT-TREE-2: No tree logic may mutate column model, geometry, header,
 //                   or horizontal resolution.
@@ -15,8 +19,22 @@
 // =============================================================================
 
 use super::row::RowProjection;
-use super::tree::TreeProjection;
 use crate::core::math::RectF;
+
+/// Trait providing tree metadata for paint and hit-test operations.
+///
+/// Decouples paint helpers from any specific tree state implementation.
+/// Implementors include engine-side projection views and test harnesses.
+pub trait TreeRenderData {
+    /// Tree depth for a row (0 for root nodes).
+    fn depth(&self, row_index: usize) -> u32;
+    /// Whether a row has children (for tree control zone detection).
+    fn has_children(&self, row_index: usize) -> bool;
+    /// Guide mask: bit `d` set means "draw vertical continuation line at depth d".
+    fn guide_mask(&self, row_index: usize) -> u64;
+    /// Stem-down flag: true when node is expanded and has children.
+    fn stem_down(&self, row_index: usize) -> bool;
+}
 
 /// Kind of tree guide line segment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,13 +62,13 @@ pub struct TreeGuideSegment {
 
 /// Emit tree guide segments for all realized rows.
 ///
-/// RFC-HAL-172: Consumes guide_mask/stem_down/elbow_depth during paint.
+/// Consumes guide_mask/stem_down/depth during paint via TreeRenderData.
 /// Calls `emit` for each segment. No allocations — the caller decides
 /// whether to collect or push directly to PaintSink.
 ///
 /// # Arguments
-/// * `realized_rows` - Currently realized row projections (from BodyDomain).
-/// * `tree` - Tree projection with guide data.
+/// * `realized_rows` - Currently realized row projections.
+/// * `tree_data` - Engine-provided tree render metadata.
 /// * `first_col_x` - X position of the first visible column (before indentation).
 /// * `indent_step` - Pixels per depth level (TREE_INDENT_STEP).
 /// * `line_width` - Width of guide lines in pixels.
@@ -58,7 +76,7 @@ pub struct TreeGuideSegment {
 /// * `emit` - Callback receiving each computed segment.
 pub fn emit_tree_guide_segments<F>(
     realized_rows: &[RowProjection],
-    tree: &TreeProjection,
+    tree_data: &dyn TreeRenderData,
     first_col_x: f32,
     indent_step: f32,
     line_width: f32,
@@ -67,17 +85,13 @@ pub fn emit_tree_guide_segments<F>(
 ) where
     F: FnMut(TreeGuideSegment),
 {
-    if !tree.is_active() {
-        return;
-    }
-
     let half_lw = line_width * 0.5;
 
     for row in realized_rows {
         let row_index = row.row_index;
-        let depth = tree.depth(row_index);
-        let mask = tree.guide_mask(row_index);
-        let stem = tree.stem_down(row_index);
+        let depth = tree_data.depth(row_index);
+        let mask = tree_data.guide_mask(row_index);
+        let stem = tree_data.stem_down(row_index);
 
         let row_y = row.y_offset + viewport_y;
         let row_h = row.height;

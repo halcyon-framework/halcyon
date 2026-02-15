@@ -1,23 +1,15 @@
 // =============================================================================
-// TreeView — Second TabularSubstrate Consumer (Skeleton)
+// RFC-HAL-259: TreeView — Hierarchical Widget on Engine Composition
 // =============================================================================
 //
-// TreeView is the second consumer of TabularSubstrate, validating that the
-// substrate and data contracts are truly consumer-agnostic.
+// TreeView renders hierarchical data using HierarchicalTabularSubstrate
+// (RFC-HAL-259) as the single source of truth for topology, geometry, and
+// virtualization.
 //
-// STATUS: SKELETON ONLY
-//
-// This module currently provides:
-// - Generic over DataSource trait
-// - Owns DataAdapter<S>
-// - Fetches and caches RowIds
-//
-// This module does NOT yet provide:
-// - Rendering or layout
-// - Tree expansion or hierarchy
-// - Node hosting (TreeView will NOT reuse ListView's RowHost/CellHost)
-// - Selection or focus
-// - Any behavior whatsoever
+// INV-TREE-1: Single Topology Authority — only engines/hierarchical for UI.
+// INV-TREE-2: No TreeProjection in TabularSubstrate.
+// INV-TREE-4: Rendering reads projection metadata only from RFC-HAL-259 outputs.
+// INV-TREE-5: Tree input events route to hierarchical engine.
 //
 // =============================================================================
 

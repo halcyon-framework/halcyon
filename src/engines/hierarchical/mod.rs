@@ -44,6 +44,11 @@ pub struct VisibleRow {
     pub expanded: bool,
     /// Whether this node has children.
     pub has_children: bool,
+    /// Guide mask: bit `d` set means "draw vertical continuation line at depth d".
+    pub guide_mask: u64,
+    /// Stem-down flag: true when this node is expanded and has children
+    /// (draw vertical stem down from this node at its depth level).
+    pub stem_down: bool,
 }
 
 /// HierarchicalTabularSubstrate — structural engine composition.
@@ -243,6 +248,8 @@ impl HierarchicalTabularSubstrate {
                 depth: self.topology.depth(row_index),
                 expanded: self.topology.is_expanded(row_index),
                 has_children: self.topology.has_children(row_index),
+                guide_mask: self.topology.guide_mask(row_index),
+                stem_down: self.topology.stem_down(row_index),
             });
         }
         result
