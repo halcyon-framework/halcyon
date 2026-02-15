@@ -8,5 +8,6 @@
 // =============================================================================
 
 pub mod column_geometry;
+pub mod hierarchical;
 pub mod row_topology;
 pub mod virtualization;
