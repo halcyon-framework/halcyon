@@ -16,18 +16,21 @@ use crate::widgets::tree_view::TreeView;
 fn build_simple_tree() -> Vec<NodeMeta> {
     vec![
         NodeMeta {
+            node_id: 0,
             parent_index: None,
             depth: 0,
             has_children: true,
             label: "Root".to_string(),
         },
         NodeMeta {
+            node_id: 1,
             parent_index: Some(0),
             depth: 1,
             has_children: false,
             label: "Child 1".to_string(),
         },
         NodeMeta {
+            node_id: 2,
             parent_index: Some(0),
             depth: 1,
             has_children: false,
@@ -40,18 +43,21 @@ fn build_simple_tree() -> Vec<NodeMeta> {
 fn build_deep_tree() -> Vec<NodeMeta> {
     vec![
         NodeMeta {
+            node_id: 0,
             parent_index: None,
             depth: 0,
             has_children: true,
             label: "Root".to_string(),
         },
         NodeMeta {
+            node_id: 1,
             parent_index: Some(0),
             depth: 1,
             has_children: true,
             label: "Child".to_string(),
         },
         NodeMeta {
+            node_id: 2,
             parent_index: Some(1),
             depth: 2,
             has_children: false,
@@ -71,42 +77,49 @@ fn build_deep_tree() -> Vec<NodeMeta> {
 fn build_hit_test_tree() -> Vec<NodeMeta> {
     vec![
         NodeMeta {
+            node_id: 0,
             parent_index: None,
             depth: 0,
             has_children: true,
             label: "Root".to_string(),
         },
         NodeMeta {
+            node_id: 1,
             parent_index: Some(0),
             depth: 1,
             has_children: true,
             label: "Child 1".to_string(),
         },
         NodeMeta {
+            node_id: 2,
             parent_index: Some(0),
             depth: 1,
             has_children: true,
             label: "Child 2".to_string(),
         },
         NodeMeta {
+            node_id: 3,
             parent_index: Some(1),
             depth: 2,
             has_children: false,
             label: "Grandchild 3".to_string(),
         },
         NodeMeta {
+            node_id: 4,
             parent_index: Some(1),
             depth: 2,
             has_children: false,
             label: "Grandchild 4".to_string(),
         },
         NodeMeta {
+            node_id: 5,
             parent_index: Some(2),
             depth: 2,
             has_children: true,
             label: "Grandchild 5".to_string(),
         },
         NodeMeta {
+            node_id: 6,
             parent_index: Some(5),
             depth: 3,
             has_children: false,

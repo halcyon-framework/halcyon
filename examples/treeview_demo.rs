@@ -42,6 +42,7 @@ fn build_stress_tree() -> Vec<NodeMeta> {
 
     // Node 0: root
     nodes.push(NodeMeta {
+        node_id: 0,
         parent_index: None,
         depth: 0,
         has_children: true,
@@ -79,6 +80,7 @@ fn build_stress_tree() -> Vec<NodeMeta> {
         let has_children = depth < MAX_DEPTH && i < NODE_COUNT - 100;
 
         nodes.push(NodeMeta {
+            node_id: i as u64,
             parent_index: Some(parent_idx),
             depth,
             has_children: false, // Will be set to true by future children

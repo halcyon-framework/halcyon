@@ -36,6 +36,9 @@ use virtualization::HierarchicalBlockVirtualization;
 /// tree metadata for rendering tree guides, indentation, and toggles.
 #[derive(Debug, Clone)]
 pub struct VisibleRow {
+    /// Caller-assigned stable node identifier.
+    /// INV-NODE-ID-STABLE: Stable across scroll and expand/collapse.
+    pub node_id: u64,
     /// Physical row index in the dataset.
     pub row_index: usize,
     /// Tree depth (0 for root nodes).
@@ -196,6 +199,30 @@ impl HierarchicalTabularSubstrate {
         self.revision_counter += 1;
     }
 
+    /// Expand by stable node_id. No-op if id not found.
+    pub fn expand_by_id(&mut self, node_id: u64) {
+        if let Some(index) = self.topology.index_for_id(node_id) {
+            self.topology.expand(index);
+            self.revision_counter += 1;
+        }
+    }
+
+    /// Collapse by stable node_id. No-op if id not found.
+    pub fn collapse_by_id(&mut self, node_id: u64) {
+        if let Some(index) = self.topology.index_for_id(node_id) {
+            self.topology.collapse(index);
+            self.revision_counter += 1;
+        }
+    }
+
+    /// Toggle by stable node_id. No-op if id not found.
+    pub fn toggle_by_id(&mut self, node_id: u64) {
+        if let Some(index) = self.topology.index_for_id(node_id) {
+            self.topology.toggle(index);
+            self.revision_counter += 1;
+        }
+    }
+
     /// Set scroll offset.
     ///
     /// RFC-HAL-259 §8: `scroll_to(offset)`.
@@ -246,6 +273,7 @@ impl HierarchicalTabularSubstrate {
         for i in first..last {
             let row_index = sorted[i];
             result.push(VisibleRow {
+                node_id: self.topology.node_id(row_index),
                 row_index,
                 depth: self.topology.depth(row_index),
                 expanded: self.topology.is_expanded(row_index),
@@ -291,6 +319,7 @@ impl HierarchicalTabularSubstrate {
         for i in first..last {
             let row_index = sorted[i];
             result.push(VisibleRow {
+                node_id: self.topology.node_id(row_index),
                 row_index,
                 depth: self.topology.depth(row_index),
                 expanded: self.topology.is_expanded(row_index),

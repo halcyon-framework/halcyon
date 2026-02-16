@@ -29,30 +29,35 @@ use crate::widgets::tabular_view::row::{RowId, RowModel};
 fn simple_tree() -> Vec<NodeMeta> {
     vec![
         NodeMeta {
+            node_id: 0,
             parent_index: None,
             depth: 0,
             has_children: true,
             label: "Node 0".to_string(),
         },
         NodeMeta {
+            node_id: 1,
             parent_index: Some(0),
             depth: 1,
             has_children: true,
             label: "Node 1".to_string(),
         },
         NodeMeta {
+            node_id: 2,
             parent_index: Some(1),
             depth: 2,
             has_children: false,
             label: "Node 2".to_string(),
         },
         NodeMeta {
+            node_id: 3,
             parent_index: Some(1),
             depth: 2,
             has_children: false,
             label: "Node 3".to_string(),
         },
         NodeMeta {
+            node_id: 4,
             parent_index: Some(0),
             depth: 1,
             has_children: false,
@@ -412,12 +417,14 @@ fn set_tree_data_does_not_recreate_row_model() {
     // Set tree data — should NOT destroy the RowModel.
     hts.set_tree_data(vec![
         NodeMeta {
+            node_id: 0,
             parent_index: None,
             depth: 0,
             has_children: true,
             label: "Root".to_string(),
         },
         NodeMeta {
+            node_id: 1,
             parent_index: Some(0),
             depth: 1,
             has_children: false,
@@ -455,6 +462,7 @@ fn set_row_model_changes_row_height() {
 #[test]
 fn single_root_no_children() {
     let mut hts = make_hts_with_tree(vec![NodeMeta {
+        node_id: 0,
         parent_index: None,
         depth: 0,
         has_children: false,
@@ -477,6 +485,7 @@ fn deep_tree_all_visible_when_expanded() {
     // Chain: 0 → 1 → 2 → ... → 99
     let nodes: Vec<NodeMeta> = (0..100)
         .map(|i| NodeMeta {
+            node_id: i as u64,
             parent_index: if i == 0 { None } else { Some(i - 1) },
             depth: i as u32,
             has_children: i < 99,
@@ -496,6 +505,7 @@ fn deep_tree_all_visible_when_expanded() {
 fn deep_tree_collapse_root_hides_all() {
     let nodes: Vec<NodeMeta> = (0..100)
         .map(|i| NodeMeta {
+            node_id: i as u64,
             parent_index: if i == 0 { None } else { Some(i - 1) },
             depth: i as u32,
             has_children: i < 99,
@@ -519,18 +529,21 @@ fn deep_tree_collapse_root_hides_all() {
 fn multiple_roots() {
     let nodes = vec![
         NodeMeta {
+            node_id: 0,
             parent_index: None,
             depth: 0,
             has_children: false,
             label: "Root A".to_string(),
         },
         NodeMeta {
+            node_id: 1,
             parent_index: None,
             depth: 0,
             has_children: false,
             label: "Root B".to_string(),
         },
         NodeMeta {
+            node_id: 2,
             parent_index: None,
             depth: 0,
             has_children: false,
@@ -593,12 +606,14 @@ fn replace_tree_data_resets_projection() {
     // Replace with a smaller tree.
     hts.set_tree_data(vec![
         NodeMeta {
+            node_id: 0,
             parent_index: None,
             depth: 0,
             has_children: false,
             label: "New A".to_string(),
         },
         NodeMeta {
+            node_id: 1,
             parent_index: None,
             depth: 0,
             has_children: false,
@@ -650,4 +665,94 @@ fn fixed_height_zero_len_allowed() {
     let mut hts = make_hts_with_tree(simple_tree());
     let rows = hts.visible_rows();
     assert_eq!(rows.len(), 5);
+}
+
+// =============================================================================
+// 20. Stable node identity (INV-NODE-ID-*)
+// =============================================================================
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "INV-NODE-ID-UNIQUE")]
+fn duplicate_node_id_panics_in_debug() {
+    let nodes = vec![
+        NodeMeta {
+            node_id: 1,
+            parent_index: None,
+            depth: 0,
+            has_children: false,
+            label: "A".into(),
+        },
+        NodeMeta {
+            node_id: 1,
+            parent_index: None,
+            depth: 0,
+            has_children: false,
+            label: "B".into(),
+        },
+    ];
+    let mut hts = HierarchicalTabularSubstrate::new();
+    hts.set_tree_data(nodes);
+}
+
+#[test]
+fn visible_rows_carry_node_id() {
+    let mut hts = make_hts_with_tree(simple_tree());
+    let rows = hts.visible_rows();
+    assert_ne!(rows[0].node_id, rows[1].node_id);
+}
+
+#[test]
+fn node_id_stable_across_expand_collapse() {
+    let mut hts = make_hts_with_tree(simple_tree());
+
+    let before = hts.visible_rows();
+    let node4_id = before.iter().find(|r| r.row_index == 4).unwrap().node_id;
+
+    // Collapse node 1 → node 4 shifts position in visible list but keeps same node_id.
+    hts.collapse(1);
+    let after = hts.visible_rows();
+    let node4_after = after.iter().find(|r| r.row_index == 4).unwrap().node_id;
+
+    assert_eq!(node4_id, node4_after);
+}
+
+#[test]
+fn node_id_stable_across_scroll() {
+    let mut hts = make_hts_with_tree(simple_tree());
+    hts.set_row_height(24.0);
+    hts.set_viewport_height(48.0);
+
+    hts.scroll_to(0.0);
+    let r1 = hts.visible_rows();
+    hts.scroll_to(24.0);
+    let r2 = hts.visible_rows();
+
+    // Both windows include row_index=1 → same node_id.
+    let id_in_r1 = r1.iter().find(|r| r.row_index == 1).map(|r| r.node_id);
+    let id_in_r2 = r2.iter().find(|r| r.row_index == 1).map(|r| r.node_id);
+    assert_eq!(id_in_r1, id_in_r2);
+}
+
+#[test]
+fn toggle_by_id_works() {
+    let mut hts = make_hts_with_tree(simple_tree());
+    let rows = hts.visible_rows();
+    let node1_id = rows.iter().find(|r| r.row_index == 1).unwrap().node_id;
+
+    assert_eq!(visible_indices(&hts.visible_rows()), vec![0, 1, 2, 3, 4]);
+
+    hts.toggle_by_id(node1_id);
+    assert_eq!(visible_indices(&hts.visible_rows()), vec![0, 1, 4]);
+
+    hts.toggle_by_id(node1_id);
+    assert_eq!(visible_indices(&hts.visible_rows()), vec![0, 1, 2, 3, 4]);
+}
+
+#[test]
+fn toggle_by_unknown_id_is_noop() {
+    let mut hts = make_hts_with_tree(simple_tree());
+    let rev = hts.revision();
+    hts.toggle_by_id(u64::MAX); // guaranteed not in dataset
+    assert_eq!(hts.revision(), rev);
 }
