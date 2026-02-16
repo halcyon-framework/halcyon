@@ -4,13 +4,12 @@
 //
 // 5,000-node tree, depth up to 6, random expansion pattern.
 //
-// NOTE: Row content is placeholder rectangles, not real text rendering.
-//
 // Proves:
 // 1. No O(n²) paint paths (no stutter with 5000 nodes)
 // 2. No resolve panic on repeated frames
 // 3. Expand/collapse works correctly
 // 4. Scroll works at scale
+// 5. Per-column rendering with real text labels in tree column
 //
 // =============================================================================
 
@@ -46,6 +45,7 @@ fn build_stress_tree() -> Vec<NodeMeta> {
         parent_index: None,
         depth: 0,
         has_children: true,
+        label: "Root".to_string(),
     });
 
     // Track the most recent node at each depth for parent assignment.
@@ -82,6 +82,7 @@ fn build_stress_tree() -> Vec<NodeMeta> {
             parent_index: Some(parent_idx),
             depth,
             has_children: false, // Will be set to true by future children
+            label: format!("Node {}", i),
         });
 
         // Update latest_at_depth for this depth.
@@ -145,10 +146,17 @@ impl Screen for TreeViewDemoScreen {
 
         tree_view.set_tree_data(nodes);
 
-        // Set columns.
+        // Set columns: selection indicator, tree column, data column.
         let mut col_model = ColumnModel::new();
-        col_model.push(Column::new(WINDOW_WIDTH));
+        let sel_col = Column::new(40.0);
+        let tree_col = Column::new(400.0);
+        let data_col = Column::new(200.0);
+        let tree_col_id = tree_col.id;
+        col_model.push(sel_col);
+        col_model.push(tree_col);
+        col_model.push(data_col);
         tree_view.set_columns(col_model);
+        tree_view.set_tree_column(tree_col_id);
 
         // Create body widget BEFORE moving tree_view (shares Rc state).
         let body_widget = tree_view.create_body_widget();
@@ -204,6 +212,8 @@ impl Screen for TreeViewDemoScreen {
         println!("  [ ] Expand/collapse works");
         println!("  [ ] Guide lines render correctly");
         println!("  [ ] Disclosure triangles visible (not rects)");
+        println!("  [ ] Real text labels in tree column");
+        println!("  [ ] Non-tree columns show placeholder rects");
         println!();
         println!("Close window to exit.");
         println!("==========================================");

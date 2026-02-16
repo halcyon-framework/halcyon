@@ -32,6 +32,7 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnId;
+use crate::widgets::tabular_view::row::{RowId, RowProjection};
 use crate::widgets::tabular_view::tree_paint::{self, TreeRenderData};
 
 /// Tree indentation per depth level (pixels).
@@ -53,7 +54,7 @@ const TRIANGLE_STRIPS: usize = 5;
 
 pub(crate) struct TreeViewCore {
     pub(crate) hts: HierarchicalTabularSubstrate,
-    pub(crate) first_column_id: Option<ColumnId>,
+    pub(crate) tree_column_id: Option<ColumnId>,
 }
 
 // =============================================================================
@@ -153,8 +154,19 @@ impl TreeViewBody {
         if !vr.has_children {
             return false;
         }
+        let core = self.core.borrow();
+        let tree_col_id = match core.tree_column_id {
+            Some(id) => id,
+            None => return false,
+        };
+        let geo = core.hts.column_layout();
+        let tree_slot = match geo.get(tree_col_id) {
+            Some(s) => s,
+            None => return false,
+        };
         let indent = vr.depth as f32 * TREE_INDENT_STEP;
-        local_x >= indent && local_x < indent + TREE_CONTROL_WIDTH
+        let zone_start = tree_slot.x + indent;
+        local_x >= zone_start && local_x < zone_start + TREE_CONTROL_WIDTH
     }
 }
 
@@ -174,7 +186,12 @@ fn paint_right_triangle(
         let center_dist = ((i as f32 + 0.5) - half).abs();
         let t = 1.0 - center_dist / half;
         let sw = (w * t).max(1.0);
-        scene.push_rect(RectF::new(x, y + i as f32 * sh, sw, sh), color, z_index, None);
+        scene.push_rect(
+            RectF::new(x, y + i as f32 * sh, sw, sh),
+            color,
+            z_index,
+            None,
+        );
     }
 }
 
@@ -193,7 +210,12 @@ fn paint_down_triangle(
         let t = 1.0 - i as f32 / TRIANGLE_STRIPS as f32;
         let sw = (w * t).max(1.0);
         let sx = x + (w - sw) * 0.5;
-        scene.push_rect(RectF::new(sx, y + i as f32 * sh, sw, sh), color, z_index, None);
+        scene.push_rect(
+            RectF::new(sx, y + i as f32 * sh, sw, sh),
+            color,
+            z_index,
+            None,
+        );
     }
 }
 
@@ -214,6 +236,7 @@ impl Widget for TreeViewBody {
         // Single engine call — topology evaluated once, returns both visible slice and total count.
         let (visible, total_count) = core.hts.visible_rows_with_total();
         let row_height = core.hts.row_height();
+        let content_width = core.hts.column_layout().total_width();
         drop(core);
 
         self.visible_rows = visible;
@@ -223,7 +246,7 @@ impl Widget for TreeViewBody {
         // Layout contract: size = viewport-constrained, content_size = total extent.
         // ScrollArea uses content_size for scroll domain (scrollbar sizing, max_scroll).
         let size = Size::new(available_width, available_height);
-        let content_size = Size::new(available_width, content_height);
+        let content_size = Size::new(content_width, content_height);
         LayoutResult::new(size, content_size)
     }
 
@@ -233,14 +256,15 @@ impl Widget for TreeViewBody {
         rect: RectF,
         _children: &[crate::core::widget_tree::NodeId],
     ) {
-        let scene = &mut *cx.scene;
         let theme = cx.theme;
+        let font_size = theme.typography.font_size;
 
         #[cfg(debug_assertions)]
         self.paint_query_count.set(0);
 
         // Background
-        scene.push_rect(rect, theme.colors.surfaces.content, LAYER_CONTENT, None);
+        cx.scene
+            .push_rect(rect, theme.colors.surfaces.content, LAYER_CONTENT, None);
 
         if self.visible_rows.is_empty() {
             return;
@@ -248,44 +272,77 @@ impl Widget for TreeViewBody {
 
         let core = self.core.borrow();
         let row_height = core.hts.row_height();
-        let first_sorted = self.first_sorted_index();
+        let tree_col_id = core.tree_column_id;
         drop(core);
 
-        let first_col_x = rect.x;
+        let first_sorted = self.first_sorted_index();
 
-        // INV-TV-3 / INV-TV-6: RowProjection.row_index = visible index (not physical).
-        // TreeRenderData impl for Vec<VisibleRow> uses visible index for O(1) lookup.
-        // y_offset is absolute content position for correct placement in ScrollArea.
-        let row_projections: Vec<crate::widgets::tabular_view::row::RowProjection> = self
-            .visible_rows
-            .iter()
-            .enumerate()
-            .map(|(visible_idx, vr)| {
-                let sorted_pos = first_sorted + visible_idx;
-                crate::widgets::tabular_view::row::RowProjection {
-                    row_id: crate::widgets::tabular_view::row::RowId::from_raw(vr.row_index as u64),
-                    row_index: visible_idx,
-                    y_offset: sorted_pos as f32 * row_height,
-                    height: row_height,
-                }
-            })
-            .collect();
+        // Collect column slots into Vec to decouple from Ref lifetime.
+        let slots: Vec<_> = {
+            let core = self.core.borrow();
+            core.hts.column_layout().body_slots().collect()
+        };
 
-        let guide_color = Color::from_srgb(0.5, 0.5, 0.5, 0.4);
+        // Find tree column slot.
+        let tree_slot =
+            tree_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
 
-        tree_paint::emit_tree_guide_segments(
-            &row_projections,
-            &self.visible_rows,
-            first_col_x,
-            TREE_INDENT_STEP,
-            GUIDE_LINE_WIDTH,
-            rect.y,
-            |segment| {
-                scene.push_rect(segment.rect, guide_color, LAYER_CONTENT, None);
-            },
-        );
+        // --- Pass 1: Row backgrounds (full-width) ---
+        for (i, _vr) in self.visible_rows.iter().enumerate() {
+            if i % 2 == 0 {
+                let sorted_pos = first_sorted + i;
+                let row_y = rect.y + sorted_pos as f32 * row_height;
+                cx.scene.push_rect(
+                    RectF::new(rect.x, row_y, rect.width, row_height),
+                    theme.colors.surfaces.level2,
+                    LAYER_CONTENT,
+                    None,
+                );
+            }
+        }
 
-        // Paint rows at absolute content positions.
+        // --- Pass 2: Guide lines (clipped to tree column) ---
+        if let Some(ts) = tree_slot {
+            let tree_col_x = rect.x + ts.x;
+
+            let row_projections: Vec<_> = self
+                .visible_rows
+                .iter()
+                .enumerate()
+                .map(|(vi, vr)| {
+                    let sp = first_sorted + vi;
+                    RowProjection {
+                        row_id: RowId::from_raw(vr.row_index as u64),
+                        row_index: vi,
+                        y_offset: sp as f32 * row_height,
+                        height: row_height,
+                    }
+                })
+                .collect();
+
+            let clip = RectF::new(tree_col_x, rect.y, ts.width, rect.height);
+            cx.scene.begin_clip(clip, None);
+
+            let guide_color = Color::from_srgb(0.5, 0.5, 0.5, 0.4);
+            tree_paint::emit_tree_guide_segments(
+                &row_projections,
+                &self.visible_rows,
+                tree_col_x,
+                TREE_INDENT_STEP,
+                GUIDE_LINE_WIDTH,
+                rect.y,
+                |segment| {
+                    cx.scene
+                        .push_rect(segment.rect, guide_color, LAYER_CONTENT, None);
+                },
+            );
+
+            cx.scene.end_clip();
+        }
+
+        // --- Pass 3: Per-cell content ---
+        let text_color = Color::from_srgb(0.85, 0.85, 0.85, 1.0);
+
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let sorted_pos = first_sorted + i;
             let row_y = rect.y + sorted_pos as f32 * row_height;
@@ -294,44 +351,63 @@ impl Widget for TreeViewBody {
             #[cfg(debug_assertions)]
             self.paint_query_count.set(self.paint_query_count.get() + 4);
 
-            // Alternating row background.
-            if i % 2 == 0 {
-                scene.push_rect(
-                    RectF::new(rect.x, row_y, rect.width, row_height),
-                    theme.colors.surfaces.level2,
-                    LAYER_CONTENT,
-                    None,
-                );
-            }
+            for slot in &slots {
+                let cell_x = rect.x + slot.x;
 
-            // Disclosure indicator (triangle) for expandable nodes.
-            if vr.has_children {
-                let tri_x = rect.x + indent + 2.0;
-                let tri_y = row_y + (row_height - 10.0) / 2.0;
-                let tri_color = Color::from_srgb(0.7, 0.7, 0.7, 1.0);
+                if Some(slot.column_id) == tree_col_id {
+                    // --- Tree column: disclosure + text label ---
+                    if vr.has_children {
+                        let tri_x = cell_x + indent + 2.0;
+                        let tri_y = row_y + (row_height - 10.0) / 2.0;
+                        let tri_color = Color::from_srgb(0.7, 0.7, 0.7, 1.0);
+                        if vr.expanded {
+                            paint_down_triangle(
+                                cx.scene,
+                                tri_x,
+                                tri_y,
+                                10.0,
+                                10.0,
+                                tri_color,
+                                LAYER_CONTENT,
+                            );
+                        } else {
+                            paint_right_triangle(
+                                cx.scene,
+                                tri_x,
+                                tri_y,
+                                8.0,
+                                10.0,
+                                tri_color,
+                                LAYER_CONTENT,
+                            );
+                        }
+                    }
 
-                if vr.expanded {
-                    paint_down_triangle(scene, tri_x, tri_y, 10.0, 10.0, tri_color, LAYER_CONTENT);
+                    // Text label (real text shaping).
+                    let text_x = cell_x + indent + TREE_CONTROL_WIDTH + 4.0;
+                    let max_w = slot.width - indent - TREE_CONTROL_WIDTH - 4.0;
+                    if max_w > 0.0 && !vr.label.is_empty() {
+                        let run = cx.text_engine.shape(&vr.label, font_size);
+                        let text_y = row_y + (row_height - run.height) / 2.0;
+                        cx.text_engine
+                            .draw(&run, text_x, text_y, text_color, cx.scene);
+                    }
                 } else {
-                    paint_right_triangle(scene, tri_x, tri_y, 8.0, 10.0, tri_color, LAYER_CONTENT);
+                    // --- Non-tree column: placeholder ---
+                    let pad = 4.0;
+                    cx.scene.push_rect(
+                        RectF::new(
+                            cell_x + pad,
+                            row_y + 4.0,
+                            (slot.width - pad * 2.0).max(0.0).min(80.0),
+                            row_height - 8.0,
+                        ),
+                        Color::from_srgb(0.5, 0.5, 0.5, 0.12),
+                        LAYER_CONTENT,
+                        None,
+                    );
                 }
             }
-
-            // Row content area (colored rect representing text).
-            let text_x = rect.x + indent + TREE_CONTROL_WIDTH + 4.0;
-            let text_w = (rect.width - indent - TREE_CONTROL_WIDTH - 4.0).max(0.0);
-            let text_color = Color::from_srgb(0.78, 0.78, 0.78, 0.24);
-            scene.push_rect(
-                RectF::new(
-                    text_x,
-                    row_y + 4.0,
-                    text_w.min(100.0 + vr.row_index as f32 % 80.0),
-                    row_height - 8.0,
-                ),
-                text_color,
-                LAYER_CONTENT,
-                None,
-            );
         }
 
         // INV-TV-3: Assert paint metadata queries bounded by O(n_visible).

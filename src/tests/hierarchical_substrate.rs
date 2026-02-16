@@ -32,26 +32,31 @@ fn simple_tree() -> Vec<NodeMeta> {
             parent_index: None,
             depth: 0,
             has_children: true,
+            label: "Node 0".to_string(),
         },
         NodeMeta {
             parent_index: Some(0),
             depth: 1,
             has_children: true,
+            label: "Node 1".to_string(),
         },
         NodeMeta {
             parent_index: Some(1),
             depth: 2,
             has_children: false,
+            label: "Node 2".to_string(),
         },
         NodeMeta {
             parent_index: Some(1),
             depth: 2,
             has_children: false,
+            label: "Node 3".to_string(),
         },
         NodeMeta {
             parent_index: Some(0),
             depth: 1,
             has_children: false,
+            label: "Node 4".to_string(),
         },
     ]
 }
@@ -410,11 +415,13 @@ fn set_tree_data_does_not_recreate_row_model() {
             parent_index: None,
             depth: 0,
             has_children: true,
+            label: "Root".to_string(),
         },
         NodeMeta {
             parent_index: Some(0),
             depth: 1,
             has_children: false,
+            label: "Child".to_string(),
         },
     ]);
 
@@ -451,6 +458,7 @@ fn single_root_no_children() {
         parent_index: None,
         depth: 0,
         has_children: false,
+        label: "Root".to_string(),
     }]);
 
     let rows = hts.visible_rows();
@@ -472,6 +480,7 @@ fn deep_tree_all_visible_when_expanded() {
             parent_index: if i == 0 { None } else { Some(i - 1) },
             depth: i as u32,
             has_children: i < 99,
+            label: format!("Node {}", i),
         })
         .collect();
 
@@ -490,6 +499,7 @@ fn deep_tree_collapse_root_hides_all() {
             parent_index: if i == 0 { None } else { Some(i - 1) },
             depth: i as u32,
             has_children: i < 99,
+            label: format!("Node {}", i),
         })
         .collect();
 
@@ -512,16 +522,19 @@ fn multiple_roots() {
             parent_index: None,
             depth: 0,
             has_children: false,
+            label: "Root A".to_string(),
         },
         NodeMeta {
             parent_index: None,
             depth: 0,
             has_children: false,
+            label: "Root B".to_string(),
         },
         NodeMeta {
             parent_index: None,
             depth: 0,
             has_children: false,
+            label: "Root C".to_string(),
         },
     ];
 
@@ -583,11 +596,13 @@ fn replace_tree_data_resets_projection() {
             parent_index: None,
             depth: 0,
             has_children: false,
+            label: "New A".to_string(),
         },
         NodeMeta {
             parent_index: None,
             depth: 0,
             has_children: false,
+            label: "New B".to_string(),
         },
     ]);
 

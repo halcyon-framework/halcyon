@@ -24,7 +24,7 @@ use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetContentKey};
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::column::ColumnModel;
+use crate::widgets::tabular_view::column::{ColumnId, ColumnModel};
 
 use super::body::{TreeViewBody, TreeViewCore};
 
@@ -48,7 +48,7 @@ impl TreeView {
             id: WidgetInternalId::new(),
             core: Rc::new(RefCell::new(TreeViewCore {
                 hts: HierarchicalTabularSubstrate::new(),
-                first_column_id: None,
+                tree_column_id: None,
             })),
         }
     }
@@ -71,11 +71,15 @@ impl TreeView {
 
     /// Set columns.
     pub fn set_columns(&mut self, model: ColumnModel) {
-        let mut core = self.core.borrow_mut();
-        if let Some(col) = model.columns().first() {
-            core.first_column_id = Some(col.id);
-        }
-        core.hts.set_columns(model);
+        self.core.borrow_mut().hts.set_columns(model);
+    }
+
+    /// Set which column is the tree column.
+    ///
+    /// This column receives indentation, disclosure triangles, guide lines,
+    /// and node labels. Other columns render as standard cells.
+    pub fn set_tree_column(&mut self, column_id: ColumnId) {
+        self.core.borrow_mut().tree_column_id = Some(column_id);
     }
 
     /// Set row height.

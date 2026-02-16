@@ -21,7 +21,7 @@ use crate::engines::row_topology::TopologyEngine;
 ///
 /// RFC-HAL-259 §5.2: Owned by the topology engine (not external projection).
 /// Defines the parent/child structure and intrinsic node properties.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct NodeMeta {
     /// Parent row index (None for root nodes).
     pub parent_index: Option<usize>,
@@ -29,6 +29,8 @@ pub struct NodeMeta {
     pub depth: u32,
     /// Whether this node has children.
     pub has_children: bool,
+    /// Display label for this node.
+    pub label: String,
 }
 
 /// Hierarchical row topology engine.
@@ -203,6 +205,11 @@ impl HierarchicalRowTopology {
             .get(row_index)
             .copied()
             .unwrap_or(false)
+    }
+
+    /// Get the label for a row.
+    pub(crate) fn label(&self, row_index: usize) -> &str {
+        self.nodes.get(row_index).map_or("", |n| &n.label)
     }
 
     /// Whether tree data is loaded.

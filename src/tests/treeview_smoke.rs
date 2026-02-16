@@ -19,16 +19,19 @@ fn build_simple_tree() -> Vec<NodeMeta> {
             parent_index: None,
             depth: 0,
             has_children: true,
+            label: "Root".to_string(),
         },
         NodeMeta {
             parent_index: Some(0),
             depth: 1,
             has_children: false,
+            label: "Child 1".to_string(),
         },
         NodeMeta {
             parent_index: Some(0),
             depth: 1,
             has_children: false,
+            label: "Child 2".to_string(),
         },
     ]
 }
@@ -40,16 +43,19 @@ fn build_deep_tree() -> Vec<NodeMeta> {
             parent_index: None,
             depth: 0,
             has_children: true,
+            label: "Root".to_string(),
         },
         NodeMeta {
             parent_index: Some(0),
             depth: 1,
             has_children: true,
+            label: "Child".to_string(),
         },
         NodeMeta {
             parent_index: Some(1),
             depth: 2,
             has_children: false,
+            label: "Grandchild".to_string(),
         },
     ]
 }
@@ -68,36 +74,43 @@ fn build_hit_test_tree() -> Vec<NodeMeta> {
             parent_index: None,
             depth: 0,
             has_children: true,
+            label: "Root".to_string(),
         },
         NodeMeta {
             parent_index: Some(0),
             depth: 1,
             has_children: true,
+            label: "Child 1".to_string(),
         },
         NodeMeta {
             parent_index: Some(0),
             depth: 1,
             has_children: true,
+            label: "Child 2".to_string(),
         },
         NodeMeta {
             parent_index: Some(1),
             depth: 2,
             has_children: false,
+            label: "Grandchild 3".to_string(),
         },
         NodeMeta {
             parent_index: Some(1),
             depth: 2,
             has_children: false,
+            label: "Grandchild 4".to_string(),
         },
         NodeMeta {
             parent_index: Some(2),
             depth: 2,
             has_children: true,
+            label: "Grandchild 5".to_string(),
         },
         NodeMeta {
             parent_index: Some(5),
             depth: 3,
             has_children: false,
+            label: "Great-grandchild 6".to_string(),
         },
     ]
 }
@@ -106,8 +119,11 @@ fn make_tree_view(nodes: Vec<NodeMeta>) -> TreeView {
     let mut tv = TreeView::new();
     tv.set_tree_data(nodes);
     let mut model = ColumnModel::new();
-    model.push(Column::new(400.0));
+    let tree_col = Column::new(400.0);
+    let tree_col_id = tree_col.id;
+    model.push(tree_col);
     tv.set_columns(model);
+    tv.set_tree_column(tree_col_id);
     tv
 }
 
