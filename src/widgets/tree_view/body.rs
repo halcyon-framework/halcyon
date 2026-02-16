@@ -103,7 +103,10 @@ pub struct TreeViewBody {
     core: Rc<RefCell<TreeViewCore>>,
     /// Cached visible rows from last layout.
     visible_rows: Vec<VisibleRow>,
-    /// Viewport height from last layout (for first_sorted_index computation).
+    /// Sorted index of the first visible row, computed during layout.
+    /// Paint and hit-test read this — never recompute from scroll offset.
+    first_sorted: usize,
+    /// Viewport height from last layout.
     viewport_height: f32,
     /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
     #[cfg(debug_assertions)]
@@ -116,21 +119,11 @@ impl TreeViewBody {
             id: WidgetInternalId::new(),
             core,
             visible_rows: Vec::new(),
+            first_sorted: 0,
             viewport_height: 0.0,
             #[cfg(debug_assertions)]
             paint_query_count: std::cell::Cell::new(0),
         }
-    }
-
-    /// Compute first sorted index from scroll offset and row height.
-    /// Used to position visible rows at their absolute content positions.
-    fn first_sorted_index(&self) -> usize {
-        let core = self.core.borrow();
-        let row_height = core.hts.row_height();
-        if row_height <= 0.0 {
-            return 0;
-        }
-        (core.hts.scroll_offset() / row_height).floor() as usize
     }
 
     /// Hit-test: find which visible row index a content-local y-coordinate hits.
@@ -146,7 +139,7 @@ impl TreeViewBody {
             return None;
         }
         let absolute_idx = (local_y / row_height) as usize;
-        let first_visible = self.first_sorted_index();
+        let first_visible = self.first_sorted;
         if absolute_idx >= first_visible {
             let visible_idx = absolute_idx - first_visible;
             if visible_idx < self.visible_rows.len() {
@@ -245,10 +238,16 @@ impl Widget for TreeViewBody {
         // Single engine call — topology evaluated once, returns both visible slice and total count.
         let (visible, total_count) = core.hts.visible_rows_with_total();
         let row_height = core.hts.row_height();
+        let scroll_offset = core.hts.scroll_offset();
         let content_width = core.hts.column_layout().total_width();
         drop(core);
 
         self.visible_rows = visible;
+        self.first_sorted = if row_height > 0.0 {
+            (scroll_offset / row_height).floor() as usize
+        } else {
+            0
+        };
         self.viewport_height = available_height;
         let content_height = total_count as f32 * row_height;
 
@@ -289,7 +288,7 @@ impl Widget for TreeViewBody {
         let selection_col_id = core.selection_column_id;
         drop(core);
 
-        let first_sorted = self.first_sorted_index();
+        let first_sorted = self.first_sorted;
 
         // Collect column slots into Vec to decouple from Ref lifetime.
         let slots: Vec<_> = {
