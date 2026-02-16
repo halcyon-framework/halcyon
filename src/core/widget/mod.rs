@@ -78,6 +78,13 @@ impl<'a> LayoutContext<'a> {
         self.current_node = Some(node_id);
     }
 
+    /// Access the current node being laid out.
+    ///
+    /// Used by TreeViewBody for checkbox child reconciliation during layout.
+    pub(crate) fn current_node(&self) -> Option<crate::core::widget_tree::NodeId> {
+        self.current_node
+    }
+
     /// RFC-HAL-190: Look up authority from the nearest ancestor.
     ///
     /// Returns a Projection to the authority if an ancestor provides it.

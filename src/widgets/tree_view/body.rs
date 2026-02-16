@@ -22,7 +22,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
@@ -30,8 +30,10 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT, PaintSink, ZIndex};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use crate::core::widget_tree::WidgetKey;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::checkbox::{Checkbox, CheckboxEvent};
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::tabular_view::row::{RowId, RowProjection};
 use crate::widgets::tabular_view::tree_paint::{self, TreeRenderData};
@@ -108,6 +110,10 @@ pub struct TreeViewBody {
     first_sorted: usize,
     /// Viewport height from last layout.
     viewport_height: f32,
+    /// Checkbox child widget nodes keyed by stable node_id (INV-UI-IDENTITY-STABLE).
+    checkbox_nodes: HashMap<u64, crate::core::widget_tree::NodeId>,
+    /// Local selection state keyed by node_id (checkbox toggle target).
+    selected: Rc<RefCell<HashSet<u64>>>,
     /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
     #[cfg(debug_assertions)]
     paint_query_count: std::cell::Cell<usize>,
@@ -121,6 +127,8 @@ impl TreeViewBody {
             visible_rows: Vec::new(),
             first_sorted: 0,
             viewport_height: 0.0,
+            checkbox_nodes: HashMap::new(),
+            selected: Rc::new(RefCell::new(HashSet::new())),
             #[cfg(debug_assertions)]
             paint_query_count: std::cell::Cell::new(0),
         }
@@ -224,7 +232,7 @@ fn paint_down_triangle(
 impl Widget for TreeViewBody {
     fn layout(
         &mut self,
-        _cx: &mut LayoutContext,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[crate::core::widget_tree::NodeId],
     ) -> LayoutResult {
@@ -250,6 +258,91 @@ impl Widget for TreeViewBody {
         };
         self.viewport_height = available_height;
         let content_height = total_count as f32 * row_height;
+
+        // --- Checkbox child reconciliation (INV-UI-IDENTITY-STABLE) ---
+        let self_node_id = cx
+            .current_node()
+            .expect("TreeViewBody must have current_node during layout");
+        let has_sel_col = self.core.borrow().selection_column_id.is_some();
+
+        if has_sel_col {
+            // Visible node_id set for stale detection.
+            let visible_ids: HashSet<u64> = self.visible_rows.iter().map(|vr| vr.node_id).collect();
+
+            // Remove stale checkbox nodes (INV-CHILD-BOUNDED).
+            let stale: Vec<u64> = self
+                .checkbox_nodes
+                .keys()
+                .filter(|id| !visible_ids.contains(id))
+                .copied()
+                .collect();
+            for id in stale {
+                if let Some(child_node) = self.checkbox_nodes.remove(&id) {
+                    cx.tree.remove_node(child_node);
+                }
+            }
+
+            // Selection column geometry for checkbox positioning.
+            let (sel_slot_x, sel_slot_w, box_size) = {
+                let core = self.core.borrow();
+                let sel_col_id = core.selection_column_id.unwrap();
+                let layout = core.hts.column_layout();
+                let slot = layout
+                    .get(sel_col_id)
+                    .expect("selection column must exist in geometry");
+                (slot.x, slot.width, cx.theme.geometry.checkbox.size)
+            };
+
+            let checkbox_constraints = Constraints::tight(Size::new(box_size, box_size));
+
+            for (i, vr) in self.visible_rows.iter().enumerate() {
+                let node_id = vr.node_id;
+                let should_be_checked = self.selected.borrow().contains(&node_id);
+
+                // Ensure checkbox exists; sync checked state if existing.
+                let child_node = if let Some(&existing) = self.checkbox_nodes.get(&node_id) {
+                    // Sync: conditional toggle if checkbox state diverges from selected.
+                    if let Some(n) = cx.tree.node_mut(existing) {
+                        if let Some(cb) = n.widget.as_any_mut().downcast_mut::<Checkbox>() {
+                            if cb.is_checked() != should_be_checked {
+                                cb.on_semantic_event(CheckboxEvent::Activate);
+                            }
+                        }
+                    }
+                    existing
+                } else {
+                    // Create new checkbox with correct initial state.
+                    let selected_rc = self.selected.clone();
+                    let cb =
+                        Checkbox::checked(should_be_checked).on_toggle_changed(move |checked| {
+                            let mut sel = selected_rc.borrow_mut();
+                            if checked {
+                                sel.insert(node_id);
+                            } else {
+                                sel.remove(&node_id);
+                            }
+                        });
+                    let key = Some(WidgetKey::U64(node_id << 1));
+                    let child = cx.tree.add_child(self_node_id, Box::new(cb), key, 0);
+                    self.checkbox_nodes.insert(node_id, child);
+                    child
+                };
+
+                // Layout checkbox (tight constraints = indicator size).
+                cx.layout_child(child_node, checkbox_constraints);
+
+                // Position: centered in selection column cell, content-local Y.
+                let bx = sel_slot_x + (sel_slot_w - box_size) / 2.0;
+                let by =
+                    (self.first_sorted + i) as f32 * row_height + (row_height - box_size) / 2.0;
+                cx.set_child_rect(child_node, RectF::new(bx, by, box_size, box_size));
+            }
+        } else {
+            // No selection column — remove all checkbox nodes.
+            for (_, child_node) in self.checkbox_nodes.drain() {
+                cx.tree.remove_node(child_node);
+            }
+        }
 
         // Layout contract: size = viewport-constrained, content_size = total extent.
         // ScrollArea uses content_size for scroll domain (scrollbar sizing, max_scroll).
@@ -285,7 +378,6 @@ impl Widget for TreeViewBody {
         let core = self.core.borrow();
         let row_height = core.hts.row_height();
         let tree_col_id = core.tree_column_id;
-        let selection_col_id = core.selection_column_id;
         drop(core);
 
         let first_sorted = self.first_sorted;
@@ -304,8 +396,6 @@ impl Widget for TreeViewBody {
         // Precompute column slot lookups — deterministic, no per-row iteration dependence.
         let tree_slot =
             tree_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
-        let sel_slot =
-            selection_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
 
         // Row background width: wider of content or viewport (ListView parity).
         let row_bg_width = total_width.max(rect.width);
@@ -388,11 +478,6 @@ impl Widget for TreeViewBody {
         let tri_size = (row_height * 0.42).floor().max(4.0);
         let tri_w = (tri_size * 0.8).floor().max(3.0);
 
-        // Checkbox geometry from theme.
-        let box_size = theme.geometry.checkbox.size;
-        let box_bw = theme.geometry.checkbox.border_thickness;
-        let box_border_color = theme.colors.borders.default;
-
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let row_y = row_y_abs(i);
             let indent = vr.depth as f32 * TREE_INDENT_STEP;
@@ -447,41 +532,8 @@ impl Widget for TreeViewBody {
                         cx.text_engine
                             .draw(&run, text_x, text_y, text_color, cx.scene);
                     }
-                } else if sel_slot.map_or(false, |s| s.column_id == slot.column_id) {
-                    // --- Selection column: checkbox outline (visual only) ---
-                    // Position: .round() for integer-pixel alignment (matches ListView separator snapping).
-                    let bx = (cell_x + (slot.width - box_size) / 2.0).round();
-                    let by = (row_y + (row_height - box_size) / 2.0).round();
-                    // Top
-                    cx.scene.push_rect(
-                        RectF::new(bx, by, box_size, box_bw),
-                        box_border_color,
-                        LAYER_CONTENT,
-                        None,
-                    );
-                    // Bottom
-                    cx.scene.push_rect(
-                        RectF::new(bx, by + box_size - box_bw, box_size, box_bw),
-                        box_border_color,
-                        LAYER_CONTENT,
-                        None,
-                    );
-                    // Left
-                    cx.scene.push_rect(
-                        RectF::new(bx, by, box_bw, box_size),
-                        box_border_color,
-                        LAYER_CONTENT,
-                        None,
-                    );
-                    // Right
-                    cx.scene.push_rect(
-                        RectF::new(bx + box_size - box_bw, by, box_bw, box_size),
-                        box_border_color,
-                        LAYER_CONTENT,
-                        None,
-                    );
                 } else {
-                    // --- Data column: empty cell (no content until real data binding) ---
+                    // --- Non-tree column: checkbox handled by real child widgets, data columns empty ---
                 }
 
                 cx.scene.end_clip();
