@@ -153,12 +153,15 @@ impl Screen for TreeViewDemoScreen {
         let data_col = Column::new(200.0);
         let sel_col_id = sel_col.id;
         let tree_col_id = tree_col.id;
+        let data_col_id = data_col.id;
         col_model.push(sel_col);
         col_model.push(tree_col);
         col_model.push(data_col);
         tree_view.set_columns(col_model);
         tree_view.set_tree_column(tree_col_id);
         tree_view.set_selection_column(sel_col_id);
+        tree_view.set_column_title(tree_col_id, "Name");
+        tree_view.set_column_title(data_col_id, "Details");
 
         // Create body widget BEFORE moving tree_view (shares Rc state).
         let body_widget = tree_view.create_body_widget();

@@ -15,6 +15,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase};
@@ -39,6 +40,7 @@ use super::body::{TreeViewBody, TreeViewCore};
 pub struct TreeView {
     id: WidgetInternalId,
     core: Rc<RefCell<TreeViewCore>>,
+    header_height: f32,
 }
 
 impl TreeView {
@@ -50,7 +52,9 @@ impl TreeView {
                 hts: HierarchicalTabularSubstrate::new(),
                 tree_column_id: None,
                 selection_column_id: None,
+                column_titles: HashMap::new(),
             })),
+            header_height: 24.0,
         }
     }
 
@@ -88,6 +92,14 @@ impl TreeView {
     /// This column renders a checkbox visual (no toggle logic yet).
     pub fn set_selection_column(&mut self, column_id: ColumnId) {
         self.core.borrow_mut().selection_column_id = Some(column_id);
+    }
+
+    /// Set a column title (rendered in the header).
+    pub fn set_column_title(&mut self, column_id: ColumnId, title: impl Into<String>) {
+        self.core
+            .borrow_mut()
+            .column_titles
+            .insert(column_id, title.into());
     }
 
     /// Set row height.
@@ -141,12 +153,14 @@ impl Widget for TreeView {
     ) -> LayoutResult {
         let w = constraints.max_width;
         let h = constraints.max_height;
+        let header_h = self.header_height;
+        let body_h = (h - header_h).max(0.0);
 
-        // Delegate to ScrollArea child with tight constraints.
+        // Delegate to ScrollArea child, positioned below header.
         if !children.is_empty() {
-            let c = Constraints::new(w, w, h, h);
+            let c = Constraints::new(w, w, body_h, body_h);
             cx.layout_child(children[0], c);
-            cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
+            cx.set_child_rect(children[0], RectF::new(0.0, header_h, w, body_h));
         }
 
         let size = Size::new(w, h);
@@ -159,9 +173,63 @@ impl Widget for TreeView {
         rect: RectF,
         _children: &[crate::core::widget_tree::NodeId],
     ) {
-        // Background only. Tree traversal paints ScrollArea and TreeViewBody automatically.
+        let theme = cx.theme;
+        let header_h = self.header_height;
+
+        // Background.
         cx.scene
-            .push_rect(rect, cx.theme.colors.surfaces.content, LAYER_CONTENT, None);
+            .push_rect(rect, theme.colors.list.row_background, LAYER_CONTENT, None);
+
+        // --- Header ---
+        let header_rect = RectF::new(rect.x, rect.y, rect.width, header_h);
+        cx.scene.push_rect(
+            header_rect,
+            theme.colors.list.header_background,
+            LAYER_CONTENT,
+            None,
+        );
+
+        // Collect column slots and titles while holding borrow, then drop.
+        let core = self.core.borrow();
+        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
+        let titles: Vec<_> = slots
+            .iter()
+            .map(|s| core.column_titles.get(&s.column_id).cloned())
+            .collect();
+        drop(core);
+
+        let font_size = theme.typography.font_size;
+        let text_padding = theme.list_geom.padding_x;
+        let header_text_color = theme.colors.typography.secondary;
+        let separator_color = theme.colors.borders.subtle;
+
+        for (slot, title) in slots.iter().zip(titles.iter()) {
+            // Column title text.
+            if let Some(title) = title {
+                let run = cx.text_engine.shape(title, font_size);
+                let text_y = rect.y + (header_h - run.height) / 2.0;
+                let text_x = rect.x + slot.x + text_padding;
+                cx.text_engine
+                    .draw(&run, text_x, text_y, header_text_color, cx.scene);
+            }
+
+            // Column separator (right edge).
+            let sep_x = rect.x + slot.x + slot.width;
+            cx.scene.push_rect(
+                RectF::new(sep_x - 0.5, rect.y, 1.0, header_h),
+                separator_color,
+                LAYER_CONTENT,
+                None,
+            );
+        }
+
+        // Header bottom border.
+        cx.scene.push_rect(
+            RectF::new(rect.x, rect.y + header_h - 1.0, rect.width, 1.0),
+            separator_color,
+            LAYER_CONTENT,
+            None,
+        );
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {

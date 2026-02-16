@@ -22,6 +22,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerEventKind};
@@ -56,6 +57,7 @@ pub(crate) struct TreeViewCore {
     pub(crate) hts: HierarchicalTabularSubstrate,
     pub(crate) tree_column_id: Option<ColumnId>,
     pub(crate) selection_column_id: Option<ColumnId>,
+    pub(crate) column_titles: HashMap<ColumnId, String>,
 }
 
 // =============================================================================
@@ -263,9 +265,9 @@ impl Widget for TreeViewBody {
         #[cfg(debug_assertions)]
         self.paint_query_count.set(0);
 
-        // Background
+        // Background (matches ListView row_background)
         cx.scene
-            .push_rect(rect, theme.colors.surfaces.content, LAYER_CONTENT, None);
+            .push_rect(rect, theme.colors.list.row_background, LAYER_CONTENT, None);
 
         if self.visible_rows.is_empty() {
             return;
@@ -289,14 +291,14 @@ impl Widget for TreeViewBody {
         let tree_slot =
             tree_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
 
-        // --- Pass 1: Row backgrounds (full-width) ---
+        // --- Pass 1: Row backgrounds (full-width, matches ListView stripe logic) ---
         for (i, _vr) in self.visible_rows.iter().enumerate() {
-            if i % 2 == 0 {
+            if i % 2 == 1 {
                 let sorted_pos = first_sorted + i;
                 let row_y = rect.y + sorted_pos as f32 * row_height;
                 cx.scene.push_rect(
                     RectF::new(rect.x, row_y, rect.width, row_height),
-                    theme.colors.surfaces.level2,
+                    theme.colors.list.row_background_alt,
                     LAYER_CONTENT,
                     None,
                 );
@@ -325,7 +327,7 @@ impl Widget for TreeViewBody {
             let clip = RectF::new(tree_col_x, rect.y, ts.width, rect.height);
             cx.scene.begin_clip(clip, None);
 
-            let guide_color = Color::from_srgb(0.5, 0.5, 0.5, 0.4);
+            let guide_color = theme.colors.borders.subtle;
             tree_paint::emit_tree_guide_segments(
                 &row_projections,
                 &self.visible_rows,
@@ -343,7 +345,8 @@ impl Widget for TreeViewBody {
         }
 
         // --- Pass 3: Per-cell content ---
-        let text_color = Color::from_srgb(0.85, 0.85, 0.85, 1.0);
+        let text_color = theme.colors.list.text;
+        let text_padding = theme.list_geom.padding_x;
 
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let sorted_pos = first_sorted + i;
@@ -360,27 +363,29 @@ impl Widget for TreeViewBody {
 
                 if Some(slot.column_id) == tree_col_id {
                     // --- Tree column: disclosure + text label ---
+                    let guide_center_x = indent + TREE_INDENT_STEP / 2.0;
                     if vr.has_children {
-                        let tri_x = cell_x + indent + 2.0;
-                        let tri_y = row_y + (row_height - 10.0) / 2.0;
-                        let tri_color = Color::from_srgb(0.7, 0.7, 0.7, 1.0);
+                        let tri_size = 10.0;
+                        let tri_y = row_y + (row_height - tri_size) / 2.0;
+                        let tri_color = text_color;
                         if vr.expanded {
                             paint_down_triangle(
                                 cx.scene,
-                                tri_x,
+                                cell_x + guide_center_x - tri_size / 2.0,
                                 tri_y,
-                                10.0,
-                                10.0,
+                                tri_size,
+                                tri_size,
                                 tri_color,
                                 LAYER_CONTENT,
                             );
                         } else {
+                            let tri_w = 8.0;
                             paint_right_triangle(
                                 cx.scene,
-                                tri_x,
+                                cell_x + guide_center_x - tri_w / 2.0,
                                 tri_y,
-                                8.0,
-                                10.0,
+                                tri_w,
+                                tri_size,
                                 tri_color,
                                 LAYER_CONTENT,
                             );
@@ -388,8 +393,8 @@ impl Widget for TreeViewBody {
                     }
 
                     // Text label (real text shaping).
-                    let text_x = cell_x + indent + TREE_CONTROL_WIDTH + 4.0;
-                    let max_w = slot.width - indent - TREE_CONTROL_WIDTH - 4.0;
+                    let text_x = cell_x + indent + TREE_INDENT_STEP + text_padding;
+                    let max_w = slot.width - indent - TREE_INDENT_STEP - text_padding;
                     if max_w > 0.0 && !vr.label.is_empty() {
                         let run = cx.text_engine.shape(&vr.label, font_size);
                         let text_y = row_y + (row_height - run.height) / 2.0;
@@ -401,7 +406,7 @@ impl Widget for TreeViewBody {
                     let box_size = 14.0;
                     let box_x = cell_x + (slot.width - box_size) / 2.0;
                     let box_y = row_y + (row_height - box_size) / 2.0;
-                    let border_color = Color::from_srgb(0.6, 0.6, 0.6, 0.8);
+                    let border_color = theme.colors.borders.default;
                     let bw = 1.0;
                     // Top
                     cx.scene.push_rect(
@@ -432,16 +437,7 @@ impl Widget for TreeViewBody {
                         None,
                     );
                 } else {
-                    // --- Data column: text label ---
-                    let pad = 4.0;
-                    let text_x = cell_x + pad;
-                    let max_w = slot.width - pad * 2.0;
-                    if max_w > 0.0 && !vr.label.is_empty() {
-                        let run = cx.text_engine.shape(&vr.label, font_size);
-                        let text_y = row_y + (row_height - run.height) / 2.0;
-                        cx.text_engine
-                            .draw(&run, text_x, text_y, text_color, cx.scene);
-                    }
+                    // --- Data column: empty cell (no content until real data binding) ---
                 }
 
                 cx.scene.end_clip();
