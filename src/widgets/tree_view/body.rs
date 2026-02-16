@@ -29,7 +29,7 @@ use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT, PaintSink, ZIndex};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetContentKey};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnId;
@@ -47,12 +47,6 @@ const GUIDE_LINE_WIDTH: f32 = 1.0;
 
 /// Number of horizontal strips used to approximate disclosure triangles.
 const TRIANGLE_STRIPS: usize = 5;
-
-/// Pixel-snap for filled rects (rounds to nearest integer).
-#[inline]
-fn snap(v: f32) -> f32 {
-    v.round()
-}
 
 /// Pixel-snap for 1px stroke rects/lines (centers on half-pixel).
 #[inline]
@@ -277,7 +271,11 @@ impl Widget for TreeViewBody {
         #[cfg(debug_assertions)]
         self.paint_query_count.set(0);
 
-        // Background (matches ListView row_background)
+        // Debug-only clip stack depth guard.
+        #[cfg(debug_assertions)]
+        let mut clip_depth: i32 = 0;
+
+        // Background (matches ListView row_background).
         cx.scene
             .push_rect(rect, theme.colors.list.row_background, LAYER_CONTENT, None);
 
@@ -303,13 +301,23 @@ impl Widget for TreeViewBody {
         let tree_slot =
             tree_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
 
+        // Precompute row Y positions (shared across all passes — no per-pass drift).
+        // No snapping: matches ListView which does NOT snap row_y.
+        let row_ys: Vec<f32> = (0..self.visible_rows.len())
+            .map(|i| rect.y + (first_sorted + i) as f32 * row_height)
+            .collect();
+
+        // Row background width: wider of content or viewport (ListView parity).
+        let row_bg_width = {
+            let core = self.core.borrow();
+            core.hts.column_layout().total_width().max(rect.width)
+        };
+
         // --- Pass 1: Row backgrounds (full-width, matches ListView stripe logic) ---
-        for (i, _vr) in self.visible_rows.iter().enumerate() {
+        for (i, &row_y) in row_ys.iter().enumerate() {
             if i % 2 == 1 {
-                let sorted_pos = first_sorted + i;
-                let row_y = snap(rect.y + sorted_pos as f32 * row_height);
                 cx.scene.push_rect(
-                    RectF::new(rect.x, row_y, rect.width, row_height),
+                    RectF::new(rect.x, row_y, row_bg_width, row_height),
                     theme.colors.list.row_background_alt,
                     LAYER_CONTENT,
                     None,
@@ -338,6 +346,10 @@ impl Widget for TreeViewBody {
 
             let clip = RectF::new(tree_col_x, rect.y, ts.width, rect.height);
             cx.scene.begin_clip(clip, None);
+            #[cfg(debug_assertions)]
+            {
+                clip_depth += 1;
+            }
 
             let guide_color = theme.colors.borders.subtle;
             tree_paint::emit_tree_guide_segments(
@@ -349,8 +361,10 @@ impl Widget for TreeViewBody {
                 rect.y,
                 |segment| {
                     let r = segment.rect;
+                    // Guide lines: snap X to half-pixel for crisp 1px vertical lines.
+                    // Do NOT snap Y or height (avoids zero-out of thin segments).
                     cx.scene.push_rect(
-                        RectF::new(snap_half(r.x), snap(r.y), r.width, snap(r.height)),
+                        RectF::new(snap_half(r.x), r.y, r.width, r.height),
                         guide_color,
                         LAYER_CONTENT,
                         None,
@@ -359,15 +373,27 @@ impl Widget for TreeViewBody {
             );
 
             cx.scene.end_clip();
+            #[cfg(debug_assertions)]
+            {
+                clip_depth -= 1;
+            }
         }
 
         // --- Pass 3: Per-cell content ---
         let text_color = theme.colors.list.text;
         let text_padding = theme.list_geom.padding_x;
 
+        // Disclosure triangle sizes derived from row_height (no magic constants).
+        let tri_size = (row_height * 0.42).floor().max(4.0);
+        let tri_w = (tri_size * 0.8).floor().max(3.0);
+
+        // Checkbox geometry from theme.
+        let box_size = theme.geometry.checkbox.size;
+        let box_bw = theme.geometry.checkbox.border_thickness;
+        let box_border_color = theme.colors.borders.default;
+
         for (i, vr) in self.visible_rows.iter().enumerate() {
-            let sorted_pos = first_sorted + i;
-            let row_y = snap(rect.y + sorted_pos as f32 * row_height);
+            let row_y = row_ys[i];
             let indent = vr.depth as f32 * TREE_INDENT_STEP;
 
             #[cfg(debug_assertions)]
@@ -377,18 +403,21 @@ impl Widget for TreeViewBody {
                 let cell_x = rect.x + slot.x;
                 let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
                 cx.scene.begin_clip(cell_rect, None);
+                #[cfg(debug_assertions)]
+                {
+                    clip_depth += 1;
+                }
 
                 if Some(slot.column_id) == tree_col_id {
                     // --- Tree column: disclosure + text label ---
                     let guide_center_x = indent + TREE_INDENT_STEP / 2.0;
                     if vr.has_children {
-                        let tri_size = 10.0;
-                        let tri_y = snap(row_y + (row_height - tri_size) / 2.0);
+                        let tri_y = row_y + (row_height - tri_size) / 2.0;
                         let tri_color = text_color;
                         if vr.expanded {
                             paint_down_triangle(
                                 cx.scene,
-                                snap(cell_x + guide_center_x - tri_size / 2.0),
+                                cell_x + guide_center_x - tri_size / 2.0,
                                 tri_y,
                                 tri_size,
                                 tri_size,
@@ -396,10 +425,9 @@ impl Widget for TreeViewBody {
                                 LAYER_CONTENT,
                             );
                         } else {
-                            let tri_w = 8.0;
                             paint_right_triangle(
                                 cx.scene,
-                                snap(cell_x + guide_center_x - tri_w / 2.0),
+                                cell_x + guide_center_x - tri_w / 2.0,
                                 tri_y,
                                 tri_w,
                                 tri_size,
@@ -420,36 +448,34 @@ impl Widget for TreeViewBody {
                     }
                 } else if Some(slot.column_id) == selection_col_id {
                     // --- Selection column: checkbox outline (visual only) ---
-                    let box_size = 14.0;
-                    let box_x = snap(cell_x + (slot.width - box_size) / 2.0);
-                    let box_y = snap(row_y + (row_height - box_size) / 2.0);
-                    let border_color = theme.colors.borders.default;
-                    let bw = 1.0;
+                    // Position: .round() for integer-pixel alignment (matches ListView separator snapping).
+                    let bx = (cell_x + (slot.width - box_size) / 2.0).round();
+                    let by = (row_y + (row_height - box_size) / 2.0).round();
                     // Top
                     cx.scene.push_rect(
-                        RectF::new(box_x, snap_half(box_y), box_size, bw),
-                        border_color,
+                        RectF::new(bx, by, box_size, box_bw),
+                        box_border_color,
                         LAYER_CONTENT,
                         None,
                     );
                     // Bottom
                     cx.scene.push_rect(
-                        RectF::new(box_x, snap_half(box_y + box_size - bw), box_size, bw),
-                        border_color,
+                        RectF::new(bx, by + box_size - box_bw, box_size, box_bw),
+                        box_border_color,
                         LAYER_CONTENT,
                         None,
                     );
                     // Left
                     cx.scene.push_rect(
-                        RectF::new(snap_half(box_x), box_y, bw, box_size),
-                        border_color,
+                        RectF::new(bx, by, box_bw, box_size),
+                        box_border_color,
                         LAYER_CONTENT,
                         None,
                     );
                     // Right
                     cx.scene.push_rect(
-                        RectF::new(snap_half(box_x + box_size - bw), box_y, bw, box_size),
-                        border_color,
+                        RectF::new(bx + box_size - box_bw, by, box_bw, box_size),
+                        box_border_color,
                         LAYER_CONTENT,
                         None,
                     );
@@ -458,8 +484,19 @@ impl Widget for TreeViewBody {
                 }
 
                 cx.scene.end_clip();
+                #[cfg(debug_assertions)]
+                {
+                    clip_depth -= 1;
+                }
             }
         }
+
+        // Clip stack balance assertion.
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            clip_depth, 0,
+            "Clip stack imbalance in TreeViewBody::paint()"
+        );
 
         // INV-TV-3: Assert paint metadata queries bounded by O(n_visible).
         #[cfg(debug_assertions)]
@@ -528,10 +565,6 @@ impl Widget for TreeViewBody {
 
     fn debug_type_name(&self) -> &'static str {
         "TreeViewBody"
-    }
-
-    fn content_key(&self) -> Option<WidgetContentKey> {
-        Some(WidgetContentKey(self.core.borrow().hts.revision()))
     }
 }
 

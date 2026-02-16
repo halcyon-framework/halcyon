@@ -22,24 +22,12 @@ use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::LAYER_CONTENT;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetContentKey};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnModel};
 
 use super::body::{TreeViewBody, TreeViewCore};
-
-/// Pixel-snap for filled rects (rounds to nearest integer).
-#[inline]
-fn snap(v: f32) -> f32 {
-    v.round()
-}
-
-/// Pixel-snap for 1px stroke rects/lines (centers on half-pixel).
-#[inline]
-fn snap_half(v: f32) -> f32 {
-    v.floor() + 0.5
-}
 
 /// TreeView — composite hierarchical widget driven by RFC-HAL-259 engines.
 ///
@@ -172,10 +160,7 @@ impl Widget for TreeView {
         if !children.is_empty() {
             let c = Constraints::new(w, w, body_h, body_h);
             cx.layout_child(children[0], c);
-            cx.set_child_rect(
-                children[0],
-                RectF::new(snap(0.0), snap(header_h), snap(w), snap(body_h)),
-            );
+            cx.set_child_rect(children[0], RectF::new(0.0, header_h, w, body_h));
         }
 
         let size = Size::new(w, h);
@@ -218,6 +203,9 @@ impl Widget for TreeView {
         let header_text_color = theme.colors.typography.secondary;
         let separator_color = theme.colors.borders.default;
 
+        // Clip header content (matches ListView header clip).
+        cx.scene.begin_clip(header_rect, None);
+
         for (slot, title) in slots.iter().zip(titles.iter()) {
             // Column title text.
             if let Some(title) = title {
@@ -228,19 +216,21 @@ impl Widget for TreeView {
                     .draw(&run, text_x, text_y, header_text_color, cx.scene);
             }
 
-            // Column separator (right edge).
-            let sep_x = snap_half(rect.x + slot.x + slot.width);
+            // Column separator (right edge, matches ListView: .round() positioning).
+            let sep_x = (rect.x + slot.x + slot.width - 1.0).round();
             cx.scene.push_rect(
-                RectF::new(sep_x - 0.5, rect.y, 1.0, header_h),
+                RectF::new(sep_x, rect.y, 1.0, header_h),
                 separator_color,
                 LAYER_CONTENT,
                 None,
             );
         }
 
-        // Header bottom border.
+        cx.scene.end_clip();
+
+        // Header bottom border (outside clip, full width — matches ListView).
         cx.scene.push_rect(
-            RectF::new(rect.x, snap_half(rect.y + header_h - 1.0), rect.width, 1.0),
+            RectF::new(rect.x, rect.y + header_h - 1.0, rect.width, 1.0),
             separator_color,
             LAYER_CONTENT,
             None,
@@ -259,10 +249,6 @@ impl Widget for TreeView {
 
     fn debug_type_name(&self) -> &'static str {
         "TreeView"
-    }
-
-    fn content_key(&self) -> Option<WidgetContentKey> {
-        Some(WidgetContentKey(self.core.borrow().hts.revision()))
     }
 }
 
