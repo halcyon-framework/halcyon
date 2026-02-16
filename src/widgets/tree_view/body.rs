@@ -290,33 +290,31 @@ impl Widget for TreeViewBody {
 
         let first_sorted = self.first_sorted;
 
-        // Collect column slots into Vec to decouple from Ref lifetime.
-        let slots: Vec<_> = {
+        // INV-TV-PAINT-CONTENT-COORDS: Canonical Y for every per-row primitive.
+        // All passes use this — no per-pass drift, no visible-index-only variant.
+        let row_y_abs = |vi: usize| -> f32 { rect.y + (first_sorted + vi) as f32 * row_height };
+
+        // Collect column slots + total width in a single borrow (no mid-paint reborrow).
+        let (slots, total_width): (Vec<_>, f32) = {
             let core = self.core.borrow();
-            core.hts.column_layout().body_slots().collect()
+            let layout = core.hts.column_layout();
+            (layout.body_slots().collect(), layout.total_width())
         };
 
-        // Find tree column slot.
+        // Precompute column slot lookups — deterministic, no per-row iteration dependence.
         let tree_slot =
             tree_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
-
-        // Precompute row Y positions (shared across all passes — no per-pass drift).
-        // No snapping: matches ListView which does NOT snap row_y.
-        let row_ys: Vec<f32> = (0..self.visible_rows.len())
-            .map(|i| rect.y + (first_sorted + i) as f32 * row_height)
-            .collect();
+        let sel_slot =
+            selection_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
 
         // Row background width: wider of content or viewport (ListView parity).
-        let row_bg_width = {
-            let core = self.core.borrow();
-            core.hts.column_layout().total_width().max(rect.width)
-        };
+        let row_bg_width = total_width.max(rect.width);
 
         // --- Pass 1: Row backgrounds (full-width, matches ListView stripe logic) ---
-        for (i, &row_y) in row_ys.iter().enumerate() {
+        for i in 0..self.visible_rows.len() {
             if i % 2 == 1 {
                 cx.scene.push_rect(
-                    RectF::new(rect.x, row_y, row_bg_width, row_height),
+                    RectF::new(rect.x, row_y_abs(i), row_bg_width, row_height),
                     theme.colors.list.row_background_alt,
                     LAYER_CONTENT,
                     None,
@@ -332,18 +330,22 @@ impl Widget for TreeViewBody {
                 .visible_rows
                 .iter()
                 .enumerate()
-                .map(|(vi, vr)| {
-                    let sp = first_sorted + vi;
-                    RowProjection {
-                        row_id: RowId::from_raw(vr.row_index as u64),
-                        row_index: vi,
-                        y_offset: sp as f32 * row_height,
-                        height: row_height,
-                    }
+                .map(|(vi, vr)| RowProjection {
+                    row_id: RowId::from_raw(vr.row_index as u64),
+                    row_index: vi,
+                    y_offset: (first_sorted + vi) as f32 * row_height,
+                    height: row_height,
                 })
                 .collect();
 
-            let clip = RectF::new(tree_col_x, rect.y, ts.width, rect.height);
+            // INV-TV-GUIDES-VISIBLE-RANGE: Clip to content-local row extent, not viewport.
+            // The batcher shifts all coords inside a ScrollNode by -scroll_offset.
+            // A viewport-relative clip (rect.y, rect.height) diverges from content-local
+            // guide rects once scroll_offset > viewport_height, clipping them out.
+            // Content-local clip stays aligned with guide content through any scroll.
+            let content_top = row_y_abs(0);
+            let content_h = self.visible_rows.len() as f32 * row_height;
+            let clip = RectF::new(tree_col_x, content_top, ts.width, content_h);
             cx.scene.begin_clip(clip, None);
             #[cfg(debug_assertions)]
             {
@@ -392,7 +394,7 @@ impl Widget for TreeViewBody {
         let box_border_color = theme.colors.borders.default;
 
         for (i, vr) in self.visible_rows.iter().enumerate() {
-            let row_y = row_ys[i];
+            let row_y = row_y_abs(i);
             let indent = vr.depth as f32 * TREE_INDENT_STEP;
 
             #[cfg(debug_assertions)]
@@ -407,7 +409,7 @@ impl Widget for TreeViewBody {
                     clip_depth += 1;
                 }
 
-                if Some(slot.column_id) == tree_col_id {
+                if tree_slot.map_or(false, |s| s.column_id == slot.column_id) {
                     // --- Tree column: disclosure + text label ---
                     let guide_center_x = indent + TREE_INDENT_STEP / 2.0;
                     if vr.has_children {
@@ -445,7 +447,7 @@ impl Widget for TreeViewBody {
                         cx.text_engine
                             .draw(&run, text_x, text_y, text_color, cx.scene);
                     }
-                } else if Some(slot.column_id) == selection_col_id {
+                } else if sel_slot.map_or(false, |s| s.column_id == slot.column_id) {
                     // --- Selection column: checkbox outline (visual only) ---
                     // Position: .round() for integer-pixel alignment (matches ListView separator snapping).
                     let bx = (cell_x + (slot.width - box_size) / 2.0).round();
