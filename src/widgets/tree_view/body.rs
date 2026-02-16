@@ -55,6 +55,7 @@ const TRIANGLE_STRIPS: usize = 5;
 pub(crate) struct TreeViewCore {
     pub(crate) hts: HierarchicalTabularSubstrate,
     pub(crate) tree_column_id: Option<ColumnId>,
+    pub(crate) selection_column_id: Option<ColumnId>,
 }
 
 // =============================================================================
@@ -273,6 +274,7 @@ impl Widget for TreeViewBody {
         let core = self.core.borrow();
         let row_height = core.hts.row_height();
         let tree_col_id = core.tree_column_id;
+        let selection_col_id = core.selection_column_id;
         drop(core);
 
         let first_sorted = self.first_sorted_index();
@@ -394,20 +396,52 @@ impl Widget for TreeViewBody {
                         cx.text_engine
                             .draw(&run, text_x, text_y, text_color, cx.scene);
                     }
-                } else {
-                    // --- Non-tree column: placeholder ---
-                    let pad = 4.0;
+                } else if Some(slot.column_id) == selection_col_id {
+                    // --- Selection column: checkbox outline (visual only) ---
+                    let box_size = 14.0;
+                    let box_x = cell_x + (slot.width - box_size) / 2.0;
+                    let box_y = row_y + (row_height - box_size) / 2.0;
+                    let border_color = Color::from_srgb(0.6, 0.6, 0.6, 0.8);
+                    let bw = 1.0;
+                    // Top
                     cx.scene.push_rect(
-                        RectF::new(
-                            cell_x + pad,
-                            row_y + 4.0,
-                            (slot.width - pad * 2.0).max(0.0).min(80.0),
-                            row_height - 8.0,
-                        ),
-                        Color::from_srgb(0.5, 0.5, 0.5, 0.12),
+                        RectF::new(box_x, box_y, box_size, bw),
+                        border_color,
                         LAYER_CONTENT,
                         None,
                     );
+                    // Bottom
+                    cx.scene.push_rect(
+                        RectF::new(box_x, box_y + box_size - bw, box_size, bw),
+                        border_color,
+                        LAYER_CONTENT,
+                        None,
+                    );
+                    // Left
+                    cx.scene.push_rect(
+                        RectF::new(box_x, box_y, bw, box_size),
+                        border_color,
+                        LAYER_CONTENT,
+                        None,
+                    );
+                    // Right
+                    cx.scene.push_rect(
+                        RectF::new(box_x + box_size - bw, box_y, bw, box_size),
+                        border_color,
+                        LAYER_CONTENT,
+                        None,
+                    );
+                } else {
+                    // --- Data column: text label ---
+                    let pad = 4.0;
+                    let text_x = cell_x + pad;
+                    let max_w = slot.width - pad * 2.0;
+                    if max_w > 0.0 && !vr.label.is_empty() {
+                        let run = cx.text_engine.shape(&vr.label, font_size);
+                        let text_y = row_y + (row_height - run.height) / 2.0;
+                        cx.text_engine
+                            .draw(&run, text_x, text_y, text_color, cx.scene);
+                    }
                 }
 
                 cx.scene.end_clip();

@@ -49,6 +49,7 @@ impl TreeView {
             core: Rc::new(RefCell::new(TreeViewCore {
                 hts: HierarchicalTabularSubstrate::new(),
                 tree_column_id: None,
+                selection_column_id: None,
             })),
         }
     }
@@ -80,6 +81,13 @@ impl TreeView {
     /// and node labels. Other columns render as standard cells.
     pub fn set_tree_column(&mut self, column_id: ColumnId) {
         self.core.borrow_mut().tree_column_id = Some(column_id);
+    }
+
+    /// Set which column is the selection column.
+    ///
+    /// This column renders a checkbox visual (no toggle logic yet).
+    pub fn set_selection_column(&mut self, column_id: ColumnId) {
+        self.core.borrow_mut().selection_column_id = Some(column_id);
     }
 
     /// Set row height.
