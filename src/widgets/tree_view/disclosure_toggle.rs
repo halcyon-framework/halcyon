@@ -3,9 +3,9 @@
 // =============================================================================
 //
 // Real child widget reconciled by stable node_id during TreeViewBody layout.
-// Paints a right-pointing (collapsed) or down-pointing (expanded) triangle
-// using horizontal strip approximation. Handles pointer Down at Target phase
-// to toggle, calling the provided callback which routes to HTS.toggle_by_id.
+// Paints a [+]/[-] box indicator (collapsed: +, expanded: -).
+// Handles pointer Down at Target phase to toggle, calling the provided
+// callback which routes to HTS.toggle_by_id.
 //
 // INV-UI-IDENTITY-STABLE: Widget identity derived ONLY from VisibleRow.node_id.
 // INV-NO-INDEX-IDENTITY: No row_index in identity or interaction paths.
@@ -18,12 +18,12 @@ use std::any::Any;
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT, PaintSink, ZIndex};
+use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::utils::id::WidgetInternalId;
 
-/// Number of horizontal strips used to approximate disclosure triangles.
-const TRIANGLE_STRIPS: usize = 5;
+/// Inset from box border to +/- sign strokes (px).
+const SIGN_INSET: f32 = 2.0;
 
 /// Disclosure toggle: interactive expand/collapse indicator for tree nodes.
 pub(crate) struct DisclosureToggle {
@@ -51,55 +51,6 @@ impl DisclosureToggle {
     }
 }
 
-/// Paint a right-pointing triangle (collapsed disclosure indicator).
-fn paint_right_triangle(
-    scene: &mut dyn PaintSink,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    color: Color,
-    z_index: ZIndex,
-) {
-    let sh = h / TRIANGLE_STRIPS as f32;
-    let half = TRIANGLE_STRIPS as f32 * 0.5;
-    for i in 0..TRIANGLE_STRIPS {
-        let center_dist = ((i as f32 + 0.5) - half).abs();
-        let t = 1.0 - center_dist / half;
-        let sw = (w * t).max(1.0);
-        scene.push_rect(
-            RectF::new(x, y + i as f32 * sh, sw, sh),
-            color,
-            z_index,
-            None,
-        );
-    }
-}
-
-/// Paint a down-pointing triangle (expanded disclosure indicator).
-fn paint_down_triangle(
-    scene: &mut dyn PaintSink,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    color: Color,
-    z_index: ZIndex,
-) {
-    let sh = h / TRIANGLE_STRIPS as f32;
-    for i in 0..TRIANGLE_STRIPS {
-        let t = 1.0 - i as f32 / TRIANGLE_STRIPS as f32;
-        let sw = (w * t).max(1.0);
-        let sx = x + (w - sw) * 0.5;
-        scene.push_rect(
-            RectF::new(sx, y + i as f32 * sh, sw, sh),
-            color,
-            z_index,
-            None,
-        );
-    }
-}
-
 impl Widget for DisclosureToggle {
     fn layout(
         &mut self,
@@ -117,29 +68,55 @@ impl Widget for DisclosureToggle {
         _children: &[crate::core::widget_tree::NodeId],
     ) {
         let color = cx.theme.colors.list.text;
-        let tri_size = (rect.height * 0.42).floor().max(4.0);
-        let tri_w = (tri_size * 0.8).floor().max(3.0);
 
-        if self.expanded {
-            paint_down_triangle(
-                cx.scene,
-                rect.x + (rect.width - tri_size) / 2.0,
-                rect.y + (rect.height - tri_size) / 2.0,
-                tri_size,
-                tri_size,
-                color,
-                LAYER_CONTENT,
-            );
-        } else {
-            paint_right_triangle(
-                cx.scene,
-                rect.x + (rect.width - tri_w) / 2.0,
-                rect.y + (rect.height - tri_size) / 2.0,
-                tri_w,
-                tri_size,
-                color,
-                LAYER_CONTENT,
-            );
+        // Derive box size from row height; force odd for centered + sign.
+        let raw = (rect.height * 0.4).floor().max(7.0);
+        let box_size = if raw as i32 % 2 == 0 { raw - 1.0 } else { raw };
+
+        // Center box in widget rect, snap to integer grid for crisp 1px borders.
+        let bx = (rect.x + (rect.width - box_size) * 0.5).floor();
+        let by = (rect.y + (rect.height - box_size) * 0.5).floor();
+
+        // Border: 4 edge rects (1px each).
+        cx.scene.push_rect(
+            RectF::new(bx, by, box_size, 1.0),
+            color,
+            LAYER_CONTENT,
+            None,
+        );
+        cx.scene.push_rect(
+            RectF::new(bx, by + box_size - 1.0, box_size, 1.0),
+            color,
+            LAYER_CONTENT,
+            None,
+        );
+        cx.scene.push_rect(
+            RectF::new(bx, by, 1.0, box_size),
+            color,
+            LAYER_CONTENT,
+            None,
+        );
+        cx.scene.push_rect(
+            RectF::new(bx + box_size - 1.0, by, 1.0, box_size),
+            color,
+            LAYER_CONTENT,
+            None,
+        );
+
+        // Horizontal bar (both states: minus sign).
+        let h_x = bx + SIGN_INSET;
+        let h_y = by + (box_size * 0.5).floor();
+        let h_w = box_size - SIGN_INSET * 2.0;
+        cx.scene
+            .push_rect(RectF::new(h_x, h_y, h_w, 1.0), color, LAYER_CONTENT, None);
+
+        // Vertical bar (collapsed only: plus sign).
+        if !self.expanded {
+            let v_x = bx + (box_size * 0.5).floor();
+            let v_y = by + SIGN_INSET;
+            let v_h = box_size - SIGN_INSET * 2.0;
+            cx.scene
+                .push_rect(RectF::new(v_x, v_y, 1.0, v_h), color, LAYER_CONTENT, None);
         }
     }
 

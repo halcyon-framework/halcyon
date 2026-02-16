@@ -21,6 +21,13 @@
 use super::row::RowProjection;
 use crate::core::math::RectF;
 
+/// Dash length for dotted guide lines (px).
+const GUIDE_DASH: f32 = 1.0;
+/// Gap between guide dashes (px).
+const GUIDE_GAP: f32 = 2.0;
+/// Total dash cycle length.
+const GUIDE_CYCLE: f32 = GUIDE_DASH + GUIDE_GAP;
+
 /// Trait providing tree metadata for paint and hit-test operations.
 ///
 /// Decouples paint helpers from any specific tree state implementation.
@@ -60,6 +67,67 @@ pub struct TreeGuideSegment {
     pub kind: TreeGuideKind,
 }
 
+/// Emit dotted vertical dashes within [y0, y0+height].
+///
+/// Dash phase anchored to absolute Y=0 so dashes align across rows
+/// during scroll (INV-TV-VIRT-SPAN). No shimmer.
+fn emit_dotted_vertical<F>(
+    cx: f32,
+    y0: f32,
+    height: f32,
+    line_width: f32,
+    kind: TreeGuideKind,
+    emit: &mut F,
+) where
+    F: FnMut(TreeGuideSegment),
+{
+    let half_lw = line_width * 0.5;
+    let x = cx - half_lw;
+    let y_end = y0 + height;
+    let mut cy = (y0 / GUIDE_CYCLE).floor() * GUIDE_CYCLE;
+    while cy < y_end {
+        let ds = cy.max(y0);
+        let de = (cy + GUIDE_DASH).min(y_end);
+        if de > ds {
+            emit(TreeGuideSegment {
+                rect: RectF::new(x, ds, line_width, de - ds),
+                kind,
+            });
+        }
+        cy += GUIDE_CYCLE;
+    }
+}
+
+/// Emit dotted horizontal dashes within [x0, x0+width].
+///
+/// Dash phase anchored to absolute X=0.
+fn emit_dotted_horizontal<F>(
+    x0: f32,
+    width: f32,
+    cy: f32,
+    line_width: f32,
+    kind: TreeGuideKind,
+    emit: &mut F,
+) where
+    F: FnMut(TreeGuideSegment),
+{
+    let half_lw = line_width * 0.5;
+    let y = cy - half_lw;
+    let x_end = x0 + width;
+    let mut cx = (x0 / GUIDE_CYCLE).floor() * GUIDE_CYCLE;
+    while cx < x_end {
+        let ds = cx.max(x0);
+        let de = (cx + GUIDE_DASH).min(x_end);
+        if de > ds {
+            emit(TreeGuideSegment {
+                rect: RectF::new(ds, y, de - ds, line_width),
+                kind,
+            });
+        }
+        cx += GUIDE_CYCLE;
+    }
+}
+
 /// Emit tree guide segments for all realized rows.
 ///
 /// Consumes guide_mask/stem_down/depth during paint via TreeRenderData.
@@ -85,8 +153,6 @@ pub fn emit_tree_guide_segments<F>(
 ) where
     F: FnMut(TreeGuideSegment),
 {
-    let half_lw = line_width * 0.5;
-
     for row in realized_rows {
         let row_index = row.row_index;
         let depth = tree_data.depth(row_index);
@@ -97,12 +163,12 @@ pub fn emit_tree_guide_segments<F>(
         let row_h = row.height;
         let mid_y = row_y + row_h * 0.5;
 
-        // 1. Continuation lines: for each bit set in guide_mask
+        // 1. Continuation lines (dotted): for each bit set in guide_mask
         emit_continuations(
             mask,
             first_col_x,
             indent_step,
-            half_lw,
+            line_width,
             row_y,
             row_h,
             &mut emit,
@@ -113,32 +179,44 @@ pub fn emit_tree_guide_segments<F>(
             let parent_depth = depth - 1;
             let cx = center_x(first_col_x, indent_step, parent_depth);
 
-            // Vertical part: only if continuation at parent_depth doesn't already cover it
+            // Vertical part (dotted): only if continuation at parent_depth doesn't already cover it
             if mask & (1u64 << parent_depth.min(63)) == 0 {
-                emit(TreeGuideSegment {
-                    rect: RectF::new(cx - half_lw, row_y, line_width, row_h * 0.5),
-                    kind: TreeGuideKind::ElbowVertical,
-                });
+                emit_dotted_vertical(
+                    cx,
+                    row_y,
+                    row_h * 0.5,
+                    line_width,
+                    TreeGuideKind::ElbowVertical,
+                    &mut emit,
+                );
             }
 
-            // Horizontal part: from parent's center to content start
+            // Horizontal part (dotted): from parent's center to content start
             let content_x = first_col_x + depth as f32 * indent_step;
             let horiz_width = content_x - cx;
             if horiz_width > 0.0 {
-                emit(TreeGuideSegment {
-                    rect: RectF::new(cx, mid_y - half_lw, horiz_width, line_width),
-                    kind: TreeGuideKind::ElbowHorizontal,
-                });
+                emit_dotted_horizontal(
+                    cx,
+                    horiz_width,
+                    mid_y,
+                    line_width,
+                    TreeGuideKind::ElbowHorizontal,
+                    &mut emit,
+                );
             }
         }
 
-        // 3. Stem down: expanded node extends line below
+        // 3. Stem down (dotted): expanded node extends line below
         if stem {
             let cx = center_x(first_col_x, indent_step, depth);
-            emit(TreeGuideSegment {
-                rect: RectF::new(cx - half_lw, mid_y, line_width, row_h * 0.5),
-                kind: TreeGuideKind::StemDown,
-            });
+            emit_dotted_vertical(
+                cx,
+                mid_y,
+                row_h * 0.5,
+                line_width,
+                TreeGuideKind::StemDown,
+                &mut emit,
+            );
         }
     }
 }
@@ -151,13 +229,13 @@ fn center_x(first_col_x: f32, indent_step: f32, depth: u32) -> f32 {
     first_col_x + depth as f32 * indent_step + indent_step * 0.5
 }
 
-/// Emit continuation line segments for all set bits in the guide mask.
+/// Emit dotted continuation line segments for all set bits in the guide mask.
 #[inline]
 fn emit_continuations<F>(
     mask: u64,
     first_col_x: f32,
     indent_step: f32,
-    half_lw: f32,
+    line_width: f32,
     row_y: f32,
     row_h: f32,
     emit: &mut F,
@@ -167,15 +245,18 @@ fn emit_continuations<F>(
     if mask == 0 {
         return;
     }
-    let line_width = half_lw * 2.0;
     let mut remaining = mask;
     while remaining != 0 {
         let bit = remaining.trailing_zeros();
         let cx = center_x(first_col_x, indent_step, bit);
-        emit(TreeGuideSegment {
-            rect: RectF::new(cx - half_lw, row_y, line_width, row_h),
-            kind: TreeGuideKind::Continuation,
-        });
+        emit_dotted_vertical(
+            cx,
+            row_y,
+            row_h,
+            line_width,
+            TreeGuideKind::Continuation,
+            emit,
+        );
         remaining &= remaining - 1; // clear lowest set bit
     }
 }

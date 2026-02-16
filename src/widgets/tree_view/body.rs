@@ -378,32 +378,17 @@ impl Widget for TreeViewBody {
         let row_y_abs = |vi: usize| -> f32 { rect.y + (first_sorted + vi) as f32 * row_height };
 
         // Collect column slots + total width in a single borrow (no mid-paint reborrow).
-        let (slots, total_width): (Vec<_>, f32) = {
+        let slots: Vec<_> = {
             let core = self.core.borrow();
             let layout = core.hts.column_layout();
-            (layout.body_slots().collect(), layout.total_width())
+            layout.body_slots().collect()
         };
 
         // Precompute column slot lookups — deterministic, no per-row iteration dependence.
         let tree_slot =
             tree_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
 
-        // Row background width: wider of content or viewport (ListView parity).
-        let row_bg_width = total_width.max(rect.width);
-
-        // --- Pass 1: Row backgrounds (full-width, matches ListView stripe logic) ---
-        for i in 0..self.visible_rows.len() {
-            if i % 2 == 1 {
-                cx.scene.push_rect(
-                    RectF::new(rect.x, row_y_abs(i), row_bg_width, row_height),
-                    theme.colors.list.row_background_alt,
-                    LAYER_CONTENT,
-                    None,
-                );
-            }
-        }
-
-        // --- Pass 2: Guide lines (clipped to tree column) ---
+        // --- Guide lines (clipped to tree column) ---
         if let Some(ts) = tree_slot {
             let tree_col_x = rect.x + ts.x;
 
@@ -461,7 +446,7 @@ impl Widget for TreeViewBody {
             }
         }
 
-        // --- Pass 3: Per-cell content (text labels only; disclosure + checkbox are child widgets) ---
+        // --- Per-cell content (text labels only; disclosure + checkbox are child widgets) ---
         let text_color = theme.colors.list.text;
         let text_padding = theme.list_geom.padding_x;
 
