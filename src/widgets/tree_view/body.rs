@@ -25,13 +25,15 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::core::event::{Event, EventPhase, PointerEventKind};
+use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT, PaintSink, ZIndex};
+use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::WidgetKey;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
+
+use super::disclosure_toggle::DisclosureToggle;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::checkbox::{Checkbox, CheckboxEvent};
 use crate::widgets::tabular_view::column::ColumnId;
@@ -46,9 +48,6 @@ const TREE_CONTROL_WIDTH: f32 = 16.0;
 
 /// Width of guide lines (pixels).
 const GUIDE_LINE_WIDTH: f32 = 1.0;
-
-/// Number of horizontal strips used to approximate disclosure triangles.
-const TRIANGLE_STRIPS: usize = 5;
 
 /// Pixel-snap for 1px stroke rects/lines (centers on half-pixel).
 #[inline]
@@ -112,6 +111,8 @@ pub struct TreeViewBody {
     viewport_height: f32,
     /// Checkbox child widget nodes keyed by stable node_id (INV-UI-IDENTITY-STABLE).
     checkbox_nodes: HashMap<u64, crate::core::widget_tree::NodeId>,
+    /// Disclosure toggle child widget nodes keyed by stable node_id (INV-UI-IDENTITY-STABLE).
+    disclosure_nodes: HashMap<u64, crate::core::widget_tree::NodeId>,
     /// Local selection state keyed by node_id (checkbox toggle target).
     selected: Rc<RefCell<HashSet<u64>>>,
     /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
@@ -128,104 +129,11 @@ impl TreeViewBody {
             first_sorted: 0,
             viewport_height: 0.0,
             checkbox_nodes: HashMap::new(),
+            disclosure_nodes: HashMap::new(),
             selected: Rc::new(RefCell::new(HashSet::new())),
             #[cfg(debug_assertions)]
             paint_query_count: std::cell::Cell::new(0),
         }
-    }
-
-    /// Hit-test: find which visible row index a content-local y-coordinate hits.
-    ///
-    /// Coordinates are content-local (ScrollArea applies scroll transform via
-    /// cumulative_scroll_offset in event_router.rs).
-    ///
-    /// INV-TV-6: returns visible index, not physical row index.
-    fn hit_visible_index(&self, local_y: f32) -> Option<usize> {
-        let core = self.core.borrow();
-        let row_height = core.hts.row_height();
-        if row_height <= 0.0 {
-            return None;
-        }
-        let absolute_idx = (local_y / row_height) as usize;
-        let first_visible = self.first_sorted;
-        if absolute_idx >= first_visible {
-            let visible_idx = absolute_idx - first_visible;
-            if visible_idx < self.visible_rows.len() {
-                return Some(visible_idx);
-            }
-        }
-        None
-    }
-
-    /// Hit-test: check if x is in the tree control zone for a visible row.
-    /// INV-TV-6: uses visible index directly, O(1) lookup.
-    fn is_in_control_zone(&self, local_x: f32, visible_index: usize) -> bool {
-        let vr = &self.visible_rows[visible_index];
-        if !vr.has_children {
-            return false;
-        }
-        let core = self.core.borrow();
-        let tree_col_id = match core.tree_column_id {
-            Some(id) => id,
-            None => return false,
-        };
-        let geo = core.hts.column_layout();
-        let tree_slot = match geo.get(tree_col_id) {
-            Some(s) => s,
-            None => return false,
-        };
-        let indent = vr.depth as f32 * TREE_INDENT_STEP;
-        let zone_start = tree_slot.x + indent;
-        local_x >= zone_start && local_x < zone_start + TREE_CONTROL_WIDTH
-    }
-}
-
-/// Paint a right-pointing triangle (collapsed disclosure indicator).
-fn paint_right_triangle(
-    scene: &mut dyn PaintSink,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    color: Color,
-    z_index: ZIndex,
-) {
-    let sh = h / TRIANGLE_STRIPS as f32;
-    let half = TRIANGLE_STRIPS as f32 * 0.5;
-    for i in 0..TRIANGLE_STRIPS {
-        let center_dist = ((i as f32 + 0.5) - half).abs();
-        let t = 1.0 - center_dist / half;
-        let sw = (w * t).max(1.0);
-        scene.push_rect(
-            RectF::new(x, y + i as f32 * sh, sw, sh),
-            color,
-            z_index,
-            None,
-        );
-    }
-}
-
-/// Paint a down-pointing triangle (expanded disclosure indicator).
-fn paint_down_triangle(
-    scene: &mut dyn PaintSink,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    color: Color,
-    z_index: ZIndex,
-) {
-    let sh = h / TRIANGLE_STRIPS as f32;
-    for i in 0..TRIANGLE_STRIPS {
-        let t = 1.0 - i as f32 / TRIANGLE_STRIPS as f32;
-        let sw = (w * t).max(1.0);
-        let sx = x + (w - sw) * 0.5;
-        scene.push_rect(
-            RectF::new(sx, y + i as f32 * sh, sw, sh),
-            color,
-            z_index,
-            None,
-        );
     }
 }
 
@@ -259,16 +167,16 @@ impl Widget for TreeViewBody {
         self.viewport_height = available_height;
         let content_height = total_count as f32 * row_height;
 
-        // --- Checkbox child reconciliation (INV-UI-IDENTITY-STABLE) ---
+        // --- Child widget reconciliation (INV-UI-IDENTITY-STABLE) ---
         let self_node_id = cx
             .current_node()
             .expect("TreeViewBody must have current_node during layout");
+        let visible_ids: HashSet<u64> = self.visible_rows.iter().map(|vr| vr.node_id).collect();
+
+        // --- Checkbox reconciliation ---
         let has_sel_col = self.core.borrow().selection_column_id.is_some();
 
         if has_sel_col {
-            // Visible node_id set for stale detection.
-            let visible_ids: HashSet<u64> = self.visible_rows.iter().map(|vr| vr.node_id).collect();
-
             // Remove stale checkbox nodes (INV-CHILD-BOUNDED).
             let stale: Vec<u64> = self
                 .checkbox_nodes
@@ -340,6 +248,89 @@ impl Widget for TreeViewBody {
         } else {
             // No selection column — remove all checkbox nodes.
             for (_, child_node) in self.checkbox_nodes.drain() {
+                cx.tree.remove_node(child_node);
+            }
+        }
+
+        // --- Disclosure toggle reconciliation ---
+        let has_tree_col = self.core.borrow().tree_column_id.is_some();
+
+        if has_tree_col {
+            // Nodes that should have disclosure toggles: visible AND has_children.
+            let disclosure_ids: HashSet<u64> = self
+                .visible_rows
+                .iter()
+                .filter(|vr| vr.has_children)
+                .map(|vr| vr.node_id)
+                .collect();
+
+            // Remove stale disclosure nodes (INV-CHILD-BOUNDED).
+            let stale: Vec<u64> = self
+                .disclosure_nodes
+                .keys()
+                .filter(|id| !disclosure_ids.contains(id))
+                .copied()
+                .collect();
+            for id in stale {
+                if let Some(child_node) = self.disclosure_nodes.remove(&id) {
+                    cx.tree.remove_node(child_node);
+                }
+            }
+
+            // Tree column geometry for disclosure positioning.
+            let tree_slot_x = {
+                let core = self.core.borrow();
+                let tree_col_id = core.tree_column_id.unwrap();
+                let layout = core.hts.column_layout();
+                let slot = layout
+                    .get(tree_col_id)
+                    .expect("tree column must exist in geometry");
+                slot.x
+            };
+
+            let disclosure_constraints =
+                Constraints::tight(Size::new(TREE_CONTROL_WIDTH, row_height));
+
+            for (i, vr) in self.visible_rows.iter().enumerate() {
+                if !vr.has_children {
+                    continue;
+                }
+                let node_id = vr.node_id;
+
+                let child_node = if let Some(&existing) = self.disclosure_nodes.get(&node_id) {
+                    // Sync expanded state from HTS projection.
+                    if let Some(n) = cx.tree.node_mut(existing) {
+                        if let Some(dt) = n.widget.as_any_mut().downcast_mut::<DisclosureToggle>() {
+                            dt.set_expanded(vr.expanded);
+                        }
+                    }
+                    existing
+                } else {
+                    // Create new disclosure toggle with callback routed to HTS.
+                    let core_rc = self.core.clone();
+                    let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
+                        core_rc.borrow_mut().hts.toggle_by_id(node_id);
+                    });
+                    let key = Some(WidgetKey::U64((node_id << 1) | 1));
+                    let child = cx.tree.add_child(self_node_id, Box::new(dt), key, 0);
+                    self.disclosure_nodes.insert(node_id, child);
+                    child
+                };
+
+                cx.layout_child(child_node, disclosure_constraints);
+
+                // Position: in tree column at indent offset, content-local Y.
+                let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                let bx = tree_slot_x + indent;
+                let by = (self.first_sorted + i) as f32 * row_height;
+                cx.set_child_rect(
+                    child_node,
+                    RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height),
+                );
+            }
+        } else {
+            // No tree column — remove all disclosure nodes.
+            for (_, child_node) in self.disclosure_nodes.drain() {
                 cx.tree.remove_node(child_node);
             }
         }
@@ -470,13 +461,9 @@ impl Widget for TreeViewBody {
             }
         }
 
-        // --- Pass 3: Per-cell content ---
+        // --- Pass 3: Per-cell content (text labels only; disclosure + checkbox are child widgets) ---
         let text_color = theme.colors.list.text;
         let text_padding = theme.list_geom.padding_x;
-
-        // Disclosure triangle sizes derived from row_height (no magic constants).
-        let tri_size = (row_height * 0.42).floor().max(4.0);
-        let tri_w = (tri_size * 0.8).floor().max(3.0);
 
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let row_y = row_y_abs(i);
@@ -495,35 +482,7 @@ impl Widget for TreeViewBody {
                 }
 
                 if tree_slot.map_or(false, |s| s.column_id == slot.column_id) {
-                    // --- Tree column: disclosure + text label ---
-                    let guide_center_x = indent + TREE_INDENT_STEP / 2.0;
-                    if vr.has_children {
-                        let tri_y = row_y + (row_height - tri_size) / 2.0;
-                        let tri_color = text_color;
-                        if vr.expanded {
-                            paint_down_triangle(
-                                cx.scene,
-                                cell_x + guide_center_x - tri_size / 2.0,
-                                tri_y,
-                                tri_size,
-                                tri_size,
-                                tri_color,
-                                LAYER_CONTENT,
-                            );
-                        } else {
-                            paint_right_triangle(
-                                cx.scene,
-                                cell_x + guide_center_x - tri_w / 2.0,
-                                tri_y,
-                                tri_w,
-                                tri_size,
-                                tri_color,
-                                LAYER_CONTENT,
-                            );
-                        }
-                    }
-
-                    // Text label (real text shaping).
+                    // --- Tree column: text label (disclosure handled by child widget) ---
                     let text_x = cell_x + indent + TREE_INDENT_STEP + text_padding;
                     let max_w = slot.width - indent - TREE_INDENT_STEP - text_padding;
                     if max_w > 0.0 && !vr.label.is_empty() {
@@ -533,7 +492,7 @@ impl Widget for TreeViewBody {
                             .draw(&run, text_x, text_y, text_color, cx.scene);
                     }
                 } else {
-                    // --- Non-tree column: checkbox handled by real child widgets, data columns empty ---
+                    // --- Non-tree column: checkbox handled by child widget, data columns empty ---
                 }
 
                 cx.scene.end_clip();
@@ -565,34 +524,10 @@ impl Widget for TreeViewBody {
         }
     }
 
-    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        match event {
-            Event::Pointer(pe) => match pe.kind {
-                PointerEventKind::Down => {
-                    // Down events arrive in Bubble phase from standard dispatch.
-                    if phase != EventPhase::Bubble {
-                        return false;
-                    }
-                    let local_x = pe.local_pos.0;
-                    let local_y = pe.local_pos.1;
-
-                    // INV-TV-6: hit_visible_index returns visible index, O(1) lookup.
-                    // Coordinates are content-local (ScrollArea applies scroll transform).
-                    if let Some(visible_idx) = self.hit_visible_index(local_y) {
-                        if self.is_in_control_zone(local_x, visible_idx) {
-                            let physical_row = self.visible_rows[visible_idx].row_index;
-                            // INV-TV-1: Route to HTS (sole topology authority).
-                            self.core.borrow_mut().hts.toggle(physical_row);
-                            cx.invalidate_layout();
-                            return true;
-                        }
-                    }
-                    false
-                }
-                _ => false,
-            },
-            _ => false,
-        }
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        // Disclosure toggles and checkboxes are real child widgets that handle
+        // their own events at Target phase. No manual event routing needed.
+        false
     }
 
     /// Sync scroll position from ScrollArea to HTS.

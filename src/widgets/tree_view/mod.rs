@@ -17,6 +17,7 @@
 // =============================================================================
 
 mod body;
+mod disclosure_toggle;
 mod tree_view;
 
 pub use body::TreeViewBody;
