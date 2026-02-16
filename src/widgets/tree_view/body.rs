@@ -353,6 +353,8 @@ impl Widget for TreeViewBody {
 
             for slot in &slots {
                 let cell_x = rect.x + slot.x;
+                let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
+                cx.scene.begin_clip(cell_rect, None);
 
                 if Some(slot.column_id) == tree_col_id {
                     // --- Tree column: disclosure + text label ---
@@ -407,6 +409,8 @@ impl Widget for TreeViewBody {
                         None,
                     );
                 }
+
+                cx.scene.end_clip();
             }
         }
 
