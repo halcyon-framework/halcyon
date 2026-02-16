@@ -48,6 +48,18 @@ const GUIDE_LINE_WIDTH: f32 = 1.0;
 /// Number of horizontal strips used to approximate disclosure triangles.
 const TRIANGLE_STRIPS: usize = 5;
 
+/// Pixel-snap for filled rects (rounds to nearest integer).
+#[inline]
+fn snap(v: f32) -> f32 {
+    v.round()
+}
+
+/// Pixel-snap for 1px stroke rects/lines (centers on half-pixel).
+#[inline]
+fn snap_half(v: f32) -> f32 {
+    v.floor() + 0.5
+}
+
 // =============================================================================
 // Shared state between TreeView (composite) and TreeViewBody (content widget).
 // Mirrors ListViewCore pattern (Rc<RefCell> shared ownership).
@@ -295,7 +307,7 @@ impl Widget for TreeViewBody {
         for (i, _vr) in self.visible_rows.iter().enumerate() {
             if i % 2 == 1 {
                 let sorted_pos = first_sorted + i;
-                let row_y = rect.y + sorted_pos as f32 * row_height;
+                let row_y = snap(rect.y + sorted_pos as f32 * row_height);
                 cx.scene.push_rect(
                     RectF::new(rect.x, row_y, rect.width, row_height),
                     theme.colors.list.row_background_alt,
@@ -336,8 +348,13 @@ impl Widget for TreeViewBody {
                 GUIDE_LINE_WIDTH,
                 rect.y,
                 |segment| {
-                    cx.scene
-                        .push_rect(segment.rect, guide_color, LAYER_CONTENT, None);
+                    let r = segment.rect;
+                    cx.scene.push_rect(
+                        RectF::new(snap_half(r.x), snap(r.y), r.width, snap(r.height)),
+                        guide_color,
+                        LAYER_CONTENT,
+                        None,
+                    );
                 },
             );
 
@@ -350,7 +367,7 @@ impl Widget for TreeViewBody {
 
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let sorted_pos = first_sorted + i;
-            let row_y = rect.y + sorted_pos as f32 * row_height;
+            let row_y = snap(rect.y + sorted_pos as f32 * row_height);
             let indent = vr.depth as f32 * TREE_INDENT_STEP;
 
             #[cfg(debug_assertions)]
@@ -366,12 +383,12 @@ impl Widget for TreeViewBody {
                     let guide_center_x = indent + TREE_INDENT_STEP / 2.0;
                     if vr.has_children {
                         let tri_size = 10.0;
-                        let tri_y = row_y + (row_height - tri_size) / 2.0;
+                        let tri_y = snap(row_y + (row_height - tri_size) / 2.0);
                         let tri_color = text_color;
                         if vr.expanded {
                             paint_down_triangle(
                                 cx.scene,
-                                cell_x + guide_center_x - tri_size / 2.0,
+                                snap(cell_x + guide_center_x - tri_size / 2.0),
                                 tri_y,
                                 tri_size,
                                 tri_size,
@@ -382,7 +399,7 @@ impl Widget for TreeViewBody {
                             let tri_w = 8.0;
                             paint_right_triangle(
                                 cx.scene,
-                                cell_x + guide_center_x - tri_w / 2.0,
+                                snap(cell_x + guide_center_x - tri_w / 2.0),
                                 tri_y,
                                 tri_w,
                                 tri_size,
@@ -404,34 +421,34 @@ impl Widget for TreeViewBody {
                 } else if Some(slot.column_id) == selection_col_id {
                     // --- Selection column: checkbox outline (visual only) ---
                     let box_size = 14.0;
-                    let box_x = cell_x + (slot.width - box_size) / 2.0;
-                    let box_y = row_y + (row_height - box_size) / 2.0;
+                    let box_x = snap(cell_x + (slot.width - box_size) / 2.0);
+                    let box_y = snap(row_y + (row_height - box_size) / 2.0);
                     let border_color = theme.colors.borders.default;
                     let bw = 1.0;
                     // Top
                     cx.scene.push_rect(
-                        RectF::new(box_x, box_y, box_size, bw),
+                        RectF::new(box_x, snap_half(box_y), box_size, bw),
                         border_color,
                         LAYER_CONTENT,
                         None,
                     );
                     // Bottom
                     cx.scene.push_rect(
-                        RectF::new(box_x, box_y + box_size - bw, box_size, bw),
+                        RectF::new(box_x, snap_half(box_y + box_size - bw), box_size, bw),
                         border_color,
                         LAYER_CONTENT,
                         None,
                     );
                     // Left
                     cx.scene.push_rect(
-                        RectF::new(box_x, box_y, bw, box_size),
+                        RectF::new(snap_half(box_x), box_y, bw, box_size),
                         border_color,
                         LAYER_CONTENT,
                         None,
                     );
                     // Right
                     cx.scene.push_rect(
-                        RectF::new(box_x + box_size - bw, box_y, bw, box_size),
+                        RectF::new(snap_half(box_x + box_size - bw), box_y, bw, box_size),
                         border_color,
                         LAYER_CONTENT,
                         None,
