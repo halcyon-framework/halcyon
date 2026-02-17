@@ -35,7 +35,6 @@ use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 
 use super::disclosure_toggle::DisclosureToggle;
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::checkbox::{Checkbox, CheckboxEvent};
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::tabular_view::row::{RowId, RowProjection};
 use crate::widgets::tabular_view::tree_paint::{self, TreeRenderData};
@@ -63,7 +62,6 @@ fn snap_half(v: f32) -> f32 {
 pub(crate) struct TreeViewCore {
     pub(crate) hts: HierarchicalTabularSubstrate,
     pub(crate) tree_column_id: Option<ColumnId>,
-    pub(crate) selection_column_id: Option<ColumnId>,
     pub(crate) column_titles: HashMap<ColumnId, String>,
 }
 
@@ -109,12 +107,8 @@ pub struct TreeViewBody {
     first_sorted: usize,
     /// Viewport height from last layout.
     viewport_height: f32,
-    /// Checkbox child widget nodes keyed by stable node_id (INV-UI-IDENTITY-STABLE).
-    checkbox_nodes: HashMap<u64, crate::core::widget_tree::NodeId>,
     /// Disclosure toggle child widget nodes keyed by stable node_id (INV-UI-IDENTITY-STABLE).
     disclosure_nodes: HashMap<u64, crate::core::widget_tree::NodeId>,
-    /// Local selection state keyed by node_id (checkbox toggle target).
-    selected: Rc<RefCell<HashSet<u64>>>,
     /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
     #[cfg(debug_assertions)]
     paint_query_count: std::cell::Cell<usize>,
@@ -128,9 +122,7 @@ impl TreeViewBody {
             visible_rows: Vec::new(),
             first_sorted: 0,
             viewport_height: 0.0,
-            checkbox_nodes: HashMap::new(),
             disclosure_nodes: HashMap::new(),
-            selected: Rc::new(RefCell::new(HashSet::new())),
             #[cfg(debug_assertions)]
             paint_query_count: std::cell::Cell::new(0),
         }
@@ -172,85 +164,6 @@ impl Widget for TreeViewBody {
             .current_node()
             .expect("TreeViewBody must have current_node during layout");
         let visible_ids: HashSet<u64> = self.visible_rows.iter().map(|vr| vr.node_id).collect();
-
-        // --- Checkbox reconciliation ---
-        let has_sel_col = self.core.borrow().selection_column_id.is_some();
-
-        if has_sel_col {
-            // Remove stale checkbox nodes (INV-CHILD-BOUNDED).
-            let stale: Vec<u64> = self
-                .checkbox_nodes
-                .keys()
-                .filter(|id| !visible_ids.contains(id))
-                .copied()
-                .collect();
-            for id in stale {
-                if let Some(child_node) = self.checkbox_nodes.remove(&id) {
-                    cx.tree.remove_node(child_node);
-                }
-            }
-
-            // Selection column geometry for checkbox positioning.
-            let (sel_slot_x, sel_slot_w, box_size) = {
-                let core = self.core.borrow();
-                let sel_col_id = core.selection_column_id.unwrap();
-                let layout = core.hts.column_layout();
-                let slot = layout
-                    .get(sel_col_id)
-                    .expect("selection column must exist in geometry");
-                (slot.x, slot.width, cx.theme.geometry.checkbox.size)
-            };
-
-            let checkbox_constraints = Constraints::tight(Size::new(box_size, box_size));
-
-            for (i, vr) in self.visible_rows.iter().enumerate() {
-                let node_id = vr.node_id;
-                let should_be_checked = self.selected.borrow().contains(&node_id);
-
-                // Ensure checkbox exists; sync checked state if existing.
-                let child_node = if let Some(&existing) = self.checkbox_nodes.get(&node_id) {
-                    // Sync: conditional toggle if checkbox state diverges from selected.
-                    if let Some(n) = cx.tree.node_mut(existing) {
-                        if let Some(cb) = n.widget.as_any_mut().downcast_mut::<Checkbox>() {
-                            if cb.is_checked() != should_be_checked {
-                                cb.on_semantic_event(CheckboxEvent::Activate);
-                            }
-                        }
-                    }
-                    existing
-                } else {
-                    // Create new checkbox with correct initial state.
-                    let selected_rc = self.selected.clone();
-                    let cb =
-                        Checkbox::checked(should_be_checked).on_toggle_changed(move |checked| {
-                            let mut sel = selected_rc.borrow_mut();
-                            if checked {
-                                sel.insert(node_id);
-                            } else {
-                                sel.remove(&node_id);
-                            }
-                        });
-                    let key = Some(WidgetKey::U64(node_id << 1));
-                    let child = cx.tree.add_child(self_node_id, Box::new(cb), key, 0);
-                    self.checkbox_nodes.insert(node_id, child);
-                    child
-                };
-
-                // Layout checkbox (tight constraints = indicator size).
-                cx.layout_child(child_node, checkbox_constraints);
-
-                // Position: centered in selection column cell, content-local Y.
-                let bx = sel_slot_x + (sel_slot_w - box_size) / 2.0;
-                let by =
-                    (self.first_sorted + i) as f32 * row_height + (row_height - box_size) / 2.0;
-                cx.set_child_rect(child_node, RectF::new(bx, by, box_size, box_size));
-            }
-        } else {
-            // No selection column — remove all checkbox nodes.
-            for (_, child_node) in self.checkbox_nodes.drain() {
-                cx.tree.remove_node(child_node);
-            }
-        }
 
         // --- Disclosure toggle reconciliation ---
         let has_tree_col = self.core.borrow().tree_column_id.is_some();
@@ -446,7 +359,7 @@ impl Widget for TreeViewBody {
             }
         }
 
-        // --- Per-cell content (text labels only; disclosure + checkbox are child widgets) ---
+        // --- Per-cell content (text labels only; disclosure toggles are child widgets) ---
         let text_color = theme.colors.list.text;
         let text_padding = theme.list_geom.padding_x;
 
@@ -521,7 +434,7 @@ impl Widget for TreeViewBody {
                             .draw(&run, text_x, text_y, text_color, cx.scene);
                     }
                 } else {
-                    // --- Non-tree column: checkbox handled by child widget, data columns empty ---
+                    // --- Non-tree column: data columns empty ---
                 }
 
                 cx.scene.end_clip();
@@ -554,7 +467,7 @@ impl Widget for TreeViewBody {
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
-        // Disclosure toggles and checkboxes are real child widgets that handle
+        // Disclosure toggles are real child widgets that handle
         // their own events at Target phase. No manual event routing needed.
         false
     }
