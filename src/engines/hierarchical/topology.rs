@@ -285,6 +285,21 @@ impl HierarchicalRowTopology {
     /// 1. Reverse pass: determine last-child status for each node.
     /// 2. Forward pass: compute guide_masks top-down by inheriting parent mask.
     /// 3. Linear pass: compute stem_down from expanded + has_children.
+    ///
+    /// ## guide_mask bit semantics
+    ///
+    /// For node `i` at depth `D` with parent `p` at depth `D-1`:
+    ///
+    /// - Bits 0..D-2 (ancestor lanes): inherited from parent's mask.
+    ///   Bit `d` set means the ancestor at depth `d+1` is NOT the last child
+    ///   of the ancestor at depth `d` — draw vertical continuation at lane `d`.
+    ///
+    /// - Bit D-1 (parent connector lane): set if node `i` is NOT the last
+    ///   child of parent `p` — draw tee (├). Clear if node `i` IS the last
+    ///   child — draw elbow (└).
+    ///
+    /// The mask is inherited top-down: each child starts with its parent's mask
+    /// and adds bit `parent.depth` based on its OWN last-child status.
     fn compute_guide_caches(&mut self) {
         let n = self.nodes.len();
         if n == 0 {
@@ -294,6 +309,7 @@ impl HierarchicalRowTopology {
         }
 
         // Phase 1: Determine last-child status per node.
+        // Reverse pass: first node seen (in reverse) for each parent = last child.
         let mut is_last_child = vec![false; n];
         let mut seen_child_of: Vec<bool> = vec![false; n];
         let mut seen_root_group = false;
@@ -320,6 +336,9 @@ impl HierarchicalRowTopology {
         }
 
         // Phase 2: Compute guide masks top-down.
+        //
+        // Each child inherits parent's mask (ancestor continuation bits) and adds
+        // the parent-connector bit based on whether THIS CHILD is the last sibling.
         self.guide_masks.clear();
         self.guide_masks.resize(n, 0);
 
@@ -332,7 +351,7 @@ impl HierarchicalRowTopology {
                 None => 0,
                 Some(p) => {
                     let mut mask = self.guide_masks[p];
-                    if !is_last_child[p] {
+                    if !is_last_child[i] {
                         mask |= 1u64 << self.nodes[p].depth.min(63);
                     }
                     mask

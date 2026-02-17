@@ -17,8 +17,10 @@
 // This module is PURE computation: it reads tree state + row geometry and
 // produces segment rects. It does NOT access PaintSink directly.
 //
-// Guide rendering is a direct projection of topology bits (guide_mask, depth,
-// stem_down) to paint rects. No heuristics, no compensations, no phase logic.
+// Guide rendering is a two-phase process:
+// 1. Topology: compute RowGuideTopology from engine data (guide_mask, depth, stem_down).
+// 2. Geometry: emit TreeGuideSegment rects from the topology struct.
+// No inline inference during drawing. All guide decisions derive from explicit state.
 // =============================================================================
 
 use super::row::RowProjection;
@@ -33,22 +35,152 @@ pub trait TreeRenderData {
     fn depth(&self, row_index: usize) -> u32;
     /// Whether a row has children (for tree control zone detection).
     fn has_children(&self, row_index: usize) -> bool;
-    /// Guide mask: bit `d` set means "draw vertical continuation line at depth d".
+    /// Guide mask: bit semantics depend on row depth D:
+    ///   - Bits 0..D-2: ancestor continuation (set = draw │ at that lane).
+    ///   - Bit D-1: parent connector (set = ├ tee, clear = └ elbow).
     fn guide_mask(&self, row_index: usize) -> u64;
     /// Stem-down flag: true when node is expanded and has children.
     fn stem_down(&self, row_index: usize) -> bool;
 }
 
+// =============================================================================
+// Guide State Model — Canonical per-lane states
+// =============================================================================
+
+/// Per-lane guide state for a single row.
+///
+/// Determines the visual form at each depth lane in a tree guide column.
+/// This is the canonical intermediate representation: topology engine output
+/// (guide_mask, depth, stem_down) maps deterministically to these states,
+/// and the painter maps these states to geometric segments.
+/// No other inference path exists.
+///
+/// ## Visual primitives
+///
+/// | State        | Visual | Segments emitted                       |
+/// |--------------|--------|----------------------------------------|
+/// | Empty        | (none) | No segments                            |
+/// | Continuation | │      | Full-height vertical                   |
+/// | Tee          | ├      | Full-height vertical + horizontal stub |
+/// | Elbow        | └      | Half-height vertical + horizontal stub |
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaneState {
+    /// No guide mark at this lane.
+    /// The ancestor's sibling chain has ended (ancestor is last child).
+    Empty,
+    /// Full-height vertical continuation line (│).
+    /// The ancestor at depth `d+1` is NOT the last child of the ancestor
+    /// at depth `d` — the sibling chain continues past this row.
+    Continuation,
+    /// Tee junction (├): full-height vertical + horizontal connector.
+    /// This row is NOT the last sibling — parent connector with continuation.
+    /// Appears only at the parent lane (depth - 1).
+    Tee,
+    /// L-elbow (└): half-height vertical (top → mid) + horizontal connector.
+    /// This row IS the last sibling — parent connector terminates here.
+    /// Appears only at the parent lane (depth - 1).
+    Elbow,
+}
+
+/// Complete guide topology for a single visible row.
+///
+/// Pure function of tree structural state: (guide_mask, depth, stem_down).
+/// No viewport, scroll, or geometry dependence. Deterministic and
+/// identical for identical tree structure regardless of scroll position.
+///
+/// ## Lane mapping (for row at depth D)
+///
+/// | Lane index | Lane role           | Possible states         |
+/// |------------|---------------------|-------------------------|
+/// | 0..D-2     | Ancestor continuation | Empty, Continuation   |
+/// | D-1        | Parent connector    | Tee, Elbow              |
+///
+/// ## Exhaustive row forms
+///
+/// | Row structural state              | Parent lane | Ancestor lanes            | Stem  |
+/// |-----------------------------------|-------------|---------------------------|-------|
+/// | Root (depth 0)                    | —           | —                         | if expanded w/ children |
+/// | Middle sibling                    | Tee         | per-ancestor last-child   | if expanded w/ children |
+/// | Last sibling                      | Elbow       | per-ancestor last-child   | if expanded w/ children |
+/// | Only child (= last sibling)       | Elbow       | per-ancestor last-child   | if expanded w/ children |
+/// | Collapsed parent                  | Tee/Elbow   | per-ancestor last-child   | false |
+/// | Expanded parent with children     | Tee/Elbow   | per-ancestor last-child   | true  |
+/// | Leaf under non-last ancestor      | Tee/Elbow   | has Continuation(s)       | false |
+/// | Leaf under all-last ancestors     | Tee/Elbow   | all Empty                 | false |
+/// | Deep nested continuation          | Tee/Elbow   | mix of Continuation/Empty | depends |
+pub struct RowGuideTopology {
+    /// Lane states for depths 0..depth.
+    /// Only indices `0..depth` are valid; remaining entries are Empty.
+    /// Lanes 0..depth-2 are ancestor continuation lanes (Empty or Continuation).
+    /// Lane depth-1 is the parent connector lane (Tee or Elbow).
+    pub lanes: [LaneState; 64],
+    /// Row depth (= number of active lanes).
+    pub depth: u32,
+    /// Whether to draw stem-down at own depth level.
+    /// True when node is expanded and has children.
+    pub stem_down: bool,
+}
+
+impl RowGuideTopology {
+    /// Compute guide topology from engine-provided structural data.
+    ///
+    /// Pure mapping: (guide_mask, depth, stem_down) → topology.
+    ///
+    /// guide_mask bit semantics (from topology engine):
+    /// - Bits 0..depth-2: ancestor continuation (bit set = Continuation).
+    /// - Bit depth-1: parent connector (bit set = Tee, clear = Elbow).
+    pub fn from_row_data(guide_mask: u64, depth: u32, stem_down: bool) -> Self {
+        let mut lanes = [LaneState::Empty; 64];
+
+        if depth > 0 {
+            let parent_lane = (depth - 1) as usize;
+
+            // Ancestor lanes: 0..depth-2 — continuation or empty.
+            for d in 0..parent_lane {
+                if guide_mask & (1u64 << d.min(63)) != 0 {
+                    lanes[d] = LaneState::Continuation;
+                }
+            }
+
+            // Parent lane: depth-1 — tee or elbow.
+            if guide_mask & (1u64 << parent_lane.min(63)) != 0 {
+                lanes[parent_lane] = LaneState::Tee;
+            } else {
+                lanes[parent_lane] = LaneState::Elbow;
+            }
+        }
+
+        Self {
+            lanes,
+            depth,
+            stem_down,
+        }
+    }
+}
+
+// =============================================================================
+// Guide Segment Types (rendering primitives)
+// =============================================================================
+
 /// Kind of tree guide line segment.
+///
+/// These are the rendering-layer primitives emitted by the guide painter.
+/// Each LaneState decomposes into one or more of these:
+///
+/// | LaneState    | Segments emitted                          |
+/// |--------------|-------------------------------------------|
+/// | Empty        | (none)                                    |
+/// | Continuation | 1× Continuation                          |
+/// | Tee          | 1× Continuation + 1× ElbowHorizontal     |
+/// | Elbow        | 1× ElbowVertical + 1× ElbowHorizontal    |
+/// | (stem_down)  | 1× StemDown                               |
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TreeGuideKind {
     /// Vertical continuation line (full row height at ancestor depth).
-    /// Bit `d` in guide_mask → continuation at depth d.
     Continuation,
     /// Vertical part of elbow connector (top of row to row center).
-    /// Drawn at depth-1 when guide_mask does NOT already cover that depth.
     ElbowVertical,
-    /// Horizontal part of elbow connector (from parent line to content start).
+    /// Horizontal part of connector (from lane center to child indent).
     ElbowHorizontal,
     /// Vertical stem extending down from expanded node (center to bottom).
     StemDown,
@@ -63,11 +195,18 @@ pub struct TreeGuideSegment {
     pub kind: TreeGuideKind,
 }
 
+// =============================================================================
+// Guide Emission — topology-driven segment generation
+// =============================================================================
+
 /// Emit tree guide segments for all realized rows.
 ///
-/// Pure topology → paint mapping. For each row, reads guide_mask/depth/stem_down
-/// and emits the corresponding line segments. No allocations — the caller decides
-/// whether to collect or push directly to PaintSink.
+/// Two-phase process per row:
+/// 1. Compute `RowGuideTopology` from engine data (guide_mask, depth, stem_down).
+/// 2. Emit `TreeGuideSegment` rects strictly from the topology struct.
+///
+/// No inline inference during drawing. All guide decisions derive from
+/// the explicit LaneState values in RowGuideTopology.
 ///
 /// # Arguments
 /// * `realized_rows` - Currently realized row projections.
@@ -92,55 +231,70 @@ pub fn emit_tree_guide_segments<F>(
 
     for row in realized_rows {
         let row_index = row.row_index;
-        let depth = tree_data.depth(row_index);
-        let mask = tree_data.guide_mask(row_index);
-        let stem = tree_data.stem_down(row_index);
 
+        // Phase 1: Compute topology from engine data.
+        let topo = RowGuideTopology::from_row_data(
+            tree_data.guide_mask(row_index),
+            tree_data.depth(row_index),
+            tree_data.stem_down(row_index),
+        );
+
+        // Phase 2: Emit segments strictly from topology.
         let row_top = row.y_offset + viewport_y;
         let row_h = row.height;
         let mid_y = row_top + row_h * 0.5;
 
-        // 1. Continuations: for every bit d set in mask, full-height vertical at depth d.
-        if mask != 0 {
-            let mut remaining = mask;
-            while remaining != 0 {
-                let d = remaining.trailing_zeros();
-                let cx = center_x(first_col_x, indent_step, d);
-                emit(TreeGuideSegment {
-                    rect: RectF::new(cx - half_lw, row_top, line_width, row_h),
-                    kind: TreeGuideKind::Continuation,
-                });
-                remaining &= remaining - 1;
+        for d in 0..topo.depth {
+            let du = d as usize;
+            match topo.lanes[du] {
+                LaneState::Empty => {}
+                LaneState::Continuation => {
+                    let cx = center_x(first_col_x, indent_step, d);
+                    emit(TreeGuideSegment {
+                        rect: RectF::new(cx - half_lw, row_top, line_width, row_h),
+                        kind: TreeGuideKind::Continuation,
+                    });
+                }
+                LaneState::Tee => {
+                    let cx = center_x(first_col_x, indent_step, d);
+                    // Tee vertical: full-height continuation at parent lane.
+                    emit(TreeGuideSegment {
+                        rect: RectF::new(cx - half_lw, row_top, line_width, row_h),
+                        kind: TreeGuideKind::Continuation,
+                    });
+                    // Tee horizontal: connector from lane center to child indent.
+                    let child_indent_x = first_col_x + topo.depth as f32 * indent_step;
+                    let horiz_width = child_indent_x - cx;
+                    if horiz_width > 0.0 {
+                        emit(TreeGuideSegment {
+                            rect: RectF::new(cx, mid_y - half_lw, horiz_width, line_width),
+                            kind: TreeGuideKind::ElbowHorizontal,
+                        });
+                    }
+                }
+                LaneState::Elbow => {
+                    let cx = center_x(first_col_x, indent_step, d);
+                    // Elbow vertical: half-height (top → mid).
+                    emit(TreeGuideSegment {
+                        rect: RectF::new(cx - half_lw, row_top, line_width, row_h * 0.5),
+                        kind: TreeGuideKind::ElbowVertical,
+                    });
+                    // Elbow horizontal: connector from lane center to child indent.
+                    let child_indent_x = first_col_x + topo.depth as f32 * indent_step;
+                    let horiz_width = child_indent_x - cx;
+                    if horiz_width > 0.0 {
+                        emit(TreeGuideSegment {
+                            rect: RectF::new(cx, mid_y - half_lw, horiz_width, line_width),
+                            kind: TreeGuideKind::ElbowHorizontal,
+                        });
+                    }
+                }
             }
         }
 
-        // 2. Elbow: non-root rows (depth > 0).
-        if depth > 0 {
-            let parent_depth = depth - 1;
-            let parent_cx = center_x(first_col_x, indent_step, parent_depth);
-            let child_indent_x = first_col_x + depth as f32 * indent_step;
-
-            // Vertical part: row_top → mid_y, ONLY if continuation bit for parent_depth is NOT set.
-            if mask & (1u64 << parent_depth.min(63)) == 0 {
-                emit(TreeGuideSegment {
-                    rect: RectF::new(parent_cx - half_lw, row_top, line_width, row_h * 0.5),
-                    kind: TreeGuideKind::ElbowVertical,
-                });
-            }
-
-            // Horizontal part: always, from parent_center_x → child_indent_x at mid_y.
-            let horiz_width = child_indent_x - parent_cx;
-            if horiz_width > 0.0 {
-                emit(TreeGuideSegment {
-                    rect: RectF::new(parent_cx, mid_y - half_lw, horiz_width, line_width),
-                    kind: TreeGuideKind::ElbowHorizontal,
-                });
-            }
-        }
-
-        // 3. Stem down: expanded node, vertical from mid_y → row_bottom at own depth.
-        if stem {
-            let cx = center_x(first_col_x, indent_step, depth);
+        // Stem down at own depth level (expanded parent with children).
+        if topo.stem_down {
+            let cx = center_x(first_col_x, indent_step, topo.depth);
             emit(TreeGuideSegment {
                 rect: RectF::new(cx - half_lw, mid_y, line_width, row_h * 0.5),
                 kind: TreeGuideKind::StemDown,
