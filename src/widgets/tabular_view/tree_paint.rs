@@ -227,7 +227,7 @@ pub fn emit_tree_guide_segments<F>(
 ) where
     F: FnMut(TreeGuideSegment),
 {
-    const GUIDE_ICON_GAP: f32 = 2.0;
+    const GUIDE_TO_ICON_GAP: f32 = 1.0;
 
     let half_lw = line_width * 0.5;
 
@@ -246,10 +246,9 @@ pub fn emit_tree_guide_segments<F>(
         let row_h = row.height;
         let mid_y = row_top + row_h * 0.5;
 
-        // Derive disclosure box half-width from row height (same formula as DisclosureToggle).
-        let raw = (row_h * 0.5).floor().clamp(9.0, 13.0);
-        let box_size = if raw as i32 % 2 == 0 { raw - 1.0 } else { raw };
-        let box_half = box_size * 0.5;
+        // Icon x position (same formula as body.rs tree column painting).
+        let icon_x = first_col_x + (topo.depth as f32 + 1.0) * indent_step;
+        let termination_x = icon_x - GUIDE_TO_ICON_GAP;
 
         for d in 0..topo.depth {
             let du = d as usize;
@@ -269,9 +268,7 @@ pub fn emit_tree_guide_segments<F>(
                         rect: RectF::new(cx - half_lw, row_top, line_width, row_h),
                         kind: TreeGuideKind::Continuation,
                     });
-                    // Tee horizontal: connector from lane center to disclosure box edge.
-                    let disclosure_center_x = center_x(first_col_x, indent_step, topo.depth);
-                    let termination_x = disclosure_center_x - box_half - GUIDE_ICON_GAP;
+                    // Tee horizontal: connector from lane center to icon edge.
                     let horiz_width = (termination_x - cx).max(0.0);
                     if horiz_width > 0.0 {
                         emit(TreeGuideSegment {
@@ -287,9 +284,7 @@ pub fn emit_tree_guide_segments<F>(
                         rect: RectF::new(cx - half_lw, row_top, line_width, row_h * 0.5),
                         kind: TreeGuideKind::ElbowVertical,
                     });
-                    // Elbow horizontal: connector from lane center to disclosure box edge.
-                    let disclosure_center_x = center_x(first_col_x, indent_step, topo.depth);
-                    let termination_x = disclosure_center_x - box_half - GUIDE_ICON_GAP;
+                    // Elbow horizontal: connector from lane center to icon edge.
                     let horiz_width = (termination_x - cx).max(0.0);
                     if horiz_width > 0.0 {
                         emit(TreeGuideSegment {
@@ -307,15 +302,6 @@ pub fn emit_tree_guide_segments<F>(
             emit(TreeGuideSegment {
                 rect: RectF::new(cx - half_lw, mid_y, line_width, row_h * 0.5),
                 kind: TreeGuideKind::StemDown,
-            });
-        }
-
-        // Depth-0 leaf anchor: subtle vertical tick for root-level leaves.
-        if topo.depth == 0 && !topo.stem_down {
-            let cx = center_x(first_col_x, indent_step, 0);
-            emit(TreeGuideSegment {
-                rect: RectF::new(cx - half_lw, row_top + row_h * 0.3, line_width, row_h * 0.4),
-                kind: TreeGuideKind::Continuation,
             });
         }
     }
