@@ -272,8 +272,17 @@ impl Widget for TreeViewBody {
         let mut clip_depth: i32 = 0;
 
         // Background (matches ListView row_background).
-        cx.scene
-            .push_rect(rect, theme.colors.list.row_background, LAYER_CONTENT, None);
+        // z_index below LAYER_CONTENT: background must draw before per-cell icon rects
+        // regardless of clip_hash ordering. Background uses the viewport clip; icons use
+        // per-cell clips (different clip_hash). Within the same z_layer, batches sort by
+        // clip_hash (u64), and the per-cell hash changes every scroll tick. A lower z_layer
+        // guarantees the background batch always completes before any LAYER_CONTENT batch.
+        cx.scene.push_rect(
+            rect,
+            theme.colors.list.row_background,
+            LAYER_CONTENT - 1,
+            None,
+        );
 
         if self.visible_rows.is_empty() {
             return;
