@@ -227,7 +227,7 @@ pub fn emit_tree_guide_segments<F>(
 ) where
     F: FnMut(TreeGuideSegment),
 {
-    const GUIDE_TO_ICON_GAP: f32 = 1.0;
+    const GUIDE_TO_NODE_GAP: f32 = 1.0;
 
     let half_lw = line_width * 0.5;
 
@@ -246,9 +246,18 @@ pub fn emit_tree_guide_segments<F>(
         let row_h = row.height;
         let mid_y = row_top + row_h * 0.5;
 
-        // Icon x position (same formula as body.rs tree column painting).
-        let icon_x = first_col_x + (topo.depth as f32 + 1.0) * indent_step;
-        let termination_x = icon_x - GUIDE_TO_ICON_GAP;
+        // Per-row termination: disclosure box edge for toggle rows, icon edge for leaves.
+        let termination_x = if tree_data.has_children(row_index) {
+            // Disclosure box: derive size from row height (same formula as DisclosureToggle).
+            let raw = (row_h * 0.5).floor().clamp(9.0, 13.0);
+            let box_size = if raw as i32 % 2 == 0 { raw - 1.0 } else { raw };
+            let disclosure_center = center_x(first_col_x, indent_step, topo.depth);
+            disclosure_center - box_size * 0.5 - GUIDE_TO_NODE_GAP
+        } else {
+            // Leaf: icon left edge (same formula as body.rs tree column painting).
+            let icon_x = first_col_x + (topo.depth as f32 + 1.0) * indent_step;
+            icon_x - GUIDE_TO_NODE_GAP
+        };
 
         for d in 0..topo.depth {
             let du = d as usize;

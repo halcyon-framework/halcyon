@@ -78,7 +78,7 @@ impl Widget for DisclosureToggle {
         let by = (rect.y + (rect.height - box_size) * 0.5).floor();
 
         // Solid background fill to mask guide lines underneath.
-        let bg_color = cx.theme.colors.surfaces.content;
+        let bg_color = cx.theme.colors.list.row_background;
         cx.scene.push_rect(
             RectF::new(bx, by, box_size, box_size),
             bg_color,
