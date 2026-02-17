@@ -337,7 +337,10 @@ impl Widget for TreeViewBody {
                 clip_depth += 1;
             }
 
-            let guide_color = theme.colors.borders.subtle;
+            let guide_color = tree_paint::compute_guide_color(
+                theme.colors.list.row_background,
+                theme.colors.list.text,
+            );
             let guide_rects: Vec<RectF> = tree_paint::build_tree_guide_rects(
                 &row_projections,
                 &self.visible_rows,

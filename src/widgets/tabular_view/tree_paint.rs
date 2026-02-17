@@ -25,6 +25,7 @@
 
 use super::row::RowProjection;
 use crate::core::math::RectF;
+use crate::core::paint::Color;
 
 /// Trait providing tree metadata for paint and hit-test operations.
 ///
@@ -386,10 +387,25 @@ pub fn emit_tree_guide_segments<F>(
     }
 }
 
+/// Compute guide color as a linear blend of row background and text.
+///
+/// Produces a subtle but readable guide color at 35% text / 65% background.
+#[inline]
+pub fn compute_guide_color(bg: Color, fg: Color) -> Color {
+    let t = 0.35_f32;
+    Color {
+        r: bg.r + (fg.r - bg.r) * t,
+        g: bg.g + (fg.g - bg.g) * t,
+        b: bg.b + (fg.b - bg.b) * t,
+        a: 1.0,
+    }
+}
+
 /// Collect tree guide rects for all realized rows into a Vec.
 ///
-/// Identical geometry to `emit_tree_guide_segments` but returns rects instead of
-/// calling a callback. Used by single-mesh guide rendering (push_rect_mesh).
+/// Identical topology to `emit_tree_guide_segments` but converts each segment
+/// into tight dashed rects (1px ON, 1px OFF). Used by single-mesh guide
+/// rendering (push_rect_mesh).
 ///
 /// # Arguments
 /// * `realized_rows` - Currently realized row projections.
@@ -415,7 +431,35 @@ pub fn build_tree_guide_rects(
         line_width,
         viewport_y,
         |seg| {
-            rects.push(seg.rect);
+            let r = seg.rect;
+            match seg.kind {
+                TreeGuideKind::Continuation
+                | TreeGuideKind::ElbowVertical
+                | TreeGuideKind::StemDown => {
+                    // Vertical dash: 1px ON, 1px OFF.
+                    // Phase anchored to content-local Y (subtract viewport_y) for scroll stability.
+                    let phase_y = (r.y - viewport_y).floor() as i32;
+                    let h = r.height.floor() as i32;
+                    let x = r.x.floor();
+                    for dy in 0..h {
+                        if (phase_y + dy).rem_euclid(2) == 0 {
+                            rects.push(RectF::new(x, r.y + dy as f32, line_width, 1.0));
+                        }
+                    }
+                }
+                TreeGuideKind::ElbowHorizontal => {
+                    // Horizontal dash: 1px ON, 1px OFF.
+                    // Phase anchored to segment start X (content-local, scroll-stable).
+                    let phase_x = r.x.floor() as i32;
+                    let w = r.width.floor() as i32;
+                    let y = r.y.floor();
+                    for dx in 0..w {
+                        if (phase_x + dx).rem_euclid(2) == 0 {
+                            rects.push(RectF::new(r.x + dx as f32, y, 1.0, line_width));
+                        }
+                    }
+                }
+            }
         },
     );
     rects
