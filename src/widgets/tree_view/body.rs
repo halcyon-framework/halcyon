@@ -321,7 +321,7 @@ impl Widget for TreeViewBody {
 
                 // Position: in tree column at indent offset, content-local Y.
                 let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                let bx = tree_slot_x + indent;
+                let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
                 let by = (self.first_sorted + i) as f32 * row_height;
                 cx.set_child_rect(
                     child_node,
@@ -467,9 +467,53 @@ impl Widget for TreeViewBody {
                 }
 
                 if tree_slot.map_or(false, |s| s.column_id == slot.column_id) {
-                    // --- Tree column: text label (disclosure handled by child widget) ---
-                    let text_x = cell_x + indent + TREE_INDENT_STEP + text_padding;
-                    let max_w = slot.width - indent - TREE_INDENT_STEP - text_padding;
+                    // --- Tree column: icon + text label (disclosure handled by child widget) ---
+                    let icon_size = (row_height * 0.55).floor().clamp(10.0, 14.0);
+                    let icon_gap = 3.0_f32;
+                    let icon_x = cell_x + indent + TREE_INDENT_STEP;
+                    let icon_y = row_y + (row_height - icon_size) / 2.0;
+
+                    if vr.has_children {
+                        // Folder icon: filled tab + body (2 rects).
+                        let tab_w = (icon_size * 0.4).floor();
+                        let tab_h = (icon_size * 0.15).floor().max(2.0);
+                        cx.scene.push_rect(
+                            RectF::new(icon_x, icon_y, tab_w, tab_h),
+                            text_color,
+                            LAYER_CONTENT,
+                            None,
+                        );
+                        cx.scene.push_rect(
+                            RectF::new(icon_x, icon_y + tab_h, icon_size, icon_size - tab_h),
+                            text_color,
+                            LAYER_CONTENT,
+                            None,
+                        );
+                    } else {
+                        // File icon: page silhouette with folded corner (2 rects).
+                        let fold = (icon_size * 0.25).floor().max(2.0);
+                        cx.scene.push_rect(
+                            RectF::new(icon_x, icon_y, icon_size - fold, fold),
+                            text_color,
+                            LAYER_CONTENT,
+                            None,
+                        );
+                        cx.scene.push_rect(
+                            RectF::new(icon_x, icon_y + fold, icon_size, icon_size - fold),
+                            text_color,
+                            LAYER_CONTENT,
+                            None,
+                        );
+                    }
+
+                    let text_x =
+                        cell_x + indent + TREE_INDENT_STEP + icon_size + icon_gap + text_padding;
+                    let max_w = slot.width
+                        - indent
+                        - TREE_INDENT_STEP
+                        - icon_size
+                        - icon_gap
+                        - text_padding;
                     if max_w > 0.0 && !vr.label.is_empty() {
                         let run = cx.text_engine.shape(&vr.label, font_size);
                         let text_y = row_y + (row_height - run.height) / 2.0;

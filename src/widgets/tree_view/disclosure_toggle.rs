@@ -70,7 +70,7 @@ impl Widget for DisclosureToggle {
         let color = cx.theme.colors.list.text;
 
         // Derive box size from row height; force odd for centered + sign.
-        let raw = (rect.height * 0.4).floor().max(7.0);
+        let raw = (rect.height * 0.5).floor().clamp(9.0, 13.0);
         let box_size = if raw as i32 % 2 == 0 { raw - 1.0 } else { raw };
 
         // Center box in widget rect, snap to integer grid for crisp 1px borders.
