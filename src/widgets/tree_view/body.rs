@@ -271,16 +271,13 @@ impl Widget for TreeViewBody {
         #[cfg(debug_assertions)]
         let mut clip_depth: i32 = 0;
 
-        // Background (matches ListView row_background).
-        // z_index below LAYER_CONTENT: background must draw before per-cell icon rects
-        // regardless of clip_hash ordering. Background uses the viewport clip; icons use
-        // per-cell clips (different clip_hash). Within the same z_layer, batches sort by
-        // clip_hash (u64), and the per-cell hash changes every scroll tick. A lower z_layer
-        // guarantees the background batch always completes before any LAYER_CONTENT batch.
+        // Background at LAYER_CONTENT - 2: must draw before guides (LAYER_CONTENT - 1)
+        // and content (LAYER_CONTENT). Lower z_layer guarantees ordering regardless of
+        // clip_hash variance across scroll ticks.
         cx.scene.push_rect(
             rect,
             theme.colors.list.row_background,
-            LAYER_CONTENT - 1,
+            LAYER_CONTENT - 2,
             None,
         );
 
@@ -352,8 +349,10 @@ impl Widget for TreeViewBody {
             .into_iter()
             .map(|r| RectF::new(snap_half(r.x), r.y, r.width, r.height))
             .collect();
+            // Guide mesh at LAYER_CONTENT - 1: above background, below disclosure
+            // toggles and icons (LAYER_CONTENT). Toggles must render above guides.
             cx.scene
-                .push_rect_mesh(&guide_rects, guide_color, LAYER_CONTENT);
+                .push_rect_mesh(&guide_rects, guide_color, LAYER_CONTENT - 1);
 
             cx.scene.end_clip();
             #[cfg(debug_assertions)]

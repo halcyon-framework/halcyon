@@ -262,9 +262,9 @@ pub fn emit_tree_guide_segments<F>(
                         rect: RectF::new(cx - half_lw, row_top, line_width, row_h),
                         kind: TreeGuideKind::Continuation,
                     });
-                    // Tee horizontal: connector from lane center to child indent.
-                    let child_indent_x = first_col_x + topo.depth as f32 * indent_step;
-                    let horiz_width = child_indent_x - cx;
+                    // Tee horizontal: connector from lane center to disclosure center.
+                    let disclosure_center_x = center_x(first_col_x, indent_step, topo.depth);
+                    let horiz_width = disclosure_center_x - cx;
                     if horiz_width > 0.0 {
                         emit(TreeGuideSegment {
                             rect: RectF::new(cx, mid_y - half_lw, horiz_width, line_width),
@@ -279,9 +279,9 @@ pub fn emit_tree_guide_segments<F>(
                         rect: RectF::new(cx - half_lw, row_top, line_width, row_h * 0.5),
                         kind: TreeGuideKind::ElbowVertical,
                     });
-                    // Elbow horizontal: connector from lane center to child indent.
-                    let child_indent_x = first_col_x + topo.depth as f32 * indent_step;
-                    let horiz_width = child_indent_x - cx;
+                    // Elbow horizontal: connector from lane center to disclosure center.
+                    let disclosure_center_x = center_x(first_col_x, indent_step, topo.depth);
+                    let horiz_width = disclosure_center_x - cx;
                     if horiz_width > 0.0 {
                         emit(TreeGuideSegment {
                             rect: RectF::new(cx, mid_y - half_lw, horiz_width, line_width),

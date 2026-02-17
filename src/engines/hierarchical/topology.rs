@@ -203,9 +203,15 @@ impl HierarchicalRowTopology {
         self.nodes.get(row_index)
     }
 
-    /// Get tree depth for a row.
+    /// Get tree depth for a row (effective depth with root omission).
+    ///
+    /// Root's children report depth 0 (not stored depth 1).
+    /// All other nodes report stored_depth - 1.
+    /// Root itself (depth 0) saturates to 0 (excluded from rendering anyway).
     pub(crate) fn depth(&self, row_index: usize) -> u32 {
-        self.nodes.get(row_index).map_or(0, |n| n.depth)
+        self.nodes
+            .get(row_index)
+            .map_or(0, |n| n.depth.saturating_sub(1))
     }
 
     /// Check if a row is expanded.
@@ -218,12 +224,15 @@ impl HierarchicalRowTopology {
         self.nodes.get(row_index).map_or(false, |n| n.has_children)
     }
 
-    /// Get the guide mask for a row.
+    /// Get the guide mask for a row (shifted for root omission).
     ///
-    /// Bit `d` set means "draw vertical continuation line at depth d".
+    /// Bit `d` set means "draw vertical continuation line at effective depth d".
+    /// Internally, masks are computed with stored depths. The root-level bit
+    /// (bit 0) is dropped by right-shifting, aligning remaining bits with
+    /// effective depths (stored_depth - 1).
     /// Returns 0 for inactive/out-of-range indices.
     pub(crate) fn guide_mask(&self, row_index: usize) -> u64 {
-        self.guide_masks.get(row_index).copied().unwrap_or(0)
+        self.guide_masks.get(row_index).copied().unwrap_or(0) >> 1
     }
 
     /// Get the stem-down flag for a row.
@@ -266,11 +275,16 @@ impl HierarchicalRowTopology {
     /// Compute visible row indices and guide caches from current expansion state.
     ///
     /// A row is visible if all ancestors up to root are expanded.
+    /// Root nodes (parent_index == None) are excluded — they are structural
+    /// anchors only and must never appear in visible_rows.
     /// Also computes guide_masks and stem_down_flags (O(n) total).
     fn compute_visible_indices(&mut self, row_count: usize) {
         self.visible_indices.clear();
         let limit = row_count.min(self.nodes.len());
         for i in 0..limit {
+            if self.nodes[i].parent_index.is_none() {
+                continue; // Root nodes are structural-only, never rendered.
+            }
             if self.is_row_visible(i) {
                 self.visible_indices.push(i);
             }
