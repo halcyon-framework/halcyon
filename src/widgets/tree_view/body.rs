@@ -384,7 +384,7 @@ impl Widget for TreeViewBody {
                 if tree_slot.map_or(false, |s| s.column_id == slot.column_id) {
                     // --- Tree column: icon + text label (disclosure handled by child widget) ---
                     let icon_size = (row_height * 0.55).floor().clamp(10.0, 14.0);
-                    let icon_gap = 3.0_f32;
+                    let icon_gap = 2.0_f32;
                     let icon_x = cell_x + indent + TREE_INDENT_STEP;
                     let icon_y = row_y + (row_height - icon_size) / 2.0;
 
