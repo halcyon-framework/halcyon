@@ -149,6 +149,41 @@ pub fn emit_tree_guide_segments<F>(
     }
 }
 
+/// Collect tree guide rects for all realized rows into a Vec.
+///
+/// Identical geometry to `emit_tree_guide_segments` but returns rects instead of
+/// calling a callback. Used by single-mesh guide rendering (push_rect_mesh).
+///
+/// # Arguments
+/// * `realized_rows` - Currently realized row projections.
+/// * `tree_data` - Engine-provided tree render metadata.
+/// * `first_col_x` - X position of the first visible column (before indentation).
+/// * `indent_step` - Pixels per depth level (TREE_INDENT_STEP).
+/// * `line_width` - Width of guide lines in pixels.
+/// * `viewport_y` - Y offset of body viewport (header height).
+pub fn build_tree_guide_rects(
+    realized_rows: &[RowProjection],
+    tree_data: &dyn TreeRenderData,
+    first_col_x: f32,
+    indent_step: f32,
+    line_width: f32,
+    viewport_y: f32,
+) -> Vec<RectF> {
+    let mut rects = Vec::new();
+    emit_tree_guide_segments(
+        realized_rows,
+        tree_data,
+        first_col_x,
+        indent_step,
+        line_width,
+        viewport_y,
+        |seg| {
+            rects.push(seg.rect);
+        },
+    );
+    rects
+}
+
 /// Compute center x position for a given depth level.
 ///
 /// center_x(d) = first_col_x + d * indent_step + indent_step / 2

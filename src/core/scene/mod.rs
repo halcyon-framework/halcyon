@@ -1801,6 +1801,48 @@ impl SceneBuilder {
         }));
     }
 
+    /// Push multiple rects as a single PathMesh (one GPU draw call).
+    ///
+    /// Each rect becomes 4 vertices + 6 indices (2 triangles) in a combined mesh.
+    /// The mesh is submitted as a single PathNode through the existing path pipeline.
+    pub fn push_rect_mesh(&mut self, rects: &[RectF], color: Color, z_index: ZIndex) {
+        if rects.is_empty() {
+            return;
+        }
+        let mut vertices = Vec::with_capacity(rects.len() * 4);
+        let mut indices = Vec::with_capacity(rects.len() * 6);
+        let r0 = &rects[0];
+        let mut min_x = r0.x;
+        let mut min_y = r0.y;
+        let mut max_x = r0.x + r0.width;
+        let mut max_y = r0.y + r0.height;
+        for (i, r) in rects.iter().enumerate() {
+            let base = (i * 4) as u32;
+            vertices.push([r.x, r.y]);
+            vertices.push([r.x + r.width, r.y]);
+            vertices.push([r.x + r.width, r.y + r.height]);
+            vertices.push([r.x, r.y + r.height]);
+            indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            min_x = min_x.min(r.x);
+            min_y = min_y.min(r.y);
+            max_x = max_x.max(r.x + r.width);
+            max_y = max_y.max(r.y + r.height);
+        }
+        let bounds = RectF::new(min_x, min_y, max_x - min_x, max_y - min_y);
+        let mesh = crate::renderer::path::PathMesh {
+            vertices,
+            indices,
+            bounds,
+        };
+        self.push_path_with_mesh(
+            crate::renderer::path::Path::new(),
+            mesh,
+            color,
+            z_index,
+            None,
+        );
+    }
+
     /// DEBUG: Print per-frame primitive counts and callsites.
     /// Call this before build() to see what was pushed this frame.
     #[cfg(debug_assertions)]
@@ -2038,6 +2080,10 @@ impl PaintSink for SceneBuilder {
             z_index,
             key,
         );
+    }
+
+    fn push_rect_mesh(&mut self, rects: &[RectF], color: paint::Color, z_index: paint::ZIndex) {
+        self.push_rect_mesh(rects, color.into(), z_index);
     }
 
     fn push_text_with_backgrounds(

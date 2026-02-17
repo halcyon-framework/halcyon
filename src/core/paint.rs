@@ -316,6 +316,20 @@ pub trait PaintSink {
     );
 
     // ========================================================================
+    // Batched Drawing
+    // ========================================================================
+
+    /// Push multiple rects as a single batched draw call.
+    ///
+    /// Default implementation falls back to per-rect `push_rect` calls.
+    /// SceneBuilder overrides this to emit a single PathMesh for all rects.
+    fn push_rect_mesh(&mut self, rects: &[RectF], color: Color, z_index: ZIndex) {
+        for r in rects {
+            self.push_rect(*r, color, z_index, None);
+        }
+    }
+
+    // ========================================================================
     // Text Drawing
     // ========================================================================
 

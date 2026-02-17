@@ -1289,6 +1289,7 @@ impl Batcher {
     /// RFC-R-004 Stage 13: Assigns clip_id based on current clip stack state.
     /// RFC-R-004 Stage 18: Assigns insertion_order for deterministic sorting.
     /// RFC-R-004 Stage 19: Ensures bounds is synced from mesh.
+    /// RFC-HAL-086: Applies current scroll offset to transform (same as rects).
     pub fn add_path(&mut self, mut path_draw: PathDraw, z_index: ZIndex) {
         // Assign clip_id from current clip state
         path_draw.clip_id = self.get_or_create_path_clip_id();
@@ -1296,8 +1297,24 @@ impl Batcher {
         path_draw.z_index = z_index;
         path_draw.insertion_order = self.next_path_order;
         self.next_path_order += 1;
-        // Stage 19: Ensure bounds is synced from mesh (defensive, constructor already sets this)
-        path_draw.bounds = path_draw.mesh.bounds;
+        // RFC-HAL-086: Apply scroll offset to path transform.
+        // Rects shift by -offset via apply_scroll_to_rect(); paths must do the same
+        // via the affine transform translation components [m02, m12].
+        // Clip rects are already in scroll-adjusted space (push_clip applies scroll),
+        // so path vertices must also be in scroll-adjusted space for correct clipping.
+        let (scroll_x, scroll_y) = self.current_scroll_offset;
+        if scroll_x != 0.0 || scroll_y != 0.0 {
+            path_draw.transform[2] -= scroll_x;
+            path_draw.transform[5] -= scroll_y;
+        }
+        // Stage 19: Bounds in scroll-adjusted space (matches transform).
+        let mesh_bounds = path_draw.mesh.bounds;
+        path_draw.bounds = RectF::new(
+            mesh_bounds.x - scroll_x,
+            mesh_bounds.y - scroll_y,
+            mesh_bounds.width,
+            mesh_bounds.height,
+        );
         // RFC-HAL-081A: scene_key is now required at PathDraw construction (typed SceneKey)
         self.path_draws.push(path_draw);
     }

@@ -332,25 +332,19 @@ impl Widget for TreeViewBody {
             }
 
             let guide_color = theme.colors.borders.subtle;
-            tree_paint::emit_tree_guide_segments(
+            let guide_rects: Vec<RectF> = tree_paint::build_tree_guide_rects(
                 &row_projections,
                 &self.visible_rows,
                 tree_col_x,
                 TREE_INDENT_STEP,
                 GUIDE_LINE_WIDTH,
                 rect.y,
-                |segment| {
-                    let r = segment.rect;
-                    // Guide lines: snap X to half-pixel for crisp 1px vertical lines.
-                    // Do NOT snap Y or height (avoids zero-out of thin segments).
-                    cx.scene.push_rect(
-                        RectF::new(snap_half(r.x), r.y, r.width, r.height),
-                        guide_color,
-                        LAYER_CONTENT,
-                        None,
-                    );
-                },
-            );
+            )
+            .into_iter()
+            .map(|r| RectF::new(snap_half(r.x), r.y, r.width, r.height))
+            .collect();
+            cx.scene
+                .push_rect_mesh(&guide_rects, guide_color, LAYER_CONTENT);
 
             cx.scene.end_clip();
             #[cfg(debug_assertions)]
