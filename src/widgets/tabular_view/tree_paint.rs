@@ -265,27 +265,66 @@ pub fn emit_tree_guide_segments<F>(
         // Toggle box Y bounds for geometric clipping of vertical segments.
         let toggle_top = row_top + (row_h - box_size) * 0.5;
         let toggle_bottom = toggle_top + box_size;
+        let toggle_left = disclosure_center - box_half;
+        let toggle_right = disclosure_center + box_half;
+        let row_bottom = row_top + row_h;
+
+        // Returns true if a vertical line at `vx` intersects the toggle box horizontally.
+        let at_toggle = |vx: f32| -> bool { has_toggle && vx >= toggle_left && vx <= toggle_right };
 
         for d in 0..topo.depth {
             let du = d as usize;
-            // Ancestor lanes (d < topo.depth) are at least indent_step apart from
-            // the toggle center, so they never intersect the toggle box horizontally.
             match topo.lanes[du] {
                 LaneState::Empty => {}
                 LaneState::Continuation => {
                     let cx = center_x(first_col_x, indent_step, d);
-                    emit(TreeGuideSegment {
-                        rect: RectF::new(cx - half_lw, row_top, line_width, row_h),
-                        kind: TreeGuideKind::Continuation,
-                    });
+                    if at_toggle(cx) {
+                        // Y-clip: split into top and bottom segments around toggle box.
+                        let h_top = (toggle_top - row_top).max(0.0);
+                        if h_top > 0.0 {
+                            emit(TreeGuideSegment {
+                                rect: RectF::new(cx - half_lw, row_top, line_width, h_top),
+                                kind: TreeGuideKind::Continuation,
+                            });
+                        }
+                        let h_bot = (row_bottom - toggle_bottom).max(0.0);
+                        if h_bot > 0.0 {
+                            emit(TreeGuideSegment {
+                                rect: RectF::new(cx - half_lw, toggle_bottom, line_width, h_bot),
+                                kind: TreeGuideKind::Continuation,
+                            });
+                        }
+                    } else {
+                        emit(TreeGuideSegment {
+                            rect: RectF::new(cx - half_lw, row_top, line_width, row_h),
+                            kind: TreeGuideKind::Continuation,
+                        });
+                    }
                 }
                 LaneState::Tee => {
                     let cx = center_x(first_col_x, indent_step, d);
                     // Tee vertical: full-height continuation at parent lane.
-                    emit(TreeGuideSegment {
-                        rect: RectF::new(cx - half_lw, row_top, line_width, row_h),
-                        kind: TreeGuideKind::Continuation,
-                    });
+                    if at_toggle(cx) {
+                        let h_top = (toggle_top - row_top).max(0.0);
+                        if h_top > 0.0 {
+                            emit(TreeGuideSegment {
+                                rect: RectF::new(cx - half_lw, row_top, line_width, h_top),
+                                kind: TreeGuideKind::Continuation,
+                            });
+                        }
+                        let h_bot = (row_bottom - toggle_bottom).max(0.0);
+                        if h_bot > 0.0 {
+                            emit(TreeGuideSegment {
+                                rect: RectF::new(cx - half_lw, toggle_bottom, line_width, h_bot),
+                                kind: TreeGuideKind::Continuation,
+                            });
+                        }
+                    } else {
+                        emit(TreeGuideSegment {
+                            rect: RectF::new(cx - half_lw, row_top, line_width, row_h),
+                            kind: TreeGuideKind::Continuation,
+                        });
+                    }
                     // Tee horizontal: connector from lane center to node edge.
                     let horiz_width = (termination_x - cx).max(0.0);
                     if horiz_width > 0.0 {
@@ -297,11 +336,21 @@ pub fn emit_tree_guide_segments<F>(
                 }
                 LaneState::Elbow => {
                     let cx = center_x(first_col_x, indent_step, d);
-                    // Elbow vertical: half-height (top → mid).
-                    emit(TreeGuideSegment {
-                        rect: RectF::new(cx - half_lw, row_top, line_width, row_h * 0.5),
-                        kind: TreeGuideKind::ElbowVertical,
-                    });
+                    // Elbow vertical: row_top → mid_y, Y-clipped at toggle_top.
+                    if at_toggle(cx) {
+                        let h = (toggle_top.min(mid_y) - row_top).max(0.0);
+                        if h > 0.0 {
+                            emit(TreeGuideSegment {
+                                rect: RectF::new(cx - half_lw, row_top, line_width, h),
+                                kind: TreeGuideKind::ElbowVertical,
+                            });
+                        }
+                    } else {
+                        emit(TreeGuideSegment {
+                            rect: RectF::new(cx - half_lw, row_top, line_width, row_h * 0.5),
+                            kind: TreeGuideKind::ElbowVertical,
+                        });
+                    }
                     // Elbow horizontal: connector from lane center to node edge.
                     let horiz_width = (termination_x - cx).max(0.0);
                     if horiz_width > 0.0 {
@@ -318,8 +367,7 @@ pub fn emit_tree_guide_segments<F>(
         // Y-clipped to start below toggle box when toggle is present.
         if topo.stem_down {
             let cx = center_x(first_col_x, indent_step, topo.depth);
-            let row_bottom = row_top + row_h;
-            if has_toggle {
+            if at_toggle(cx) {
                 let start_y = mid_y.max(toggle_bottom);
                 let h = row_bottom - start_y;
                 if h > 0.0 {
