@@ -217,7 +217,17 @@ impl Widget for TreeViewBody {
                 (slot.x, slot.width)
             };
 
-            // Nodes eligible for disclosure toggles: visible, has_children, AND fits within tree column.
+            // INV-MIN-WIDTH-NO-OVERFLOW: Effective clip boundary accounts for root_inset
+            // offset (body content is shifted right by root_inset relative to header origin)
+            // and the 1px separator occupying the last pixel of slot width.
+            // In paint, clip right = round(base_x + slot.x + slot.width - 1.0) where
+            // base_x = rect.x - root_inset. In content-local (layout) coords the
+            // effective right edge is approximately tree_slot_x + tree_slot_width - root_inset - 1.0.
+            let root_inset = cx.theme.geometry.root_inset;
+            let effective_right = tree_slot_x + tree_slot_width - root_inset - 1.0;
+
+            // Nodes eligible for disclosure toggles: visible, has_children, AND fits within
+            // the effective clip boundary (same boundary used in paint for tree-column clip).
             let eligible_ids: HashSet<u64> = self
                 .visible_rows
                 .iter()
@@ -225,7 +235,7 @@ impl Widget for TreeViewBody {
                 .filter(|vr| {
                     let indent = vr.depth as f32 * TREE_INDENT_STEP;
                     let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
-                    bx + TREE_CONTROL_WIDTH <= tree_slot_x + tree_slot_width
+                    bx + TREE_CONTROL_WIDTH <= effective_right
                 })
                 .map(|vr| vr.node_id)
                 .collect();
@@ -352,6 +362,13 @@ impl Widget for TreeViewBody {
             layout.body_slots().collect()
         };
 
+        // INV-CLIP-EDGE-ON-SEPARATOR: Canonical base_x for separator + clip alignment.
+        // ScrollArea positions body at root_inset within the viewport, so
+        // rect.x = TreeView.x + root_inset. Header uses TreeView.x directly.
+        // Subtract root_inset to get header-aligned coordinate origin.
+        let root_inset = cx.theme.geometry.root_inset;
+        let base_x = rect.x - root_inset;
+
         // Precompute column slot lookups — deterministic, no per-row iteration dependence.
         let tree_slot =
             tree_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
@@ -402,9 +419,14 @@ impl Widget for TreeViewBody {
             // A viewport-relative clip (rect.y, rect.height) diverges from content-local
             // guide rects once scroll_offset > viewport_height, clipping them out.
             // Content-local clip stays aligned with guide content through any scroll.
+            //
+            // INV-CLIP-EDGE-ON-SEPARATOR: Right edge derived from the same canonical
+            // separator X used by the separator paint pass (base_x + slot.x + slot.width - 1.0).
             let content_top = row_y_abs(0);
             let content_h = self.visible_rows.len() as f32 * row_height;
-            let clip = RectF::new(tree_col_x, content_top, ts.width, content_h);
+            let tree_col_sep_x = (base_x + ts.x + ts.width - 1.0).round();
+            let tree_clip_w = (tree_col_sep_x - tree_col_x).max(0.0);
+            let clip = RectF::new(tree_col_x, content_top, tree_clip_w, content_h);
             cx.scene.begin_clip(clip, None);
             #[cfg(debug_assertions)]
             {
@@ -456,7 +478,10 @@ impl Widget for TreeViewBody {
 
             for slot in &slots {
                 let cell_x = rect.x + slot.x;
-                let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
+                // INV-CLIP-EDGE-ON-SEPARATOR: Clip right edge matches separator X.
+                let col_sep_x = (base_x + slot.x + slot.width - 1.0).round();
+                let cell_clip_w = (col_sep_x - cell_x).max(0.0);
+                let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
                 cx.scene.begin_clip(cell_rect, None);
                 #[cfg(debug_assertions)]
                 {
@@ -536,18 +561,11 @@ impl Widget for TreeViewBody {
         // Slot source: header_slots() — same boundary definition as TreeView header.
         // (header_slots and body_slots return identical data; explicit for parity.)
         //
-        // Base X: ScrollArea positions body at root_inset within the viewport, so
-        // rect.x = TreeView.x + root_inset. Header uses TreeView.x directly.
-        // Subtract root_inset to match header's coordinate origin.
-        //
         // Z-layer: LAYER_CONTENT — TreeView::paint() pushes a full-widget background
         // at LAYER_CONTENT; z=0 body content is covered by it. Body items at
         // LAYER_CONTENT are visible because their clip_hash (inside ScrollArea)
         // sorts after the TreeView's clip_hash=0 within the same z-layer.
         {
-            let root_inset = cx.theme.geometry.root_inset;
-            let base_x = rect.x - root_inset;
-
             let (sep_slots, hovered_sep, active_sep) = {
                 let core = self.core.borrow();
                 let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
@@ -665,6 +683,25 @@ impl Widget for TreeViewBody {
         }
         core.hts.scroll_to(scroll_y);
         true
+    }
+
+    /// INV-RESIZE-ARM-FORWARDING: Report separator X positions to ScrollArea
+    /// so it can geometry-gate PointerDown bubbling for resize arming.
+    ///
+    /// Positions are in content-local coordinates (all scrollable in TreeView).
+    /// Called by app.rs Phase 5 (separator_hit_bands sync).
+    fn separator_hit_bands(&self) -> Option<Vec<f32>> {
+        let core = self.core.borrow();
+        let layout = core.hts.try_column_layout()?;
+        let slots: Vec<_> = layout.header_slots().collect();
+        if slots.len() <= 1 {
+            return Some(Vec::new());
+        }
+        let bands = slots[..slots.len() - 1]
+            .iter()
+            .map(|slot| slot.x + slot.width - 1.0)
+            .collect();
+        Some(bands)
     }
 
     fn id(&self) -> WidgetInternalId {

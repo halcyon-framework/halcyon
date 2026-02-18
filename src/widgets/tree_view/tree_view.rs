@@ -471,6 +471,12 @@ impl Widget for TreeView {
             // =================================================================
             PointerEventKind::Move => match self.resize_state {
                 ResizeState::Idle => {
+                    // INV-SEPARATOR-HITTEST-EXCLUDES-SCROLLBAR: Only process hover in
+                    // Target/Bubble phases. Capture-phase events may be destined for
+                    // ScrollArea's horizontal scrollbar (overlay hit region).
+                    if phase != EventPhase::Target && phase != EventPhase::Bubble {
+                        return false;
+                    }
                     if cx.has_pointer_capture() {
                         return false;
                     }
@@ -536,6 +542,14 @@ impl Widget for TreeView {
                 if !matches!(self.resize_state, ResizeState::Idle) {
                     return false;
                 }
+
+                // INV-SEPARATOR-HITTEST-EXCLUDES-SCROLLBAR: Only arm resize in
+                // Target/Bubble phases (matches ListView). Capture-phase events
+                // may be destined for ScrollArea's scrollbar overlay.
+                if phase != EventPhase::Target && phase != EventPhase::Bubble {
+                    return false;
+                }
+
                 if cx.has_pointer_capture() {
                     return false;
                 }
@@ -595,6 +609,12 @@ impl Widget for TreeView {
             PointerEventKind::DoubleClick if pe.button == Some(PointerButton::Primary) => {
                 // Only auto-size from Idle or Armed state (not during drag).
                 if matches!(self.resize_state, ResizeState::Dragging { .. }) {
+                    return false;
+                }
+
+                // INV-SEPARATOR-HITTEST-EXCLUDES-SCROLLBAR: Only autosize in
+                // Target/Bubble phases (matches ListView).
+                if phase != EventPhase::Target && phase != EventPhase::Bubble {
                     return false;
                 }
 
