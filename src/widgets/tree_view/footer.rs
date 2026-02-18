@@ -20,6 +20,7 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -80,9 +81,13 @@ impl Widget for TreeViewFooter {
         let core = self.core.borrow();
         let theme = cx.theme;
 
-        // Footer background.
-        cx.scene
-            .push_rect(rect, theme.colors.list.header_background, 0, None);
+        // Footer background at LAYER_CONTENT (must not be occluded by TreeView z=0 background).
+        cx.scene.push_rect(
+            rect,
+            theme.colors.list.header_background,
+            LAYER_CONTENT,
+            None,
+        );
 
         // Scroll-domain: footer is outside ScrollArea (same as header).
         // For scrollable columns: visual_x = rect.x + slot.x - scroll_x
@@ -113,13 +118,17 @@ impl Widget for TreeViewFooter {
             let sep_x = (visual_x + slot.width - 1.0).round();
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
             cx.scene
-                .push_rect(sep_rect, theme.colors.borders.default, 0, None);
+                .push_rect(sep_rect, theme.colors.borders.subtle, LAYER_CONTENT, None);
         }
 
         // Footer top border.
         let border_rect = RectF::new(rect.x, rect.y, rect.width, 1.0);
-        cx.scene
-            .push_rect(border_rect, theme.colors.borders.default, 0, None);
+        cx.scene.push_rect(
+            border_rect,
+            theme.colors.borders.default,
+            LAYER_CONTENT,
+            None,
+        );
 
         // ---- Hovered/active separators (above border) ----
         for slot in inter_column_slots {
@@ -140,7 +149,7 @@ impl Widget for TreeViewFooter {
                 (2.0, theme.colors.borders.default)
             };
             let sep_rect = RectF::new(sep_x, rect.y, sep_w, rect.height);
-            cx.scene.push_rect(sep_rect, sep_color, 0, None);
+            cx.scene.push_rect(sep_rect, sep_color, LAYER_CONTENT, None);
         }
 
         cx.scene.end_clip();

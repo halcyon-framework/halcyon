@@ -21,7 +21,7 @@ use std::rc::Rc;
 use crate::core::event::{CursorIcon, Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT};
+use crate::core::paint::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
@@ -317,9 +317,9 @@ impl Widget for TreeView {
         let theme = cx.theme;
         let header_h = self.header_height;
 
-        // Background.
+        // Background at z=0. Header/footer/body content paint at LAYER_CONTENT.
         cx.scene
-            .push_rect(rect, theme.colors.list.row_background, LAYER_CONTENT, None);
+            .push_rect(rect, theme.colors.list.row_background, 0, None);
 
         // --- Header ---
         let header_rect = RectF::new(rect.x, rect.y, rect.width, header_h);
@@ -348,9 +348,7 @@ impl Widget for TreeView {
         let font_size = theme.typography.font_size;
         let text_padding = theme.list_geom.padding_x;
         let header_text_color = theme.colors.typography.secondary;
-        let separator_color = theme.colors.borders.default;
-        // DEBUG: bright red separator highlight for visual validation.
-        let separator_highlight = Color::from_srgb(1.0, 0.0, 0.0, 1.0);
+        let separator_color = theme.colors.borders.subtle;
 
         // Clip header content (matches ListView header clip).
         cx.scene.begin_clip(header_rect, None);
@@ -377,11 +375,10 @@ impl Widget for TreeView {
             if i < slot_count - 1 {
                 let is_active = active_sep == Some(slot.column_id);
                 let is_hovered = hovered_sep == Some(slot.column_id);
-                // DEBUG: 2px during active drag, 1px otherwise.
                 let (sep_width, sep_color) = if is_active {
-                    (2.0, separator_highlight)
+                    (2.0, theme.colors.borders.focus)
                 } else if is_hovered {
-                    (1.0, separator_highlight)
+                    (2.0, theme.colors.borders.default)
                 } else {
                     (1.0, separator_color)
                 };
