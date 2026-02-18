@@ -389,10 +389,10 @@ pub fn emit_tree_guide_segments<F>(
 
 /// Compute guide color as a linear blend of row background and text.
 ///
-/// Produces a subtle but readable guide color at 35% text / 65% background.
+/// Produces a subtle but readable guide color at 50% text / 50% background.
 #[inline]
 pub fn compute_guide_color(bg: Color, fg: Color) -> Color {
-    let t = 0.35_f32;
+    let t = 0.5_f32;
     Color {
         r: bg.r + (fg.r - bg.r) * t,
         g: bg.g + (fg.g - bg.g) * t,
