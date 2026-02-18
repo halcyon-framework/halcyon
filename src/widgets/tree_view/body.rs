@@ -220,6 +220,7 @@ impl Widget for TreeViewBody {
                     existing
                 } else {
                     // Create new disclosure toggle with callback routed to HTS.
+                    // Toggle is immediate — HTS is sole topology authority.
                     let core_rc = self.core.clone();
                     let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
                         core_rc.borrow_mut().hts.toggle_by_id(node_id);

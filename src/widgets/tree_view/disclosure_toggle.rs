@@ -4,8 +4,8 @@
 //
 // Real child widget reconciled by stable node_id during TreeViewBody layout.
 // Paints a [+]/[-] box indicator (collapsed: +, expanded: -).
-// Handles pointer Down at Target phase to toggle, calling the provided
-// callback which routes to HTS.toggle_by_id.
+// Handles pointer interaction with Button-mirrored state machine:
+//   Down → Pressed + capture, Up inside → toggle + callback.
 //
 // INV-UI-IDENTITY-STABLE: Widget identity derived ONLY from VisibleRow.node_id.
 // INV-NO-INDEX-IDENTITY: No row_index in identity or interaction paths.
@@ -14,22 +14,50 @@
 // =============================================================================
 
 use std::any::Any;
+use std::cell::Cell;
 
-use crate::core::event::{Event, EventPhase, PointerEventKind};
+use crate::core::animation::{Animation, Easing, TransitionHandle};
+use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::LAYER_CONTENT;
+use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::utils::id::WidgetInternalId;
 
 /// Inset from box border to +/- sign strokes (px).
 const SIGN_INSET: f32 = 2.0;
 
+/// Corner radius for micro-rounding (hard cap, no scaling).
+const BOX_RADIUS: f32 = 2.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToggleState {
+    Idle,
+    Hovered,
+    Pressed,
+}
+
 /// Disclosure toggle: interactive expand/collapse indicator for tree nodes.
+///
+/// Interaction model mirrors Button (RFC-HAL-011/021):
+///   - Down → Pressed + pointer capture
+///   - Move during capture → visual feedback based on inside/outside
+///   - Up inside → toggle + callback
+///   - Up outside → cancel
+///   - Hover enter/leave → animated overlay
 pub(crate) struct DisclosureToggle {
     id: WidgetInternalId,
     expanded: bool,
     on_toggle: Option<Box<dyn FnMut()>>,
+    state: ToggleState,
+    /// Layout-computed bounds for hit-testing (mirrors Button pattern).
+    layout_bounds: Size,
+    /// Cached hover animation value [0.0, 1.0] (Cell for paint-phase interior mutability).
+    hover_t: Cell<f32>,
+    hover_anim: Cell<Option<TransitionHandle>>,
+    /// Cached pressed animation value [0.0, 1.0].
+    pressed_t: Cell<f32>,
+    pressed_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl DisclosureToggle {
@@ -38,9 +66,17 @@ impl DisclosureToggle {
             id: WidgetInternalId::new(),
             expanded,
             on_toggle: None,
+            state: ToggleState::Idle,
+            layout_bounds: Size::zero(),
+            hover_t: Cell::new(0.0),
+            hover_anim: Cell::new(None),
+            pressed_t: Cell::new(0.0),
+            pressed_anim: Cell::new(None),
         }
     }
 
+    /// Set toggle callback. Fires on pointer-up inside bounds.
+    /// HTS is sole topology authority — callback requests toggle, parent reconciles expanded state.
     pub fn on_toggle<F: FnMut() + 'static>(mut self, f: F) -> Self {
         self.on_toggle = Some(Box::new(f));
         self
@@ -58,6 +94,7 @@ impl Widget for DisclosureToggle {
         constraints: Constraints,
         _children: &[crate::core::widget_tree::NodeId],
     ) -> LayoutResult {
+        self.layout_bounds = Size::new(constraints.max_width, constraints.max_height);
         LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
     }
 
@@ -67,6 +104,30 @@ impl Widget for DisclosureToggle {
         rect: RectF,
         _children: &[crate::core::widget_tree::NodeId],
     ) {
+        // Consume animation values (paint-phase interior mutability).
+        {
+            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            crate::core::rect_authority::assert_paint_mutation_authorized(
+                "DisclosureToggle::paint: hover_t/pressed_t",
+            );
+
+            if let Some(handle) = self.hover_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.hover_t.set(value);
+                } else {
+                    self.hover_anim.set(None);
+                }
+            }
+
+            if let Some(handle) = self.pressed_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.pressed_t.set(value);
+                } else {
+                    self.pressed_anim.set(None);
+                }
+            }
+        }
+
         let color = cx.theme.colors.list.text;
 
         // Derive box size from row height; force odd for centered + sign.
@@ -77,40 +138,34 @@ impl Widget for DisclosureToggle {
         let bx = (rect.x + (rect.width - box_size) * 0.5).floor();
         let by = (rect.y + (rect.height - box_size) * 0.5).floor();
 
-        // Solid background fill to mask guide lines underneath.
+        // Solid background fill to mask guide lines underneath (micro-rounded).
         let bg_color = cx.theme.colors.list.row_background;
-        cx.scene.push_rect(
-            RectF::new(bx, by, box_size, box_size),
-            bg_color,
-            LAYER_CONTENT,
-            None,
-        );
+        let corners = RoundedCorners::uniform(BOX_RADIUS);
+        let box_rect = RectF::new(bx, by, box_size, box_size);
+        cx.scene
+            .push_rounded_rect(box_rect, bg_color, corners, LAYER_CONTENT, None);
 
-        // Border: 4 edge rects (1px each).
-        cx.scene.push_rect(
-            RectF::new(bx, by, box_size, 1.0),
-            color,
-            LAYER_CONTENT,
-            None,
-        );
-        cx.scene.push_rect(
-            RectF::new(bx, by + box_size - 1.0, box_size, 1.0),
-            color,
-            LAYER_CONTENT,
-            None,
-        );
-        cx.scene.push_rect(
-            RectF::new(bx, by, 1.0, box_size),
-            color,
-            LAYER_CONTENT,
-            None,
-        );
-        cx.scene.push_rect(
-            RectF::new(bx + box_size - 1.0, by, 1.0, box_size),
-            color,
-            LAYER_CONTENT,
-            None,
-        );
+        // Border: 1px rounded border.
+        cx.scene
+            .push_border_rounded_rect(box_rect, color, 1.0, corners, LAYER_CONTENT, None);
+
+        // Pressed overlay: black darkening (mirrors Button).
+        let pressed_alpha = self.pressed_t.get();
+        if pressed_alpha > 0.001 {
+            let alpha = pressed_alpha * pressed_alpha * cx.theme.styles.pressed.max_alpha;
+            let overlay_color = Color::from_srgb(0.0, 0.0, 0.0, alpha);
+            cx.scene
+                .push_rounded_rect(box_rect, overlay_color, corners, LAYER_CONTENT, None);
+        }
+
+        // Hover overlay: white brightening (mirrors Button, suppressed during Pressed).
+        let hover_alpha = self.hover_t.get();
+        if hover_alpha > 0.001 && self.state != ToggleState::Pressed {
+            let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
+            let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
+            cx.scene
+                .push_rounded_rect(box_rect, overlay_color, corners, LAYER_CONTENT, None);
+        }
 
         // Horizontal bar (both states: minus sign).
         let h_x = bx + SIGN_INSET;
@@ -133,23 +188,162 @@ impl Widget for DisclosureToggle {
         if phase != EventPhase::Target {
             return false;
         }
-        if let Event::Pointer(pe) = event {
-            if pe.kind == PointerEventKind::Down {
-                // Toggle local state for immediate visual feedback.
-                self.expanded = !self.expanded;
-                // Route to HTS via callback (toggle_by_id).
-                if let Some(cb) = &mut self.on_toggle {
-                    cb();
+
+        match event {
+            Event::Pointer(pe) => match pe.kind {
+                PointerEventKind::Down
+                | PointerEventKind::DoubleClick
+                | PointerEventKind::TripleClick => {
+                    if pe.button != Some(PointerButton::Primary) {
+                        return false;
+                    }
+
+                    self.state = ToggleState::Pressed;
+                    if let Some(button) = pe.button {
+                        cx.capture_pointer(button);
+                    }
+
+                    // Pressed-in animation: 35ms EaseOut (mirrors Button).
+                    let anim = Animation {
+                        from: self.pressed_t.get(),
+                        to: 1.0,
+                        duration: 0.035,
+                        easing: Easing::EaseOut,
+                    };
+                    if let Some(handle) = cx.start_animation(anim) {
+                        self.pressed_anim.set(Some(handle));
+                    } else {
+                        self.pressed_t.set(1.0);
+                        self.pressed_anim.set(None);
+                    }
+
+                    true
                 }
-                cx.invalidate_layout();
-                return true;
-            }
+                PointerEventKind::Move => {
+                    if self.state == ToggleState::Pressed {
+                        let (local_x, local_y) = pe.local_pos;
+                        let inside = local_x >= 0.0
+                            && local_x <= self.layout_bounds.width
+                            && local_y >= 0.0
+                            && local_y <= self.layout_bounds.height;
+
+                        if inside {
+                            self.state = ToggleState::Pressed;
+                        } else {
+                            self.state = ToggleState::Idle;
+                            // Pressed fade-out on leave: 60ms EaseIn (mirrors Button cancel).
+                            let anim = Animation {
+                                from: self.pressed_t.get(),
+                                to: 0.0,
+                                duration: 0.06,
+                                easing: Easing::EaseIn,
+                            };
+                            if let Some(handle) = cx.start_animation(anim) {
+                                self.pressed_anim.set(Some(handle));
+                            } else {
+                                self.pressed_t.set(0.0);
+                                self.pressed_anim.set(None);
+                            }
+                        }
+                        return true;
+                    }
+                    false
+                }
+                PointerEventKind::Up => {
+                    if pe.button != Some(PointerButton::Primary) {
+                        return false;
+                    }
+
+                    let (local_x, local_y) = pe.local_pos;
+                    let inside = local_x >= 0.0
+                        && local_x <= self.layout_bounds.width
+                        && local_y >= 0.0
+                        && local_y <= self.layout_bounds.height;
+
+                    if inside {
+                        // Request toggle — HTS is sole authority, parent reconciles expanded.
+                        if let Some(cb) = &mut self.on_toggle {
+                            cb();
+                        }
+                        cx.invalidate_layout();
+                    }
+
+                    self.state = ToggleState::Idle;
+
+                    // Pressed-out animation: 80ms EaseIn (mirrors Button).
+                    let anim = Animation {
+                        from: self.pressed_t.get(),
+                        to: 0.0,
+                        duration: 0.08,
+                        easing: Easing::EaseIn,
+                    };
+                    if let Some(handle) = cx.start_animation(anim) {
+                        self.pressed_anim.set(Some(handle));
+                    } else {
+                        self.pressed_t.set(0.0);
+                        self.pressed_anim.set(None);
+                    }
+
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
         }
-        false
     }
 
     fn id(&self) -> WidgetInternalId {
         self.id
+    }
+
+    // Hover lifecycle (mirrors Button: RFC-HAL-038 Stage 7 / RFC-HAL-021).
+
+    fn on_hover_enter(&mut self, cx: &mut EventContext) {
+        if self.state != ToggleState::Pressed {
+            self.state = ToggleState::Hovered;
+
+            // Hover fade-in: 120ms EaseOut (mirrors Button).
+            let anim = Animation {
+                from: self.hover_t.get(),
+                to: 1.0,
+                duration: 0.12,
+                easing: Easing::EaseOut,
+            };
+            if let Some(handle) = cx.start_animation(anim) {
+                self.hover_anim.set(Some(handle));
+            } else {
+                self.hover_t.set(1.0);
+                self.hover_anim.set(None);
+            }
+        }
+    }
+
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        if self.state != ToggleState::Pressed {
+            self.state = ToggleState::Idle;
+
+            // Hover fade-out: 120ms EaseIn (mirrors Button).
+            let anim = Animation {
+                from: self.hover_t.get(),
+                to: 0.0,
+                duration: 0.12,
+                easing: Easing::EaseIn,
+            };
+            if let Some(handle) = cx.start_animation(anim) {
+                self.hover_anim.set(Some(handle));
+            } else {
+                self.hover_t.set(0.0);
+                self.hover_anim.set(None);
+            }
+        }
+    }
+
+    // Mount-time animation reset (ANIM-INV-10, mirrors Button).
+    fn on_mount(&mut self) {
+        self.hover_t.set(0.0);
+        self.hover_anim.set(None);
+        self.pressed_t.set(0.0);
+        self.pressed_anim.set(None);
     }
 
     fn debug_type_name(&self) -> &'static str {
