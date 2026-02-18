@@ -134,35 +134,56 @@ impl Widget for DisclosureToggle {
         // Center box in widget rect, snap to integer grid for crisp 1px borders.
         let bx = (rect.x + (rect.width - box_size) * 0.5).floor();
         let by = (rect.y + (rect.height - box_size) * 0.5).floor();
-        let box_rect = RectF::new(bx, by, box_size, box_size);
 
-        // Solid background fill to mask guide lines underneath (plain rect).
+        // --- Micro-rounded background fill (guide mask) ---
+        // Cross-shape: center horizontal band + left/right strips, omitting 4 corner pixels.
+        // Uses only push_rect — same pipeline as guides, scroll-stable.
         let bg_color = cx.theme.colors.list.row_background;
-        cx.scene.push_rect(box_rect, bg_color, LAYER_CONTENT, None);
+        // Center band (full height, inset 1px on each side).
+        cx.scene.push_rect(
+            RectF::new(bx + 1.0, by, box_size - 2.0, box_size),
+            bg_color,
+            LAYER_CONTENT,
+            None,
+        );
+        // Left strip (excluding corners).
+        cx.scene.push_rect(
+            RectF::new(bx, by + 1.0, 1.0, box_size - 2.0),
+            bg_color,
+            LAYER_CONTENT,
+            None,
+        );
+        // Right strip (excluding corners).
+        cx.scene.push_rect(
+            RectF::new(bx + box_size - 1.0, by + 1.0, 1.0, box_size - 2.0),
+            bg_color,
+            LAYER_CONTENT,
+            None,
+        );
 
-        // Border: 4 edge rects (known-good under scroll — same pipeline as push_rect).
-        // Top edge.
+        // --- Micro-rounded border (4 shortened edges, no corner pixels) ---
+        // Top edge (skip corner pixels).
         cx.scene.push_rect(
-            RectF::new(bx, by, box_size, 1.0),
+            RectF::new(bx + 1.0, by, box_size - 2.0, 1.0),
             color,
             LAYER_CONTENT,
             None,
         );
-        // Bottom edge.
+        // Bottom edge (skip corner pixels).
         cx.scene.push_rect(
-            RectF::new(bx, by + box_size - 1.0, box_size, 1.0),
+            RectF::new(bx + 1.0, by + box_size - 1.0, box_size - 2.0, 1.0),
             color,
             LAYER_CONTENT,
             None,
         );
-        // Left edge.
+        // Left edge (skip corner pixels).
         cx.scene.push_rect(
             RectF::new(bx, by + 1.0, 1.0, box_size - 2.0),
             color,
             LAYER_CONTENT,
             None,
         );
-        // Right edge.
+        // Right edge (skip corner pixels).
         cx.scene.push_rect(
             RectF::new(bx + box_size - 1.0, by + 1.0, 1.0, box_size - 2.0),
             color,
@@ -170,22 +191,54 @@ impl Widget for DisclosureToggle {
             None,
         );
 
-        // Pressed overlay: black darkening (mirrors Button, plain rect).
+        // --- Pressed overlay (cross-shape, mirrors background composition) ---
         let pressed_alpha = self.pressed_t.get();
         if pressed_alpha > 0.001 {
             let alpha = pressed_alpha * pressed_alpha * cx.theme.styles.pressed.max_alpha;
-            let overlay_color = Color::from_srgb(0.0, 0.0, 0.0, alpha);
-            cx.scene
-                .push_rect(box_rect, overlay_color, LAYER_CONTENT, None);
+            let oc = Color::from_srgb(0.0, 0.0, 0.0, alpha);
+            cx.scene.push_rect(
+                RectF::new(bx + 1.0, by, box_size - 2.0, box_size),
+                oc,
+                LAYER_CONTENT,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx, by + 1.0, 1.0, box_size - 2.0),
+                oc,
+                LAYER_CONTENT,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx + box_size - 1.0, by + 1.0, 1.0, box_size - 2.0),
+                oc,
+                LAYER_CONTENT,
+                None,
+            );
         }
 
-        // Hover overlay: white brightening (mirrors Button, suppressed during Pressed, plain rect).
+        // --- Hover overlay (cross-shape, suppressed during Pressed) ---
         let hover_alpha = self.hover_t.get();
         if hover_alpha > 0.001 && self.state != ToggleState::Pressed {
             let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
-            let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
-            cx.scene
-                .push_rect(box_rect, overlay_color, LAYER_CONTENT, None);
+            let oc = Color::from_srgb(1.0, 1.0, 1.0, alpha);
+            cx.scene.push_rect(
+                RectF::new(bx + 1.0, by, box_size - 2.0, box_size),
+                oc,
+                LAYER_CONTENT,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx, by + 1.0, 1.0, box_size - 2.0),
+                oc,
+                LAYER_CONTENT,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx + box_size - 1.0, by + 1.0, 1.0, box_size - 2.0),
+                oc,
+                LAYER_CONTENT,
+                None,
+            );
         }
 
         // Horizontal bar (both states: minus sign). Integer-snapped.
