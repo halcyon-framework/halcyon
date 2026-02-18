@@ -372,6 +372,19 @@ impl HierarchicalTabularSubstrate {
         GeometryView::new(&self.geometry, self.evaluation_epoch)
     }
 
+    /// Non-panicking geometry read gate for event-path code.
+    ///
+    /// Returns geometry only if resolved for the current evaluation epoch.
+    /// Returns None if geometry was invalidated (e.g. by set_column_width)
+    /// and not yet re-resolved by the next layout pass.
+    pub fn try_column_layout(&self) -> Option<GeometryView<'_>> {
+        if self.geometry.is_resolved_for_epoch(self.evaluation_epoch) {
+            Some(GeometryView::new(&self.geometry, self.evaluation_epoch))
+        } else {
+            None
+        }
+    }
+
     /// Query current scroll offset.
     ///
     /// INV-TV-5: HTS is the single scroll authority.

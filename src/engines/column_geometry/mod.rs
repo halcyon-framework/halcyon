@@ -139,6 +139,14 @@ impl ColumnGeometryEngine {
         self.model_version
     }
 
+    /// Non-panicking check: is geometry resolved for the given epoch?
+    ///
+    /// Event-path code uses this to gate geometry reads without triggering
+    /// INVARIANT-6/7 panics when geometry is invalidated between layout passes.
+    pub fn is_resolved_for_epoch(&self, epoch: u64) -> bool {
+        self.resolved && self.evaluation_epoch == epoch
+    }
+
     /// Get total content width.
     ///
     /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.

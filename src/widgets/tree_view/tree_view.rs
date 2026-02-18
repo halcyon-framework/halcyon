@@ -192,7 +192,7 @@ impl TreeView {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        let slots: Vec<_> = core.hts.try_column_layout()?.header_slots().collect();
         drop(core);
 
         if slots.is_empty() {
@@ -216,7 +216,10 @@ impl TreeView {
     /// Get resolved width for a column.
     fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
         let core = self.core.borrow();
-        core.hts.column_layout().get(column_id).map(|s| s.width)
+        core.hts
+            .try_column_layout()?
+            .get(column_id)
+            .map(|s| s.width)
     }
 
     /// Apply column width change via HTS.
