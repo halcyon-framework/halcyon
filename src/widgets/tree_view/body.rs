@@ -40,10 +40,10 @@ use crate::widgets::tabular_view::row::{RowId, RowProjection};
 use crate::widgets::tabular_view::tree_paint::{self, TreeRenderData};
 
 /// Tree indentation per depth level (pixels).
-const TREE_INDENT_STEP: f32 = 20.0;
+pub(super) const TREE_INDENT_STEP: f32 = 20.0;
 
 /// Width of tree control zone (disclosure triangle hit area).
-const TREE_CONTROL_WIDTH: f32 = 16.0;
+pub(super) const TREE_CONTROL_WIDTH: f32 = 16.0;
 
 /// Width of guide lines (pixels).
 const GUIDE_LINE_WIDTH: f32 = 1.0;

@@ -24,11 +24,11 @@ use crate::core::math::{RectF, Size};
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
-use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
+use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 
-use super::body::{TreeViewBody, TreeViewCore};
+use super::body::{TREE_INDENT_STEP, TreeViewBody, TreeViewCore};
 use super::footer::TreeViewFooter;
 
 /// Hit-test slop for column separator detection (pixels, each side).
@@ -73,6 +73,10 @@ pub struct TreeView {
     footer_height: f32,
     footer_taken: bool,
     resize_state: ResizeState,
+    /// Cached font_size from theme (for auto-size text measurement).
+    font_size: f32,
+    /// Cached text_padding from theme (for auto-size calculation).
+    text_padding: f32,
 }
 
 impl TreeView {
@@ -95,6 +99,8 @@ impl TreeView {
             footer_height: 0.0,
             footer_taken: false,
             resize_state: ResizeState::Idle,
+            font_size: 14.0,
+            text_padding: 6.0,
         }
     }
 
@@ -263,6 +269,53 @@ impl TreeView {
         core.active_resize_separator = None;
         core.hovered_separator = None;
     }
+
+    /// Compute auto-size width for a column based on visible content.
+    ///
+    /// INV-AUTOSIZE-VISIBLE: Only measures visible rows (no full scan).
+    /// INV-AUTOSIZE-HEADER: Includes header text width.
+    /// INV-AUTOSIZE-SAME-PATH: Uses same apply_column_width path as drag.
+    ///
+    /// For the tree column: measures indentation + icon + label text.
+    /// For non-tree columns: header text only (no cell data in current model).
+    fn compute_auto_size_width(
+        &self,
+        column_id: ColumnId,
+        visible_rows: &[VisibleRow],
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) -> f32 {
+        let core = self.core.borrow();
+
+        // Start with header text width.
+        let mut max_width: f32 = 0.0;
+        if let Some(title) = core.column_titles.get(&column_id) {
+            let run = text_engine.shape(title, self.font_size);
+            max_width = run.width;
+        }
+
+        // Tree column: measure visible rows (indentation + icon + label).
+        let is_tree_col = core.tree_column_id == Some(column_id);
+        let row_height = core.hts.row_height();
+        drop(core);
+
+        if is_tree_col {
+            let icon_size = (row_height * 0.55).floor().clamp(10.0, 14.0);
+            let icon_gap = 1.0_f32;
+
+            for vr in visible_rows {
+                if vr.label.is_empty() {
+                    continue;
+                }
+                let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                let prefix = indent + TREE_INDENT_STEP + icon_size + icon_gap + self.text_padding;
+                let run = text_engine.shape(&vr.label, self.font_size);
+                max_width = max_width.max(prefix + run.width);
+            }
+        }
+
+        // Add padding on both sides.
+        max_width + self.text_padding * 2.0
+    }
 }
 
 impl Default for TreeView {
@@ -282,6 +335,10 @@ impl Widget for TreeView {
         let h = constraints.max_height;
         let header_h = self.header_height;
         let body_h = (h - header_h - self.footer_height).max(0.0);
+
+        // Cache theme values for event-path use (auto-size measurement).
+        self.font_size = cx.theme.typography.font_size;
+        self.text_padding = cx.theme.list_geom.padding_x;
 
         // Resolve column geometry at composite level — before child layout.
         // Body (TreeViewBody) is a pure consumer; resolution happens exactly once here.
@@ -444,7 +501,7 @@ impl Widget for TreeView {
                     cx.capture_pointer(PointerButton::Primary);
 
                     let delta_x = pe.global_pos.0 - start_x;
-                    let new_width = (initial_width + delta_x).max(0.0);
+                    let new_width = initial_width + delta_x;
                     self.apply_column_width(column_id, new_width);
                     cx.invalidate_layout();
                     cx.request_continuous_frames();
@@ -460,7 +517,7 @@ impl Widget for TreeView {
                         return false;
                     }
                     let delta_x = pe.global_pos.0 - start_x;
-                    let new_width = (initial_width + delta_x).max(0.0);
+                    let new_width = initial_width + delta_x;
                     self.apply_column_width(column_id, new_width);
                     cx.invalidate_layout();
                     cx.request_continuous_frames();
@@ -527,6 +584,49 @@ impl Widget for TreeView {
                     }
                     ResizeState::Idle => false,
                 }
+            }
+
+            // =================================================================
+            // DoubleClick: Auto-size column to content
+            //
+            // INV-AUTOSIZE-VISIBLE: Only measures visible rows.
+            // INV-AUTOSIZE-SAME-PATH: Uses same apply_column_width path as drag.
+            // =================================================================
+            PointerEventKind::DoubleClick if pe.button == Some(PointerButton::Primary) => {
+                // Only auto-size from Idle or Armed state (not during drag).
+                if matches!(self.resize_state, ResizeState::Dragging { .. }) {
+                    return false;
+                }
+
+                let Some(rect) = cx.widget_global_rect() else {
+                    return false;
+                };
+
+                let local_x = pe.global_pos.0 - rect.x;
+                let hit_sep = self.hit_test_separator(local_x);
+
+                if let Some(column_id) = hit_sep {
+                    // Get visible rows for measurement.
+                    let visible_rows = {
+                        let mut core = self.core.borrow_mut();
+                        core.hts.visible_rows()
+                    };
+
+                    // Compute auto-size width from visible content.
+                    let auto_width =
+                        self.compute_auto_size_width(column_id, &visible_rows, cx.text_engine());
+
+                    // Apply via same path as drag resize.
+                    self.apply_column_width(column_id, auto_width);
+
+                    // Clear any armed state (double-click may arrive after single-click armed).
+                    self.finalize_resize();
+
+                    cx.invalidate_layout();
+                    return true;
+                }
+
+                false
             }
 
             _ => false,

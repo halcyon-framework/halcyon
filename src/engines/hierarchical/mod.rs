@@ -22,7 +22,7 @@ pub(crate) mod virtualization;
 use crate::engines::column_geometry::{ColumnGeometryEngine, GeometryView};
 use crate::engines::row_topology::TopologyEngine;
 use crate::engines::virtualization::VirtualizationStrategy;
-use crate::widgets::tabular_view::column::{ColumnId, ColumnModel};
+use crate::widgets::tabular_view::column::{self, ColumnId, ColumnModel};
 use crate::widgets::tabular_view::row::RowModel;
 
 pub use topology::NodeMeta;
@@ -170,8 +170,16 @@ impl HierarchicalTabularSubstrate {
     ///
     /// Mutates the column model in-place (no full model replacement).
     /// Invalidates geometry so next `resolve_geometry()` recomputes slots.
+    ///
+    /// INV-MIN-WIDTH: Clamps to max(col.min_width, MIN_COL_WIDTH) floor and
+    /// col.max_width ceiling. Mirrors TabularSubstrate::handle_resize_intent.
     pub fn set_column_width(&mut self, id: ColumnId, width: f32) {
-        if self.column_model.set_preferred_width(id, width) {
+        let Some(col) = self.column_model.get(id) else {
+            return;
+        };
+        let floor = col.min_width.max(column::MIN_COL_WIDTH);
+        let new_width = width.max(floor).min(col.max_width);
+        if self.column_model.set_preferred_width(id, new_width) {
             self.geometry.invalidate();
             self.revision_counter += 1;
         }
