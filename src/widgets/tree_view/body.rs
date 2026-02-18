@@ -25,7 +25,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::core::event::{Event, EventPhase};
+use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::LAYER_CONTENT;
@@ -63,6 +63,10 @@ pub(crate) struct TreeViewCore {
     pub(crate) hts: HierarchicalTabularSubstrate,
     pub(crate) tree_column_id: Option<ColumnId>,
     pub(crate) column_titles: HashMap<ColumnId, String>,
+    /// Selected node (stable identity, survives virtualization). UI-surface owned.
+    pub(crate) selected_node: Option<u64>,
+    /// Focused node (stable identity). UI-surface owned, independent of selection.
+    pub(crate) focused_node: Option<u64>,
 }
 
 // =============================================================================
@@ -125,6 +129,34 @@ impl TreeViewBody {
             disclosure_nodes: HashMap::new(),
             #[cfg(debug_assertions)]
             paint_query_count: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Hit-test: viewport-local Y → visible row index.
+    ///
+    /// `local_y` is viewport-local (pe.global_pos.1 - widget_global_rect.y).
+    /// Adds scroll offset to convert to content Y, then maps to sorted index.
+    fn hit_test_row(&self, local_y: f32) -> Option<usize> {
+        let core = self.core.borrow();
+        let row_height = core.hts.row_height();
+        let scroll_offset = core.hts.scroll_offset();
+        drop(core);
+
+        if row_height <= 0.0 || local_y < 0.0 || local_y >= self.viewport_height {
+            return None;
+        }
+
+        let content_y = local_y + scroll_offset;
+        let sorted_index = (content_y / row_height).floor() as usize;
+
+        if sorted_index < self.first_sorted {
+            return None;
+        }
+        let vi = sorted_index - self.first_sorted;
+        if vi < self.visible_rows.len() {
+            Some(vi)
+        } else {
+            None
         }
     }
 }
@@ -289,6 +321,8 @@ impl Widget for TreeViewBody {
         let core = self.core.borrow();
         let row_height = core.hts.row_height();
         let tree_col_id = core.tree_column_id;
+        let selected_node = core.selected_node;
+        let focused_node = core.focused_node;
         drop(core);
 
         let first_sorted = self.first_sorted;
@@ -307,6 +341,31 @@ impl Widget for TreeViewBody {
         // Precompute column slot lookups — deterministic, no per-row iteration dependence.
         let tree_slot =
             tree_col_id.and_then(|id| slots.iter().find(|s| s.column_id == id).copied());
+
+        // --- Row selection backgrounds + focus outlines (LAYER_CONTENT - 2) ---
+        // Mirrors ListView Pass 1: selection bg over default bg, focus border on top.
+        let list_colors = &theme.colors.list;
+        for (i, vr) in self.visible_rows.iter().enumerate() {
+            let is_selected = selected_node == Some(vr.node_id);
+            let is_focused = focused_node == Some(vr.node_id);
+            if is_selected || is_focused {
+                let row_y = row_y_abs(i);
+                let row_rect = RectF::new(rect.x, row_y, rect.width, row_height);
+                if is_selected {
+                    cx.scene
+                        .push_rect(row_rect, list_colors.row_selected, LAYER_CONTENT - 2, None);
+                }
+                if is_focused {
+                    cx.scene.push_border_rect(
+                        row_rect,
+                        theme.colors.borders.focus,
+                        1.0,
+                        LAYER_CONTENT,
+                        None,
+                    );
+                }
+            }
+        }
 
         // --- Guide lines (clipped to tree column) ---
         if let Some(ts) = tree_slot {
@@ -366,12 +425,17 @@ impl Widget for TreeViewBody {
         }
 
         // --- Per-cell content (text labels only; disclosure toggles are child widgets) ---
-        let text_color = theme.colors.list.text;
         let text_padding = theme.list_geom.padding_x;
 
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let row_y = row_y_abs(i);
             let indent = vr.depth as f32 * TREE_INDENT_STEP;
+            let is_selected = selected_node == Some(vr.node_id);
+            let text_color = if is_selected {
+                list_colors.text_selected
+            } else {
+                list_colors.text
+            };
 
             #[cfg(debug_assertions)]
             self.paint_query_count.set(self.paint_query_count.get() + 4);
@@ -472,10 +536,39 @@ impl Widget for TreeViewBody {
         }
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
-        // Disclosure toggles are real child widgets that handle
-        // their own events at Target phase. No manual event routing needed.
-        false
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Target-only: when a click lands on a DisclosureToggle child, that child
+        // is the Target (and consumes it). TreeViewBody only receives Target for
+        // clicks directly on the body surface — no ad-hoc coordinate exclusion needed.
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        match event {
+            Event::Pointer(pe) => match pe.kind {
+                PointerEventKind::Down => {
+                    if pe.button != Some(PointerButton::Primary) {
+                        return false;
+                    }
+                    let Some(rect) = cx.widget_global_rect() else {
+                        return false;
+                    };
+                    let local_y = pe.global_pos.1 - rect.y;
+                    if let Some(vi) = self.hit_test_row(local_y) {
+                        let node_id = self.visible_rows[vi].node_id;
+                        let mut core = self.core.borrow_mut();
+                        core.selected_node = Some(node_id);
+                        core.focused_node = Some(node_id);
+                        drop(core);
+                        cx.invalidate_layout();
+                        return true;
+                    }
+                    false
+                }
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     /// Sync scroll position from ScrollArea to HTS.

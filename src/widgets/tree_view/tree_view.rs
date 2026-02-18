@@ -52,6 +52,8 @@ impl TreeView {
                 hts: HierarchicalTabularSubstrate::new(),
                 tree_column_id: None,
                 column_titles: HashMap::new(),
+                selected_node: None,
+                focused_node: None,
             })),
             header_height: 24.0,
         }
