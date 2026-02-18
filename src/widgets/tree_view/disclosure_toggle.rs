@@ -252,11 +252,11 @@ impl Widget for DisclosureToggle {
                             self.state = ToggleState::Pressed;
                         } else {
                             self.state = ToggleState::Idle;
-                            // Pressed fade-out on leave: 60ms EaseIn (mirrors Button cancel).
+                            // Pressed fade-out on leave: 50ms EaseIn (tightened cancel).
                             let anim = Animation {
                                 from: self.pressed_t.get(),
                                 to: 0.0,
-                                duration: 0.06,
+                                duration: 0.05,
                                 easing: Easing::EaseIn,
                             };
                             if let Some(handle) = cx.start_animation(anim) {
@@ -291,11 +291,11 @@ impl Widget for DisclosureToggle {
 
                     self.state = ToggleState::Idle;
 
-                    // Pressed-out animation: 80ms EaseIn (mirrors Button).
+                    // Pressed-out animation: 70ms EaseIn (tightened release).
                     let anim = Animation {
                         from: self.pressed_t.get(),
                         to: 0.0,
-                        duration: 0.08,
+                        duration: 0.07,
                         easing: Easing::EaseIn,
                     };
                     if let Some(handle) = cx.start_animation(anim) {
