@@ -21,7 +21,7 @@ use std::rc::Rc;
 use crate::core::event::{CursorIcon, Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::LAYER_CONTENT;
+use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
@@ -306,7 +306,8 @@ impl Widget for TreeView {
         let text_padding = theme.list_geom.padding_x;
         let header_text_color = theme.colors.typography.secondary;
         let separator_color = theme.colors.borders.default;
-        let separator_highlight = theme.colors.borders.focus;
+        // DEBUG: bright red separator highlight for visual validation.
+        let separator_highlight = Color::from_srgb(1.0, 0.0, 0.0, 1.0);
 
         // Clip header content (matches ListView header clip).
         cx.scene.begin_clip(header_rect, None);
@@ -331,15 +332,19 @@ impl Widget for TreeView {
 
             // Column separator (right edge). Skip after last column.
             if i < slot_count - 1 {
-                let sep_x = (visual_x + slot.width - 1.0).round();
-                let sep_color =
-                    if active_sep == Some(slot.column_id) || hovered_sep == Some(slot.column_id) {
-                        separator_highlight
-                    } else {
-                        separator_color
-                    };
+                let is_active = active_sep == Some(slot.column_id);
+                let is_hovered = hovered_sep == Some(slot.column_id);
+                // DEBUG: 2px during active drag, 1px otherwise.
+                let (sep_width, sep_color) = if is_active {
+                    (2.0, separator_highlight)
+                } else if is_hovered {
+                    (1.0, separator_highlight)
+                } else {
+                    (1.0, separator_color)
+                };
+                let sep_x = (visual_x + slot.width - sep_width).round();
                 cx.scene.push_rect(
-                    RectF::new(sep_x, rect.y, 1.0, header_h),
+                    RectF::new(sep_x, rect.y, sep_width, header_h),
                     sep_color,
                     LAYER_CONTENT,
                     None,

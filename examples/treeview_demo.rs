@@ -148,18 +148,29 @@ impl Screen for TreeViewDemoScreen {
 
         tree_view.set_tree_data(nodes);
 
-        // Set columns: tree column, data column.
+        // Set columns: tree column + 3 wide data columns (forces h-overflow for scroll testing).
         let mut col_model = ColumnModel::new();
         let tree_col = Column::new(400.0);
-        let data_col = Column::new(200.0);
+        let data_col_a = Column::new(300.0);
+        let data_col_b = Column::new(300.0);
+        let data_col_c = Column::new(300.0);
         let tree_col_id = tree_col.id;
-        let data_col_id = data_col.id;
+        let data_col_a_id = data_col_a.id;
+        let data_col_b_id = data_col_b.id;
+        let data_col_c_id = data_col_c.id;
         col_model.push(tree_col);
-        col_model.push(data_col);
+        col_model.push(data_col_a);
+        col_model.push(data_col_b);
+        col_model.push(data_col_c);
         tree_view.set_columns(col_model);
         tree_view.set_tree_column(tree_col_id);
         tree_view.set_column_title(tree_col_id, "Name");
-        tree_view.set_column_title(data_col_id, "Details");
+        tree_view.set_column_title(data_col_a_id, "Details");
+        tree_view.set_column_title(data_col_b_id, "Size");
+        tree_view.set_column_title(data_col_c_id, "Modified");
+
+        // Wire horizontal scroll link for header alignment with body scroll.
+        let hscroll_link = tree_view.horizontal_scroll_link();
 
         // Create body widget BEFORE moving tree_view (shares Rc state).
         let body_widget = tree_view.create_body_widget();
@@ -179,7 +190,11 @@ impl Screen for TreeViewDemoScreen {
         cx.tree.set_flex(tree_view_id, FlexParams::flexible(1.0));
 
         // Add ScrollArea (unwired) as child of TreeView.
-        let scroll_area = ScrollArea::new_unwired();
+        // Enable horizontal scrollbar and wire scroll link for header alignment.
+        let scroll_area = ScrollArea::new_unwired()
+            .with_vertical_inset(false)
+            .enable_horizontal_scrollbar(true)
+            .with_horizontal_scroll_link(hscroll_link);
         let scroll_area_id = cx
             .tree
             .add_child(tree_view_id, Box::new(scroll_area), None, 0);
