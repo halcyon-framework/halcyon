@@ -18,16 +18,44 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::core::event::{Event, EventPhase};
+use crate::core::event::{CursorIcon, Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::LAYER_CONTENT;
+use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::column::{ColumnId, ColumnModel};
+use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 
 use super::body::{TreeViewBody, TreeViewCore};
+
+/// Hit-test slop for column separator detection (pixels, each side).
+const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+
+/// Column resize state machine (mirrors ListView's ResizeState).
+///
+/// States: Idle → Armed → Dragging → Idle
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ResizeState {
+    Idle,
+    Armed {
+        column_id: ColumnId,
+        start_x: f32,
+        initial_width: f32,
+    },
+    Dragging {
+        column_id: ColumnId,
+        start_x: f32,
+        initial_width: f32,
+    },
+}
+
+impl Default for ResizeState {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
 
 /// TreeView — composite hierarchical widget driven by RFC-HAL-259 engines.
 ///
@@ -41,11 +69,13 @@ pub struct TreeView {
     id: WidgetInternalId,
     core: Rc<RefCell<TreeViewCore>>,
     header_height: f32,
+    resize_state: ResizeState,
 }
 
 impl TreeView {
     /// Create a new TreeView.
     pub fn new() -> Self {
+        let link = HorizontalScrollLink::new();
         Self {
             id: WidgetInternalId::new(),
             core: Rc::new(RefCell::new(TreeViewCore {
@@ -54,8 +84,12 @@ impl TreeView {
                 column_titles: HashMap::new(),
                 selected_node: None,
                 focused_node: None,
+                hovered_separator: None,
+                active_resize_separator: None,
+                horizontal_scroll_link: Some(link),
             })),
             header_height: 24.0,
+            resize_state: ResizeState::Idle,
         }
     }
 
@@ -68,6 +102,18 @@ impl TreeView {
     /// Mirrors ListView::create_body_widget().
     pub fn create_body_widget(&self) -> TreeViewBody {
         TreeViewBody::new(self.core.clone())
+    }
+
+    /// Get the horizontal scroll link for wiring to ScrollArea.
+    ///
+    /// Caller should pass `link.clone()` to `ScrollArea::with_horizontal_scroll_link()`.
+    /// ScrollArea writes scroll_x; TreeView header reads it.
+    pub fn horizontal_scroll_link(&self) -> HorizontalScrollLink {
+        self.core
+            .borrow()
+            .horizontal_scroll_link
+            .clone()
+            .unwrap_or_default()
     }
 
     /// Set tree data (nodes with parent/child relationships).
@@ -130,6 +176,64 @@ impl TreeView {
     pub fn hts_mut(&self) -> std::cell::RefMut<'_, HierarchicalTabularSubstrate> {
         std::cell::RefMut::map(self.core.borrow_mut(), |c| &mut c.hts)
     }
+
+    // =========================================================================
+    // Column resize internals
+    // =========================================================================
+
+    /// Hit-test header separators. Returns column whose right-edge separator is near `local_x`.
+    ///
+    /// `local_x` is viewport-local (pe.global_pos.0 - rect.x).
+    /// Scrollable columns convert to content-local by adding scroll_x.
+    /// Skips last column (no separator after rightmost column).
+    fn hit_test_separator(&self, local_x: f32) -> Option<ColumnId> {
+        let core = self.core.borrow();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        drop(core);
+
+        if slots.is_empty() {
+            return None;
+        }
+
+        for slot in &slots[..slots.len().saturating_sub(1)] {
+            let sep_x = slot.x + slot.width - 1.0;
+            let test_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                local_x + scroll_x
+            } else {
+                local_x
+            };
+            if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+                return Some(slot.column_id);
+            }
+        }
+        None
+    }
+
+    /// Get resolved width for a column.
+    fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
+        let core = self.core.borrow();
+        core.hts.column_layout().get(column_id).map(|s| s.width)
+    }
+
+    /// Apply column width change via HTS.
+    fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
+        self.core
+            .borrow_mut()
+            .hts
+            .set_column_width(column_id, width);
+    }
+
+    /// Finalize resize: clear all resize state.
+    fn finalize_resize(&mut self) {
+        self.resize_state = ResizeState::Idle;
+        let mut core = self.core.borrow_mut();
+        core.active_resize_separator = None;
+        core.hovered_separator = None;
+    }
 }
 
 impl Default for TreeView {
@@ -183,41 +287,64 @@ impl Widget for TreeView {
             None,
         );
 
-        // Collect column slots and titles while holding borrow, then drop.
+        // Collect column slots, titles, scroll_x, and separator state in a single borrow.
         let core = self.core.borrow();
-        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
+        let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
         let titles: Vec<_> = slots
             .iter()
             .map(|s| core.column_titles.get(&s.column_id).cloned())
             .collect();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let hovered_sep = core.hovered_separator;
+        let active_sep = core.active_resize_separator;
         drop(core);
 
         let font_size = theme.typography.font_size;
         let text_padding = theme.list_geom.padding_x;
         let header_text_color = theme.colors.typography.secondary;
         let separator_color = theme.colors.borders.default;
+        let separator_highlight = theme.colors.borders.focus;
 
         // Clip header content (matches ListView header clip).
         cx.scene.begin_clip(header_rect, None);
 
-        for (slot, title) in slots.iter().zip(titles.iter()) {
+        let slot_count = slots.len();
+        for (i, (slot, title)) in slots.iter().zip(titles.iter()).enumerate() {
+            // Scroll-domain-aware X: subtract scroll_x for scrollable columns.
+            let visual_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                rect.x + slot.x - scroll_x
+            } else {
+                rect.x + slot.x
+            };
+
             // Column title text.
             if let Some(title) = title {
                 let run = cx.text_engine.shape(title, font_size);
                 let text_y = rect.y + (header_h - run.height) / 2.0;
-                let text_x = rect.x + slot.x + text_padding;
+                let text_x = visual_x + text_padding;
                 cx.text_engine
                     .draw(&run, text_x, text_y, header_text_color, cx.scene);
             }
 
-            // Column separator (right edge, matches ListView: .round() positioning).
-            let sep_x = (rect.x + slot.x + slot.width - 1.0).round();
-            cx.scene.push_rect(
-                RectF::new(sep_x, rect.y, 1.0, header_h),
-                separator_color,
-                LAYER_CONTENT,
-                None,
-            );
+            // Column separator (right edge). Skip after last column.
+            if i < slot_count - 1 {
+                let sep_x = (visual_x + slot.width - 1.0).round();
+                let sep_color =
+                    if active_sep == Some(slot.column_id) || hovered_sep == Some(slot.column_id) {
+                        separator_highlight
+                    } else {
+                        separator_color
+                    };
+                cx.scene.push_rect(
+                    RectF::new(sep_x, rect.y, 1.0, header_h),
+                    sep_color,
+                    LAYER_CONTENT,
+                    None,
+                );
+            }
         }
 
         cx.scene.end_clip();
@@ -231,10 +358,155 @@ impl Widget for TreeView {
         );
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
-        // No scroll handling, no click handling.
-        // TreeViewBody handles clicks. ScrollArea handles scroll.
-        false
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        let Event::Pointer(pe) = event else {
+            return false;
+        };
+
+        match pe.kind {
+            // =================================================================
+            // PointerMove: hover detection (Idle) or resize tracking (Armed/Dragging)
+            // =================================================================
+            PointerEventKind::Move => match self.resize_state {
+                ResizeState::Idle => {
+                    if phase != EventPhase::Target && phase != EventPhase::Bubble {
+                        return false;
+                    }
+                    if cx.has_pointer_capture() {
+                        return false;
+                    }
+                    let Some(rect) = cx.widget_global_rect() else {
+                        return false;
+                    };
+
+                    // Only detect separator hover in the header area.
+                    let local_y = pe.global_pos.1 - rect.y;
+                    if local_y < 0.0 || local_y >= self.header_height {
+                        if self.core.borrow().hovered_separator.is_some() {
+                            self.core.borrow_mut().hovered_separator = None;
+                        }
+                        return false;
+                    }
+
+                    let local_x = pe.global_pos.0 - rect.x;
+                    let hit_sep = self.hit_test_separator(local_x);
+                    self.core.borrow_mut().hovered_separator = hit_sep;
+
+                    if hit_sep.is_some() {
+                        cx.request_cursor(CursorIcon::ColResize);
+                    }
+                    false
+                }
+                ResizeState::Armed {
+                    column_id,
+                    start_x,
+                    initial_width,
+                } => {
+                    // First move after arm → transition to Dragging + capture.
+                    self.resize_state = ResizeState::Dragging {
+                        column_id,
+                        start_x,
+                        initial_width,
+                    };
+                    cx.capture_pointer(PointerButton::Primary);
+
+                    let delta_x = pe.global_pos.0 - start_x;
+                    let new_width = (initial_width + delta_x).max(0.0);
+                    self.apply_column_width(column_id, new_width);
+                    cx.invalidate_layout();
+                    cx.request_continuous_frames();
+                    cx.request_cursor(CursorIcon::ColResize);
+                    true
+                }
+                ResizeState::Dragging {
+                    column_id,
+                    start_x,
+                    initial_width,
+                } => {
+                    if phase != EventPhase::Capture && phase != EventPhase::Target {
+                        return false;
+                    }
+                    let delta_x = pe.global_pos.0 - start_x;
+                    let new_width = (initial_width + delta_x).max(0.0);
+                    self.apply_column_width(column_id, new_width);
+                    cx.invalidate_layout();
+                    cx.request_continuous_frames();
+                    cx.request_cursor(CursorIcon::ColResize);
+                    true
+                }
+            },
+
+            // =================================================================
+            // PointerDown: arm resize if on separator
+            // =================================================================
+            PointerEventKind::Down => {
+                if pe.button != Some(PointerButton::Primary) {
+                    return false;
+                }
+                if !matches!(self.resize_state, ResizeState::Idle) {
+                    return false;
+                }
+                if phase != EventPhase::Target && phase != EventPhase::Bubble {
+                    return false;
+                }
+                if cx.has_pointer_capture() {
+                    return false;
+                }
+                let Some(rect) = cx.widget_global_rect() else {
+                    return false;
+                };
+
+                // Only arm in the header area.
+                let local_y = pe.global_pos.1 - rect.y;
+                if local_y < 0.0 || local_y >= self.header_height {
+                    return false;
+                }
+
+                let local_x = pe.global_pos.0 - rect.x;
+                let Some(column_id) = self.hit_test_separator(local_x) else {
+                    return false;
+                };
+
+                let initial_width = self.get_column_width(column_id).unwrap_or(100.0);
+                self.resize_state = ResizeState::Armed {
+                    column_id,
+                    start_x: pe.global_pos.0,
+                    initial_width,
+                };
+                self.core.borrow_mut().active_resize_separator = Some(column_id);
+                cx.request_cursor(CursorIcon::ColResize);
+                true
+            }
+
+            // =================================================================
+            // PointerUp: finalize resize
+            // =================================================================
+            PointerEventKind::Up => {
+                if pe.button != Some(PointerButton::Primary) {
+                    return false;
+                }
+                match self.resize_state {
+                    ResizeState::Dragging { .. } => {
+                        if phase == EventPhase::Capture || phase == EventPhase::Target {
+                            cx.release_pointer();
+                            self.finalize_resize();
+                            return true;
+                        }
+                        false
+                    }
+                    ResizeState::Armed { .. } => {
+                        if phase == EventPhase::Target || phase == EventPhase::Bubble {
+                            self.finalize_resize();
+                            return true;
+                        }
+                        false
+                    }
+                    ResizeState::Idle => false,
+                }
+            }
+
+            _ => false,
+        }
     }
 
     fn id(&self) -> WidgetInternalId {

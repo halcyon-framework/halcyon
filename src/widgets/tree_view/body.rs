@@ -67,6 +67,12 @@ pub(crate) struct TreeViewCore {
     pub(crate) selected_node: Option<u64>,
     /// Focused node (stable identity). UI-surface owned, independent of selection.
     pub(crate) focused_node: Option<u64>,
+    /// Currently hovered column separator (if any). Set by TreeView, read by body for paint.
+    pub(crate) hovered_separator: Option<ColumnId>,
+    /// Currently resizing column separator (if any). Active resize visual has priority over hover.
+    pub(crate) active_resize_separator: Option<ColumnId>,
+    /// Horizontal scroll link for header alignment with body scroll.
+    pub(crate) horizontal_scroll_link: Option<crate::core::scroll_container::HorizontalScrollLink>,
 }
 
 // =============================================================================

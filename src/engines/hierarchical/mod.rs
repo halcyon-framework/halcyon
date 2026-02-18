@@ -22,7 +22,7 @@ pub(crate) mod virtualization;
 use crate::engines::column_geometry::{ColumnGeometryEngine, GeometryView};
 use crate::engines::row_topology::TopologyEngine;
 use crate::engines::virtualization::VirtualizationStrategy;
-use crate::widgets::tabular_view::column::ColumnModel;
+use crate::widgets::tabular_view::column::{ColumnId, ColumnModel};
 use crate::widgets::tabular_view::row::RowModel;
 
 pub use topology::NodeMeta;
@@ -164,6 +164,17 @@ impl HierarchicalTabularSubstrate {
         self.column_model = model;
         self.geometry.invalidate();
         self.revision_counter += 1;
+    }
+
+    /// Set a single column's preferred width.
+    ///
+    /// Mutates the column model in-place (no full model replacement).
+    /// Invalidates geometry so next `resolve_geometry()` recomputes slots.
+    pub fn set_column_width(&mut self, id: ColumnId, width: f32) {
+        if self.column_model.set_preferred_width(id, width) {
+            self.geometry.invalidate();
+            self.revision_counter += 1;
+        }
     }
 
     /// Set uniform row height.
