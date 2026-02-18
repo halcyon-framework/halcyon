@@ -118,7 +118,7 @@ impl Widget for TreeViewFooter {
             let sep_x = (visual_x + slot.width - 1.0).round();
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
             cx.scene
-                .push_rect(sep_rect, theme.colors.borders.subtle, LAYER_CONTENT, None);
+                .push_rect(sep_rect, theme.colors.borders.default, LAYER_CONTENT, None);
         }
 
         // Footer top border.

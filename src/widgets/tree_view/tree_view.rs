@@ -348,7 +348,7 @@ impl Widget for TreeView {
         let font_size = theme.typography.font_size;
         let text_padding = theme.list_geom.padding_x;
         let header_text_color = theme.colors.typography.secondary;
-        let separator_color = theme.colors.borders.subtle;
+        let separator_color = theme.colors.borders.default;
 
         // Clip header content (matches ListView header clip).
         cx.scene.begin_clip(header_rect, None);
@@ -382,7 +382,7 @@ impl Widget for TreeView {
                 } else {
                     (1.0, separator_color)
                 };
-                let sep_x = (visual_x + slot.width - sep_width).round();
+                let sep_x = (visual_x + slot.width - 1.0).round();
                 cx.scene.push_rect(
                     RectF::new(sep_x, rect.y, sep_width, header_h),
                     sep_color,
@@ -414,29 +414,12 @@ impl Widget for TreeView {
             // =================================================================
             PointerEventKind::Move => match self.resize_state {
                 ResizeState::Idle => {
-                    if phase != EventPhase::Target && phase != EventPhase::Bubble {
-                        return false;
-                    }
                     if cx.has_pointer_capture() {
                         return false;
                     }
                     let Some(rect) = cx.widget_global_rect() else {
                         return false;
                     };
-
-                    // Accept separator hover in header or footer band; reject body band.
-                    let local_y = pe.global_pos.1 - rect.y;
-                    let in_header = local_y >= 0.0 && local_y < self.header_height;
-                    let body_h = (rect.height - self.header_height - self.footer_height).max(0.0);
-                    let in_footer = self.footer_height > 0.0
-                        && local_y >= self.header_height + body_h
-                        && local_y < self.header_height + body_h + self.footer_height;
-                    if !in_header && !in_footer {
-                        if self.core.borrow().hovered_separator.is_some() {
-                            self.core.borrow_mut().hovered_separator = None;
-                        }
-                        return false;
-                    }
 
                     let local_x = pe.global_pos.0 - rect.x;
                     let hit_sep = self.hit_test_separator(local_x);
@@ -496,26 +479,12 @@ impl Widget for TreeView {
                 if !matches!(self.resize_state, ResizeState::Idle) {
                     return false;
                 }
-                if phase != EventPhase::Target && phase != EventPhase::Bubble {
-                    return false;
-                }
                 if cx.has_pointer_capture() {
                     return false;
                 }
                 let Some(rect) = cx.widget_global_rect() else {
                     return false;
                 };
-
-                // Arm resize in header or footer band; reject body band.
-                let local_y = pe.global_pos.1 - rect.y;
-                let in_header = local_y >= 0.0 && local_y < self.header_height;
-                let body_h = (rect.height - self.header_height - self.footer_height).max(0.0);
-                let in_footer = self.footer_height > 0.0
-                    && local_y >= self.header_height + body_h
-                    && local_y < self.header_height + body_h + self.footer_height;
-                if !in_header && !in_footer {
-                    return false;
-                }
 
                 let local_x = pe.global_pos.0 - rect.x;
                 let Some(column_id) = self.hit_test_separator(local_x) else {

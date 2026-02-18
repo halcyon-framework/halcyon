@@ -314,11 +314,15 @@ impl Widget for TreeViewBody {
         #[cfg(debug_assertions)]
         let mut clip_depth: i32 = 0;
 
+        // Content width for row backgrounds — must span full scrollable width.
+        let content_width = self.core.borrow().hts.column_layout().total_width();
+        let row_bg_width = content_width.max(rect.width);
+
         // Background at LAYER_CONTENT - 2: must draw before guides (LAYER_CONTENT - 1)
         // and content (LAYER_CONTENT). Lower z_layer guarantees ordering regardless of
         // clip_hash variance across scroll ticks.
         cx.scene.push_rect(
-            rect,
+            RectF::new(rect.x, rect.y, row_bg_width, rect.height),
             theme.colors.list.row_background,
             LAYER_CONTENT - 2,
             None,
@@ -360,7 +364,7 @@ impl Widget for TreeViewBody {
             let is_focused = focused_node == Some(vr.node_id);
             if is_selected || is_focused {
                 let row_y = row_y_abs(i);
-                let row_rect = RectF::new(rect.x, row_y, rect.width, row_height);
+                let row_rect = RectF::new(rect.x, row_y, row_bg_width, row_height);
                 if is_selected {
                     cx.scene
                         .push_rect(row_rect, list_colors.row_selected, LAYER_CONTENT - 2, None);
