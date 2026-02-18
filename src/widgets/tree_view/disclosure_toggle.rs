@@ -20,15 +20,12 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
+use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::utils::id::WidgetInternalId;
 
 /// Inset from box border to +/- sign strokes (px).
 const SIGN_INSET: f32 = 2.0;
-
-/// Corner radius for micro-rounding (hard cap, no scaling).
-const BOX_RADIUS: f32 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ToggleState {
@@ -137,46 +134,70 @@ impl Widget for DisclosureToggle {
         // Center box in widget rect, snap to integer grid for crisp 1px borders.
         let bx = (rect.x + (rect.width - box_size) * 0.5).floor();
         let by = (rect.y + (rect.height - box_size) * 0.5).floor();
-
-        // Solid background fill to mask guide lines underneath (micro-rounded).
-        let bg_color = cx.theme.colors.list.row_background;
-        let corners = RoundedCorners::uniform(BOX_RADIUS);
         let box_rect = RectF::new(bx, by, box_size, box_size);
-        cx.scene
-            .push_rounded_rect(box_rect, bg_color, corners, LAYER_CONTENT, None);
 
-        // Border: 1px rounded border.
-        cx.scene
-            .push_border_rounded_rect(box_rect, color, 1.0, corners, LAYER_CONTENT, None);
+        // Solid background fill to mask guide lines underneath (plain rect).
+        let bg_color = cx.theme.colors.list.row_background;
+        cx.scene.push_rect(box_rect, bg_color, LAYER_CONTENT, None);
 
-        // Pressed overlay: black darkening (mirrors Button).
+        // Border: 4 edge rects (known-good under scroll — same pipeline as push_rect).
+        // Top edge.
+        cx.scene.push_rect(
+            RectF::new(bx, by, box_size, 1.0),
+            color,
+            LAYER_CONTENT,
+            None,
+        );
+        // Bottom edge.
+        cx.scene.push_rect(
+            RectF::new(bx, by + box_size - 1.0, box_size, 1.0),
+            color,
+            LAYER_CONTENT,
+            None,
+        );
+        // Left edge.
+        cx.scene.push_rect(
+            RectF::new(bx, by + 1.0, 1.0, box_size - 2.0),
+            color,
+            LAYER_CONTENT,
+            None,
+        );
+        // Right edge.
+        cx.scene.push_rect(
+            RectF::new(bx + box_size - 1.0, by + 1.0, 1.0, box_size - 2.0),
+            color,
+            LAYER_CONTENT,
+            None,
+        );
+
+        // Pressed overlay: black darkening (mirrors Button, plain rect).
         let pressed_alpha = self.pressed_t.get();
         if pressed_alpha > 0.001 {
             let alpha = pressed_alpha * pressed_alpha * cx.theme.styles.pressed.max_alpha;
             let overlay_color = Color::from_srgb(0.0, 0.0, 0.0, alpha);
             cx.scene
-                .push_rounded_rect(box_rect, overlay_color, corners, LAYER_CONTENT, None);
+                .push_rect(box_rect, overlay_color, LAYER_CONTENT, None);
         }
 
-        // Hover overlay: white brightening (mirrors Button, suppressed during Pressed).
+        // Hover overlay: white brightening (mirrors Button, suppressed during Pressed, plain rect).
         let hover_alpha = self.hover_t.get();
         if hover_alpha > 0.001 && self.state != ToggleState::Pressed {
             let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
             let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
             cx.scene
-                .push_rounded_rect(box_rect, overlay_color, corners, LAYER_CONTENT, None);
+                .push_rect(box_rect, overlay_color, LAYER_CONTENT, None);
         }
 
-        // Horizontal bar (both states: minus sign).
+        // Horizontal bar (both states: minus sign). Integer-snapped.
         let h_x = bx + SIGN_INSET;
-        let h_y = by + (box_size * 0.5).floor();
+        let h_y = (by + (box_size * 0.5).floor()).floor();
         let h_w = box_size - SIGN_INSET * 2.0;
         cx.scene
             .push_rect(RectF::new(h_x, h_y, h_w, 1.0), color, LAYER_CONTENT, None);
 
-        // Vertical bar (collapsed only: plus sign).
+        // Vertical bar (collapsed only: plus sign). Integer-snapped.
         if !self.expanded {
-            let v_x = bx + (box_size * 0.5).floor();
+            let v_x = (bx + (box_size * 0.5).floor()).floor();
             let v_y = by + SIGN_INSET;
             let v_h = box_size - SIGN_INSET * 2.0;
             cx.scene
