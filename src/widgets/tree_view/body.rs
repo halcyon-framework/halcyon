@@ -526,23 +526,34 @@ impl Widget for TreeViewBody {
         }
 
         // --- Column separators (all scrollable, body in ScrollArea content space) ---
-        // INV-RESIZE-VISUAL-CONSISTENCY: Same rendering as ListView body separators.
-        // No scroll_x read — body is inside ScrollArea (content space).
-        // No extra clip — ScrollArea already clips; no pinned columns to partition.
+        // INV-RESIZE-VISUAL-CONSISTENCY: Separator X matches header separator X.
         // INV-SEP-Z-PRIORITY: Active > Hovered > Normal
         //
-        // Z-layer: LAYER_CONTENT (not z=0). TreeView::paint() pushes a full-widget
-        // background at LAYER_CONTENT. Since z_layer is the primary batcher sort key,
-        // any z=0 body content is rendered before and then covered by that z=2 background.
-        // Body cell content at LAYER_CONTENT is visible because its clip_hash (inside
-        // ScrollArea) sorts after the TreeView's clip_hash=0 within the same z-layer.
-        // Separators must use the same z-layer to be visible.
+        // Slot source: header_slots() — same boundary definition as TreeView header.
+        // (header_slots and body_slots return identical data; explicit for parity.)
+        //
+        // Base X: ScrollArea positions body at root_inset within the viewport, so
+        // rect.x = TreeView.x + root_inset. Header uses TreeView.x directly.
+        // Subtract root_inset to match header's coordinate origin.
+        //
+        // Z-layer: LAYER_CONTENT — TreeView::paint() pushes a full-widget background
+        // at LAYER_CONTENT; z=0 body content is covered by it. Body items at
+        // LAYER_CONTENT are visible because their clip_hash (inside ScrollArea)
+        // sorts after the TreeView's clip_hash=0 within the same z-layer.
         {
-            let inter_column_slots = &slots[..slots.len().saturating_sub(1)];
-            let (hovered_sep, active_sep) = {
+            let root_inset = cx.theme.geometry.root_inset;
+            let base_x = rect.x - root_inset;
+
+            let (sep_slots, hovered_sep, active_sep) = {
                 let core = self.core.borrow();
-                (core.hovered_separator, core.active_resize_separator)
+                let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+                (
+                    sep_slots,
+                    core.hovered_separator,
+                    core.active_resize_separator,
+                )
             };
+            let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
             // Normal pass: 1px, borders.subtle.
             for slot in inter_column_slots {
@@ -551,7 +562,7 @@ impl Widget for TreeViewBody {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = (rect.x + slot.x + slot.width - 1.0).round();
+                let sep_x = (base_x + slot.x + slot.width - 1.0).round();
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
                 cx.scene.push_rect(
                     sep_rect,
@@ -568,7 +579,7 @@ impl Widget for TreeViewBody {
                 if !is_active && !is_hovered {
                     continue;
                 }
-                let sep_x = (rect.x + slot.x + slot.width - 1.0).round();
+                let sep_x = (base_x + slot.x + slot.width - 1.0).round();
                 let (sep_w, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
                 } else {
