@@ -254,6 +254,10 @@ impl Widget for TreeView {
         let header_h = self.header_height;
         let body_h = (h - header_h).max(0.0);
 
+        // Resolve column geometry at composite level — before child layout.
+        // Body (TreeViewBody) is a pure consumer; resolution happens exactly once here.
+        self.core.borrow_mut().hts.resolve_geometry(w);
+
         // Delegate to ScrollArea child, positioned below header.
         if !children.is_empty() {
             let c = Constraints::new(w, w, body_h, body_h);

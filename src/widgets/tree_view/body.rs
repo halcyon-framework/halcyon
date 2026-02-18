@@ -179,7 +179,6 @@ impl Widget for TreeViewBody {
 
         let mut core = self.core.borrow_mut();
         core.hts.set_viewport_height(available_height);
-        core.hts.resolve_geometry(available_width);
 
         // Single engine call — topology evaluated once, returns both visible slice and total count.
         let (visible, total_count) = core.hts.visible_rows_with_total();
