@@ -29,6 +29,7 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 
 use super::body::{TreeViewBody, TreeViewCore};
+use super::footer::TreeViewFooter;
 
 /// Hit-test slop for column separator detection (pixels, each side).
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
@@ -69,6 +70,8 @@ pub struct TreeView {
     id: WidgetInternalId,
     core: Rc<RefCell<TreeViewCore>>,
     header_height: f32,
+    footer_height: f32,
+    footer_taken: bool,
     resize_state: ResizeState,
 }
 
@@ -89,6 +92,8 @@ impl TreeView {
                 horizontal_scroll_link: Some(link),
             })),
             header_height: 24.0,
+            footer_height: 0.0,
+            footer_taken: false,
             resize_state: ResizeState::Idle,
         }
     }
@@ -102,6 +107,27 @@ impl TreeView {
     /// Mirrors ListView::create_body_widget().
     pub fn create_body_widget(&self) -> TreeViewBody {
         TreeViewBody::new(self.core.clone())
+    }
+
+    /// Set footer height (0 = no footer).
+    pub fn set_footer_height(&mut self, h: f32) {
+        self.footer_height = h;
+    }
+
+    /// Create the footer widget (TreeViewFooter).
+    ///
+    /// Call this before adding TreeView to the widget tree.
+    /// Add the returned TreeViewFooter as a second child of TreeView
+    /// (after the ScrollArea child).
+    ///
+    /// Panics if called more than once.
+    pub fn create_footer_widget(&mut self) -> TreeViewFooter {
+        assert!(
+            !self.footer_taken,
+            "create_footer_widget() called more than once"
+        );
+        self.footer_taken = true;
+        TreeViewFooter::new(self.core.clone())
     }
 
     /// Get the horizontal scroll link for wiring to ScrollArea.
@@ -255,17 +281,27 @@ impl Widget for TreeView {
         let w = constraints.max_width;
         let h = constraints.max_height;
         let header_h = self.header_height;
-        let body_h = (h - header_h).max(0.0);
+        let body_h = (h - header_h - self.footer_height).max(0.0);
 
         // Resolve column geometry at composite level — before child layout.
         // Body (TreeViewBody) is a pure consumer; resolution happens exactly once here.
         self.core.borrow_mut().hts.resolve_geometry(w);
 
-        // Delegate to ScrollArea child, positioned below header.
+        // Delegate to ScrollArea child (children[0]), positioned below header.
         if !children.is_empty() {
             let c = Constraints::new(w, w, body_h, body_h);
             cx.layout_child(children[0], c);
             cx.set_child_rect(children[0], RectF::new(0.0, header_h, w, body_h));
+        }
+
+        // Layout footer (children[1]) below body.
+        if children.len() > 1 {
+            let fc = Constraints::new(w, w, self.footer_height, self.footer_height);
+            cx.layout_child(children[1], fc);
+            cx.set_child_rect(
+                children[1],
+                RectF::new(0.0, header_h + body_h, w, self.footer_height),
+            );
         }
 
         let size = Size::new(w, h);
@@ -391,9 +427,14 @@ impl Widget for TreeView {
                         return false;
                     };
 
-                    // Only detect separator hover in the header area.
+                    // Accept separator hover in header or footer band; reject body band.
                     let local_y = pe.global_pos.1 - rect.y;
-                    if local_y < 0.0 || local_y >= self.header_height {
+                    let in_header = local_y >= 0.0 && local_y < self.header_height;
+                    let body_h = (rect.height - self.header_height - self.footer_height).max(0.0);
+                    let in_footer = self.footer_height > 0.0
+                        && local_y >= self.header_height + body_h
+                        && local_y < self.header_height + body_h + self.footer_height;
+                    if !in_header && !in_footer {
                         if self.core.borrow().hovered_separator.is_some() {
                             self.core.borrow_mut().hovered_separator = None;
                         }
@@ -468,9 +509,14 @@ impl Widget for TreeView {
                     return false;
                 };
 
-                // Only arm in the header area.
+                // Arm resize in header or footer band; reject body band.
                 let local_y = pe.global_pos.1 - rect.y;
-                if local_y < 0.0 || local_y >= self.header_height {
+                let in_header = local_y >= 0.0 && local_y < self.header_height;
+                let body_h = (rect.height - self.header_height - self.footer_height).max(0.0);
+                let in_footer = self.footer_height > 0.0
+                    && local_y >= self.header_height + body_h
+                    && local_y < self.header_height + body_h + self.footer_height;
+                if !in_header && !in_footer {
                     return false;
                 }
 

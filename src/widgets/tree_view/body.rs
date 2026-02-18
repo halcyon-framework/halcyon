@@ -206,11 +206,27 @@ impl Widget for TreeViewBody {
         let has_tree_col = self.core.borrow().tree_column_id.is_some();
 
         if has_tree_col {
-            // Nodes that should have disclosure toggles: visible AND has_children.
-            let disclosure_ids: HashSet<u64> = self
+            // Tree column geometry for disclosure positioning and overflow check.
+            let (tree_slot_x, tree_slot_width) = {
+                let core = self.core.borrow();
+                let tree_col_id = core.tree_column_id.unwrap();
+                let layout = core.hts.column_layout();
+                let slot = layout
+                    .get(tree_col_id)
+                    .expect("tree column must exist in geometry");
+                (slot.x, slot.width)
+            };
+
+            // Nodes eligible for disclosure toggles: visible, has_children, AND fits within tree column.
+            let eligible_ids: HashSet<u64> = self
                 .visible_rows
                 .iter()
                 .filter(|vr| vr.has_children)
+                .filter(|vr| {
+                    let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                    let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
+                    bx + TREE_CONTROL_WIDTH <= tree_slot_x + tree_slot_width
+                })
                 .map(|vr| vr.node_id)
                 .collect();
 
@@ -218,7 +234,7 @@ impl Widget for TreeViewBody {
             let stale: Vec<u64> = self
                 .disclosure_nodes
                 .keys()
-                .filter(|id| !disclosure_ids.contains(id))
+                .filter(|id| !eligible_ids.contains(id))
                 .copied()
                 .collect();
             for id in stale {
@@ -227,22 +243,11 @@ impl Widget for TreeViewBody {
                 }
             }
 
-            // Tree column geometry for disclosure positioning.
-            let tree_slot_x = {
-                let core = self.core.borrow();
-                let tree_col_id = core.tree_column_id.unwrap();
-                let layout = core.hts.column_layout();
-                let slot = layout
-                    .get(tree_col_id)
-                    .expect("tree column must exist in geometry");
-                slot.x
-            };
-
             let disclosure_constraints =
                 Constraints::tight(Size::new(TREE_CONTROL_WIDTH, row_height));
 
             for (i, vr) in self.visible_rows.iter().enumerate() {
-                if !vr.has_children {
+                if !eligible_ids.contains(&vr.node_id) {
                     continue;
                 }
                 let node_id = vr.node_id;
@@ -517,6 +522,60 @@ impl Widget for TreeViewBody {
                 {
                     clip_depth -= 1;
                 }
+            }
+        }
+
+        // --- Column separators (all scrollable, body in ScrollArea content space) ---
+        // INV-RESIZE-VISUAL-CONSISTENCY: Same rendering as header/footer.
+        // No scroll_x read — body is inside ScrollArea (content space).
+        {
+            let inter_column_slots = &slots[..slots.len().saturating_sub(1)];
+            let (hovered_sep, active_sep) = {
+                let core = self.core.borrow();
+                (core.hovered_separator, core.active_resize_separator)
+            };
+
+            let clip = RectF::new(rect.x, rect.y, rect.width.max(0.0), rect.height);
+            cx.scene.begin_clip(clip, None);
+            #[cfg(debug_assertions)]
+            {
+                clip_depth += 1;
+            }
+
+            // Normal pass: 1px, borders.subtle.
+            for slot in inter_column_slots {
+                let is_active = active_sep == Some(slot.column_id);
+                let is_hovered = hovered_sep == Some(slot.column_id);
+                if is_active || is_hovered {
+                    continue;
+                }
+                let sep_x = (rect.x + slot.x + slot.width - 1.0).round();
+                let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
+                cx.scene
+                    .push_rect(sep_rect, theme.colors.borders.subtle, 0, None);
+            }
+
+            // Hovered/active pass: 2px, borders.focus (active) or borders.default (hovered).
+            for slot in inter_column_slots {
+                let is_active = active_sep == Some(slot.column_id);
+                let is_hovered = hovered_sep == Some(slot.column_id);
+                if !is_active && !is_hovered {
+                    continue;
+                }
+                let sep_x = (rect.x + slot.x + slot.width - 1.0).round();
+                let (sep_w, sep_color) = if is_active {
+                    (2.0, theme.colors.borders.focus)
+                } else {
+                    (2.0, theme.colors.borders.default)
+                };
+                let sep_rect = RectF::new(sep_x, rect.y, sep_w, rect.height);
+                cx.scene.push_rect(sep_rect, sep_color, 0, None);
+            }
+
+            cx.scene.end_clip();
+            #[cfg(debug_assertions)]
+            {
+                clip_depth -= 1;
             }
         }
 

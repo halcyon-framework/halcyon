@@ -169,11 +169,14 @@ impl Screen for TreeViewDemoScreen {
         tree_view.set_column_title(data_col_b_id, "Size");
         tree_view.set_column_title(data_col_c_id, "Modified");
 
+        tree_view.set_footer_height(24.0);
+
         // Wire horizontal scroll link for header alignment with body scroll.
         let hscroll_link = tree_view.horizontal_scroll_link();
 
-        // Create body widget BEFORE moving tree_view (shares Rc state).
+        // Create body and footer widgets BEFORE moving tree_view (shares Rc state).
         let body_widget = tree_view.create_body_widget();
+        let footer_widget = tree_view.create_footer_widget();
 
         // Build widget tree:
         // Root (Flex column)
@@ -211,6 +214,10 @@ impl Screen for TreeViewDemoScreen {
                 scroll_area_widget.wire_content(body_id);
             }
         }
+
+        // Add footer as second child of TreeView.
+        cx.tree
+            .add_child(tree_view_id, Box::new(footer_widget), None, 0);
 
         &mut self.placeholder
     }

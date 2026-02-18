@@ -18,7 +18,9 @@
 
 mod body;
 mod disclosure_toggle;
+mod footer;
 mod tree_view;
 
 pub use body::TreeViewBody;
+pub use footer::TreeViewFooter;
 pub use tree_view::TreeView;
