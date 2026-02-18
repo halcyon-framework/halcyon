@@ -526,21 +526,23 @@ impl Widget for TreeViewBody {
         }
 
         // --- Column separators (all scrollable, body in ScrollArea content space) ---
-        // INV-RESIZE-VISUAL-CONSISTENCY: Same rendering as header/footer.
+        // INV-RESIZE-VISUAL-CONSISTENCY: Same rendering as ListView body separators.
         // No scroll_x read — body is inside ScrollArea (content space).
+        // No extra clip — ScrollArea already clips; no pinned columns to partition.
+        // INV-SEP-Z-PRIORITY: Active > Hovered > Normal
+        //
+        // Z-layer: LAYER_CONTENT (not z=0). TreeView::paint() pushes a full-widget
+        // background at LAYER_CONTENT. Since z_layer is the primary batcher sort key,
+        // any z=0 body content is rendered before and then covered by that z=2 background.
+        // Body cell content at LAYER_CONTENT is visible because its clip_hash (inside
+        // ScrollArea) sorts after the TreeView's clip_hash=0 within the same z-layer.
+        // Separators must use the same z-layer to be visible.
         {
             let inter_column_slots = &slots[..slots.len().saturating_sub(1)];
             let (hovered_sep, active_sep) = {
                 let core = self.core.borrow();
                 (core.hovered_separator, core.active_resize_separator)
             };
-
-            let clip = RectF::new(rect.x, rect.y, rect.width.max(0.0), rect.height);
-            cx.scene.begin_clip(clip, None);
-            #[cfg(debug_assertions)]
-            {
-                clip_depth += 1;
-            }
 
             // Normal pass: 1px, borders.subtle.
             for slot in inter_column_slots {
@@ -551,8 +553,12 @@ impl Widget for TreeViewBody {
                 }
                 let sep_x = (rect.x + slot.x + slot.width - 1.0).round();
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
-                cx.scene
-                    .push_rect(sep_rect, theme.colors.borders.subtle, 0, None);
+                cx.scene.push_rect(
+                    sep_rect,
+                    cx.theme.colors.borders.subtle,
+                    LAYER_CONTENT,
+                    None,
+                );
             }
 
             // Hovered/active pass: 2px, borders.focus (active) or borders.default (hovered).
@@ -564,18 +570,12 @@ impl Widget for TreeViewBody {
                 }
                 let sep_x = (rect.x + slot.x + slot.width - 1.0).round();
                 let (sep_w, sep_color) = if is_active {
-                    (2.0, theme.colors.borders.focus)
+                    (2.0, cx.theme.colors.borders.focus)
                 } else {
-                    (2.0, theme.colors.borders.default)
+                    (2.0, cx.theme.colors.borders.default)
                 };
                 let sep_rect = RectF::new(sep_x, rect.y, sep_w, rect.height);
-                cx.scene.push_rect(sep_rect, sep_color, 0, None);
-            }
-
-            cx.scene.end_clip();
-            #[cfg(debug_assertions)]
-            {
-                clip_depth -= 1;
+                cx.scene.push_rect(sep_rect, sep_color, LAYER_CONTENT, None);
             }
         }
 
