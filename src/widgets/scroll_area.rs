@@ -287,9 +287,9 @@ impl ScrollArea {
     /// INV-RESIZE-ARM-FORWARDING: Returns true if X is within SEPARATOR_HIT_HALF_WIDTH
     /// of any cached separator position.
     fn is_in_separator_hit_band(&self, local_x: f32) -> bool {
-        // Convert from ScrollArea-local to content-local.
-        // content_offset strips root_inset; scroll_x converts viewport → content.
-        let content_x = local_x - self.content_offset + self.horizontal_scroll_offset();
+        // Convert from ScrollArea-local to geometry-origin.
+        // Bands are in geometry-origin space; local_x already includes content_offset.
+        let content_x = local_x + self.horizontal_scroll_offset();
 
         self.cached_separator_bands
             .iter()
