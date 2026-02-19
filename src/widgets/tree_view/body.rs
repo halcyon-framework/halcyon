@@ -260,6 +260,12 @@ impl Widget for TreeViewBody {
             let root_inset = cx.theme.geometry.root_inset;
             let effective_right = tree_slot_x + tree_slot_width - root_inset - 1.0;
 
+            // Column clip boundaries in body-local X for disclosure toggle paint clipping.
+            // Left = tree column left in body-local coords.
+            // Right = separator position in body-local (matches effective_right).
+            let col_clip_left = tree_slot_x;
+            let col_clip_right = effective_right;
+
             // Nodes eligible for disclosure toggles: visible, has_children, AND fits within
             // the effective clip boundary (same boundary used in paint for tree-column clip).
             let eligible_ids: HashSet<u64> = self
@@ -296,11 +302,18 @@ impl Widget for TreeViewBody {
                 }
                 let node_id = vr.node_id;
 
+                // Compute position and column clip offsets before widget creation/update.
+                let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
+                let clip_left_offset = col_clip_left - bx;
+                let clip_right_offset = col_clip_right - bx;
+
                 let child_node = if let Some(&existing) = self.disclosure_nodes.get(&node_id) {
-                    // Sync expanded state from HTS projection.
+                    // Sync expanded state and column clip from HTS projection.
                     if let Some(n) = cx.tree.node_mut(existing) {
                         if let Some(dt) = n.widget.as_any_mut().downcast_mut::<DisclosureToggle>() {
                             dt.set_expanded(vr.expanded);
+                            dt.set_column_clip(clip_left_offset, clip_right_offset);
                         }
                     }
                     existing
@@ -308,9 +321,10 @@ impl Widget for TreeViewBody {
                     // Create new disclosure toggle with callback routed to HTS.
                     // Toggle is immediate — HTS is sole topology authority.
                     let core_rc = self.core.clone();
-                    let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
+                    let mut dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
                         core_rc.borrow_mut().hts.toggle_by_id(node_id);
                     });
+                    dt.set_column_clip(clip_left_offset, clip_right_offset);
                     let key = Some(WidgetKey::U64((node_id << 1) | 1));
                     let child = cx.tree.add_child(self_node_id, Box::new(dt), key, 0);
                     self.disclosure_nodes.insert(node_id, child);
@@ -320,8 +334,6 @@ impl Widget for TreeViewBody {
                 cx.layout_child(child_node, disclosure_constraints);
 
                 // Position: in tree column at indent offset, content-local Y.
-                let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
                 let by = (self.first_sorted + i) as f32 * row_height;
                 cx.set_child_rect(
                     child_node,

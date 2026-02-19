@@ -55,6 +55,9 @@ pub(crate) struct DisclosureToggle {
     /// Cached pressed animation value [0.0, 1.0].
     pressed_t: Cell<f32>,
     pressed_anim: Cell<Option<TransitionHandle>>,
+    /// Column clip X offsets (left, right) relative to this widget's paint X.
+    /// Set by TreeViewBody during layout to clip paint to the tree column boundary.
+    col_clip_offsets: Option<(f32, f32)>,
 }
 
 impl DisclosureToggle {
@@ -69,6 +72,7 @@ impl DisclosureToggle {
             hover_anim: Cell::new(None),
             pressed_t: Cell::new(0.0),
             pressed_anim: Cell::new(None),
+            col_clip_offsets: None,
         }
     }
 
@@ -81,6 +85,12 @@ impl DisclosureToggle {
 
     pub fn set_expanded(&mut self, expanded: bool) {
         self.expanded = expanded;
+    }
+
+    /// Set column clip boundaries as X offsets relative to this widget's paint X.
+    /// TreeViewBody computes these from the tree column slot geometry each layout.
+    pub(super) fn set_column_clip(&mut self, left_offset: f32, right_offset: f32) {
+        self.col_clip_offsets = Some((left_offset, right_offset));
     }
 }
 
@@ -124,6 +134,59 @@ impl Widget for DisclosureToggle {
                 }
             }
         }
+
+        // Column clip: constrain paint to tree column boundary.
+        let clip_active = if let Some((left_off, right_off)) = self.col_clip_offsets {
+            let clip_w = right_off - left_off;
+
+            #[cfg(debug_assertions)]
+            {
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static DT_CLIP_LOG: AtomicU64 = AtomicU64::new(0);
+                let count = DT_CLIP_LOG.fetch_add(1, Ordering::Relaxed) + 1;
+                if count <= 10 {
+                    eprintln!(
+                        "[DT_CLIP] rect=({:.1},{:.1},{:.1},{:.1}) left_off={:.1} right_off={:.1} clip_w={:.1} \
+                         clip=({:.1},{:.1},{:.1},{:.1})",
+                        rect.x,
+                        rect.y,
+                        rect.width,
+                        rect.height,
+                        left_off,
+                        right_off,
+                        clip_w,
+                        rect.x + left_off,
+                        rect.y,
+                        clip_w,
+                        rect.height,
+                    );
+                }
+            }
+
+            if clip_w > 0.0 {
+                cx.scene.begin_clip(
+                    RectF::new(rect.x + left_off, rect.y, clip_w, rect.height),
+                    None,
+                );
+                true
+            } else {
+                return;
+            }
+        } else {
+            #[cfg(debug_assertions)]
+            {
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static DT_NOCLIP_LOG: AtomicU64 = AtomicU64::new(0);
+                let count = DT_NOCLIP_LOG.fetch_add(1, Ordering::Relaxed) + 1;
+                if count <= 5 {
+                    eprintln!(
+                        "[DT_CLIP] NO CLIP OFFSETS! rect=({:.1},{:.1},{:.1},{:.1})",
+                        rect.x, rect.y, rect.width, rect.height
+                    );
+                }
+            }
+            false
+        };
 
         let color = cx.theme.colors.list.text;
 
@@ -255,6 +318,10 @@ impl Widget for DisclosureToggle {
             let v_h = box_size - SIGN_INSET * 2.0;
             cx.scene
                 .push_rect(RectF::new(v_x, v_y, 1.0, v_h), color, LAYER_CONTENT, None);
+        }
+
+        if clip_active {
+            cx.scene.end_clip();
         }
     }
 
