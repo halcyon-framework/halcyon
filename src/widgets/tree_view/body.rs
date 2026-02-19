@@ -35,7 +35,7 @@ use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 
 use super::disclosure_toggle::DisclosureToggle;
 use super::tree_view::SEPARATOR_HIT_HALF_WIDTH;
-use crate::utils::id::WidgetInternalId;
+use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::tabular_view::row::{RowId, RowProjection};
 use crate::widgets::tabular_view::tree_paint::{self, TreeRenderData};
@@ -74,6 +74,11 @@ pub(crate) struct TreeViewCore {
     pub(crate) active_resize_separator: Option<ColumnId>,
     /// Horizontal scroll link for header alignment with body scroll.
     pub(crate) horizontal_scroll_link: Option<crate::core::scroll_container::HorizontalScrollLink>,
+    /// Body widget's TreeWidgetId for layout invalidation.
+    ///
+    /// Set by TreeViewBody on first event dispatch. Used by TreeView to mark
+    /// Body dirty when column widths change (Body must re-resolve geometry).
+    pub(crate) body_widget_id: Option<TreeWidgetId>,
 }
 
 // =============================================================================
@@ -122,6 +127,9 @@ pub struct TreeViewBody {
     root_inset: f32,
     /// Disclosure toggle child widget nodes keyed by stable node_id (INV-UI-IDENTITY-STABLE).
     disclosure_nodes: HashMap<u64, crate::core::widget_tree::NodeId>,
+    /// Cached tree-column clip rect (widget-local) for framework child clipping via clip_bounds().
+    /// Constrains all DisclosureToggle children to the tree column boundary.
+    tree_col_clip: Option<RectF>,
     /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
     #[cfg(debug_assertions)]
     paint_query_count: std::cell::Cell<usize>,
@@ -137,6 +145,7 @@ impl TreeViewBody {
             viewport_height: 0.0,
             root_inset: 0.0,
             disclosure_nodes: HashMap::new(),
+            tree_col_clip: None,
             #[cfg(debug_assertions)]
             paint_query_count: std::cell::Cell::new(0),
         }
@@ -207,6 +216,7 @@ impl Widget for TreeViewBody {
         constraints: Constraints,
         _children: &[crate::core::widget_tree::NodeId],
     ) -> LayoutResult {
+        eprintln!("[TV_LAYOUT] running");
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
 
@@ -241,14 +251,17 @@ impl Widget for TreeViewBody {
 
         if has_tree_col {
             // Tree column geometry for disclosure positioning and overflow check.
+            // Uses body_slots() — same resolved layout data path as paint + separator bands.
             let (tree_slot_x, tree_slot_width) = {
                 let core = self.core.borrow();
                 let tree_col_id = core.tree_column_id.unwrap();
                 let layout = core.hts.column_layout();
-                let slot = layout
-                    .get(tree_col_id)
-                    .expect("tree column must exist in geometry");
-                (slot.x, slot.width)
+                let slots: Vec<_> = layout.body_slots().collect();
+                let tree_slot = slots
+                    .iter()
+                    .find(|s| s.column_id == tree_col_id)
+                    .expect("tree column must exist in body_slots");
+                (tree_slot.x, tree_slot.width)
             };
 
             // INV-MIN-WIDTH-NO-OVERFLOW: Effective clip boundary accounts for root_inset
@@ -260,11 +273,13 @@ impl Widget for TreeViewBody {
             let root_inset = cx.theme.geometry.root_inset;
             let effective_right = tree_slot_x + tree_slot_width - root_inset - 1.0;
 
-            // Column clip boundaries in body-local X for disclosure toggle paint clipping.
-            // Left = tree column left in body-local coords.
-            // Right = separator position in body-local (matches effective_right).
-            let col_clip_left = tree_slot_x;
-            let col_clip_right = effective_right;
+            // clip_bounds() child clip: constrain all children (DisclosureToggle) to tree column.
+            // Widget-local coords: framework converts via abs_rect.x + clip_rect.x.
+            // Height = content_height (not viewport) because this clip lives inside
+            // ScrollArea's ScrollNode — content-local Y range must cover all toggle positions.
+            // The batcher intersects with ScrollArea's viewport clip, constraining the scissor.
+            let clip_w = (effective_right - tree_slot_x).max(0.0);
+            self.tree_col_clip = Some(RectF::new(tree_slot_x, 0.0, clip_w, content_height));
 
             // Nodes eligible for disclosure toggles: visible, has_children, AND fits within
             // the effective clip boundary (same boundary used in paint for tree-column clip).
@@ -280,6 +295,12 @@ impl Widget for TreeViewBody {
                 .map(|vr| vr.node_id)
                 .collect();
 
+            eprintln!(
+                "[ELIGIBLE] eligible_count={} existing_nodes={}",
+                eligible_ids.len(),
+                self.disclosure_nodes.len()
+            );
+
             // Remove stale disclosure nodes (INV-CHILD-BOUNDED).
             let stale: Vec<u64> = self
                 .disclosure_nodes
@@ -288,8 +309,13 @@ impl Widget for TreeViewBody {
                 .copied()
                 .collect();
             for id in stale {
+                eprintln!("[STALE REMOVE] node_id={}", id);
                 if let Some(child_node) = self.disclosure_nodes.remove(&id) {
                     cx.tree.remove_node(child_node);
+                    eprintln!(
+                        "[TREE CHECK] contains_after_remove={}",
+                        cx.tree.node(child_node).is_some()
+                    );
                 }
             }
 
@@ -302,18 +328,11 @@ impl Widget for TreeViewBody {
                 }
                 let node_id = vr.node_id;
 
-                // Compute position and column clip offsets before widget creation/update.
-                let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
-                let clip_left_offset = col_clip_left - bx;
-                let clip_right_offset = col_clip_right - bx;
-
                 let child_node = if let Some(&existing) = self.disclosure_nodes.get(&node_id) {
-                    // Sync expanded state and column clip from HTS projection.
+                    // Sync expanded state from HTS projection.
                     if let Some(n) = cx.tree.node_mut(existing) {
                         if let Some(dt) = n.widget.as_any_mut().downcast_mut::<DisclosureToggle>() {
                             dt.set_expanded(vr.expanded);
-                            dt.set_column_clip(clip_left_offset, clip_right_offset);
                         }
                     }
                     existing
@@ -321,10 +340,9 @@ impl Widget for TreeViewBody {
                     // Create new disclosure toggle with callback routed to HTS.
                     // Toggle is immediate — HTS is sole topology authority.
                     let core_rc = self.core.clone();
-                    let mut dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
+                    let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
                         core_rc.borrow_mut().hts.toggle_by_id(node_id);
                     });
-                    dt.set_column_clip(clip_left_offset, clip_right_offset);
                     let key = Some(WidgetKey::U64((node_id << 1) | 1));
                     let child = cx.tree.add_child(self_node_id, Box::new(dt), key, 0);
                     self.disclosure_nodes.insert(node_id, child);
@@ -334,6 +352,8 @@ impl Widget for TreeViewBody {
                 cx.layout_child(child_node, disclosure_constraints);
 
                 // Position: in tree column at indent offset, content-local Y.
+                let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
                 let by = (self.first_sorted + i) as f32 * row_height;
                 cx.set_child_rect(
                     child_node,
@@ -345,6 +365,7 @@ impl Widget for TreeViewBody {
             for (_, child_node) in self.disclosure_nodes.drain() {
                 cx.tree.remove_node(child_node);
             }
+            self.tree_col_clip = None;
         }
 
         // Layout contract: size = viewport-constrained, content_size = total extent.
@@ -696,6 +717,12 @@ impl Widget for TreeViewBody {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Store widget_id in core for TreeView to invalidate us when column widths change.
+        // Only needs to happen once (check avoids borrow_mut on every event).
+        if self.core.borrow().body_widget_id.is_none() {
+            self.core.borrow_mut().body_widget_id = Some(cx.widget_id);
+        }
+
         // Target-only: when a click lands on a DisclosureToggle child, that child
         // is the Target (and consumes it). TreeViewBody only receives Target for
         // clicks directly on the body surface — no ad-hoc coordinate exclusion needed.
@@ -817,6 +844,10 @@ impl Widget for TreeViewBody {
 
     fn debug_type_name(&self) -> &'static str {
         "TreeViewBody"
+    }
+
+    fn clip_bounds(&self) -> Option<RectF> {
+        self.tree_col_clip
     }
 }
 

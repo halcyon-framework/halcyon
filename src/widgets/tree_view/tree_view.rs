@@ -94,6 +94,7 @@ impl TreeView {
                 hovered_separator: None,
                 active_resize_separator: None,
                 horizontal_scroll_link: Some(link),
+                body_widget_id: None,
             })),
             header_height: 24.0,
             footer_height: 0.0,
@@ -538,6 +539,9 @@ impl Widget for TreeView {
                     let new_width = initial_width + delta_x;
                     self.apply_column_width(column_id, new_width);
                     cx.invalidate_layout();
+                    if let Some(body_id) = self.core.borrow().body_widget_id {
+                        cx.invalidate_layout_by_id(body_id);
+                    }
                     cx.request_continuous_frames();
                     cx.request_cursor(CursorIcon::ColResize);
                     true
@@ -554,6 +558,9 @@ impl Widget for TreeView {
                     let new_width = initial_width + delta_x;
                     self.apply_column_width(column_id, new_width);
                     cx.invalidate_layout();
+                    if let Some(body_id) = self.core.borrow().body_widget_id {
+                        cx.invalidate_layout_by_id(body_id);
+                    }
                     cx.request_continuous_frames();
                     cx.request_cursor(CursorIcon::ColResize);
                     true
@@ -696,6 +703,9 @@ impl Widget for TreeView {
                     self.finalize_resize();
 
                     cx.invalidate_layout();
+                    if let Some(body_id) = self.core.borrow().body_widget_id {
+                        cx.invalidate_layout_by_id(body_id);
+                    }
                     return true;
                 }
 
