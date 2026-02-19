@@ -32,7 +32,7 @@ use super::body::{TREE_INDENT_STEP, TreeViewBody, TreeViewCore};
 use super::footer::TreeViewFooter;
 
 /// Hit-test slop for column separator detection (pixels, each side).
-const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+pub(super) const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
 /// Column resize state machine (mirrors ListView's ResizeState).
 ///

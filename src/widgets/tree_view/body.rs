@@ -34,6 +34,7 @@ use crate::core::widget_tree::WidgetKey;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 
 use super::disclosure_toggle::DisclosureToggle;
+use super::tree_view::SEPARATOR_HIT_HALF_WIDTH;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::tabular_view::row::{RowId, RowProjection};
@@ -117,6 +118,8 @@ pub struct TreeViewBody {
     first_sorted: usize,
     /// Viewport height from last layout.
     viewport_height: f32,
+    /// Cached root_inset from theme (for separator hit-test coordinate conversion in handle_event).
+    root_inset: f32,
     /// Disclosure toggle child widget nodes keyed by stable node_id (INV-UI-IDENTITY-STABLE).
     disclosure_nodes: HashMap<u64, crate::core::widget_tree::NodeId>,
     /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
@@ -132,6 +135,7 @@ impl TreeViewBody {
             visible_rows: Vec::new(),
             first_sorted: 0,
             viewport_height: 0.0,
+            root_inset: 0.0,
             disclosure_nodes: HashMap::new(),
             #[cfg(debug_assertions)]
             paint_query_count: std::cell::Cell::new(0),
@@ -165,6 +169,35 @@ impl TreeViewBody {
             None
         }
     }
+
+    /// Check if viewport-local X is on a column separator.
+    ///
+    /// Used to prevent row selection from consuming PointerDown events
+    /// that should bubble to TreeView for column resize arming.
+    fn is_on_separator(&self, local_x: f32) -> bool {
+        let core = self.core.borrow();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let Some(layout) = core.hts.try_column_layout() else {
+            return false;
+        };
+        let slots: Vec<_> = layout.header_slots().collect();
+        drop(core);
+
+        if slots.len() <= 1 {
+            return false;
+        }
+
+        // Convert viewport-local X to geometry-origin space.
+        // body.rect.x = ScrollArea.x + root_inset, geometry origin = ScrollArea.x.
+        // Pointer viewport-local → geometry-origin: add scroll_x + root_inset.
+        let geometry_x = local_x + scroll_x + self.root_inset;
+        slots[..slots.len() - 1].iter().any(|slot| {
+            (geometry_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH
+        })
+    }
 }
 
 impl Widget for TreeViewBody {
@@ -194,6 +227,7 @@ impl Widget for TreeViewBody {
             0
         };
         self.viewport_height = available_height;
+        self.root_inset = cx.theme.geometry.root_inset;
         let content_height = total_count as f32 * row_height;
 
         // --- Child widget reconciliation (INV-UI-IDENTITY-STABLE) ---
@@ -565,14 +599,30 @@ impl Widget for TreeViewBody {
         // at LAYER_CONTENT; z=0 body content is covered by it. Body items at
         // LAYER_CONTENT are visible because their clip_hash (inside ScrollArea)
         // sorts after the TreeView's clip_hash=0 within the same z-layer.
+        //
+        // Separator Y: Body is inside ScrollArea's ScrollNode which applies
+        // (-scroll_x, -scroll_y). Separators must be authored at rect.y + scroll_y
+        // so after transform they land at rect.y (viewport-fixed).
+        //
+        // Separator X rounding: Header rounds after scroll subtraction:
+        //   round(base + slot.x - scroll_x + width - 1). Body must match this
+        //   rounding order despite ScrollNode subtracting scroll_x after paint.
+        //   Formula: round(base + slot.x - scroll_x + width - 1) + scroll_x
+        //   After ScrollNode: round(base + slot.x - scroll_x + width - 1). Matches header.
         {
-            let (sep_slots, hovered_sep, active_sep) = {
+            let (sep_slots, hovered_sep, active_sep, scroll_y, scroll_x) = {
                 let core = self.core.borrow();
                 let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+                let scroll_x = core
+                    .horizontal_scroll_link
+                    .as_ref()
+                    .map_or(0.0, |l| l.get());
                 (
                     sep_slots,
                     core.hovered_separator,
                     core.active_resize_separator,
+                    core.hts.scroll_offset(),
+                    scroll_x,
                 )
             };
             let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
@@ -584,8 +634,8 @@ impl Widget for TreeViewBody {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = (base_x + slot.x + slot.width - 1.0).round();
-                let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
+                let sep_x = (base_x + slot.x - scroll_x + slot.width - 1.0).round() + scroll_x;
+                let sep_rect = RectF::new(sep_x, rect.y + scroll_y, 1.0, rect.height);
                 cx.scene.push_rect(
                     sep_rect,
                     cx.theme.colors.borders.subtle,
@@ -601,13 +651,13 @@ impl Widget for TreeViewBody {
                 if !is_active && !is_hovered {
                     continue;
                 }
-                let sep_x = (base_x + slot.x + slot.width - 1.0).round();
+                let sep_x = (base_x + slot.x - scroll_x + slot.width - 1.0).round() + scroll_x;
                 let (sep_w, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
                 } else {
                     (2.0, cx.theme.colors.borders.default)
                 };
-                let sep_rect = RectF::new(sep_x, rect.y, sep_w, rect.height);
+                let sep_rect = RectF::new(sep_x, rect.y + scroll_y, sep_w, rect.height);
                 cx.scene.push_rect(sep_rect, sep_color, LAYER_CONTENT, None);
             }
         }
@@ -650,6 +700,14 @@ impl Widget for TreeViewBody {
                     let Some(rect) = cx.widget_global_rect() else {
                         return false;
                     };
+
+                    // If click is on a column separator, don't consume — allow bubble
+                    // to TreeView for resize arming (INV-RESIZE-ARM-FORWARDING).
+                    let local_x = pe.global_pos.0 - rect.x;
+                    if self.is_on_separator(local_x) {
+                        return false;
+                    }
+
                     let local_y = pe.global_pos.1 - rect.y;
                     if let Some(vi) = self.hit_test_row(local_y) {
                         let node_id = self.visible_rows[vi].node_id;
