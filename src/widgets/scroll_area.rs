@@ -1499,6 +1499,26 @@ impl Widget for ScrollArea {
                             let local_x = pe.local_pos.0;
                             let in_hit_band = self.is_in_separator_hit_band(local_x);
 
+                            #[cfg(debug_assertions)]
+                            {
+                                let content_x =
+                                    local_x - self.content_offset + self.horizontal_scroll_offset();
+                                eprintln!(
+                                    "[SCROLLAREA Bubble PointerDown] local_x={:.1} \
+                                     content_offset={:.1} scroll_x={:.1} content_x={:.1} \
+                                     in_hit_band={} is_primary={} no_capture={} \
+                                     bands={:?}",
+                                    local_x,
+                                    self.content_offset,
+                                    self.horizontal_scroll_offset(),
+                                    content_x,
+                                    in_hit_band,
+                                    is_primary,
+                                    no_capture,
+                                    &self.cached_separator_bands,
+                                );
+                            }
+
                             if is_primary && no_capture && in_hit_band {
                                 // All conditions met: allow bubble for resize arming.
                                 return false;

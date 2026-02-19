@@ -704,7 +704,44 @@ impl Widget for TreeViewBody {
                     // If click is on a column separator, don't consume — allow bubble
                     // to TreeView for resize arming (INV-RESIZE-ARM-FORWARDING).
                     let local_x = pe.global_pos.0 - rect.x;
-                    if self.is_on_separator(local_x) {
+                    let _on_sep = self.is_on_separator(local_x);
+
+                    #[cfg(debug_assertions)]
+                    {
+                        let core = self.core.borrow();
+                        let scroll_x = core
+                            .horizontal_scroll_link
+                            .as_ref()
+                            .map_or(0.0, |l| l.get());
+                        let geometry_x = local_x + scroll_x + self.root_inset;
+                        if let Some(layout) = core.hts.try_column_layout() {
+                            let slots: Vec<_> = layout.header_slots().collect();
+                            let nearest = slots[..slots.len().saturating_sub(1)]
+                                .iter()
+                                .map(|s| {
+                                    let sep = s.x + s.width - 1.0;
+                                    ((geometry_x - sep).abs(), sep)
+                                })
+                                .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                            eprintln!(
+                                "[BODY PointerDown] global=({:.1},{:.1}) rect=({:.1},{:.1}) \
+                                 local_x={:.1} scroll_x={:.1} root_inset={:.1} geometry_x={:.1} \
+                                 is_on_separator={} nearest_sep={:?}",
+                                pe.global_pos.0,
+                                pe.global_pos.1,
+                                rect.x,
+                                rect.y,
+                                local_x,
+                                scroll_x,
+                                self.root_inset,
+                                geometry_x,
+                                _on_sep,
+                                nearest,
+                            );
+                        }
+                    }
+
+                    if _on_sep {
                         return false;
                     }
 
