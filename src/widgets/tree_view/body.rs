@@ -216,7 +216,6 @@ impl Widget for TreeViewBody {
         constraints: Constraints,
         _children: &[crate::core::widget_tree::NodeId],
     ) -> LayoutResult {
-        eprintln!("[TV_LAYOUT] running");
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
 
@@ -295,12 +294,6 @@ impl Widget for TreeViewBody {
                 .map(|vr| vr.node_id)
                 .collect();
 
-            eprintln!(
-                "[ELIGIBLE] eligible_count={} existing_nodes={}",
-                eligible_ids.len(),
-                self.disclosure_nodes.len()
-            );
-
             // Remove stale disclosure nodes (INV-CHILD-BOUNDED).
             let stale: Vec<u64> = self
                 .disclosure_nodes
@@ -309,13 +302,8 @@ impl Widget for TreeViewBody {
                 .copied()
                 .collect();
             for id in stale {
-                eprintln!("[STALE REMOVE] node_id={}", id);
                 if let Some(child_node) = self.disclosure_nodes.remove(&id) {
                     cx.tree.remove_node(child_node);
-                    eprintln!(
-                        "[TREE CHECK] contains_after_remove={}",
-                        cx.tree.node(child_node).is_some()
-                    );
                 }
             }
 

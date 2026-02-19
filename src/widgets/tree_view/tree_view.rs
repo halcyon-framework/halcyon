@@ -448,6 +448,15 @@ impl Widget for TreeView {
                 rect.x + slot.x
             };
 
+            // Per-slot separator X (same formula used for separator paint below).
+            let sep_x = (visual_x + slot.width - 1.0).round();
+
+            // Per-slot clip: constrain title text to column boundary.
+            // Clip right edge = separator X, ensuring consistent rounding.
+            let cell_clip_w = (sep_x - visual_x).max(0.0);
+            cx.scene
+                .begin_clip(RectF::new(visual_x, rect.y, cell_clip_w, header_h), None);
+
             // Column title text.
             if let Some(title) = title {
                 let run = cx.text_engine.shape(title, font_size);
@@ -457,7 +466,9 @@ impl Widget for TreeView {
                     .draw(&run, text_x, text_y, header_text_color, cx.scene);
             }
 
-            // Column separator (right edge). Skip after last column.
+            cx.scene.end_clip();
+
+            // Column separator (right edge, outside per-slot text clip). Skip after last column.
             if i < slot_count - 1 {
                 let is_active = active_sep == Some(slot.column_id);
                 let is_hovered = hovered_sep == Some(slot.column_id);
@@ -468,7 +479,6 @@ impl Widget for TreeView {
                 } else {
                     (1.0, separator_color)
                 };
-                let sep_x = (visual_x + slot.width - 1.0).round();
                 cx.scene.push_rect(
                     RectF::new(sep_x, rect.y, sep_width, header_h),
                     sep_color,
