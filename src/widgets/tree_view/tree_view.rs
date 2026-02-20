@@ -18,9 +18,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::core::event::{CursorIcon, Event, EventPhase, PointerButton, PointerEventKind};
+use crate::core::event::{
+    CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind,
+};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::ordered_selection::{
+    OrderedSelectionAction, OrderedSelectionState, SelectionMode, reduce_ordered_selection,
+};
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
@@ -77,6 +82,8 @@ pub struct TreeView {
     font_size: f32,
     /// Cached text_padding from theme (for auto-size calculation).
     text_padding: f32,
+    /// Cached body height from last layout (for page size calculation).
+    body_height: f32,
 }
 
 impl TreeView {
@@ -89,8 +96,7 @@ impl TreeView {
                 hts: HierarchicalTabularSubstrate::new(),
                 tree_column_id: None,
                 column_titles: HashMap::new(),
-                selected_node: None,
-                focused_node: None,
+                selection: OrderedSelectionState::new(SelectionMode::Multi),
                 hovered_separator: None,
                 active_resize_separator: None,
                 horizontal_scroll_link: Some(link),
@@ -102,6 +108,7 @@ impl TreeView {
             resize_state: ResizeState::Idle,
             font_size: 14.0,
             text_padding: 6.0,
+            body_height: 0.0,
         }
     }
 
@@ -345,6 +352,127 @@ impl TreeView {
         // Add padding on both sides.
         max_width + self.text_padding * 2.0
     }
+
+    // =========================================================================
+    // Public Selection API
+    // =========================================================================
+
+    /// Access selection state (immutable).
+    pub fn selection_state(&self) -> std::cell::Ref<'_, OrderedSelectionState<u64>> {
+        std::cell::Ref::map(self.core.borrow(), |c| &c.selection)
+    }
+
+    /// Access selection state (mutable).
+    pub fn selection_state_mut(&self) -> std::cell::RefMut<'_, OrderedSelectionState<u64>> {
+        std::cell::RefMut::map(self.core.borrow_mut(), |c| &mut c.selection)
+    }
+
+    /// Clear all selection.
+    pub fn clear_selection(&self) {
+        let mut core = self.core.borrow_mut();
+        let core_ref = &mut *core;
+        reduce_ordered_selection(
+            &mut core_ref.selection,
+            OrderedSelectionAction::ClearSelection,
+            &core_ref.hts,
+        );
+    }
+
+    /// Select all visible rows.
+    pub fn select_all(&self) {
+        let mut core = self.core.borrow_mut();
+        let core_ref = &mut *core;
+        reduce_ordered_selection(
+            &mut core_ref.selection,
+            OrderedSelectionAction::SelectAll,
+            &core_ref.hts,
+        );
+    }
+
+    // =========================================================================
+    // Keyboard Handling
+    // =========================================================================
+
+    fn handle_keyboard(&mut self, cx: &mut EventContext, event: &KeyEvent) -> bool {
+        if !event.is_down {
+            return false;
+        }
+
+        // Escape cancels resize (mirrors ListView).
+        if event.key_code == KeyCode::Escape {
+            if !matches!(self.resize_state, ResizeState::Idle) {
+                if matches!(self.resize_state, ResizeState::Dragging { .. }) {
+                    cx.release_pointer();
+                }
+                self.finalize_resize();
+                cx.invalidate_layout();
+                return true;
+            }
+            return false;
+        }
+
+        // Page size from cached body_height.
+        let page_size = {
+            let core = self.core.borrow();
+            let rh = core.hts.row_height();
+            if rh > 0.0 && self.body_height > 0.0 {
+                (self.body_height / rh).floor().max(1.0) as isize
+            } else {
+                10
+            }
+        };
+
+        let action = match event.key_code {
+            KeyCode::Up if event.modifiers.shift => OrderedSelectionAction::ExtendPrevious,
+            KeyCode::Up if event.modifiers.ctrl || event.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusPrevious
+            }
+            KeyCode::Up => OrderedSelectionAction::FocusPrevious,
+
+            KeyCode::Down if event.modifiers.shift => OrderedSelectionAction::ExtendNext,
+            KeyCode::Down if event.modifiers.ctrl || event.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusNext
+            }
+            KeyCode::Down => OrderedSelectionAction::FocusNext,
+
+            KeyCode::Home if event.modifiers.shift => OrderedSelectionAction::ExtendFirst,
+            KeyCode::Home if event.modifiers.ctrl || event.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusFirst
+            }
+            KeyCode::Home => OrderedSelectionAction::FocusFirst,
+
+            KeyCode::End if event.modifiers.shift => OrderedSelectionAction::ExtendLast,
+            KeyCode::End if event.modifiers.ctrl || event.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusLast
+            }
+            KeyCode::End => OrderedSelectionAction::FocusLast,
+
+            KeyCode::PageUp if event.modifiers.shift => {
+                OrderedSelectionAction::ExtendPage { delta: -page_size }
+            }
+            KeyCode::PageUp => OrderedSelectionAction::FocusPage { delta: -page_size },
+
+            KeyCode::PageDown if event.modifiers.shift => {
+                OrderedSelectionAction::ExtendPage { delta: page_size }
+            }
+            KeyCode::PageDown => OrderedSelectionAction::FocusPage { delta: page_size },
+
+            KeyCode::Space => OrderedSelectionAction::ToggleFocused,
+
+            KeyCode::Character('a') if event.modifiers.ctrl || event.modifiers.meta => {
+                OrderedSelectionAction::SelectAll
+            }
+
+            _ => return false,
+        };
+
+        let mut core = self.core.borrow_mut();
+        let core_ref = &mut *core;
+        reduce_ordered_selection(&mut core_ref.selection, action, &core_ref.hts);
+        drop(core);
+        cx.invalidate_layout();
+        true
+    }
 }
 
 impl Default for TreeView {
@@ -364,6 +492,7 @@ impl Widget for TreeView {
         let h = constraints.max_height;
         let header_h = self.header_height;
         let body_h = (h - header_h - self.footer_height).max(0.0);
+        self.body_height = body_h;
 
         // Cache theme values for event-path use (auto-size measurement).
         self.font_size = cx.theme.typography.font_size;
@@ -500,6 +629,13 @@ impl Widget for TreeView {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if let Event::Key(ke) = event {
+            if phase == EventPhase::Bubble {
+                return self.handle_keyboard(cx, ke);
+            }
+            return false;
+        }
+
         let Event::Pointer(pe) = event else {
             return false;
         };

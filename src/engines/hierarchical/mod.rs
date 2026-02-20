@@ -19,6 +19,7 @@
 pub(crate) mod topology;
 pub(crate) mod virtualization;
 
+use crate::core::ordered_selection::OrderedIndex;
 use crate::engines::column_geometry::{ColumnGeometryEngine, GeometryView};
 use crate::engines::row_topology::TopologyEngine;
 use crate::engines::virtualization::VirtualizationStrategy;
@@ -468,5 +469,37 @@ impl HierarchicalTabularSubstrate {
 impl Default for HierarchicalTabularSubstrate {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// OrderedIndex<u64> impl for HTS — selection oracle using node_id as key.
+///
+/// Ordering source: `topology.sorted_indices()` — same ordering used by
+/// `visible_rows_with_total()` (full projection, not viewport-windowed).
+///
+/// All trait methods are allocation-free:
+/// - `len()`: slice len
+/// - `key_at()`: two array lookups (sorted_indices[index] → node_id)
+/// - `index_of()`: HashMap O(1) for physical index, then O(n) linear scan
+///   of sorted_indices for sorted position (no reverse map exists; same
+///   fallback pattern as ListView's RowModel impl)
+impl OrderedIndex<u64> for HierarchicalTabularSubstrate {
+    fn len(&self) -> usize {
+        self.topology.sorted_indices().len()
+    }
+
+    fn key_at(&self, index: usize) -> u64 {
+        let row_index = self.topology.sorted_indices()[index];
+        self.topology.node_id(row_index)
+    }
+
+    fn index_of(&self, key: u64) -> Option<usize> {
+        // O(1) HashMap lookup: node_id → physical row_index
+        let physical = self.topology.index_for_id(key)?;
+        // O(n) linear scan: find sorted position of physical row_index
+        self.topology
+            .sorted_indices()
+            .iter()
+            .position(|&idx| idx == physical)
     }
 }

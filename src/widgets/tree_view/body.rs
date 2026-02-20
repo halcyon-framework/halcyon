@@ -28,6 +28,9 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::ordered_selection::{
+    OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection,
+};
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::WidgetKey;
@@ -64,10 +67,8 @@ pub(crate) struct TreeViewCore {
     pub(crate) hts: HierarchicalTabularSubstrate,
     pub(crate) tree_column_id: Option<ColumnId>,
     pub(crate) column_titles: HashMap<ColumnId, String>,
-    /// Selected node (stable identity, survives virtualization). UI-surface owned.
-    pub(crate) selected_node: Option<u64>,
-    /// Focused node (stable identity). UI-surface owned, independent of selection.
-    pub(crate) focused_node: Option<u64>,
+    /// Selection state (identity-based, survives virtualization). Routes through reducer.
+    pub(crate) selection: OrderedSelectionState<u64>,
     /// Currently hovered column separator (if any). Set by TreeView, read by body for paint.
     pub(crate) hovered_separator: Option<ColumnId>,
     /// Currently resizing column separator (if any). Active resize visual has priority over hover.
@@ -400,22 +401,21 @@ impl Widget for TreeViewBody {
         let core = self.core.borrow();
         let row_height = core.hts.row_height();
         let tree_col_id = core.tree_column_id;
-        let selected_node = core.selected_node;
-        let focused_node = core.focused_node;
-        drop(core);
+        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
+        let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        let hovered_sep = core.hovered_separator;
+        let active_sep = core.active_resize_separator;
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let scroll_y = core.hts.scroll_offset();
 
         let first_sorted = self.first_sorted;
 
         // INV-TV-PAINT-CONTENT-COORDS: Canonical Y for every per-row primitive.
         // All passes use this — no per-pass drift, no visible-index-only variant.
         let row_y_abs = |vi: usize| -> f32 { rect.y + (first_sorted + vi) as f32 * row_height };
-
-        // Collect column slots + total width in a single borrow (no mid-paint reborrow).
-        let slots: Vec<_> = {
-            let core = self.core.borrow();
-            let layout = core.hts.column_layout();
-            layout.body_slots().collect()
-        };
 
         // INV-CLIP-EDGE-ON-SEPARATOR: Canonical base_x for separator + clip alignment.
         // ScrollArea positions body at root_inset within the viewport, so
@@ -432,8 +432,8 @@ impl Widget for TreeViewBody {
         // Mirrors ListView Pass 1: selection bg over default bg, focus border on top.
         let list_colors = &theme.colors.list;
         for (i, vr) in self.visible_rows.iter().enumerate() {
-            let is_selected = selected_node == Some(vr.node_id);
-            let is_focused = focused_node == Some(vr.node_id);
+            let is_selected = core.selection.is_selected(vr.node_id);
+            let is_focused = core.selection.is_focused(vr.node_id);
             if is_selected || is_focused {
                 let row_y = row_y_abs(i);
                 let row_rect = RectF::new(rect.x, row_y, row_bg_width, row_height);
@@ -521,7 +521,7 @@ impl Widget for TreeViewBody {
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let row_y = row_y_abs(i);
             let indent = vr.depth as f32 * TREE_INDENT_STEP;
-            let is_selected = selected_node == Some(vr.node_id);
+            let is_selected = core.selection.is_selected(vr.node_id);
             let text_color = if is_selected {
                 list_colors.text_selected
             } else {
@@ -631,21 +631,6 @@ impl Widget for TreeViewBody {
         //   Formula: round(base + slot.x - scroll_x + width - 1) + scroll_x
         //   After ScrollNode: round(base + slot.x - scroll_x + width - 1). Matches header.
         {
-            let (sep_slots, hovered_sep, active_sep, scroll_y, scroll_x) = {
-                let core = self.core.borrow();
-                let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
-                let scroll_x = core
-                    .horizontal_scroll_link
-                    .as_ref()
-                    .map_or(0.0, |l| l.get());
-                (
-                    sep_slots,
-                    core.hovered_separator,
-                    core.active_resize_separator,
-                    core.hts.scroll_offset(),
-                    scroll_x,
-                )
-            };
             let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
             // Normal pass: 1px, borders.subtle.
@@ -682,6 +667,8 @@ impl Widget for TreeViewBody {
                 cx.scene.push_rect(sep_rect, sep_color, LAYER_CONTENT, None);
             }
         }
+
+        drop(core);
 
         // Clip stack balance assertion.
         #[cfg(debug_assertions)]
@@ -775,9 +762,16 @@ impl Widget for TreeViewBody {
                     let local_y = pe.global_pos.1 - rect.y;
                     if let Some(vi) = self.hit_test_row(local_y) {
                         let node_id = self.visible_rows[vi].node_id;
+                        let action = if pe.modifiers.ctrl || pe.modifiers.meta {
+                            OrderedSelectionAction::Toggle { key: node_id }
+                        } else if pe.modifiers.shift {
+                            OrderedSelectionAction::ExtendTo { key: node_id }
+                        } else {
+                            OrderedSelectionAction::Select { key: node_id }
+                        };
                         let mut core = self.core.borrow_mut();
-                        core.selected_node = Some(node_id);
-                        core.focused_node = Some(node_id);
+                        let core_ref = &mut *core;
+                        reduce_ordered_selection(&mut core_ref.selection, action, &core_ref.hts);
                         drop(core);
                         cx.invalidate_layout();
                         return true;
