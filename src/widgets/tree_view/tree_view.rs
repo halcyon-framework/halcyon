@@ -103,6 +103,7 @@ impl TreeView {
                 hovered_separator: None,
                 active_resize_separator: None,
                 horizontal_scroll_link: Some(link),
+                focused: false,
                 body_widget_id: None,
             })),
             header_height: 24.0,
@@ -885,6 +886,24 @@ impl Widget for TreeView {
 
     fn focusable(&self) -> bool {
         true
+    }
+
+    fn on_focus(&mut self, _cx: &mut EventContext) {
+        self.core.borrow_mut().focused = true;
+    }
+
+    fn on_blur(&mut self, cx: &mut EventContext) {
+        self.core.borrow_mut().focused = false;
+
+        // INV-RESIZE-CLEAN-EXIT: Focus loss cancels resize (mirrors ListView).
+        if !matches!(self.resize_state, ResizeState::Idle) {
+            if matches!(self.resize_state, ResizeState::Dragging { .. }) {
+                cx.release_pointer();
+            }
+            self.finalize_resize();
+        }
+
+        cx.invalidate_layout();
     }
 }
 

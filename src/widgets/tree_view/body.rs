@@ -81,6 +81,10 @@ pub(crate) struct TreeViewCore {
     pub(crate) active_resize_separator: Option<ColumnId>,
     /// Horizontal scroll link for header alignment with body scroll.
     pub(crate) horizontal_scroll_link: Option<crate::core::scroll_container::HorizontalScrollLink>,
+    /// Whether the parent TreeView currently has keyboard focus.
+    /// Set by TreeView::on_focus / on_blur. Paint uses this to choose
+    /// row_selected vs row_selected_inactive (mirrors ListView's core.focused).
+    pub(crate) focused: bool,
     /// Body widget's TreeWidgetId for layout invalidation.
     ///
     /// Set by TreeViewBody on first event dispatch. Used by TreeView to mark
@@ -444,8 +448,13 @@ impl Widget for TreeViewBody {
                 let row_y = row_y_abs(i);
                 let row_rect = RectF::new(rect.x, row_y, row_bg_width, row_height);
                 if is_selected {
+                    let sel_color = if core.focused {
+                        list_colors.row_selected
+                    } else {
+                        list_colors.row_selected_inactive
+                    };
                     cx.scene
-                        .push_rect(row_rect, list_colors.row_selected, LAYER_CONTENT - 2, None);
+                        .push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
                 }
                 if is_focused {
                     cx.scene.push_border_rect(
