@@ -302,12 +302,28 @@ impl TreeView {
             .set_column_width(column_id, width);
     }
 
-    /// Finalize resize: clear all resize state.
+    /// Finalize resize: clear all resize state (commit path — width stays).
     fn finalize_resize(&mut self) {
         self.resize_state = ResizeState::Idle;
         let mut core = self.core.borrow_mut();
         core.active_resize_separator = None;
         core.hovered_separator = None;
+    }
+
+    /// Cancel resize and rollback to original width (mirrors ListView::cancel_resize).
+    ///
+    /// INV-RESIZE-CLEAN-EXIT: On cancel, state is fully reset.
+    /// INV-RESIZE-DETERMINISTIC: Rollback restores initial width exactly.
+    fn cancel_resize(&mut self) {
+        if let ResizeState::Dragging {
+            column_id,
+            initial_width,
+            ..
+        } = self.resize_state
+        {
+            self.apply_column_width(column_id, initial_width);
+        }
+        self.finalize_resize();
     }
 
     /// Compute auto-size width for a column based on visible content.
@@ -402,13 +418,13 @@ impl TreeView {
             return false;
         }
 
-        // Escape: cancel resize if active, otherwise clear selection.
+        // Escape: cancel resize if active (rollback), otherwise clear selection.
         if event.key_code == KeyCode::Escape {
             if !matches!(self.resize_state, ResizeState::Idle) {
                 if matches!(self.resize_state, ResizeState::Dragging { .. }) {
                     cx.release_pointer();
                 }
-                self.finalize_resize();
+                self.cancel_resize();
                 cx.invalidate_layout();
                 return true;
             }
@@ -888,19 +904,20 @@ impl Widget for TreeView {
         true
     }
 
-    fn on_focus(&mut self, _cx: &mut EventContext) {
+    fn on_focus(&mut self, cx: &mut EventContext) {
         self.core.borrow_mut().focused = true;
+        cx.invalidate_layout();
     }
 
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.core.borrow_mut().focused = false;
 
-        // INV-RESIZE-CLEAN-EXIT: Focus loss cancels resize (mirrors ListView).
+        // INV-RESIZE-CLEAN-EXIT: Focus loss cancels resize (rollback, not commit).
         if !matches!(self.resize_state, ResizeState::Idle) {
             if matches!(self.resize_state, ResizeState::Dragging { .. }) {
                 cx.release_pointer();
             }
-            self.finalize_resize();
+            self.cancel_resize();
         }
 
         cx.invalidate_layout();
