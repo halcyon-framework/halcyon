@@ -97,6 +97,9 @@ impl TreeView {
                 tree_column_id: None,
                 column_titles: HashMap::new(),
                 selection: OrderedSelectionState::new(SelectionMode::Multi),
+                selection_drag_anchor: None,
+                selection_drag_active: false,
+                selection_drag_did_extend: false,
                 hovered_separator: None,
                 active_resize_separator: None,
                 horizontal_scroll_link: Some(link),
@@ -398,7 +401,7 @@ impl TreeView {
             return false;
         }
 
-        // Escape cancels resize (mirrors ListView).
+        // Escape: cancel resize if active, otherwise clear selection.
         if event.key_code == KeyCode::Escape {
             if !matches!(self.resize_state, ResizeState::Idle) {
                 if matches!(self.resize_state, ResizeState::Dragging { .. }) {
@@ -408,7 +411,16 @@ impl TreeView {
                 cx.invalidate_layout();
                 return true;
             }
-            return false;
+            let mut core = self.core.borrow_mut();
+            let core_ref = &mut *core;
+            reduce_ordered_selection(
+                &mut core_ref.selection,
+                OrderedSelectionAction::ClearSelection,
+                &core_ref.hts,
+            );
+            drop(core);
+            cx.invalidate_layout();
+            return true;
         }
 
         // Page size from cached body_height.
@@ -630,7 +642,8 @@ impl Widget for TreeView {
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if let Event::Key(ke) = event {
-            if phase == EventPhase::Bubble {
+            // Key events dispatched to focused widget in Target phase only (no Bubble).
+            if phase == EventPhase::Target {
                 return self.handle_keyboard(cx, ke);
             }
             return false;
@@ -868,6 +881,10 @@ impl Widget for TreeView {
 
     fn debug_type_name(&self) -> &'static str {
         "TreeView"
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 }
 

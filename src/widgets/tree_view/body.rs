@@ -69,6 +69,12 @@ pub(crate) struct TreeViewCore {
     pub(crate) column_titles: HashMap<ColumnId, String>,
     /// Selection state (identity-based, survives virtualization). Routes through reducer.
     pub(crate) selection: OrderedSelectionState<u64>,
+    /// Drag-select anchor node_id (set on shift+pointer-down, cleared on pointer-up).
+    pub(crate) selection_drag_anchor: Option<u64>,
+    /// Whether a drag-select gesture is currently active (pointer captured).
+    pub(crate) selection_drag_active: bool,
+    /// Whether the pointer actually moved to a different row during drag.
+    pub(crate) selection_drag_did_extend: bool,
     /// Currently hovered column separator (if any). Set by TreeView, read by body for paint.
     pub(crate) hovered_separator: Option<ColumnId>,
     /// Currently resizing column separator (if any). Active resize visual has priority over hover.
@@ -698,10 +704,13 @@ impl Widget for TreeViewBody {
             self.core.borrow_mut().body_widget_id = Some(cx.widget_id);
         }
 
-        // Target-only: when a click lands on a DisclosureToggle child, that child
-        // is the Target (and consumes it). TreeViewBody only receives Target for
+        // Target-only for non-drag events: when a click lands on a DisclosureToggle child,
+        // that child is the Target (and consumes it). TreeViewBody only receives Target for
         // clicks directly on the body surface — no ad-hoc coordinate exclusion needed.
-        if phase != EventPhase::Target {
+        // Exception: during an active drag-select, Capture-phase Move/Up events must
+        // pass through (pointer is captured by this widget).
+        let drag_active = self.core.borrow().selection_drag_active;
+        if phase != EventPhase::Target && !(drag_active && phase == EventPhase::Capture) {
             return false;
         }
 
@@ -762,21 +771,110 @@ impl Widget for TreeViewBody {
                     let local_y = pe.global_pos.1 - rect.y;
                     if let Some(vi) = self.hit_test_row(local_y) {
                         let node_id = self.visible_rows[vi].node_id;
-                        let action = if pe.modifiers.ctrl || pe.modifiers.meta {
-                            OrderedSelectionAction::Toggle { key: node_id }
-                        } else if pe.modifiers.shift {
-                            OrderedSelectionAction::ExtendTo { key: node_id }
+                        if pe.modifiers.shift {
+                            // Arm drag session — do NOT dispatch selection yet.
+                            // Mirrors ListView: defer selection to PointerUp (click-only)
+                            // or PointerMove (drag). Preserves existing anchor_key.
+                            let mut core = self.core.borrow_mut();
+                            core.selection_drag_anchor = Some(node_id);
+                            core.selection_drag_active = true;
+                            core.selection_drag_did_extend = false;
+                            drop(core);
+                            cx.capture_pointer(PointerButton::Primary);
                         } else {
-                            OrderedSelectionAction::Select { key: node_id }
-                        };
-                        let mut core = self.core.borrow_mut();
-                        let core_ref = &mut *core;
-                        reduce_ordered_selection(&mut core_ref.selection, action, &core_ref.hts);
-                        drop(core);
-                        cx.invalidate_layout();
+                            // Non-shift click: terminate any prior drag session.
+                            let action = if pe.modifiers.ctrl || pe.modifiers.meta {
+                                OrderedSelectionAction::Toggle { key: node_id }
+                            } else {
+                                OrderedSelectionAction::Select { key: node_id }
+                            };
+                            let mut core = self.core.borrow_mut();
+                            core.selection_drag_anchor = None;
+                            core.selection_drag_active = false;
+                            core.selection_drag_did_extend = false;
+                            let core_ref = &mut *core;
+                            reduce_ordered_selection(
+                                &mut core_ref.selection,
+                                action,
+                                &core_ref.hts,
+                            );
+                            drop(core);
+                            cx.invalidate_layout();
+                        }
                         return true;
                     }
                     false
+                }
+                PointerEventKind::Move => {
+                    let core_ref = self.core.borrow();
+                    if !core_ref.selection_drag_active {
+                        return false;
+                    }
+                    let anchor = match core_ref.selection_drag_anchor {
+                        Some(a) => a,
+                        None => return false,
+                    };
+                    drop(core_ref);
+
+                    let Some(rect) = cx.widget_global_rect() else {
+                        return false;
+                    };
+                    let local_y = pe.global_pos.1 - rect.y;
+                    if let Some(vi) = self.hit_test_row(local_y) {
+                        let current_id = self.visible_rows[vi].node_id;
+                        // Only dispatch when pointer reaches a different row than anchor.
+                        if current_id != anchor {
+                            let mut core = self.core.borrow_mut();
+                            core.selection_drag_did_extend = true;
+                            let core_ref = &mut *core;
+                            reduce_ordered_selection(
+                                &mut core_ref.selection,
+                                OrderedSelectionAction::DragSelect {
+                                    anchor,
+                                    current: current_id,
+                                },
+                                &core_ref.hts,
+                            );
+                            drop(core);
+                            cx.invalidate_layout();
+                        }
+                    }
+                    true
+                }
+                PointerEventKind::Up => {
+                    let mut core = self.core.borrow_mut();
+                    if !core.selection_drag_active {
+                        return false;
+                    }
+                    let did_extend = core.selection_drag_did_extend;
+                    let anchor_row = core.selection_drag_anchor;
+
+                    if did_extend {
+                        // Actual drag occurred: finalize DragSelect session.
+                        let core_ref = &mut *core;
+                        reduce_ordered_selection(
+                            &mut core_ref.selection,
+                            OrderedSelectionAction::DragEnd,
+                            &core_ref.hts,
+                        );
+                    } else if let Some(row_id) = anchor_row {
+                        // SHIFT+Click with no movement: extend from existing anchor
+                        // to clicked row (mirrors ListView's action_extend_to_row).
+                        let core_ref = &mut *core;
+                        reduce_ordered_selection(
+                            &mut core_ref.selection,
+                            OrderedSelectionAction::ExtendTo { key: row_id },
+                            &core_ref.hts,
+                        );
+                    }
+
+                    core.selection_drag_anchor = None;
+                    core.selection_drag_active = false;
+                    core.selection_drag_did_extend = false;
+                    drop(core);
+                    cx.release_pointer();
+                    cx.invalidate_layout();
+                    true
                 }
                 _ => false,
             },
