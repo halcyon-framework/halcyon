@@ -158,6 +158,9 @@ pub enum RowRealizationState {
 ///
 /// Composes RowHeights (engine-grade height oracle) with widget-only
 /// identity registry (rows: Vec<RowId>).
+///
+/// INV-ROWMODEL-SYNC: `self.rows.len() == self.heights.len()` must hold
+/// at all times. Enforced by debug_assert in every public method.
 #[derive(Debug)]
 pub struct RowModel {
     /// All row IDs in logical order.
@@ -167,6 +170,16 @@ pub struct RowModel {
 }
 
 impl RowModel {
+    /// INV-ROWMODEL-SYNC: rows and heights must always agree on count.
+    #[inline]
+    fn assert_sync(&self) {
+        debug_assert_eq!(
+            self.rows.len(),
+            self.heights.len(),
+            "RowModel/RowHeights desync"
+        );
+    }
+
     /// Create a row model with fixed row height.
     pub fn with_fixed_height(height: f32) -> Self {
         Self {
@@ -189,27 +202,32 @@ impl RowModel {
 
     /// Get the number of rows.
     pub fn len(&self) -> usize {
+        self.assert_sync();
         self.rows.len()
     }
 
     /// Check if empty.
     pub fn is_empty(&self) -> bool {
+        self.assert_sync();
         self.rows.is_empty()
     }
 
     /// Get row height at index.
     pub fn height_at(&self, index: usize) -> f32 {
+        self.assert_sync();
         self.heights.height_at(index)
     }
 
     /// Get the fixed row height (if using fixed-height mode).
     pub fn fixed_height(&self) -> Option<f32> {
+        self.assert_sync();
         self.heights.fixed_height()
     }
 
     /// Monotonic version counter for height/count mutations.
     /// Used by VirtualizationEngine to detect prefix-sum staleness.
     pub fn height_version(&self) -> u64 {
+        self.assert_sync();
         self.heights.height_version()
     }
 
@@ -219,16 +237,21 @@ impl RowModel {
     /// when using fixed-height mode. Call this before adding rows to ensure all
     /// rows use the correct height.
     pub fn set_fixed_height(&mut self, height: f32) {
+        self.assert_sync();
         self.heights.set_fixed_height(height);
+        self.assert_sync();
     }
 
     /// Set height for a row (variable height mode only).
     pub fn set_height(&mut self, index: usize, height: f32) {
+        self.assert_sync();
         self.heights.set_height(index, height);
+        self.assert_sync();
     }
 
     /// Access the inner RowHeights (engine-grade height oracle).
     pub fn heights(&self) -> &RowHeights {
+        self.assert_sync();
         &self.heights
     }
 
@@ -238,16 +261,19 @@ impl RowModel {
 
     /// Get all row IDs.
     pub fn rows(&self) -> &[RowId] {
+        self.assert_sync();
         &self.rows
     }
 
     /// Get row ID at index.
     pub fn get(&self, index: usize) -> Option<RowId> {
+        self.assert_sync();
         self.rows.get(index).copied()
     }
 
     /// Get row index by ID.
     pub fn index_of(&self, id: RowId) -> Option<usize> {
+        self.assert_sync();
         self.rows.iter().position(|&r| r == id)
     }
 
@@ -257,21 +283,28 @@ impl RowModel {
 
     /// Add a row.
     pub fn push(&mut self, id: RowId) {
+        self.assert_sync();
         self.rows.push(id);
         self.heights.push();
+        self.assert_sync();
     }
 
     /// Add a row with specific height (for variable height mode).
     pub fn push_with_height(&mut self, id: RowId, height: f32) {
+        self.assert_sync();
         self.rows.push(id);
         self.heights.push_with_height(height);
+        self.assert_sync();
     }
 
     /// Remove a row by index.
     pub fn remove(&mut self, index: usize) -> Option<RowId> {
+        self.assert_sync();
         if index < self.rows.len() {
             self.heights.remove(index);
-            Some(self.rows.remove(index))
+            let id = self.rows.remove(index);
+            self.assert_sync();
+            Some(id)
         } else {
             None
         }
@@ -279,8 +312,10 @@ impl RowModel {
 
     /// Clear all rows.
     pub fn clear(&mut self) {
+        self.assert_sync();
         self.rows.clear();
         self.heights.clear();
+        self.assert_sync();
     }
 
     // =========================================================================
@@ -289,6 +324,7 @@ impl RowModel {
 
     /// Get total content height.
     pub fn total_height(&self) -> f32 {
+        self.assert_sync();
         if let Some(h) = self.heights.fixed_height() {
             h * self.rows.len() as f32
         } else {
@@ -300,6 +336,7 @@ impl RowModel {
 
     /// Calculate y_offset for a row at given index.
     pub fn y_offset_at(&self, index: usize) -> f32 {
+        self.assert_sync();
         if let Some(h) = self.heights.fixed_height() {
             h * index as f32
         } else {
@@ -309,6 +346,7 @@ impl RowModel {
 
     /// Find row at y position.
     pub fn row_at_y(&self, y: f32) -> Option<usize> {
+        self.assert_sync();
         if y < 0.0 {
             return None;
         }
@@ -346,14 +384,17 @@ impl Default for RowModel {
 
 impl OrderedIndex<RowId> for RowModel {
     fn len(&self) -> usize {
+        self.assert_sync();
         self.rows.len()
     }
 
     fn key_at(&self, index: usize) -> RowId {
+        self.assert_sync();
         self.rows[index]
     }
 
     fn index_of(&self, key: RowId) -> Option<usize> {
+        self.assert_sync();
         self.rows.iter().position(|&r| r == key)
     }
 }

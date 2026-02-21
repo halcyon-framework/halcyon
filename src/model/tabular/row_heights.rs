@@ -81,8 +81,12 @@ impl RowHeights {
     }
 
     /// Set the fixed row height.
+    ///
+    /// State contract: fixed mode ⟹ variable_heights is empty.
+    /// Switching to fixed mode clears any stale variable-height data.
     pub fn set_fixed_height(&mut self, height: f32) {
         self.fixed_height = Some(height);
+        self.variable_heights.clear();
         self.height_version += 1;
     }
 
