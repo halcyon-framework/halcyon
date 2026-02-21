@@ -473,6 +473,7 @@ impl TreeView {
     // =========================================================================
 
     fn handle_keyboard(&mut self, cx: &mut EventContext, event: &KeyEvent) -> bool {
+        eprintln!("KEY: {:?}", event.key_code);
         if !event.is_down {
             return false;
         }
@@ -501,21 +502,34 @@ impl TreeView {
 
         // Right arrow: expand or descend into first child.
         if event.key_code == KeyCode::Right {
+            eprintln!("RIGHT branch entered");
             let mut core = self.core.borrow_mut();
             let visible = core.hts.visible_rows();
+            eprintln!("focus_key = {:?}", core.selection.focus_key);
+            eprintln!("visible count = {}", visible.len());
             let vi = visible
                 .iter()
                 .position(|vr| Some(vr.node_id) == core.selection.focus_key);
+            eprintln!("vi = {:?}", vi);
             if let Some(vi) = vi {
                 let vr = &visible[vi];
                 let node_id = vr.node_id;
+                eprintln!(
+                    "has_children = {}, expanded = {}",
+                    vr.has_children, vr.expanded
+                );
                 if vr.has_children && !vr.expanded {
                     // Expand collapsed parent.
                     core.hts.expand_by_id(node_id);
                     let fresh = core.hts.visible_rows();
+                    eprintln!("after expand, visible count = {}", fresh.len());
                     ensure_focus_visible(&mut core, &fresh);
+                    let body_id = core.body_widget_id;
                     drop(core);
                     cx.invalidate_layout();
+                    if let Some(bid) = body_id {
+                        cx.invalidate_layout_by_id(bid);
+                    }
                     return true;
                 } else if vr.has_children && vr.expanded && vi + 1 < visible.len() {
                     // Descend to first child.
@@ -538,6 +552,7 @@ impl TreeView {
 
         // Left arrow: collapse or ascend to parent.
         if event.key_code == KeyCode::Left {
+            eprintln!("LEFT branch entered");
             let mut core = self.core.borrow_mut();
             let visible = core.hts.visible_rows();
             let vi = visible
@@ -551,8 +566,12 @@ impl TreeView {
                     core.hts.collapse_by_id(node_id);
                     let fresh = core.hts.visible_rows();
                     ensure_focus_visible(&mut core, &fresh);
+                    let body_id = core.body_widget_id;
                     drop(core);
                     cx.invalidate_layout();
+                    if let Some(bid) = body_id {
+                        cx.invalidate_layout_by_id(bid);
+                    }
                     return true;
                 } else if vr.depth > 0 {
                     // Ascend to parent: scan backward for nearest row with depth == depth - 1.
