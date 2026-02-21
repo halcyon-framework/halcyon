@@ -119,17 +119,15 @@ impl RowHeights {
     }
 
     /// Remove a row slot at index.
-    pub fn remove(&mut self, index: usize) -> bool {
-        if index < self.row_count {
-            if self.fixed_height.is_none() {
-                self.variable_heights.remove(index);
-            }
-            self.row_count -= 1;
-            self.height_version += 1;
-            true
-        } else {
-            false
+    ///
+    /// Panics (debug) if index is out of bounds — callers must guarantee validity.
+    pub fn remove(&mut self, index: usize) {
+        debug_assert!(index < self.row_count, "RowHeights::remove out of bounds");
+        if self.fixed_height.is_none() {
+            self.variable_heights.remove(index);
         }
+        self.row_count -= 1;
+        self.height_version += 1;
     }
 
     /// Clear all row slots.
