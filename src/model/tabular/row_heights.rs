@@ -1,0 +1,143 @@
+// =============================================================================
+// Engine-grade row height oracle.
+//
+// Extracted from RowModel (widgets/tabular_view/row.rs) per engine boundary
+// refactor. Contains only the fields and methods engines actually consume:
+// height storage, version tracking, and row count.
+//
+// No RowId, no identity registry, no hit-testing, no scroll helpers.
+// Those remain in the widget-layer RowModel which wraps this type.
+// =============================================================================
+
+/// Engine-grade row height oracle.
+///
+/// Provides height queries, version tracking, and row count without any
+/// widget-layer concerns (identity, hit-testing, scroll helpers).
+///
+/// Used by VirtualizationEngine, HierarchicalBlockVirtualization, and
+/// HierarchicalTabularSubstrate.
+#[derive(Debug)]
+pub struct RowHeights {
+    /// Fixed row height (if uniform).
+    fixed_height: Option<f32>,
+    /// Variable row heights (if non-uniform).
+    variable_heights: Vec<f32>,
+    /// Number of rows tracked.
+    row_count: usize,
+    /// Monotonic version counter for height mutations.
+    /// Bumped on any operation that changes row heights or row count.
+    height_version: u64,
+}
+
+impl RowHeights {
+    /// Create a row heights oracle with fixed (uniform) row height.
+    pub fn with_fixed_height(height: f32) -> Self {
+        Self {
+            fixed_height: Some(height),
+            variable_heights: Vec::new(),
+            row_count: 0,
+            height_version: 0,
+        }
+    }
+
+    /// Create a row heights oracle with variable (per-row) heights.
+    pub fn with_variable_heights() -> Self {
+        Self {
+            fixed_height: None,
+            variable_heights: Vec::new(),
+            row_count: 0,
+            height_version: 0,
+        }
+    }
+
+    /// Get the number of rows.
+    pub fn len(&self) -> usize {
+        self.row_count
+    }
+
+    /// Check if empty.
+    pub fn is_empty(&self) -> bool {
+        self.row_count == 0
+    }
+
+    /// Get the fixed row height (if using fixed-height mode).
+    pub fn fixed_height(&self) -> Option<f32> {
+        self.fixed_height
+    }
+
+    /// Get row height at index.
+    pub fn height_at(&self, index: usize) -> f32 {
+        if let Some(h) = self.fixed_height {
+            h
+        } else {
+            self.variable_heights.get(index).copied().unwrap_or(0.0)
+        }
+    }
+
+    /// Monotonic version counter for height/count mutations.
+    /// Used by VirtualizationEngine to detect prefix-sum staleness.
+    pub fn height_version(&self) -> u64 {
+        self.height_version
+    }
+
+    /// Set the fixed row height.
+    pub fn set_fixed_height(&mut self, height: f32) {
+        self.fixed_height = Some(height);
+        self.height_version += 1;
+    }
+
+    /// Set height for a row (variable height mode only).
+    pub fn set_height(&mut self, index: usize, height: f32) {
+        if self.fixed_height.is_none() {
+            if let Some(h) = self.variable_heights.get_mut(index) {
+                *h = height;
+                self.height_version += 1;
+            }
+        }
+    }
+
+    /// Add a row slot with default height (0.0 for variable mode).
+    pub fn push(&mut self) {
+        self.row_count += 1;
+        if self.fixed_height.is_none() {
+            self.variable_heights.push(0.0);
+        }
+        self.height_version += 1;
+    }
+
+    /// Add a row slot with explicit height (for variable height mode).
+    pub fn push_with_height(&mut self, height: f32) {
+        self.row_count += 1;
+        if self.fixed_height.is_none() {
+            self.variable_heights.push(height);
+        }
+        self.height_version += 1;
+    }
+
+    /// Remove a row slot at index.
+    pub fn remove(&mut self, index: usize) -> bool {
+        if index < self.row_count {
+            if self.fixed_height.is_none() {
+                self.variable_heights.remove(index);
+            }
+            self.row_count -= 1;
+            self.height_version += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Clear all row slots.
+    pub fn clear(&mut self) {
+        self.row_count = 0;
+        self.variable_heights.clear();
+        self.height_version += 1;
+    }
+}
+
+impl Default for RowHeights {
+    fn default() -> Self {
+        Self::with_fixed_height(24.0)
+    }
+}

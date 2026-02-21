@@ -17,7 +17,7 @@
 //              In debug builds, this MUST panic.
 // =============================================================================
 
-use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDomain};
+use crate::model::tabular::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 
 /// Resolved geometry for a single column.
 ///

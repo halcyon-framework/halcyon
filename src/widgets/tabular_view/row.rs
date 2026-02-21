@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::column::ColumnId;
 use crate::core::math::RectF;
 use crate::core::ordered_selection::OrderedIndex;
+use crate::model::tabular::row_heights::RowHeights;
 
 /// Stable, opaque row identifier.
 ///
@@ -154,17 +155,15 @@ pub enum RowRealizationState {
 /// Row model for tracking row data and realization.
 ///
 /// RFC-HAL-167: The Body Domain owns row realization lifecycle.
+///
+/// Composes RowHeights (engine-grade height oracle) with widget-only
+/// identity registry (rows: Vec<RowId>).
 #[derive(Debug)]
 pub struct RowModel {
     /// All row IDs in logical order.
     rows: Vec<RowId>,
-    /// Fixed row height (if uniform).
-    fixed_height: Option<f32>,
-    /// Variable row heights (if non-uniform).
-    variable_heights: Vec<f32>,
-    /// Monotonic version counter for height mutations.
-    /// Bumped on any operation that changes row heights or row count.
-    height_version: u64,
+    /// Engine-grade height oracle.
+    heights: RowHeights,
 }
 
 impl RowModel {
@@ -172,9 +171,7 @@ impl RowModel {
     pub fn with_fixed_height(height: f32) -> Self {
         Self {
             rows: Vec::new(),
-            fixed_height: Some(height),
-            variable_heights: Vec::new(),
-            height_version: 0,
+            heights: RowHeights::with_fixed_height(height),
         }
     }
 
@@ -182,11 +179,13 @@ impl RowModel {
     pub fn with_variable_heights() -> Self {
         Self {
             rows: Vec::new(),
-            fixed_height: None,
-            variable_heights: Vec::new(),
-            height_version: 0,
+            heights: RowHeights::with_variable_heights(),
         }
     }
+
+    // =========================================================================
+    // Height methods — forwarded to RowHeights
+    // =========================================================================
 
     /// Get the number of rows.
     pub fn len(&self) -> usize {
@@ -197,6 +196,45 @@ impl RowModel {
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
+
+    /// Get row height at index.
+    pub fn height_at(&self, index: usize) -> f32 {
+        self.heights.height_at(index)
+    }
+
+    /// Get the fixed row height (if using fixed-height mode).
+    pub fn fixed_height(&self) -> Option<f32> {
+        self.heights.fixed_height()
+    }
+
+    /// Monotonic version counter for height/count mutations.
+    /// Used by VirtualizationEngine to detect prefix-sum staleness.
+    pub fn height_version(&self) -> u64 {
+        self.heights.height_version()
+    }
+
+    /// Set the fixed row height.
+    ///
+    /// **INV-TV-ROW-HEIGHT-CONSISTENCY**: This sets the uniform height for all rows
+    /// when using fixed-height mode. Call this before adding rows to ensure all
+    /// rows use the correct height.
+    pub fn set_fixed_height(&mut self, height: f32) {
+        self.heights.set_fixed_height(height);
+    }
+
+    /// Set height for a row (variable height mode only).
+    pub fn set_height(&mut self, index: usize, height: f32) {
+        self.heights.set_height(index, height);
+    }
+
+    /// Access the inner RowHeights (engine-grade height oracle).
+    pub fn heights(&self) -> &RowHeights {
+        &self.heights
+    }
+
+    // =========================================================================
+    // Identity methods — widget-only
+    // =========================================================================
 
     /// Get all row IDs.
     pub fn rows(&self) -> &[RowId] {
@@ -213,80 +251,26 @@ impl RowModel {
         self.rows.iter().position(|&r| r == id)
     }
 
-    /// Get row height at index.
-    pub fn height_at(&self, index: usize) -> f32 {
-        if let Some(h) = self.fixed_height {
-            h
-        } else {
-            self.variable_heights.get(index).copied().unwrap_or(0.0)
-        }
-    }
-
-    /// Get total content height.
-    pub fn total_height(&self) -> f32 {
-        if let Some(h) = self.fixed_height {
-            h * self.rows.len() as f32
-        } else {
-            self.variable_heights.iter().sum()
-        }
-    }
+    // =========================================================================
+    // Mutation — maintains rows + heights in sync
+    // =========================================================================
 
     /// Add a row.
     pub fn push(&mut self, id: RowId) {
         self.rows.push(id);
-        if self.fixed_height.is_none() {
-            self.variable_heights.push(0.0);
-        }
-        self.height_version += 1;
+        self.heights.push();
     }
 
     /// Add a row with specific height (for variable height mode).
     pub fn push_with_height(&mut self, id: RowId, height: f32) {
         self.rows.push(id);
-        if self.fixed_height.is_none() {
-            self.variable_heights.push(height);
-        }
-        self.height_version += 1;
-    }
-
-    /// Set height for a row (variable height mode only).
-    pub fn set_height(&mut self, index: usize, height: f32) {
-        if self.fixed_height.is_none() {
-            if let Some(h) = self.variable_heights.get_mut(index) {
-                *h = height;
-                self.height_version += 1;
-            }
-        }
-    }
-
-    /// Set the fixed row height.
-    ///
-    /// **INV-TV-ROW-HEIGHT-CONSISTENCY**: This sets the uniform height for all rows
-    /// when using fixed-height mode. Call this before adding rows to ensure all
-    /// rows use the correct height.
-    pub fn set_fixed_height(&mut self, height: f32) {
-        self.fixed_height = Some(height);
-        self.height_version += 1;
-    }
-
-    /// Get the fixed row height (if using fixed-height mode).
-    pub fn fixed_height(&self) -> Option<f32> {
-        self.fixed_height
-    }
-
-    /// Monotonic version counter for height/count mutations.
-    /// Used by VirtualizationEngine to detect prefix-sum staleness.
-    pub fn height_version(&self) -> u64 {
-        self.height_version
+        self.heights.push_with_height(height);
     }
 
     /// Remove a row by index.
     pub fn remove(&mut self, index: usize) -> Option<RowId> {
         if index < self.rows.len() {
-            if self.fixed_height.is_none() {
-                self.variable_heights.remove(index);
-            }
-            self.height_version += 1;
+            self.heights.remove(index);
             Some(self.rows.remove(index))
         } else {
             None
@@ -296,16 +280,30 @@ impl RowModel {
     /// Clear all rows.
     pub fn clear(&mut self) {
         self.rows.clear();
-        self.variable_heights.clear();
-        self.height_version += 1;
+        self.heights.clear();
+    }
+
+    // =========================================================================
+    // Scroll/hit-testing helpers — widget-only convenience
+    // =========================================================================
+
+    /// Get total content height.
+    pub fn total_height(&self) -> f32 {
+        if let Some(h) = self.heights.fixed_height() {
+            h * self.rows.len() as f32
+        } else {
+            (0..self.heights.len())
+                .map(|i| self.heights.height_at(i))
+                .sum()
+        }
     }
 
     /// Calculate y_offset for a row at given index.
     pub fn y_offset_at(&self, index: usize) -> f32 {
-        if let Some(h) = self.fixed_height {
+        if let Some(h) = self.heights.fixed_height() {
             h * index as f32
         } else {
-            self.variable_heights.iter().take(index).sum()
+            (0..index).map(|i| self.heights.height_at(i)).sum()
         }
     }
 
@@ -315,7 +313,7 @@ impl RowModel {
             return None;
         }
 
-        if let Some(h) = self.fixed_height {
+        if let Some(h) = self.heights.fixed_height() {
             let index = (y / h) as usize;
             if index < self.rows.len() {
                 Some(index)
@@ -324,7 +322,8 @@ impl RowModel {
             }
         } else {
             let mut offset = 0.0;
-            for (i, &height) in self.variable_heights.iter().enumerate() {
+            for i in 0..self.heights.len() {
+                let height = self.heights.height_at(i);
                 if y >= offset && y < offset + height {
                     return Some(i);
                 }

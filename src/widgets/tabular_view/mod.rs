@@ -1010,7 +1010,7 @@ impl TabularSubstrate {
         let (first, last, y_offset) = self.virtualization.compute_visible_range(
             viewport_top,
             viewport_bottom,
-            self.body.row_model(),
+            self.body.row_model().heights(),
             self.row_topology.sorted_indices(),
             self.row_topology.topology_version(),
         );
@@ -1131,7 +1131,7 @@ impl TabularSubstrate {
         let (first, last, y_offset) = self.virtualization.compute_visible_range(
             scroll_y,
             viewport_bottom,
-            self.body.row_model(),
+            self.body.row_model().heights(),
             self.row_topology.sorted_indices(),
             self.row_topology.topology_version(),
         );
@@ -2430,7 +2430,7 @@ impl TabularSubstrate {
         let (first, last, y_offset) = self.virtualization.compute_visible_range(
             viewport_top,
             viewport_bottom,
-            self.body.row_model(),
+            self.body.row_model().heights(),
             sorted,
             version,
         );
@@ -2466,7 +2466,7 @@ impl TabularSubstrate {
         self.virtualization.compute_visible_range(
             vp_top,
             vp_bottom,
-            self.body.row_model(),
+            self.body.row_model().heights(),
             sorted,
             version,
         )
@@ -2557,7 +2557,7 @@ impl Widget for TabularSubstrate {
         let (first, last, y_offset) = self.virtualization.compute_visible_range(
             viewport_top,
             viewport_bottom,
-            self.body.row_model(),
+            self.body.row_model().heights(),
             sorted,
             version,
         );
@@ -3098,7 +3098,7 @@ mod tests {
         let (first, last, y_off) = view.virtualization.compute_visible_range(
             0.0,
             viewport_height,
-            view.body.row_model(),
+            view.body.row_model().heights(),
             sorted,
             version,
         );
@@ -3131,7 +3131,7 @@ mod tests {
         let (first2, last2, y_off2) = view.virtualization.compute_visible_range(
             300.0,
             300.0 + viewport_height,
-            view.body.row_model(),
+            view.body.row_model().heights(),
             sorted,
             version,
         );
@@ -3188,7 +3188,7 @@ mod tests {
         let (first, last, y_off) = view.virtualization.compute_visible_range(
             scroll_y,
             scroll_y + viewport_height,
-            view.body.row_model(),
+            view.body.row_model().heights(),
             sorted,
             version,
         );

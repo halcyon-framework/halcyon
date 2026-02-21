@@ -23,8 +23,8 @@ use crate::core::ordered_selection::OrderedIndex;
 use crate::engines::column_geometry::{ColumnGeometryEngine, GeometryView};
 use crate::engines::row_topology::TopologyEngine;
 use crate::engines::virtualization::VirtualizationStrategy;
-use crate::widgets::tabular_view::column::{self, ColumnId, ColumnModel};
-use crate::widgets::tabular_view::row::RowModel;
+use crate::model::tabular::column::{self, ColumnId, ColumnModel};
+use crate::model::tabular::row_heights::RowHeights;
 
 pub use topology::NodeMeta;
 
@@ -68,7 +68,7 @@ pub struct VisibleRow {
 /// - HierarchicalRowTopology (RFC-HAL-259 §5.2, implements TopologyEngine)
 /// - HierarchicalBlockVirtualization (RFC-HAL-259 §5.3, implements VirtualizationStrategy)
 /// - ScrollState (local)
-/// - RowModel (local, for height queries)
+/// - RowHeights (local, engine-grade height oracle)
 ///
 /// ## Phase Order
 ///
@@ -88,10 +88,10 @@ pub struct HierarchicalTabularSubstrate {
     column_model: ColumnModel,
 
     // --- Row model (height queries for virtualization) ---
-    // RowModel is externally injected, not recreated by tree mutations.
+    // RowHeights is externally injected, not recreated by tree mutations.
     // For fixed-height mode (default), only the height value matters;
     // row count is derived from topology's sorted indices.
-    row_model: RowModel,
+    row_heights: RowHeights,
 
     // --- Scroll state (RFC-HAL-259 §5.5) ---
     scroll_y: f32,
@@ -112,7 +112,7 @@ impl HierarchicalTabularSubstrate {
             topology: HierarchicalRowTopology::new(),
             virtualization: HierarchicalBlockVirtualization::new(),
             column_model: ColumnModel::new(),
-            row_model: RowModel::with_fixed_height(24.0),
+            row_heights: RowHeights::with_fixed_height(24.0),
             scroll_y: 0.0,
             viewport_height: 0.0,
             evaluation_epoch: 0,
@@ -130,9 +130,9 @@ impl HierarchicalTabularSubstrate {
     /// Replaces the entire tree structure. Each row gets a NodeMeta
     /// describing its position in the hierarchy.
     ///
-    /// Does NOT recreate or mutate the RowModel. Tree metadata describes
+    /// Does NOT recreate or mutate the RowHeights. Tree metadata describes
     /// structure over a pre-existing dataset; the row model is injected
-    /// separately via `set_row_model()` or `set_row_height()`.
+    /// separately via `set_row_heights()` or `set_row_height()`.
     ///
     /// Invalidation flows through engine-owned gating in
     /// HierarchicalRowTopology (topology_dirty + tree_dirty).
@@ -142,17 +142,17 @@ impl HierarchicalTabularSubstrate {
         self.revision_counter += 1;
     }
 
-    /// Set the row model (external dataset injection).
+    /// Set the row heights (external dataset injection).
     ///
     /// RFC-HAL-259: Tree metadata describes structure over a pre-existing
-    /// dataset. The row model provides row identity and height queries
-    /// for virtualization. Caller is responsible for ensuring row count
-    /// alignment with tree data when using variable-height mode.
+    /// dataset. Row heights provide height queries for virtualization.
+    /// Caller is responsible for ensuring row count alignment with tree
+    /// data when using variable-height mode.
     ///
     /// For fixed-height mode (default), only the height value matters;
     /// row count is derived from topology's sorted indices.
-    pub fn set_row_model(&mut self, row_model: RowModel) {
-        self.row_model = row_model;
+    pub fn set_row_heights(&mut self, row_heights: RowHeights) {
+        self.row_heights = row_heights;
         self.enforce_row_count_invariant();
         self.revision_counter += 1;
     }
@@ -190,7 +190,7 @@ impl HierarchicalTabularSubstrate {
     ///
     /// RFC-HAL-259 §8: `set_row_height(...)`.
     pub fn set_row_height(&mut self, height: f32) {
-        self.row_model.set_fixed_height(height);
+        self.row_heights.set_fixed_height(height);
         self.revision_counter += 1;
     }
 
@@ -270,7 +270,7 @@ impl HierarchicalTabularSubstrate {
         self.enforce_row_count_invariant();
 
         // Phase 1: Ensure topology is current.
-        // row_count is node_count; HTS forbids RowModel/tree divergence by invariant.
+        // row_count is node_count; HTS forbids RowHeights/tree divergence by invariant.
         let row_count = self.topology.node_count();
         let no_sort = |_: &mut [usize]| {};
         self.topology
@@ -283,7 +283,7 @@ impl HierarchicalTabularSubstrate {
         let (first, last, _y_offset) = self.virtualization.compute_visible_range(
             self.scroll_y,
             viewport_bottom,
-            &self.row_model,
+            &self.row_heights,
             sorted,
             stamp,
         );
@@ -329,7 +329,7 @@ impl HierarchicalTabularSubstrate {
         let (first, last, _y_offset) = self.virtualization.compute_visible_range(
             self.scroll_y,
             viewport_bottom,
-            &self.row_model,
+            &self.row_heights,
             sorted,
             stamp,
         );
@@ -405,7 +405,7 @@ impl HierarchicalTabularSubstrate {
     ///
     /// Returns the fixed row height used for layout and virtualization.
     pub fn row_height(&self) -> f32 {
-        self.row_model.fixed_height().unwrap_or(24.0)
+        self.row_heights.fixed_height().unwrap_or(24.0)
     }
 
     /// Query revision counter.
@@ -420,17 +420,17 @@ impl HierarchicalTabularSubstrate {
     // Invariant enforcement
     // =========================================================================
 
-    /// INVARIANT-HTS-ROW-COUNT: row_model.len() == topology.node_count()
+    /// INVARIANT-HTS-ROW-COUNT: row_heights.len() == topology.node_count()
     /// whenever tree is active.
     fn enforce_row_count_invariant(&self) {
         let node_count = self.topology.node_count();
         if node_count == 0 {
             return; // Case A: tree inactive — no constraint.
         }
-        let row_len = self.row_model.len();
-        let has_fixed = self.row_model.fixed_height().is_some();
+        let row_len = self.row_heights.len();
+        let has_fixed = self.row_heights.fixed_height().is_some();
         if row_len == 0 && has_fixed {
-            return; // Case B: zero-len fixed-height RowModel — row count derived from topology.
+            return; // Case B: zero-len fixed-height RowHeights — row count derived from topology.
         }
         if row_len != node_count {
             Self::row_count_invariant_fail(node_count, row_len, has_fixed);
@@ -441,7 +441,7 @@ impl HierarchicalTabularSubstrate {
     #[inline(never)]
     fn row_count_invariant_fail(node_count: usize, row_len: usize, has_fixed_height: bool) -> ! {
         panic!(
-            "INVARIANT-HTS-ROW-COUNT: node_count={}, row_model.len()={}, fixed_height={}",
+            "INVARIANT-HTS-ROW-COUNT: node_count={}, row_heights.len()={}, fixed_height={}",
             node_count, row_len, has_fixed_height
         );
     }
@@ -482,7 +482,7 @@ impl Default for HierarchicalTabularSubstrate {
 /// - `key_at()`: two array lookups (sorted_indices[index] → node_id)
 /// - `index_of()`: HashMap O(1) for physical index, then O(n) linear scan
 ///   of sorted_indices for sorted position (no reverse map exists; same
-///   fallback pattern as ListView's RowModel impl)
+///   fallback pattern as ListView's RowHeights impl)
 impl OrderedIndex<u64> for HierarchicalTabularSubstrate {
     fn len(&self) -> usize {
         self.topology.sorted_indices().len()

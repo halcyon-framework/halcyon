@@ -1,0 +1,333 @@
+// =============================================================================
+// RFC-HAL-165: TabularSubstrate Column Model
+// =============================================================================
+//
+// INVARIANT-1: Column Model is owned exclusively by TabularSubstrate.
+// INVARIANT-2: Projections may observe column state but must not mutate it.
+// INVARIANT-3: No other widget may create, destroy, or reorder columns.
+// INVARIANT-7: Column identity is stable across frames, scrolling, and virtualization.
+// =============================================================================
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::{Deserialize, Serialize};
+
+/// Scroll domain for a column.
+///
+/// Determines whether a column participates in horizontal scrolling or remains
+/// fixed at the left edge of the viewport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColumnScrollDomain {
+    /// Column scrolls horizontally with the viewport (default).
+    Scrollable,
+    /// Column is pinned to the left edge and ignores horizontal scroll offset.
+    PinnedLeft,
+    /// Column is pinned to the right edge and ignores horizontal scroll offset.
+    PinnedRight,
+}
+
+impl Default for ColumnScrollDomain {
+    fn default() -> Self {
+        Self::Scrollable
+    }
+}
+
+/// Stable, opaque column identifier.
+///
+/// RFC-HAL-165: Column identity is stable across frames, scrolling, and virtualization.
+/// This enables header ↔ cell alignment, state externalization, and persistent
+/// user customization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ColumnId(u64);
+
+impl ColumnId {
+    /// Create a new unique ColumnId.
+    pub fn new() -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(1);
+        ColumnId(COUNTER.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// Get the raw u64 value (for debugging/serialization).
+    pub const fn raw(&self) -> u64 {
+        self.0
+    }
+}
+
+impl Default for ColumnId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Absolute minimum column width (pixels). No column may be resized below this.
+pub const MIN_COL_WIDTH: f32 = 32.0;
+
+/// Column definition with layout constraints.
+///
+/// RFC-HAL-165: A Column is a first-class structural unit with immutable identity.
+#[derive(Debug, Clone)]
+pub struct Column {
+    /// Stable, opaque identifier.
+    pub id: ColumnId,
+    /// Minimum width constraint.
+    pub min_width: f32,
+    /// Maximum width constraint.
+    pub max_width: f32,
+    /// Preferred width (used when space allows).
+    pub preferred_width: f32,
+    /// Optional flex weight for distributing remaining space.
+    pub flex: Option<f32>,
+    /// Whether this column is visible.
+    pub visible: bool,
+    /// Scroll domain (Scrollable or PinnedLeft).
+    pub scroll_domain: ColumnScrollDomain,
+}
+
+impl Column {
+    /// Create a new column with specified constraints.
+    pub fn new(preferred_width: f32) -> Self {
+        Self {
+            id: ColumnId::new(),
+            min_width: 0.0,
+            max_width: f32::INFINITY,
+            preferred_width,
+            flex: None,
+            visible: true,
+            scroll_domain: ColumnScrollDomain::default(),
+        }
+    }
+
+    /// Create a column with explicit ID (for deserialization/persistence).
+    pub fn with_id(id: ColumnId, preferred_width: f32) -> Self {
+        Self {
+            id,
+            min_width: 0.0,
+            max_width: f32::INFINITY,
+            preferred_width,
+            flex: None,
+            visible: true,
+            scroll_domain: ColumnScrollDomain::default(),
+        }
+    }
+
+    /// Set minimum width constraint.
+    pub fn with_min_width(mut self, min_width: f32) -> Self {
+        self.min_width = min_width;
+        self
+    }
+
+    /// Set maximum width constraint.
+    pub fn with_max_width(mut self, max_width: f32) -> Self {
+        self.max_width = max_width;
+        self
+    }
+
+    /// Set flex weight for space distribution.
+    pub fn with_flex(mut self, flex: f32) -> Self {
+        self.flex = Some(flex);
+        self
+    }
+
+    /// Set visibility.
+    pub fn with_visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+
+    /// Set scroll domain.
+    pub fn with_scroll_domain(mut self, domain: ColumnScrollDomain) -> Self {
+        self.scroll_domain = domain;
+        self
+    }
+}
+
+/// Column model owned by TabularSubstrate.
+///
+/// RFC-HAL-165 INVARIANT-1: Owned exclusively by TabularSubstrate.
+/// RFC-HAL-165 INVARIANT-2: Projections may observe but not mutate.
+/// RFC-HAL-165 INVARIANT-3: No other widget may create, destroy, or reorder columns.
+#[derive(Debug)]
+pub struct ColumnModel {
+    /// Ordered list of columns.
+    columns: Vec<Column>,
+    /// Version counter for change detection.
+    version: u64,
+}
+
+impl ColumnModel {
+    /// Create an empty column model.
+    pub fn new() -> Self {
+        Self {
+            columns: Vec::new(),
+            version: 0,
+        }
+    }
+
+    /// Create a column model with initial columns.
+    pub fn with_columns(columns: Vec<Column>) -> Self {
+        Self {
+            columns,
+            version: 0,
+        }
+    }
+
+    /// Get the current version (incremented on any mutation).
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Get all columns (ordered).
+    pub fn columns(&self) -> &[Column] {
+        &self.columns
+    }
+
+    /// Get visible columns only (preserves order).
+    pub fn visible_columns(&self) -> impl Iterator<Item = &Column> {
+        self.columns.iter().filter(|c| c.visible)
+    }
+
+    /// Get column count.
+    pub fn len(&self) -> usize {
+        self.columns.len()
+    }
+
+    /// Check if empty.
+    pub fn is_empty(&self) -> bool {
+        self.columns.is_empty()
+    }
+
+    /// Get column by ID.
+    pub fn get(&self, id: ColumnId) -> Option<&Column> {
+        self.columns.iter().find(|c| c.id == id)
+    }
+
+    /// Get column index by ID.
+    pub fn index_of(&self, id: ColumnId) -> Option<usize> {
+        self.columns.iter().position(|c| c.id == id)
+    }
+
+    /// Add a column at the end.
+    ///
+    /// RFC-HAL-165: Structural mutation, increments version.
+    pub fn push(&mut self, column: Column) {
+        self.columns.push(column);
+        self.version += 1;
+    }
+
+    /// Insert a column at index.
+    ///
+    /// RFC-HAL-165: Structural mutation, increments version.
+    pub fn insert(&mut self, index: usize, column: Column) {
+        self.columns.insert(index, column);
+        self.version += 1;
+    }
+
+    /// Remove column by ID.
+    ///
+    /// RFC-HAL-165: Structural mutation, increments version.
+    pub fn remove(&mut self, id: ColumnId) -> Option<Column> {
+        if let Some(index) = self.index_of(id) {
+            self.version += 1;
+            Some(self.columns.remove(index))
+        } else {
+            None
+        }
+    }
+
+    /// Set column visibility.
+    ///
+    /// RFC-HAL-165: Visibility toggling is a structural mutation and triggers
+    /// layout invalidation.
+    pub fn set_visible(&mut self, id: ColumnId, visible: bool) -> bool {
+        if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
+            if col.visible != visible {
+                col.visible = visible;
+                self.version += 1;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Update preferred width for a column.
+    ///
+    /// RFC-HAL-165: Structural mutation, increments version.
+    pub fn set_preferred_width(&mut self, id: ColumnId, width: f32) -> bool {
+        if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
+            col.preferred_width = width;
+            self.version += 1;
+            return true;
+        }
+        false
+    }
+
+    /// Set scroll domain for a column.
+    ///
+    /// Returns true if the domain was changed, false if column not found or already set.
+    pub fn set_scroll_domain(&mut self, id: ColumnId, domain: ColumnScrollDomain) -> bool {
+        if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
+            if col.scroll_domain != domain {
+                col.scroll_domain = domain;
+                self.version += 1;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Reorder columns according to a new order.
+    ///
+    /// Validates: same length, every ID exists in current model, no duplicates.
+    /// Returns false on validation failure or if already in given order.
+    pub fn reorder(&mut self, new_order: &[ColumnId]) -> bool {
+        if new_order.len() != self.columns.len() {
+            debug_assert!(false, "reorder: new_order length mismatch");
+            return false;
+        }
+
+        // Check for duplicates and existence.
+        let mut seen = std::collections::HashSet::with_capacity(new_order.len());
+        for id in new_order {
+            if !seen.insert(id) {
+                debug_assert!(false, "reorder: duplicate ColumnId {:?}", id);
+                return false;
+            }
+            if self.index_of(*id).is_none() {
+                debug_assert!(false, "reorder: unknown ColumnId {:?}", id);
+                return false;
+            }
+        }
+
+        // Check if already in given order.
+        let already_ordered = self
+            .columns
+            .iter()
+            .zip(new_order.iter())
+            .all(|(c, id)| c.id == *id);
+        if already_ordered {
+            return false;
+        }
+
+        // Build reordered vec.
+        let mut reordered = Vec::with_capacity(self.columns.len());
+        for id in new_order {
+            let idx = self.columns.iter().position(|c| c.id == *id).unwrap();
+            reordered.push(self.columns[idx].clone());
+        }
+        self.columns = reordered;
+        self.version += 1;
+        true
+    }
+
+    /// Clear all columns.
+    pub fn clear(&mut self) {
+        self.columns.clear();
+        self.version += 1;
+    }
+}
+
+impl Default for ColumnModel {
+    fn default() -> Self {
+        Self::new()
+    }
+}

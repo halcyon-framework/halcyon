@@ -36,7 +36,7 @@
 // INVARIANT-VZ-5: Compute-visible-range must not perform O(N) scans per frame.
 // =============================================================================
 
-use crate::widgets::tabular_view::row::RowModel;
+use crate::model::tabular::row_heights::RowHeights;
 
 /// Virtualization strategy trait.
 ///
@@ -51,7 +51,7 @@ pub(crate) trait VirtualizationStrategy {
         &mut self,
         viewport_top: f32,
         viewport_bottom: f32,
-        row_model: &RowModel,
+        row_heights: &RowHeights,
         sorted_indices: &[usize],
         topology_stamp: u64,
     ) -> (usize, usize, f32);
@@ -68,7 +68,7 @@ impl VirtualizationStrategy for VirtualizationEngine {
         &mut self,
         viewport_top: f32,
         viewport_bottom: f32,
-        row_model: &RowModel,
+        row_heights: &RowHeights,
         sorted_indices: &[usize],
         topology_stamp: u64,
     ) -> (usize, usize, f32) {
@@ -76,7 +76,7 @@ impl VirtualizationStrategy for VirtualizationEngine {
             self,
             viewport_top,
             viewport_bottom,
-            row_model,
+            row_heights,
             sorted_indices,
             topology_stamp,
         )
@@ -104,7 +104,7 @@ pub(crate) struct VirtualizationEngine {
     prefix_sums: Vec<f32>,
     /// Last seen row count for staleness detection.
     last_row_count: usize,
-    /// Last seen RowModel height version for staleness detection.
+    /// Last seen RowHeights height version for staleness detection.
     last_height_version: u64,
     /// Last seen topology stamp for staleness detection.
     last_topology_stamp: u64,
@@ -132,7 +132,7 @@ impl VirtualizationEngine {
         &mut self,
         viewport_top: f32,
         viewport_bottom: f32,
-        row_model: &RowModel,
+        row_heights: &RowHeights,
         sorted_indices: &[usize],
         topology_stamp: u64,
     ) -> (usize, usize, f32) {
@@ -141,12 +141,12 @@ impl VirtualizationEngine {
             return (0, 0, 0.0);
         }
 
-        if let Some(h) = row_model.fixed_height() {
+        if let Some(h) = row_heights.fixed_height() {
             // O(1) path: fixed row height
             self.compute_fixed_height(viewport_top, viewport_bottom, h, row_count)
         } else {
             // O(log N) path: variable row heights with prefix-sum index
-            self.ensure_prefix_sums(row_model, sorted_indices, topology_stamp);
+            self.ensure_prefix_sums(row_heights, sorted_indices, topology_stamp);
             self.compute_variable_height(viewport_top, viewport_bottom, row_count)
         }
     }
@@ -214,12 +214,12 @@ impl VirtualizationEngine {
     /// topology/heights skip the rebuild entirely.
     fn ensure_prefix_sums(
         &mut self,
-        row_model: &RowModel,
+        row_heights: &RowHeights,
         sorted_indices: &[usize],
         topology_stamp: u64,
     ) {
         let row_count = sorted_indices.len();
-        let height_version = row_model.height_version();
+        let height_version = row_heights.height_version();
 
         if self.prefix_sums.len() == row_count + 1
             && self.last_row_count == row_count
@@ -235,7 +235,7 @@ impl VirtualizationEngine {
         self.prefix_sums.push(0.0);
         let mut cumulative = 0.0;
         for &row_index in sorted_indices {
-            cumulative += row_model.height_at(row_index);
+            cumulative += row_heights.height_at(row_index);
             self.prefix_sums.push(cumulative);
         }
 

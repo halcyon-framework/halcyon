@@ -10,11 +10,11 @@
 // - Virtualization windowing (viewport position affects visible rows)
 // - Revision counter monotonicity
 // - Topology independence from geometry (INV-HTS-004)
-// - Tree metadata decoupled from RowModel (no identity recreation)
+// - Tree metadata decoupled from RowHeights (no identity recreation)
 // =============================================================================
 
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
-use crate::widgets::tabular_view::row::{RowId, RowModel};
+use crate::model::tabular::row_heights::RowHeights;
 
 // =============================================================================
 // Helpers
@@ -399,22 +399,20 @@ fn topology_change_does_not_force_geometry() {
 }
 
 // =============================================================================
-// 12. Tree metadata decoupled from RowModel
+// 12. Tree metadata decoupled from RowHeights
 // =============================================================================
 
 #[test]
-fn set_tree_data_does_not_recreate_row_model() {
+fn set_tree_data_does_not_recreate_row_heights() {
     let mut hts = HierarchicalTabularSubstrate::new();
 
-    // Inject a RowModel with specific identity.
-    let mut rm = RowModel::with_fixed_height(30.0);
-    let id0 = RowId::new();
-    let id1 = RowId::new();
-    rm.push(id0);
-    rm.push(id1);
-    hts.set_row_model(rm);
+    // Inject RowHeights with specific height and 2 row slots.
+    let mut rh = RowHeights::with_fixed_height(30.0);
+    rh.push();
+    rh.push();
+    hts.set_row_heights(rh);
 
-    // Set tree data — should NOT destroy the RowModel.
+    // Set tree data — should NOT destroy the RowHeights.
     hts.set_tree_data(vec![
         NodeMeta {
             node_id: 0,
@@ -439,7 +437,7 @@ fn set_tree_data_does_not_recreate_row_model() {
 }
 
 #[test]
-fn set_row_model_changes_row_height() {
+fn set_row_height_changes_row_height() {
     let mut hts = make_hts_with_tree(simple_tree());
     hts.set_row_height(24.0);
     hts.set_viewport_height(48.0);
@@ -634,12 +632,12 @@ fn replace_tree_data_resets_projection() {
 #[should_panic(expected = "INVARIANT-HTS-ROW-COUNT")]
 fn mismatch_short_panics() {
     let mut hts = HierarchicalTabularSubstrate::new();
-    // Inject RowModel with 3 rows (shorter than tree).
-    let mut rm = RowModel::with_fixed_height(24.0);
+    // Inject RowHeights with 3 rows (shorter than tree).
+    let mut rh = RowHeights::with_fixed_height(24.0);
     for _ in 0..3 {
-        rm.push(RowId::new());
+        rh.push();
     }
-    hts.set_row_model(rm);
+    hts.set_row_heights(rh);
     // Set tree with 5 nodes → mismatch (3 != 5) → panic.
     hts.set_tree_data(simple_tree());
 }
@@ -648,20 +646,20 @@ fn mismatch_short_panics() {
 #[should_panic(expected = "INVARIANT-HTS-ROW-COUNT")]
 fn mismatch_long_panics() {
     let mut hts = HierarchicalTabularSubstrate::new();
-    // Inject RowModel with 10 rows (longer than tree).
-    let mut rm = RowModel::with_fixed_height(24.0);
+    // Inject RowHeights with 10 rows (longer than tree).
+    let mut rh = RowHeights::with_fixed_height(24.0);
     for _ in 0..10 {
-        rm.push(RowId::new());
+        rh.push();
     }
-    hts.set_row_model(rm);
+    hts.set_row_heights(rh);
     // Set tree with 5 nodes → mismatch (10 != 5) → panic.
     hts.set_tree_data(simple_tree());
 }
 
 #[test]
 fn fixed_height_zero_len_allowed() {
-    // Default RowModel: fixed_height(24.0), len() == 0.
-    // Tree active with 5 nodes → Case B: zero-len RowModel + fixed_height → allowed.
+    // Default RowHeights: fixed_height(24.0), len() == 0.
+    // Tree active with 5 nodes → Case B: zero-len RowHeights + fixed_height → allowed.
     let mut hts = make_hts_with_tree(simple_tree());
     let rows = hts.visible_rows();
     assert_eq!(rows.len(), 5);
