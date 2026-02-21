@@ -710,6 +710,8 @@ where
             if let Some(key) = new_focus {
                 let changed = state.focus_key != Some(key);
                 state.focus_key = Some(key);
+                state.anchor_key = Some(key);
+                state.range_anchor_key = None;
                 result.focus_changed = changed;
                 result.new_focus = Some(key);
             }
@@ -721,6 +723,8 @@ where
             if let Some(key) = new_focus {
                 let changed = state.focus_key != Some(key);
                 state.focus_key = Some(key);
+                state.anchor_key = Some(key);
+                state.range_anchor_key = None;
                 result.focus_changed = changed;
                 result.new_focus = Some(key);
             }
@@ -731,6 +735,8 @@ where
             let key = oracle.key_at(0);
             let changed = state.focus_key != Some(key);
             state.focus_key = Some(key);
+            state.anchor_key = Some(key);
+            state.range_anchor_key = None;
             result.focus_changed = changed;
             result.new_focus = Some(key);
         }
@@ -740,6 +746,8 @@ where
             let key = oracle.key_at(item_count - 1);
             let changed = state.focus_key != Some(key);
             state.focus_key = Some(key);
+            state.anchor_key = Some(key);
+            state.range_anchor_key = None;
             result.focus_changed = changed;
             result.new_focus = Some(key);
         }
@@ -750,6 +758,8 @@ where
             if let Some(key) = new_focus {
                 let changed = state.focus_key != Some(key);
                 state.focus_key = Some(key);
+                state.anchor_key = Some(key);
+                state.range_anchor_key = None;
                 result.focus_changed = changed;
                 result.new_focus = Some(key);
             }
@@ -995,13 +1005,10 @@ where
                 state.end_range_session();
                 let changed = state.focus_key != Some(key);
                 state.focus_key = Some(key);
+                state.anchor_key = Some(key);
+                state.range_anchor_key = None;
                 result.focus_changed = changed;
                 result.new_focus = Some(key);
-
-                // In transactional mode, also set anchor for subsequent ExtendTo
-                if state.is_transactional() {
-                    state.anchor_key = Some(key);
-                }
             }
         }
 
