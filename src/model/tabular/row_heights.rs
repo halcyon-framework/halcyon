@@ -1,12 +1,21 @@
 // =============================================================================
 // Engine-grade row height oracle.
 //
-// Extracted from RowModel (widgets/tabular_view/row.rs) per engine boundary
-// refactor. Contains only the fields and methods engines actually consume:
-// height storage, version tracking, and row count.
+// CONTRACT:
+//   - RowHeights is a pure height oracle for engine consumption.
+//   - It stores row count, per-row heights, and a version counter.
+//   - It must NOT contain: identity (RowId), selection state, projection
+//     data, hit-testing logic, scroll helpers, or any widget-layer concern.
+//   - It is NOT a general-purpose row container.
+//   - Callers must guarantee index validity for all indexed operations.
+//     Out-of-bounds access is a caller bug, not an expected error path.
+//   - Engines (VirtualizationEngine, HTS, ColumnGeometry) depend on this
+//     type. Widgets depend on it via RowModel composition. Neither may
+//     be inverted: RowHeights must never depend on engine or widget types.
 //
-// No RowId, no identity registry, no hit-testing, no scroll helpers.
-// Those remain in the widget-layer RowModel which wraps this type.
+// Extracted from RowModel (widgets/tabular_view/row.rs) per engine boundary
+// refactor. Widget-layer RowModel wraps this type and adds identity registry
+// (Vec<RowId>) with INV-ROWMODEL-SYNC enforcing count agreement.
 // =============================================================================
 
 /// Engine-grade row height oracle.
