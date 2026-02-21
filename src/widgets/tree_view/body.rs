@@ -37,7 +37,7 @@ use crate::core::widget_tree::WidgetKey;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 
 use super::disclosure_toggle::DisclosureToggle;
-use super::tree_view::SEPARATOR_HIT_HALF_WIDTH;
+use super::tree_view::{SEPARATOR_HIT_HALF_WIDTH, ensure_focus_visible};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::tabular_view::row::{RowId, RowProjection};
@@ -884,6 +884,39 @@ impl Widget for TreeViewBody {
                     cx.release_pointer();
                     cx.invalidate_layout();
                     true
+                }
+                PointerEventKind::DoubleClick => {
+                    if phase != EventPhase::Target {
+                        return false;
+                    }
+                    if pe.button != Some(PointerButton::Primary) {
+                        return false;
+                    }
+                    let Some(rect) = cx.widget_global_rect() else {
+                        return false;
+                    };
+
+                    // INV-SEPARATOR-DBLCLICK-NOT-CONSUMED: If on separator, bubble.
+                    let local_x = pe.global_pos.0 - rect.x;
+                    if self.is_on_separator(local_x) {
+                        return false;
+                    }
+
+                    let local_y = pe.global_pos.1 - rect.y;
+                    if let Some(vi) = self.hit_test_row(local_y) {
+                        let vr = &self.visible_rows[vi];
+                        if vr.has_children {
+                            let node_id = vr.node_id;
+                            let mut core = self.core.borrow_mut();
+                            core.hts.toggle_by_id(node_id);
+                            let fresh = core.hts.visible_rows();
+                            ensure_focus_visible(&mut core, &fresh);
+                            drop(core);
+                            cx.invalidate_layout();
+                            return true;
+                        }
+                    }
+                    false
                 }
                 _ => false,
             },

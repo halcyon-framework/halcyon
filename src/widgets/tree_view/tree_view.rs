@@ -36,6 +36,65 @@ use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDo
 use super::body::{TREE_INDENT_STEP, TreeViewBody, TreeViewCore};
 use super::footer::TreeViewFooter;
 
+/// Ensure the focused node is visible after an expand/collapse/toggle.
+///
+/// If focus_key is absent or already in visible_rows, no-op.
+/// Otherwise walks the parent chain (via topology) until a visible ancestor
+/// is found and moves focus there. Falls back to the first visible row.
+///
+/// INV-NO-SELECTION-MUTATION: Only dispatches FocusTo (no selection change).
+pub(crate) fn ensure_focus_visible(core: &mut TreeViewCore, visible_rows: &[VisibleRow]) {
+    let focus_id = match core.selection.focus_key {
+        Some(id) => id,
+        None => return,
+    };
+
+    // Already visible — nothing to do.
+    if visible_rows.iter().any(|vr| vr.node_id == focus_id) {
+        return;
+    }
+
+    // Walk parent chain via topology.
+    let mut current_id = focus_id;
+    loop {
+        let phys = match core.hts.topology().index_for_id(current_id) {
+            Some(p) => p,
+            None => break,
+        };
+        let parent_phys = match core
+            .hts
+            .topology()
+            .node_meta(phys)
+            .and_then(|m| m.parent_index)
+        {
+            Some(p) => p,
+            None => break,
+        };
+        let parent_id = core.hts.topology().node_id(parent_phys);
+        if visible_rows.iter().any(|vr| vr.node_id == parent_id) {
+            let core_ref = &mut *core;
+            reduce_ordered_selection(
+                &mut core_ref.selection,
+                OrderedSelectionAction::FocusTo { key: parent_id },
+                &core_ref.hts,
+            );
+            return;
+        }
+        current_id = parent_id;
+    }
+
+    // No visible ancestor — focus first visible row.
+    if let Some(first) = visible_rows.first() {
+        let first_id = first.node_id;
+        let core_ref = &mut *core;
+        reduce_ordered_selection(
+            &mut core_ref.selection,
+            OrderedSelectionAction::FocusTo { key: first_id },
+            &core_ref.hts,
+        );
+    }
+}
+
 /// Hit-test slop for column separator detection (pixels, each side).
 pub(super) const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
@@ -438,6 +497,85 @@ impl TreeView {
             drop(core);
             cx.invalidate_layout();
             return true;
+        }
+
+        // Right arrow: expand or descend into first child.
+        if event.key_code == KeyCode::Right {
+            let mut core = self.core.borrow_mut();
+            let visible = core.hts.visible_rows();
+            let vi = visible
+                .iter()
+                .position(|vr| Some(vr.node_id) == core.selection.focus_key);
+            if let Some(vi) = vi {
+                let vr = &visible[vi];
+                let node_id = vr.node_id;
+                if vr.has_children && !vr.expanded {
+                    // Expand collapsed parent.
+                    core.hts.expand_by_id(node_id);
+                    let fresh = core.hts.visible_rows();
+                    ensure_focus_visible(&mut core, &fresh);
+                    drop(core);
+                    cx.invalidate_layout();
+                    return true;
+                } else if vr.has_children && vr.expanded && vi + 1 < visible.len() {
+                    // Descend to first child.
+                    let child_id = visible[vi + 1].node_id;
+                    let action = if event.modifiers.shift {
+                        OrderedSelectionAction::ExtendTo { key: child_id }
+                    } else {
+                        OrderedSelectionAction::FocusTo { key: child_id }
+                    };
+                    let core_ref = &mut *core;
+                    reduce_ordered_selection(&mut core_ref.selection, action, &core_ref.hts);
+                    drop(core);
+                    cx.invalidate_layout();
+                    return true;
+                }
+            }
+            drop(core);
+            return false;
+        }
+
+        // Left arrow: collapse or ascend to parent.
+        if event.key_code == KeyCode::Left {
+            let mut core = self.core.borrow_mut();
+            let visible = core.hts.visible_rows();
+            let vi = visible
+                .iter()
+                .position(|vr| Some(vr.node_id) == core.selection.focus_key);
+            if let Some(vi) = vi {
+                let vr = &visible[vi];
+                let node_id = vr.node_id;
+                if vr.expanded {
+                    // Collapse expanded node.
+                    core.hts.collapse_by_id(node_id);
+                    let fresh = core.hts.visible_rows();
+                    ensure_focus_visible(&mut core, &fresh);
+                    drop(core);
+                    cx.invalidate_layout();
+                    return true;
+                } else if vr.depth > 0 {
+                    // Ascend to parent: scan backward for nearest row with depth == depth - 1.
+                    let target_depth = vr.depth - 1;
+                    if let Some(parent_vi) =
+                        (0..vi).rev().find(|&j| visible[j].depth == target_depth)
+                    {
+                        let parent_id = visible[parent_vi].node_id;
+                        let action = if event.modifiers.shift {
+                            OrderedSelectionAction::ExtendTo { key: parent_id }
+                        } else {
+                            OrderedSelectionAction::FocusTo { key: parent_id }
+                        };
+                        let core_ref = &mut *core;
+                        reduce_ordered_selection(&mut core_ref.selection, action, &core_ref.hts);
+                        drop(core);
+                        cx.invalidate_layout();
+                        return true;
+                    }
+                }
+            }
+            drop(core);
+            return false;
         }
 
         // Page size from cached body_height.
