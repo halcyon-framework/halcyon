@@ -13,6 +13,14 @@
 // INVARIANT-RT-2: Must not own or mutate selection state.
 // INVARIANT-RT-3: Must not depend on scroll offset.
 // INVARIANT-RT-4: Must not perform virtualization windowing.
+//
+// INVARIANT-HTS-PREORDER: self.nodes is stored in strict pre-order traversal
+// order. For any node at index i with parent_index = Some(p): p < i.
+// All descendants of a node at index i appear in a contiguous range
+// (i+1..j) where j is the first index with depth <= nodes[i].depth.
+// This invariant is load-bearing for: subtree scan (expand_subtree,
+// collapse_subtree), compute_visible_indices, compute_guide_caches,
+// is_row_visible. Debug-asserted in set_tree_data().
 // =============================================================================
 
 use std::collections::HashMap;
@@ -145,6 +153,9 @@ impl HierarchicalRowTopology {
         self.nodes = nodes;
         self.tree_dirty = true;
         self.topology_dirty = true;
+
+        #[cfg(debug_assertions)]
+        self.assert_preorder_invariant();
     }
 
     /// Clear tree metadata.
@@ -196,6 +207,83 @@ impl HierarchicalRowTopology {
                 self.topology_dirty = true;
             }
         }
+    }
+
+    /// Recursively expand a node and all its descendants.
+    ///
+    /// Depth-based contiguous forward scan: iterates nodes after row_index
+    /// until depth drops back to root level. O(k) where k = subtree size.
+    /// Single invalidation if anything changed. Returns true if any node
+    /// was expanded.
+    pub(crate) fn expand_subtree(&mut self, row_index: usize) -> bool {
+        if row_index >= self.nodes.len() {
+            return false;
+        }
+        let root_depth = self.nodes[row_index].depth;
+        let mut changed = false;
+
+        // Expand root node itself.
+        if self.nodes[row_index].has_children && !self.expanded[row_index] {
+            self.expanded[row_index] = true;
+            changed = true;
+        }
+
+        // Forward scan: expand all descendants.
+        for i in (row_index + 1)..self.nodes.len() {
+            if self.nodes[i].depth <= root_depth {
+                break;
+            }
+            if self.nodes[i].has_children && !self.expanded[i] {
+                self.expanded[i] = true;
+                changed = true;
+            }
+        }
+
+        if changed {
+            self.tree_dirty = true;
+            self.topology_dirty = true;
+        }
+        changed
+    }
+
+    /// Recursively collapse a node and all its descendants.
+    ///
+    /// Depth-based contiguous forward scan: collapses all descendants first,
+    /// then collapses the root node itself. O(k) where k = subtree size.
+    /// Single invalidation if anything changed. Returns true if any node
+    /// was collapsed.
+    pub(crate) fn collapse_subtree(&mut self, row_index: usize) -> bool {
+        if row_index >= self.nodes.len() {
+            return false;
+        }
+        let root_depth = self.nodes[row_index].depth;
+        let mut changed = false;
+
+        // Forward scan: collapse all descendants first.
+        // Uses expanded[i] alone — has_children is redundant since expanded
+        // is only set true for nodes with children (set_tree_data initializes
+        // expanded from has_children; expand/toggle guard on has_children).
+        for i in (row_index + 1)..self.nodes.len() {
+            if self.nodes[i].depth <= root_depth {
+                break;
+            }
+            if self.expanded[i] {
+                self.expanded[i] = false;
+                changed = true;
+            }
+        }
+
+        // Collapse root node itself.
+        if self.nodes[row_index].has_children && self.expanded[row_index] {
+            self.expanded[row_index] = false;
+            changed = true;
+        }
+
+        if changed {
+            self.tree_dirty = true;
+            self.topology_dirty = true;
+        }
+        changed
     }
 
     /// Get node metadata for a row.
@@ -378,6 +466,36 @@ impl HierarchicalRowTopology {
         self.stem_down_flags.resize(n, false);
         for i in 0..n {
             self.stem_down_flags[i] = self.nodes[i].has_children && self.expanded[i];
+        }
+    }
+
+    /// Debug-only: validate INVARIANT-HTS-PREORDER.
+    ///
+    /// Asserts that self.nodes is in strict pre-order:
+    /// - Every parent_index < own index.
+    /// - Child depth > parent depth.
+    ///
+    /// Called from set_tree_data() only. No runtime overhead in release.
+    #[cfg(debug_assertions)]
+    fn assert_preorder_invariant(&self) {
+        for (i, node) in self.nodes.iter().enumerate() {
+            if let Some(p) = node.parent_index {
+                assert!(
+                    p < i,
+                    "INV-HTS-PREORDER: node {} has parent_index {} (must be < {})",
+                    i,
+                    p,
+                    i
+                );
+                assert!(
+                    node.depth > self.nodes[p].depth,
+                    "INV-HTS-PREORDER: node {} depth {} must be > parent {} depth {}",
+                    i,
+                    node.depth,
+                    p,
+                    self.nodes[p].depth
+                );
+            }
         }
     }
 

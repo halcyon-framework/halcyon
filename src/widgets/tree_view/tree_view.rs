@@ -500,6 +500,26 @@ impl TreeView {
             return true;
         }
 
+        // Cmd/Ctrl + Right: recursively expand subtree.
+        if event.key_code == KeyCode::Right && (event.modifiers.ctrl || event.modifiers.meta) {
+            let mut core = self.core.borrow_mut();
+            if let Some(focus_id) = core.selection.focus_key {
+                if core.hts.expand_subtree_by_id(focus_id) {
+                    let fresh = core.hts.visible_rows();
+                    ensure_focus_visible(&mut core, &fresh);
+                    let body_id = core.body_widget_id;
+                    drop(core);
+                    cx.invalidate_layout();
+                    if let Some(bid) = body_id {
+                        cx.invalidate_layout_by_id(bid);
+                    }
+                    return true;
+                }
+            }
+            drop(core);
+            return false;
+        }
+
         // Right arrow: expand or descend into first child.
         if event.key_code == KeyCode::Right {
             eprintln!("RIGHT branch entered");
@@ -543,6 +563,26 @@ impl TreeView {
                     reduce_ordered_selection(&mut core_ref.selection, action, &core_ref.hts);
                     drop(core);
                     cx.invalidate_layout();
+                    return true;
+                }
+            }
+            drop(core);
+            return false;
+        }
+
+        // Cmd/Ctrl + Left: recursively collapse subtree.
+        if event.key_code == KeyCode::Left && (event.modifiers.ctrl || event.modifiers.meta) {
+            let mut core = self.core.borrow_mut();
+            if let Some(focus_id) = core.selection.focus_key {
+                if core.hts.collapse_subtree_by_id(focus_id) {
+                    let fresh = core.hts.visible_rows();
+                    ensure_focus_visible(&mut core, &fresh);
+                    let body_id = core.body_widget_id;
+                    drop(core);
+                    cx.invalidate_layout();
+                    if let Some(bid) = body_id {
+                        cx.invalidate_layout_by_id(bid);
+                    }
                     return true;
                 }
             }

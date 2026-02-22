@@ -243,6 +243,48 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
+    /// Recursively expand a node and all its descendants.
+    ///
+    /// Revision only bumped when topology actually changed.
+    pub fn expand_subtree(&mut self, row_index: usize) {
+        if self.topology.expand_subtree(row_index) {
+            self.revision_counter += 1;
+        }
+    }
+
+    /// Recursively collapse a node and all its descendants.
+    ///
+    /// Revision only bumped when topology actually changed.
+    pub fn collapse_subtree(&mut self, row_index: usize) {
+        if self.topology.collapse_subtree(row_index) {
+            self.revision_counter += 1;
+        }
+    }
+
+    /// Recursively expand by stable node_id. No-op if id not found.
+    /// Returns true if any node was expanded.
+    pub fn expand_subtree_by_id(&mut self, node_id: u64) -> bool {
+        if let Some(index) = self.topology.index_for_id(node_id) {
+            if self.topology.expand_subtree(index) {
+                self.revision_counter += 1;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Recursively collapse by stable node_id. No-op if id not found.
+    /// Returns true if any node was collapsed.
+    pub fn collapse_subtree_by_id(&mut self, node_id: u64) -> bool {
+        if let Some(index) = self.topology.index_for_id(node_id) {
+            if self.topology.collapse_subtree(index) {
+                self.revision_counter += 1;
+                return true;
+            }
+        }
+        false
+    }
+
     /// Set scroll offset.
     ///
     /// RFC-HAL-259 §8: `scroll_to(offset)`.
