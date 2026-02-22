@@ -473,7 +473,8 @@ impl HierarchicalRowTopology {
     ///
     /// Asserts that self.nodes is in strict pre-order:
     /// - Every parent_index < own index.
-    /// - Child depth > parent depth.
+    /// - Child depth == parent depth + 1 (strict tree level).
+    /// - Root nodes (parent_index == None) have depth == 0.
     ///
     /// Called from set_tree_data() only. No runtime overhead in release.
     #[cfg(debug_assertions)]
@@ -487,13 +488,20 @@ impl HierarchicalRowTopology {
                     p,
                     i
                 );
-                assert!(
-                    node.depth > self.nodes[p].depth,
-                    "INV-HTS-PREORDER: node {} depth {} must be > parent {} depth {}",
+                assert_eq!(
+                    node.depth,
+                    self.nodes[p].depth + 1,
+                    "INV-HTS-PREORDER: node {} depth {} must equal parent {} depth {} + 1",
                     i,
                     node.depth,
                     p,
                     self.nodes[p].depth
+                );
+            } else {
+                assert_eq!(
+                    node.depth, 0,
+                    "INV-HTS-PREORDER: root node {} must have depth 0",
+                    i
                 );
             }
         }
