@@ -2831,7 +2831,9 @@ impl WgpuRenderer {
                     self.add_rect(rect, color, &mut vertices, &mut indices);
                 }
                 PrimitiveData::Text { .. } => {}
-                PrimitiveData::Image { .. } => {}
+                PrimitiveData::Image { rect, tint, .. } => {
+                    self.add_rect(rect, tint, &mut vertices, &mut indices);
+                }
                 PrimitiveData::Circle { .. } => {}
                 PrimitiveData::Ellipse { .. } => {}
                 PrimitiveData::Line { .. } => {}

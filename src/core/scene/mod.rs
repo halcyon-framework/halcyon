@@ -674,6 +674,8 @@ pub struct TextQuadBatch {
 pub struct ImageNode {
     pub rect: RectF,
     pub texture_id: u64,
+    pub uv_rect: RectF,
+    pub tint: Color,
     pub z_index: ZIndex,
     pub key: Option<SceneNodeKey>,
 }
@@ -1522,6 +1524,8 @@ impl SceneBuilder {
         &mut self,
         rect: RectF,
         texture_id: u64,
+        uv_rect: RectF,
+        tint: Color,
         z_index: ZIndex,
         key: Option<SceneNodeKey>,
     ) {
@@ -1531,6 +1535,8 @@ impl SceneBuilder {
         self.nodes.push(SceneNode::Image(ImageNode {
             rect,
             texture_id,
+            uv_rect,
+            tint,
             z_index,
             key,
         }));

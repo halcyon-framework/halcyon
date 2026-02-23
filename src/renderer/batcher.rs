@@ -464,7 +464,12 @@ pub enum PrimitiveData {
         backgrounds: Vec<TextBackgroundSpan>,
     },
     /// Image quad
-    Image { rect: RectF, texture_id: u64 },
+    Image {
+        rect: RectF,
+        texture_id: u64,
+        uv_rect: RectF,
+        tint: Color,
+    },
     // RFC-R-003: Shape primitives (Stage 1 scaffold - no rendering yet)
     /// Circle shape
     Circle {
@@ -1097,7 +1102,14 @@ impl Batcher {
     /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
     /// RFC-R-002: Assigns monotonically increasing order_key.
     /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
-    pub fn add_image(&mut self, rect: RectF, texture_id: u64, z_index: ZIndex) {
+    pub fn add_image(
+        &mut self,
+        rect: RectF,
+        texture_id: u64,
+        uv_rect: RectF,
+        tint: Color,
+        z_index: ZIndex,
+    ) {
         let scrolled_rect = self.apply_scroll_to_rect(rect);
         let clip_state = self.clip_state();
         let key = DrawBatchKey::image(clip_state.hash, texture_id, z_index);
@@ -1107,6 +1119,8 @@ impl Batcher {
             data: PrimitiveData::Image {
                 rect: scrolled_rect,
                 texture_id,
+                uv_rect,
+                tint,
             },
             clip_state,
             order_key,
@@ -1382,7 +1396,13 @@ impl Batcher {
                 );
             }
             SceneNode::Image(image_node) => {
-                self.add_image(image_node.rect, image_node.texture_id, image_node.z_index);
+                self.add_image(
+                    image_node.rect,
+                    image_node.texture_id,
+                    image_node.uv_rect,
+                    image_node.tint,
+                    image_node.z_index,
+                );
             }
             SceneNode::Clip(clip_node) => {
                 // RFC-HAL-086 Stage 6: Debug logging for clip processing (debug builds only)
