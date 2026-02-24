@@ -347,9 +347,11 @@ pub struct WgpuRenderer {
     // RFC-HAL-263: Image pipeline (texture-sampled quads)
     image_pipeline: wgpu::RenderPipeline,
     image_bind_group_layout: wgpu::BindGroupLayout,
-    image_bind_group: wgpu::BindGroup,
-    image_dummy_texture: wgpu::Texture,
     image_sampler: wgpu::Sampler,
+    /// RFC-HAL-263 Section 7: Per-texture bind group cache.
+    /// Each bind group contains: texture_view + sampler + rounded_clip_buffer.
+    /// Keyed by texture_id (u64). Recreated on texture creation or device lost.
+    image_bind_groups: std::collections::HashMap<u64, wgpu::BindGroup>,
 
     // Last frame's batch layout, for RFC-039 diffing
     last_batches: Option<FrameBatches>,
@@ -722,10 +724,10 @@ impl WgpuRenderer {
             }],
         });
 
-        // RFC-HAL-263: Create image pipeline, dummy texture, sampler, and bind group
+        // RFC-HAL-263: Create image pipeline and sampler (no dummy texture — RFC requires
+        // debug panic / release skip for missing texture_id, not placeholder rendering)
         let (image_pipeline, image_bind_group_layout) =
             Self::create_image_pipeline(&device, surface_format, &rect_globals_layout);
-        let image_dummy_texture = Self::create_image_dummy_texture(&device, &queue);
         let image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Image Sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -735,22 +737,6 @@ impl WgpuRenderer {
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
-        });
-        let image_dummy_view =
-            image_dummy_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let image_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Image Bind Group (Dummy)"),
-            layout: &image_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&image_dummy_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&image_sampler),
-                },
-            ],
         });
 
         Self {
@@ -778,9 +764,8 @@ impl WgpuRenderer {
             image_index_capacity: 0,
             image_pipeline,
             image_bind_group_layout,
-            image_bind_group,
-            image_dummy_texture,
             image_sampler,
+            image_bind_groups: std::collections::HashMap::new(),
             last_batches: None,
             window_focused: true,
             gpu_rounded_clips_enabled: !use_cpu_fallback, // RFC-R-020 Stage 10+11: Disabled on fallback
@@ -934,7 +919,7 @@ impl WgpuRenderer {
         format: wgpu::TextureFormat,
         globals_layout: &wgpu::BindGroupLayout,
     ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
-        // group(1): texture + sampler
+        // group(1): texture + sampler + rounded_clip_ubo (RFC-HAL-263 Section 6.1)
         let image_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Image Bind Group Layout"),
@@ -955,6 +940,18 @@ impl WgpuRenderer {
                         binding: 1,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    // @binding(2) rounded_clip: uniform with dynamic offset
+                    // Same model as Rect pipeline (RFC-HAL-263 Section 6.1)
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: true,
+                            min_binding_size: None,
+                        },
                         count: None,
                     },
                 ],
@@ -1009,42 +1006,47 @@ impl WgpuRenderer {
         (pipeline, image_bind_group_layout)
     }
 
-    /// RFC-HAL-263: Create dummy 1x1 white texture for image pipeline placeholder.
-    fn create_image_dummy_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Image Dummy 1x1 White"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &[255u8, 255, 255, 255],
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(4),
-                rows_per_image: None,
-            },
-            wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-        );
-        texture
+    /// RFC-HAL-263 Section 7: Create a bind group for a specific image texture.
+    ///
+    /// Each per-texture bind group contains:
+    /// - binding(0): texture_view for this texture_id
+    /// - binding(1): shared image sampler
+    /// - binding(2): shared rounded_clip_buffer (dynamic offset per batch)
+    fn create_image_bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        texture_view: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+        rounded_clip_buffer: &wgpu::Buffer,
+        texture_id: u64,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(&format!("Image Bind Group (tex={})", texture_id)),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(texture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: rounded_clip_buffer,
+                        offset: 0,
+                        size: Some(
+                            std::num::NonZeroU64::new(
+                                std::mem::size_of::<RoundedClipUniform>() as u64
+                            )
+                            .unwrap(),
+                        ),
+                    }),
+                },
+            ],
+        })
     }
 
     // NOTE: create_bg_texture removed - BG texture creation is now per-surface
@@ -1275,24 +1277,9 @@ impl WgpuRenderer {
         );
         self.image_pipeline = image_pipeline;
         self.image_bind_group_layout = image_bind_group_layout;
-        // Recreate bind group with dummy texture (real textures rebind per-frame when available)
-        let image_dummy_view = self
-            .image_dummy_texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        self.image_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Image Bind Group (Dummy)"),
-            layout: &self.image_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&image_dummy_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.image_sampler),
-                },
-            ],
-        });
+        // RFC-HAL-263 Section 10: Clear per-texture bind group cache on device/format change.
+        // Bind groups will be recreated when textures are next registered.
+        self.image_bind_groups.clear();
 
         // RFC-HAL-081B: Per-surface BG attachment management
         // Each surface gets its own BG texture sized to its configured physical size.
@@ -2221,9 +2208,9 @@ impl WgpuRenderer {
         clip_data.resize(ROUNDED_CLIP_UNIFORM_ALIGNMENT as usize, 0);
         current_index += 1;
 
-        // Collect unique clips from batches
+        // Collect unique clips from batches (Rect + Image pipelines use rounded clip UBO)
         for batch in &frame.batches {
-            if batch.key.pipeline != PipelineId::Rect {
+            if batch.key.pipeline != PipelineId::Rect && batch.key.pipeline != PipelineId::Image {
                 continue;
             }
 
@@ -2956,6 +2943,33 @@ impl WgpuRenderer {
                 // Build text quads for this surface
                 let text_quads =
                     self.build_text_quads_from_surface_primitives(&scene.primitives, scale_factor);
+
+                // RFC-HAL-263 Section 5.3: Compile-phase texture_id validation.
+                // Every Image batch must have a registered bind group. If not:
+                // - Debug: panic (missing texture is a contract violation)
+                // - Release: skip primitive (no draw)
+                for batch in &frame_batches.batches {
+                    if batch.key.pipeline != PipelineId::Image {
+                        continue;
+                    }
+                    if let Some(tex_id) = batch.key.texture_id {
+                        if !self.image_bind_groups.contains_key(&tex_id) {
+                            #[cfg(debug_assertions)]
+                            panic!(
+                                "RFC-HAL-263 Section 5.3: Image batch references texture_id={} which has no registered bind group. \
+                                 Register the texture before submitting ImageNodes to the scene.",
+                                tex_id
+                            );
+                            #[cfg(not(debug_assertions))]
+                            {
+                                tracing::warn!(
+                                    texture_id = tex_id,
+                                    "RFC-HAL-263: Skipping image batch — texture_id has no bind group"
+                                );
+                            }
+                        }
+                    }
+                }
 
                 // Prepare rounded clips for this surface
                 let rounded_clip_offsets =
@@ -3933,7 +3947,6 @@ impl WgpuRenderer {
                 main_pass.set_vertex_buffer(0, vb.slice(..));
                 main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
                 main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-                main_pass.set_bind_group(1, &self.image_bind_group, &[]);
 
                 for batch in frame_batches.batches[..overlay_start].iter() {
                     if batch.scene_key.get() != target_scene_key {
@@ -3955,6 +3968,38 @@ impl WgpuRenderer {
                             self.image_index_capacity
                         );
                     }
+
+                    // RFC-HAL-263 Section 7: Per-texture bind group lookup.
+                    // Release: skip batch if texture missing (compile should have caught this).
+                    let tex_id = match batch.key.texture_id {
+                        Some(id) => id,
+                        None => continue,
+                    };
+                    let image_bg = match self.image_bind_groups.get(&tex_id) {
+                        Some(bg) => bg,
+                        None => {
+                            #[cfg(debug_assertions)]
+                            panic!(
+                                "INV-IMG-001: Image batch texture_id={} has no bind group in Execute phase",
+                                tex_id
+                            );
+                            #[cfg(not(debug_assertions))]
+                            continue;
+                        }
+                    };
+
+                    // RFC-HAL-263 Section 6: Rounded clip dynamic offset (same model as Rect)
+                    let clip_offset = rounded_clip_offsets
+                        .get(&batch.clip_state.hash)
+                        .copied()
+                        .unwrap_or(0);
+                    #[cfg(debug_assertions)]
+                    debug_assert!(
+                        rounded_clip_offsets.contains_key(&batch.clip_state.hash),
+                        "INV-IMG-001: Image batch clip_state.hash={} not in rounded_clip_offsets",
+                        batch.clip_state.hash
+                    );
+                    main_pass.set_bind_group(1, image_bg, &[clip_offset]);
 
                     let clip_ref = if batch.clip_state.is_none() {
                         None
@@ -4233,7 +4278,6 @@ impl WgpuRenderer {
                 overlay_pass.set_vertex_buffer(0, vb.slice(..));
                 overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
                 overlay_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-                overlay_pass.set_bind_group(1, &self.image_bind_group, &[]);
 
                 for batch in frame_batches.batches[overlay_start..].iter() {
                     if batch.scene_key.get() != target_scene_key {
@@ -4255,6 +4299,37 @@ impl WgpuRenderer {
                             self.image_index_capacity
                         );
                     }
+
+                    // RFC-HAL-263 Section 7: Per-texture bind group lookup.
+                    let tex_id = match batch.key.texture_id {
+                        Some(id) => id,
+                        None => continue,
+                    };
+                    let image_bg = match self.image_bind_groups.get(&tex_id) {
+                        Some(bg) => bg,
+                        None => {
+                            #[cfg(debug_assertions)]
+                            panic!(
+                                "INV-IMG-001: Overlay image batch texture_id={} has no bind group in Execute phase",
+                                tex_id
+                            );
+                            #[cfg(not(debug_assertions))]
+                            continue;
+                        }
+                    };
+
+                    // RFC-HAL-263 Section 6: Rounded clip dynamic offset
+                    let clip_offset = rounded_clip_offsets
+                        .get(&batch.clip_state.hash)
+                        .copied()
+                        .unwrap_or(0);
+                    #[cfg(debug_assertions)]
+                    debug_assert!(
+                        rounded_clip_offsets.contains_key(&batch.clip_state.hash),
+                        "INV-IMG-001: Overlay image batch clip_state.hash={} not in rounded_clip_offsets",
+                        batch.clip_state.hash
+                    );
+                    overlay_pass.set_bind_group(1, image_bg, &[clip_offset]);
 
                     let clip_ref = if batch.clip_state.is_none() {
                         None

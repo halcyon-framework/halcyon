@@ -178,16 +178,6 @@ Image shader implements identical rounded coverage logic as `rect.wgsl`.
 
 No clip buffer usage.
 
-## 6.2 Transitional Implementation State
-
-Current implementation uses scissor-only clipping.
-
-Rounded Clip UBO integration remains required
-for RFC-HAL-263 to be considered fully implemented.
-
-The architectural requirement remains:
-Scissor + Rounded Clip UBO.
-
 ---
 
 # **7. Bind Group Model**
