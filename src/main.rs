@@ -253,10 +253,7 @@ fn main() {
                                         let outputs = renderer.render_multi(compiled);
                                         // Platform-layer submission (INV-RG-013) for each target
                                         for output in outputs {
-                                            renderer
-                                                .queue()
-                                                .submit(std::iter::once(output.command_buffer));
-                                            output.surface_output.present();
+                                            renderer.submit_and_present(output);
                                         }
                                         renderer.advance_frame();
                                     }

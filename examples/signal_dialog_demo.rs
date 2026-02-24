@@ -454,8 +454,7 @@ fn main() {
                                 Ok(Some(compiled)) => {
                                     let outputs = renderer.render_multi(compiled);
                                     for output in outputs {
-                                        renderer.queue().submit(std::iter::once(output.command_buffer));
-                                        output.surface_output.present();
+                                        renderer.submit_and_present(output);
                                     }
                                     renderer.advance_frame();
                                 }

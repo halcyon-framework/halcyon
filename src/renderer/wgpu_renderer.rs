@@ -21,6 +21,7 @@ use crate::core::math::RectF;
 use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::FrameEpoch;
 use crate::renderer::batcher::{FrameBatches, PipelineId, PrimitiveData};
+use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
 use crate::renderer::draw_plan::RectVertex;
 use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind};
@@ -1532,14 +1533,13 @@ impl WgpuRenderer {
         self.collect_image_garbage();
     }
 
-    /// RFC-HAL-084: Get access to the GPU queue for platform-layer submission.
+    /// RFC-HAL-084 / INV-RG-013: Submit a rendered output and present it.
     ///
-    /// # INV-RG-013 Compliance
-    ///
-    /// The platform layer needs queue access to call queue.submit().
-    /// This is intentionally exposed so submission happens outside the renderer.
-    pub fn queue(&self) -> &wgpu::Queue {
-        &self.queue
+    /// Submits the command buffer to the GPU queue and presents the surface texture.
+    /// This replaces direct queue access — the renderer owns all GPU handle interactions.
+    pub fn submit_and_present(&self, output: MultiTargetRenderOutput) {
+        self.queue.submit(std::iter::once(output.command_buffer));
+        output.surface_output.present();
     }
 
     /// RFC-HAL-081B: Clip rect to scissor with explicit target dimensions.
@@ -2238,12 +2238,66 @@ impl WgpuRenderer {
             .retain(|_, entry| arena.meta(entry.arena_id).is_some());
     }
 
-    /// RFC-HAL-263: Get device reference for external texture creation.
+    /// RFC-HAL-263: Register an image texture from raw RGBA8 sRGB pixel data.
     ///
-    /// Callers use this to create wgpu::Texture objects which are then
-    /// registered via `register_image_texture()`.
-    pub fn device(&self) -> &wgpu::Device {
-        &self.device
+    /// Creates a GPU texture internally, uploads the pixel data, and registers it
+    /// for use by the Image pipeline. This is the preferred high-level API — callers
+    /// never touch wgpu handles directly.
+    ///
+    /// # Arguments
+    ///
+    /// * `texture_id` - Application-chosen u64 identifier (INV-IMG-002)
+    /// * `w` - Texture width in pixels
+    /// * `h` - Texture height in pixels
+    /// * `rgba` - RGBA8 pixel data (must be exactly `w * h * 4` bytes, sRGB color space)
+    ///
+    /// # Panics
+    ///
+    /// Panics if `rgba.len() != (w * h * 4) as usize`.
+    pub fn register_image_rgba8_srgb(&mut self, texture_id: u64, w: u32, h: u32, rgba: &[u8]) {
+        assert_eq!(
+            rgba.len(),
+            (w * h * 4) as usize,
+            "RFC-HAL-263: RGBA8 data length mismatch: expected {}x{}x4={}, got {}",
+            w,
+            h,
+            w * h * 4,
+            rgba.len()
+        );
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Image Texture"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.register_image_texture(texture_id, texture);
     }
 
     /// Update the scale factor (DPI scaling) for a specific surface.

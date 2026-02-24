@@ -1721,10 +1721,7 @@ pub fn run_single_frame(
                         tex.height(),
                     );
                 }
-                renderer
-                    .queue()
-                    .submit(std::iter::once(output.command_buffer));
-                output.surface_output.present();
+                renderer.submit_and_present(output);
             }
             renderer.advance_frame();
         }
@@ -5117,8 +5114,7 @@ impl App {
                                                     tex.height(),
                                                 );
                                             }
-                                            renderer.queue().submit(std::iter::once(output.command_buffer));
-                                            output.surface_output.present();
+                                            renderer.submit_and_present(output);
                                         }
                                         let submit_us = submit_start.elapsed().as_micros();
                                         resize_profiler::add_submit_time_us(submit_us as u64);

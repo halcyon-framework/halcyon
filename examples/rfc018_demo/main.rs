@@ -225,10 +225,7 @@ fn main() {
                                         // RFC-HAL-084: Execute phase (multi-target)
                                         let outputs = renderer.render_multi(compiled);
                                         for output in outputs {
-                                            renderer
-                                                .queue()
-                                                .submit(std::iter::once(output.command_buffer));
-                                            output.surface_output.present();
+                                            renderer.submit_and_present(output);
                                         }
                                         renderer.advance_frame();
                                     }
