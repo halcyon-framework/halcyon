@@ -344,6 +344,13 @@ pub struct WgpuRenderer {
     image_vertex_capacity: u32,
     image_index_capacity: u32,
 
+    // RFC-HAL-263: Image pipeline (texture-sampled quads)
+    image_pipeline: wgpu::RenderPipeline,
+    image_bind_group_layout: wgpu::BindGroupLayout,
+    image_bind_group: wgpu::BindGroup,
+    image_dummy_texture: wgpu::Texture,
+    image_sampler: wgpu::Sampler,
+
     // Last frame's batch layout, for RFC-039 diffing
     last_batches: Option<FrameBatches>,
 
@@ -715,6 +722,37 @@ impl WgpuRenderer {
             }],
         });
 
+        // RFC-HAL-263: Create image pipeline, dummy texture, sampler, and bind group
+        let (image_pipeline, image_bind_group_layout) =
+            Self::create_image_pipeline(&device, surface_format, &rect_globals_layout);
+        let image_dummy_texture = Self::create_image_dummy_texture(&device, &queue);
+        let image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Image Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+        let image_dummy_view =
+            image_dummy_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let image_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Image Bind Group (Dummy)"),
+            layout: &image_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&image_dummy_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&image_sampler),
+                },
+            ],
+        });
+
         Self {
             instance,
             device,
@@ -738,6 +776,11 @@ impl WgpuRenderer {
             image_index_buffer: None,
             image_vertex_capacity: 0,
             image_index_capacity: 0,
+            image_pipeline,
+            image_bind_group_layout,
+            image_bind_group,
+            image_dummy_texture,
+            image_sampler,
             last_batches: None,
             window_focused: true,
             gpu_rounded_clips_enabled: !use_cpu_fallback, // RFC-R-020 Stage 10+11: Disabled on fallback
@@ -877,6 +920,131 @@ impl WgpuRenderer {
             globals_bind_group_layout,
             rounded_clip_bind_group_layout,
         )
+    }
+
+    /// RFC-HAL-263: Create image pipeline with texture+sampler bind group.
+    ///
+    /// Bind group layout:
+    /// - group(0) = Globals (shared with rect, passed as `globals_layout`)
+    /// - group(1) = image_tex (texture_2d) + image_sampler (sampler)
+    ///
+    /// Vertex layout: ImageVertex (position + uv + color)
+    fn create_image_pipeline(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        globals_layout: &wgpu::BindGroupLayout,
+    ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+        // group(1): texture + sampler
+        let image_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Image Bind Group Layout"),
+                entries: &[
+                    // @binding(0) image_tex: texture_2d<f32>
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    // @binding(1) image_sampler: sampler
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Image Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/image.wgsl").into()),
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Image Pipeline Layout"),
+            bind_group_layouts: &[globals_layout, &image_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Image Pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[ImageVertex::desc()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent::OVER,
+                        alpha: wgpu::BlendComponent::OVER,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        (pipeline, image_bind_group_layout)
+    }
+
+    /// RFC-HAL-263: Create dummy 1x1 white texture for image pipeline placeholder.
+    fn create_image_dummy_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Image Dummy 1x1 White"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[255u8, 255, 255, 255],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        texture
     }
 
     // NOTE: create_bg_texture removed - BG texture creation is now per-surface
@@ -1098,6 +1266,33 @@ impl WgpuRenderer {
         // RFC-HAL-085: Rebuild text pipeline with shared globals layout
         self.text_pipeline =
             create_text_pipeline(&self.device, self.surface_format, &self.rect_globals_layout);
+
+        // RFC-HAL-263: Rebuild image pipeline with shared globals layout
+        let (image_pipeline, image_bind_group_layout) = Self::create_image_pipeline(
+            &self.device,
+            self.surface_format,
+            &self.rect_globals_layout,
+        );
+        self.image_pipeline = image_pipeline;
+        self.image_bind_group_layout = image_bind_group_layout;
+        // Recreate bind group with dummy texture (real textures rebind per-frame when available)
+        let image_dummy_view = self
+            .image_dummy_texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.image_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Image Bind Group (Dummy)"),
+            layout: &self.image_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&image_dummy_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.image_sampler),
+                },
+            ],
+        });
 
         // RFC-HAL-081B: Per-surface BG attachment management
         // Each surface gets its own BG texture sized to its configured physical size.
@@ -3729,6 +3924,43 @@ impl WgpuRenderer {
                 }
             }
 
+            // RFC-HAL-263: Render image batches (underlay only, before text/paths)
+            if let (Some(vb), Some(ib)) = (&self.image_vertex_buffer, &self.image_index_buffer) {
+                main_pass.set_pipeline(&self.image_pipeline);
+                main_pass.set_vertex_buffer(0, vb.slice(..));
+                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+                main_pass.set_bind_group(1, &self.image_bind_group, &[]);
+
+                for batch in frame_batches.batches[..overlay_start].iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Image {
+                        continue;
+                    }
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    main_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
             // Render path draws
             // DIAG-SCISSOR-RESET: Force full-surface scissor before PATH to prevent
             // scissor leakage from previous rect batches (which set per-clip scissors).
@@ -3956,6 +4188,43 @@ impl WgpuRenderer {
                         .copied()
                         .unwrap_or(0);
                     overlay_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[clip_offset]);
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    overlay_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // RFC-HAL-263: Render overlay image batches
+            if let (Some(vb), Some(ib)) = (&self.image_vertex_buffer, &self.image_index_buffer) {
+                overlay_pass.set_pipeline(&self.image_pipeline);
+                overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                overlay_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+                overlay_pass.set_bind_group(1, &self.image_bind_group, &[]);
+
+                for batch in frame_batches.batches[overlay_start..].iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Image {
+                        continue;
+                    }
 
                     let clip_ref = if batch.clip_state.is_none() {
                         None

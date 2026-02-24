@@ -38,6 +38,15 @@ PipelineId::Image = 4
 
 No renumbering.
 
+Render ordering (Main pass):
+
+1. Rect batches
+2. Image batches
+3. Text batches
+4. Path draws
+
+Overlay pass follows identical relative ordering.
+
 ---
 
 # **3. ImageNode Expansion**
@@ -169,6 +178,16 @@ Image shader implements identical rounded coverage logic as `rect.wgsl`.
 
 No clip buffer usage.
 
+## 6.2 Transitional Implementation State
+
+Current implementation uses scissor-only clipping.
+
+Rounded Clip UBO integration remains required
+for RFC-HAL-263 to be considered fully implemented.
+
+The architectural requirement remains:
+Scissor + Rounded Clip UBO.
+
 ---
 
 # **7. Bind Group Model**
@@ -227,6 +246,8 @@ Responsibilities:
 * Create bind group if absent.
 * Register resource usage in arena.
 * Validate texture existence.
+* Bind rounded clip UBO for image batches using the same
+  dynamic offset model as Rect pipeline.
 
 ## **9.2 Execute Phase**
 
@@ -280,6 +301,12 @@ shape_type_id
 
 Image textures are created and destroyed only during Compile phase.
 
+No `create_buffer`, `create_texture`, `create_bind_group`,
+`write_buffer`, or `write_texture` calls may occur
+during Execute for the Image pipeline.
+
+All GPU resource allocation and upload must occur in Compile phase.
+
 **INV-IMG-002 — Identity by Handle**
 
 SceneGraph stores only `u64` `texture_id`.
@@ -301,6 +328,14 @@ No DPI scaling occurs in renderer.
 **INV-IMG-006 — No Atlas**
 
 Image textures are not repacked or moved after creation.
+
+**INV-IMG-007 — Dedicated Geometry Streams**
+
+Image primitives MUST use a dedicated vertex/index buffer stream.
+
+Image batches MUST NOT index into Rect geometry buffers.
+
+Per-pipeline vertex/index offsets are maintained independently for Rect and Image pipelines.
 
 ---
 
@@ -340,7 +375,7 @@ Image textures are not repacked or moved after creation.
 
 # **15. Result**
 
-After RFC-HAL-263:
+After full implementation of RFC-HAL-263:
 
 * ImageNode is fully wired.
 * `PipelineId::Image` is live.
