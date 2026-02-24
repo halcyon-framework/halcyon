@@ -3925,6 +3925,9 @@ impl WgpuRenderer {
             }
 
             // RFC-HAL-263: Render image batches (underlay only, before text/paths)
+            // INV-IMG-001: Execute phase — NO resource creation permitted.
+            // Only: set_pipeline, set_bind_group, set_vertex_buffer, set_index_buffer,
+            //       set_scissor_rect, draw_indexed.
             if let (Some(vb), Some(ib)) = (&self.image_vertex_buffer, &self.image_index_buffer) {
                 main_pass.set_pipeline(&self.image_pipeline);
                 main_pass.set_vertex_buffer(0, vb.slice(..));
@@ -3938,6 +3941,19 @@ impl WgpuRenderer {
                     }
                     if batch.key.pipeline != crate::renderer::batcher::PipelineId::Image {
                         continue;
+                    }
+
+                    // INV-IMG-001: Assert compile phase prepared resources for this batch.
+                    #[cfg(debug_assertions)]
+                    {
+                        let end = batch.index_range.end();
+                        debug_assert!(
+                            end <= self.image_index_capacity,
+                            "INV-IMG-001: Image batch index range {}..{} exceeds compiled buffer capacity {}",
+                            batch.index_range.start,
+                            end,
+                            self.image_index_capacity
+                        );
                     }
 
                     let clip_ref = if batch.clip_state.is_none() {
@@ -4211,6 +4227,7 @@ impl WgpuRenderer {
             }
 
             // RFC-HAL-263: Render overlay image batches
+            // INV-IMG-001: Execute phase — NO resource creation permitted.
             if let (Some(vb), Some(ib)) = (&self.image_vertex_buffer, &self.image_index_buffer) {
                 overlay_pass.set_pipeline(&self.image_pipeline);
                 overlay_pass.set_vertex_buffer(0, vb.slice(..));
@@ -4224,6 +4241,19 @@ impl WgpuRenderer {
                     }
                     if batch.key.pipeline != crate::renderer::batcher::PipelineId::Image {
                         continue;
+                    }
+
+                    // INV-IMG-001: Assert compile phase prepared resources for this batch.
+                    #[cfg(debug_assertions)]
+                    {
+                        let end = batch.index_range.end();
+                        debug_assert!(
+                            end <= self.image_index_capacity,
+                            "INV-IMG-001: Image batch index range {}..{} exceeds compiled buffer capacity {}",
+                            batch.index_range.start,
+                            end,
+                            self.image_index_capacity
+                        );
                     }
 
                     let clip_ref = if batch.clip_state.is_none() {
