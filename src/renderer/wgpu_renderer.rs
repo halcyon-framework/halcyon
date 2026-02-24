@@ -23,7 +23,7 @@ use crate::renderer::FrameEpoch;
 use crate::renderer::batcher::{FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::draw_plan::RectVertex;
 use crate::renderer::glyph_atlas::GlyphAtlas;
-use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId};
+use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind};
 use crate::renderer::path_renderer::PathRenderer;
 use crate::renderer::pipelines::path_pipeline::PathVertex;
 use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeline};
@@ -300,6 +300,18 @@ enum GpuUpdate {
 /// 3. Build draw plan: `draw_plan_builder.build_multi(&scene, compositor.snapshot_multi())`
 /// 4. Compile: `renderer.compile_multi(&draw_plan)`
 /// 5. Render: `renderer.render_multi(compiled)`
+
+/// RFC-HAL-263 Section 4: Per-texture GPU resource entry.
+///
+/// Stores the actual wgpu handles for an image texture so the renderer
+/// can manage their lifetime via GpuResourceArena.
+struct ImageTextureEntry {
+    #[allow(dead_code)] // Kept alive to prevent wgpu::Texture drop
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    arena_id: GpuResourceId,
+}
+
 pub struct WgpuRenderer {
     // RFC-HAL-081B: Persistent instance for creating additional surfaces (multi-window)
     instance: wgpu::Instance,
@@ -352,6 +364,10 @@ pub struct WgpuRenderer {
     /// Each bind group contains: texture_view + sampler + rounded_clip_buffer.
     /// Keyed by texture_id (u64). Recreated on texture creation or device lost.
     image_bind_groups: std::collections::HashMap<u64, wgpu::BindGroup>,
+    /// RFC-HAL-263 Section 4: Per-texture GPU resources.
+    /// Stores the actual wgpu::Texture + TextureView + arena resource ID.
+    /// Keyed by texture_id (u64). The bind group cache above references these views.
+    image_textures: std::collections::HashMap<u64, ImageTextureEntry>,
 
     // Last frame's batch layout, for RFC-039 diffing
     last_batches: Option<FrameBatches>,
@@ -766,6 +782,7 @@ impl WgpuRenderer {
             image_bind_group_layout,
             image_sampler,
             image_bind_groups: std::collections::HashMap::new(),
+            image_textures: std::collections::HashMap::new(),
             last_batches: None,
             window_focused: true,
             gpu_rounded_clips_enabled: !use_cpu_fallback, // RFC-R-020 Stage 10+11: Disabled on fallback
@@ -1018,10 +1035,9 @@ impl WgpuRenderer {
         texture_view: &wgpu::TextureView,
         sampler: &wgpu::Sampler,
         rounded_clip_buffer: &wgpu::Buffer,
-        texture_id: u64,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(&format!("Image Bind Group (tex={})", texture_id)),
+            label: Some("Image Bind Group"),
             layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -1277,9 +1293,23 @@ impl WgpuRenderer {
         );
         self.image_pipeline = image_pipeline;
         self.image_bind_group_layout = image_bind_group_layout;
-        // RFC-HAL-263 Section 10: Clear per-texture bind group cache on device/format change.
-        // Bind groups will be recreated when textures are next registered.
+        // RFC-HAL-263 Section 10: Clear per-texture resources on device/format change.
+        // Textures survive (wgpu device still valid per RFC Section 10), but bind groups
+        // must be recreated because they reference the old layout.
         self.image_bind_groups.clear();
+        // Recreate bind groups for surviving textures with the new layout.
+        for (&tex_id, entry) in &self.image_textures {
+            self.image_bind_groups.insert(
+                tex_id,
+                Self::create_image_bind_group(
+                    &self.device,
+                    &self.image_bind_group_layout,
+                    &entry.view,
+                    &self.image_sampler,
+                    &self.rounded_clip_buffer,
+                ),
+            );
+        }
 
         // RFC-HAL-081B: Per-surface BG attachment management
         // Each surface gets its own BG texture sized to its configured physical size.
@@ -1496,6 +1526,10 @@ impl WgpuRenderer {
         // RFC-HAL-040 Stage 3: Run metadata GC after advancing epoch.
         // Removes metadata entries whose destruction epoch has matured.
         self.gpu_arena.collect_garbage(self.frame_epoch);
+
+        // RFC-HAL-263 Section 5: Collect image textures whose arena metadata has been GC'd.
+        // This drops wgpu::Texture + TextureView for textures past their destruction horizon.
+        self.collect_image_garbage();
     }
 
     /// RFC-HAL-084: Get access to the GPU queue for platform-layer submission.
@@ -2115,6 +2149,101 @@ impl WgpuRenderer {
     #[allow(dead_code)]
     fn staging_pool_mut(&mut self) -> &mut StagingBufferPool {
         &mut self.staging_pool
+    }
+
+    // ========================================================================
+    // RFC-HAL-263: Image Texture Registration API
+    // ========================================================================
+
+    /// RFC-HAL-263 Section 4/7: Register an image texture for use by the Image pipeline.
+    ///
+    /// This is the ONLY legal way to make a `texture_id` usable by ImageNode.
+    /// Must be called before any scene references this texture_id.
+    ///
+    /// The texture is:
+    /// - Stored in `image_textures` (owns the wgpu::Texture + TextureView)
+    /// - Registered in GpuResourceArena for lifetime tracking
+    /// - Bind group created and cached in `image_bind_groups`
+    ///
+    /// # Arguments
+    ///
+    /// * `texture_id` - Application-chosen u64 identifier (INV-IMG-002: identity by handle)
+    /// * `texture` - The wgpu::Texture to register (caller transfers ownership)
+    pub fn register_image_texture(&mut self, texture_id: u64, texture: wgpu::Texture) {
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        // RFC-HAL-040: Register in arena for lifetime tracking
+        let arena_id = self
+            .gpu_arena
+            .register(GpuResourceKind::Texture, self.frame_epoch);
+
+        // RFC-HAL-263 Section 7: Create and cache bind group
+        let bg = Self::create_image_bind_group(
+            &self.device,
+            &self.image_bind_group_layout,
+            &view,
+            &self.image_sampler,
+            &self.rounded_clip_buffer,
+        );
+        self.image_bind_groups.insert(texture_id, bg);
+
+        // Store texture + view for lifetime management
+        self.image_textures.insert(
+            texture_id,
+            ImageTextureEntry {
+                texture,
+                view,
+                arena_id,
+            },
+        );
+    }
+
+    /// RFC-HAL-263 Section 5: Schedule an image texture for destruction.
+    ///
+    /// The texture remains alive for >= 2 frames after the current epoch
+    /// (RFC Section 5.1: SceneSwapchain max age = 2).
+    ///
+    /// Bind group cache entry is removed immediately (safe because the bind group
+    /// is only needed during compile+execute of frames that reference this texture_id,
+    /// and no new frames will reference it after this call).
+    ///
+    /// The actual wgpu::Texture + TextureView are retained until the destruction
+    /// epoch matures, then cleaned up via `collect_image_garbage()`.
+    pub fn unregister_image_texture(&mut self, texture_id: u64) {
+        // Remove bind group immediately — no future frames will use this texture_id
+        self.image_bind_groups.remove(&texture_id);
+
+        // Schedule arena metadata for destruction with +2 frame safety
+        if let Some(entry) = self.image_textures.get(&texture_id) {
+            // Touch to ensure epoch_last_used is current
+            self.gpu_arena.touch(entry.arena_id, self.frame_epoch);
+            // RFC-HAL-263 Section 5.2: schedule_destroy uses epoch_last_used.next(),
+            // but we need +2 for swapchain safety. We touch with current epoch first,
+            // so safe_epoch = current.next() = current+1. We need current+2.
+            // Advance the metadata's last_used to current+1 before scheduling,
+            // so schedule_destroy yields (current+1).next() = current+2.
+            self.gpu_arena
+                .touch(entry.arena_id, self.frame_epoch.next());
+            self.gpu_arena.schedule_destroy(entry.arena_id);
+        }
+    }
+
+    /// RFC-HAL-263 Section 5: Collect image textures whose destruction epoch has matured.
+    ///
+    /// Called from `advance_frame()` after epoch advancement and arena GC.
+    /// Removes ImageTextureEntry for any texture whose arena metadata has been garbage-collected.
+    fn collect_image_garbage(&mut self) {
+        let arena = &self.gpu_arena;
+        self.image_textures
+            .retain(|_, entry| arena.meta(entry.arena_id).is_some());
+    }
+
+    /// RFC-HAL-263: Get device reference for external texture creation.
+    ///
+    /// Callers use this to create wgpu::Texture objects which are then
+    /// registered via `register_image_texture()`.
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
     }
 
     /// Update the scale factor (DPI scaling) for a specific surface.
