@@ -104,10 +104,14 @@ pub struct SurfaceSceneData {
     pub(crate) path_clips: Vec<RectF>,
     /// Draw batches with vertex/index ranges.
     pub(crate) batches: Vec<DrawBatch>,
-    /// Total vertex count for this surface.
+    /// Total rect vertex count for this surface.
     pub(crate) total_vertices: u32,
-    /// Total index count for this surface.
+    /// Total rect index count for this surface.
     pub(crate) total_indices: u32,
+    /// RFC-HAL-263: Total image vertex count for this surface.
+    pub(crate) total_image_vertices: u32,
+    /// RFC-HAL-263: Total image index count for this surface.
+    pub(crate) total_image_indices: u32,
     /// Clear color for this surface's background.
     pub(crate) clear_color: Color,
 }

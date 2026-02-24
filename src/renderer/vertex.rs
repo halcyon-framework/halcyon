@@ -195,3 +195,49 @@ impl BakedVertex {
 /// This is valid Path B usage - pipelines may use subsets of BakedVertex
 /// when extra fields are not needed.
 pub type RectVertex = crate::renderer::draw_plan::RectVertex;
+
+// ============================================================================
+// RFC-HAL-263: Image pipeline vertex
+// ============================================================================
+
+/// RFC-HAL-263: Pre-expanded vertex for image quads.
+///
+/// Matches image.wgsl VertexInput:
+/// - location(0): position vec2<f32>  (Absolute Logical coords)
+/// - location(1): uv vec2<f32>        (texture coordinates)
+/// - location(2): color vec4<f32>     (tint, premultiplied RGBA)
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct ImageVertex {
+    pub position: [f32; 2],
+    pub uv: [f32; 2],
+    pub color: [f32; 4],
+}
+
+impl ImageVertex {
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
+        wgpu::VertexAttribute {
+            offset: 0,
+            shader_location: 0,
+            format: wgpu::VertexFormat::Float32x2,
+        },
+        wgpu::VertexAttribute {
+            offset: 8,
+            shader_location: 1,
+            format: wgpu::VertexFormat::Float32x2,
+        },
+        wgpu::VertexAttribute {
+            offset: 16,
+            shader_location: 2,
+            format: wgpu::VertexFormat::Float32x4,
+        },
+    ];
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ImageVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &Self::ATTRIBUTES,
+        }
+    }
+}

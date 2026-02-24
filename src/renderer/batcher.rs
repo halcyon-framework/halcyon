@@ -503,10 +503,14 @@ pub enum PrimitiveData {
 pub struct FrameBatches {
     /// Ordered list of batches (render in order)
     pub batches: Vec<DrawBatch>,
-    /// Total vertex count across all batches
+    /// Total rect vertex count across all rect batches
     pub total_vertices: u32,
-    /// Total index count across all batches
+    /// Total rect index count across all rect batches
     pub total_indices: u32,
+    /// RFC-HAL-263: Total image vertex count across all image batches
+    pub total_image_vertices: u32,
+    /// RFC-HAL-263: Total image index count across all image batches
+    pub total_image_indices: u32,
     /// RFC-R-004 Stage 12: Path draws for the path pipeline.
     /// These are handled separately from batched primitives because path rendering
     /// uses a different pipeline with tessellated geometry.
@@ -527,6 +531,8 @@ impl FrameBatches {
             batches: Vec::new(),
             total_vertices: 0,
             total_indices: 0,
+            total_image_vertices: 0,
+            total_image_indices: 0,
             paths: Vec::new(),
             path_clips: Vec::new(),
             overlay_start_batch_idx: 0,
@@ -1631,8 +1637,11 @@ impl Batcher {
 
         let mut frame = FrameBatches::new();
         let mut current_batch: Option<BatchBuilder> = None;
-        let mut vertex_offset: u32 = 0;
-        let mut index_offset: u32 = 0;
+        // RFC-HAL-263: Per-pipeline offset tracking for separate vertex buffers
+        let mut rect_vertex_offset: u32 = 0;
+        let mut rect_index_offset: u32 = 0;
+        let mut image_vertex_offset: u32 = 0;
+        let mut image_index_offset: u32 = 0;
 
         for prim in &self.primitives {
             // Check if we can extend the current batch
@@ -1647,24 +1656,36 @@ impl Batcher {
                     }
                 }
 
-                // Start new batch
+                // Start new batch with pipeline-appropriate offsets
                 // RFC-R-001 Stage 2: Use ClipState from primitive
                 // RFC-HAL-081A: Pass validated scene_key from compositor
+                let (v_start, i_start) = match prim.key.pipeline {
+                    PipelineId::Image => (image_vertex_offset, image_index_offset),
+                    _ => (rect_vertex_offset, rect_index_offset),
+                };
                 current_batch = Some(BatchBuilder::new(
                     prim.key.clone(),
                     prim.clip_state,
-                    vertex_offset,
-                    index_offset,
+                    v_start,
+                    i_start,
                     self.current_scene_key,
                 ));
             }
 
-            // Add primitive to current batch
+            // Add primitive to current batch, advancing pipeline-appropriate offset
             if let Some(ref mut builder) = current_batch {
                 let (v_count, i_count) = primitive_vertex_index_count(&prim.data);
                 builder.add_primitive(v_count, i_count);
-                vertex_offset += v_count;
-                index_offset += i_count;
+                match prim.key.pipeline {
+                    PipelineId::Image => {
+                        image_vertex_offset += v_count;
+                        image_index_offset += i_count;
+                    }
+                    _ => {
+                        rect_vertex_offset += v_count;
+                        rect_index_offset += i_count;
+                    }
+                }
             }
         }
 
@@ -1675,8 +1696,10 @@ impl Batcher {
             }
         }
 
-        frame.total_vertices = vertex_offset;
-        frame.total_indices = index_offset;
+        frame.total_vertices = rect_vertex_offset;
+        frame.total_indices = rect_index_offset;
+        frame.total_image_vertices = image_vertex_offset;
+        frame.total_image_indices = image_index_offset;
 
         // RFC-R-004 Stage 18: Sort path draws by canonical sort key for deterministic ordering
         // Sort key: (z_index ASC, sort_bias ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)

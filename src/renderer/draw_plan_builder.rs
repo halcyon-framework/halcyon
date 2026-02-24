@@ -192,6 +192,8 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                         batches: frame_batches.batches.clone(),
                         total_vertices: frame_batches.total_vertices,
                         total_indices: frame_batches.total_indices,
+                        total_image_vertices: frame_batches.total_image_vertices,
+                        total_image_indices: frame_batches.total_image_indices,
                         clear_color: scene.clear_color,
                     },
                 );
@@ -206,6 +208,8 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                         batches: Vec::new(),
                         total_vertices: 0,
                         total_indices: 0,
+                        total_image_vertices: 0,
+                        total_image_indices: 0,
                         clear_color: crate::core::scene::Color::BLACK,
                     },
                 );

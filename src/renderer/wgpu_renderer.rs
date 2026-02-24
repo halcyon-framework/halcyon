@@ -29,6 +29,7 @@ use crate::renderer::pipelines::path_pipeline::PathVertex;
 use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeline};
 use crate::renderer::staging_pool::StagingBufferPool;
 use crate::renderer::text_vertex::TextVertex;
+use crate::renderer::vertex::ImageVertex;
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 
@@ -336,6 +337,12 @@ pub struct WgpuRenderer {
     // Capacities in elements (not bytes)
     vertex_capacity: u32,
     index_capacity: u32,
+
+    // RFC-HAL-263: Dedicated image pipeline geometry buffers
+    image_vertex_buffer: Option<wgpu::Buffer>,
+    image_index_buffer: Option<wgpu::Buffer>,
+    image_vertex_capacity: u32,
+    image_index_capacity: u32,
 
     // Last frame's batch layout, for RFC-039 diffing
     last_batches: Option<FrameBatches>,
@@ -727,6 +734,10 @@ impl WgpuRenderer {
             index_buffer: None,
             vertex_capacity: 0,
             index_capacity: 0,
+            image_vertex_buffer: None,
+            image_index_buffer: None,
+            image_vertex_capacity: 0,
+            image_index_capacity: 0,
             last_batches: None,
             window_focused: true,
             gpu_rounded_clips_enabled: !use_cpu_fallback, // RFC-R-020 Stage 10+11: Disabled on fallback
@@ -1702,6 +1713,118 @@ impl WgpuRenderer {
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
+    /// RFC-HAL-263: Emit 4 image vertices + 6 indices for one image quad.
+    fn add_image_quad(
+        rect: &RectF,
+        uv_rect: &RectF,
+        tint: &Color,
+        vertices: &mut Vec<ImageVertex>,
+        indices: &mut Vec<u16>,
+    ) {
+        let x0 = rect.x;
+        let y0 = rect.y;
+        let x1 = rect.x + rect.width;
+        let y1 = rect.y + rect.height;
+
+        let u0 = uv_rect.x;
+        let v0 = uv_rect.y;
+        let u1 = uv_rect.x + uv_rect.width;
+        let v1 = uv_rect.y + uv_rect.height;
+
+        let color = [tint.r, tint.g, tint.b, tint.a];
+        let base = vertices.len() as u16;
+
+        vertices.push(ImageVertex {
+            position: [x0, y0],
+            uv: [u0, v0],
+            color,
+        });
+        vertices.push(ImageVertex {
+            position: [x1, y0],
+            uv: [u1, v0],
+            color,
+        });
+        vertices.push(ImageVertex {
+            position: [x1, y1],
+            uv: [u1, v1],
+            color,
+        });
+        vertices.push(ImageVertex {
+            position: [x0, y1],
+            uv: [u0, v1],
+            color,
+        });
+
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+
+    /// RFC-HAL-263: Build image vertex/index buffers from a surface's primitives.
+    fn build_image_buffers_from_surface_primitives(
+        primitives: &[crate::renderer::batcher::FlatPrimitive],
+    ) -> (Vec<ImageVertex>, Vec<u16>) {
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+
+        for prim in primitives.iter() {
+            if let PrimitiveData::Image {
+                rect,
+                uv_rect,
+                tint,
+                ..
+            } = &prim.data
+            {
+                Self::add_image_quad(rect, uv_rect, tint, &mut vertices, &mut indices);
+            }
+        }
+
+        (vertices, indices)
+    }
+
+    /// RFC-HAL-263: Upload image vertex/index data to dedicated GPU buffers.
+    fn update_image_gpu_buffers(&mut self, vertices: &[ImageVertex], indices: &[u16]) {
+        let vertex_count = vertices.len() as u32;
+        let index_count = indices.len() as u32;
+
+        if vertex_count == 0 || index_count == 0 {
+            return;
+        }
+
+        let need_realloc = self.image_vertex_buffer.is_none()
+            || vertex_count > self.image_vertex_capacity
+            || index_count > self.image_index_capacity;
+
+        if need_realloc {
+            let new_vertex_capacity = (vertex_count * 3 / 2).max(64);
+            let new_index_capacity = (index_count * 3 / 2).max(128);
+
+            self.image_vertex_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Image Vertex Buffer"),
+                size: (new_vertex_capacity as usize * std::mem::size_of::<ImageVertex>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+
+            self.image_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Image Index Buffer"),
+                size: (new_index_capacity as usize * std::mem::size_of::<u16>()) as u64,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+
+            self.image_vertex_capacity = new_vertex_capacity;
+            self.image_index_capacity = new_index_capacity;
+        }
+
+        if let Some(ref vb) = self.image_vertex_buffer {
+            self.queue
+                .write_buffer(vb, 0, bytemuck::cast_slice(vertices));
+        }
+        if let Some(ref ib) = self.image_index_buffer {
+            self.queue
+                .write_buffer(ib, 0, bytemuck::cast_slice(indices));
+        }
+    }
+
     /// Convert text quad to NDC using physical coordinates.
     ///
     /// For text rendering, we need pixel-perfect alignment between atlas bitmaps
@@ -2407,8 +2530,14 @@ impl WgpuRenderer {
         // RFC-HAL-163: Track vertex/index offsets for shared buffer accumulation
         let mut global_vertex_offset: u32 = 0;
         let mut global_index_offset: u32 = 0;
+        // RFC-HAL-263: Per-pipeline offset tracking for image buffer
+        let mut global_image_vertex_offset: u32 = 0;
+        let mut global_image_index_offset: u32 = 0;
         let mut all_vertices: Vec<RectVertex> = Vec::new();
         let mut all_indices: Vec<u16> = Vec::new();
+        // RFC-HAL-263: Separate image vertex/index accumulation
+        let mut all_image_vertices: Vec<ImageVertex> = Vec::new();
+        let mut all_image_indices: Vec<u16> = Vec::new();
 
         for surface_desc in draw_plan.surface_stack.iter() {
             let surface_id = surface_desc.id;
@@ -2596,10 +2725,19 @@ impl WgpuRenderer {
                     self.build_buffers_from_surface_primitives(&scene.primitives);
 
                 // Adjust batch ranges for global buffer offset and clone
+                // RFC-HAL-263: Per-pipeline offset adjustment
                 let mut adjusted_batches = scene.batches.clone();
                 for batch in &mut adjusted_batches {
-                    batch.vertex_range.start += global_vertex_offset;
-                    batch.index_range.start += global_index_offset;
+                    match batch.key.pipeline {
+                        crate::renderer::batcher::PipelineId::Image => {
+                            batch.vertex_range.start += global_image_vertex_offset;
+                            batch.index_range.start += global_image_index_offset;
+                        }
+                        _ => {
+                            batch.vertex_range.start += global_vertex_offset;
+                            batch.index_range.start += global_index_offset;
+                        }
+                    }
                 }
 
                 // Compute overlay_start_batch_idx for this surface
@@ -2613,6 +2751,8 @@ impl WgpuRenderer {
                     batches: adjusted_batches,
                     total_vertices: scene.total_vertices,
                     total_indices: scene.total_indices,
+                    total_image_vertices: scene.total_image_vertices,
+                    total_image_indices: scene.total_image_indices,
                     paths: scene.path_draws.clone(),
                     path_clips: scene.path_clips.clone(),
                     overlay_start_batch_idx,
@@ -2638,9 +2778,17 @@ impl WgpuRenderer {
                 all_vertices.extend(surf_vertices);
                 all_indices.extend(surf_indices);
 
+                // RFC-HAL-263: Build and accumulate image vertices for this surface
+                let (surf_image_verts, surf_image_idxs) =
+                    Self::build_image_buffers_from_surface_primitives(&scene.primitives);
+                all_image_vertices.extend(surf_image_verts);
+                all_image_indices.extend(surf_image_idxs);
+
                 // Update global offsets for next surface
                 global_vertex_offset += scene.total_vertices;
                 global_index_offset += scene.total_indices;
+                global_image_vertex_offset += scene.total_image_vertices;
+                global_image_index_offset += scene.total_image_indices;
 
                 // Store per-surface compiled data
                 surface_data.insert(
@@ -2658,6 +2806,8 @@ impl WgpuRenderer {
                     batches: Vec::new(),
                     total_vertices: 0,
                     total_indices: 0,
+                    total_image_vertices: 0,
+                    total_image_indices: 0,
                     paths: Vec::new(),
                     path_clips: Vec::new(),
                     overlay_start_batch_idx: 0,
@@ -2723,6 +2873,8 @@ impl WgpuRenderer {
             batches: combined_batches,
             total_vertices: global_vertex_offset,
             total_indices: global_index_offset,
+            total_image_vertices: global_image_vertex_offset,
+            total_image_indices: global_image_index_offset,
             paths: combined_paths,
             path_clips: combined_path_clips,
             // TRANSITIONAL: Not meaningful for combined batches; per-surface
@@ -2738,6 +2890,9 @@ impl WgpuRenderer {
             all_indices,
         );
         self.apply_gpu_update(update);
+
+        // RFC-HAL-263: Upload image geometry to dedicated GPU buffers
+        self.update_image_gpu_buffers(&all_image_vertices, &all_image_indices);
 
         // INV-SIZE-001: Use first target's dimensions for text rendering
         let (text_scale_factor, text_physical_w, text_physical_h) =
@@ -2831,9 +2986,7 @@ impl WgpuRenderer {
                     self.add_rect(rect, color, &mut vertices, &mut indices);
                 }
                 PrimitiveData::Text { .. } => {}
-                PrimitiveData::Image { rect, tint, .. } => {
-                    self.add_rect(rect, tint, &mut vertices, &mut indices);
-                }
+                PrimitiveData::Image { .. } => {} // RFC-HAL-263: emitted via build_image_buffers
                 PrimitiveData::Circle { .. } => {}
                 PrimitiveData::Ellipse { .. } => {}
                 PrimitiveData::Line { .. } => {}
