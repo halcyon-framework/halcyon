@@ -37,6 +37,8 @@ pub enum RenderTargetError {
     UnregisterWhileAcquired { surface_id: SurfaceId },
     /// INV-RT-004: Cannot resize while target is acquired.
     ResizeWhileAcquired { surface_id: SurfaceId },
+    /// Headless targets have no surface and cannot be acquired for presentation.
+    HeadlessCannotAcquire { surface_id: SurfaceId },
 }
 
 impl std::fmt::Display for RenderTargetError {
@@ -60,6 +62,13 @@ impl std::fmt::Display for RenderTargetError {
             }
             RenderTargetError::ResizeWhileAcquired { surface_id } => {
                 write!(f, "Cannot resize SurfaceId {:?} while acquired", surface_id)
+            }
+            RenderTargetError::HeadlessCannotAcquire { surface_id } => {
+                write!(
+                    f,
+                    "Cannot acquire headless SurfaceId {:?}: no surface for presentation",
+                    surface_id
+                )
             }
         }
     }
@@ -305,7 +314,8 @@ impl RenderTargetRegistry {
     ///
     /// # Returns
     ///
-    /// * `Ok(bundle)` - Target removed successfully
+    /// * `Ok(Some(bundle))` - Surface target removed, bundle returned
+    /// * `Ok(None)` - Headless target removed (no bundle to return)
     /// * `Err(NotRegistered)` - SurfaceId not found
     /// * `Err(UnregisterWhileAcquired)` - Target is currently acquired
     pub fn unregister(
@@ -385,6 +395,11 @@ impl RenderTargetRegistry {
             .targets
             .get(&id)
             .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
+
+        // Headless targets have no surface — acquisition is structurally invalid.
+        if matches!(entry.kind, RenderTargetKind::Headless) {
+            return Err(RenderTargetError::HeadlessCannotAcquire { surface_id: id });
+        }
 
         // INV-RT-006: Check for double-acquire
         if entry.acquired.get() {
@@ -809,6 +824,9 @@ mod tests {
 
         let err = RenderTargetError::ResizeWhileAcquired { surface_id: id };
         assert!(err.to_string().contains("Cannot resize"));
+
+        let err = RenderTargetError::HeadlessCannotAcquire { surface_id: id };
+        assert!(err.to_string().contains("Cannot acquire headless"));
     }
 
     #[test]
@@ -874,6 +892,33 @@ mod tests {
         let id = SurfaceId::test_id(1);
 
         assert!(!registry.is_acquired(id));
+    }
+
+    #[test]
+    fn test_headless_cannot_acquire() {
+        use crate::compositor::SurfaceId;
+
+        let mut registry = RenderTargetRegistry::new();
+        let id = SurfaceId::test_id(99);
+        registry.register_headless(id, (100, 100), 1.0).unwrap();
+
+        let result = registry.acquire(id);
+        assert!(matches!(
+            result,
+            Err(RenderTargetError::HeadlessCannotAcquire { .. })
+        ));
+    }
+
+    #[test]
+    fn test_headless_unregister_returns_none() {
+        use crate::compositor::SurfaceId;
+
+        let mut registry = RenderTargetRegistry::new();
+        let id = SurfaceId::test_id(99);
+        registry.register_headless(id, (100, 100), 1.0).unwrap();
+
+        let result = registry.unregister(id);
+        assert!(matches!(result, Ok(None)));
     }
 
     // Note: Full integration tests require GPU context and are in wgpu_renderer tests.
