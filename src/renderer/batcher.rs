@@ -1292,6 +1292,23 @@ impl Batcher {
     /// RFC-R-004 Stage 19: Ensures bounds is synced from mesh.
     /// RFC-HAL-086: Applies current scroll offset to transform (same as rects).
     pub fn add_path(&mut self, mut path_draw: PathDraw, z_index: ZIndex) {
+        // RFC-PM-004: Producers must not pre-apply scroll translation.
+        // Only translation components are constrained — scale/rotate are allowed.
+        // Scroll translation is applied exactly once in add_path.
+        #[cfg(debug_assertions)]
+        {
+            let (scroll_x, scroll_y) = self.current_scroll_offset;
+            if scroll_x != 0.0 || scroll_y != 0.0 {
+                debug_assert!(
+                    path_draw.transform[2].abs() < 0.001 && path_draw.transform[5].abs() < 0.001,
+                    "RFC-PM-004: PathDraw transform contains pre-applied translation \
+                     (tx={:.1}, ty={:.1}) before add_path scroll application. \
+                     Scroll translation must be applied exactly once in add_path.",
+                    path_draw.transform[2],
+                    path_draw.transform[5]
+                );
+            }
+        }
         // Assign clip_id from current clip state
         path_draw.clip_id = self.get_or_create_path_clip_id();
         // Stage 18: Assign z_index and insertion_order for deterministic sorting
@@ -4546,4 +4563,137 @@ mod tests {
     // `test_scene_key_required_panics_for_path_without_set` were removed because
     // RFC-HAL-081A enforcement is now by construction: begin_frame(scene_key) requires
     // a SceneKey parameter, making "unset scene_key" state unrepresentable at the type level.
+
+    // ========================================================================
+    // RFC-PM-004: Geometry Authoring Space Contract Tests
+    // ========================================================================
+
+    #[test]
+    fn test_pm004_rounded_rect_no_double_scroll() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame(SceneKey::BASE);
+
+        let scroll_y: f32 = 75.0;
+        let original_y: f32 = 200.0;
+        batcher.push_scroll((0.0, scroll_y));
+        batcher.add_rounded_rect(
+            RectF::new(10.0, original_y, 80.0, 30.0),
+            Color::WHITE,
+            4.0,
+            0,
+        );
+
+        let pd = &batcher.path_draws()[0];
+        // Mesh vertices are in unscrolled content-local space
+        assert!(
+            (pd.mesh.bounds.y - original_y).abs() < 0.5,
+            "PM-004: mesh.bounds.y ({:.1}) must be in unscrolled space ({:.1})",
+            pd.mesh.bounds.y,
+            original_y
+        );
+        // Bounds are scroll-adjusted (single application)
+        let expected_scrolled_y = original_y - scroll_y;
+        assert!(
+            (pd.bounds.y - expected_scrolled_y).abs() < 0.5,
+            "PM-004: bounds.y ({:.1}) must equal original_y - scroll_y ({:.1})",
+            pd.bounds.y,
+            expected_scrolled_y
+        );
+        // Reject double-scroll
+        let double_scrolled_y = original_y - 2.0 * scroll_y;
+        assert!(
+            (pd.bounds.y - double_scrolled_y).abs() > 1.0,
+            "PM-004: bounds.y ({:.1}) must NOT be double-scrolled ({:.1})",
+            pd.bounds.y,
+            double_scrolled_y
+        );
+        // Delta between mesh and bounds equals scroll_y
+        let delta = pd.mesh.bounds.y - pd.bounds.y;
+        assert!(
+            (delta - scroll_y).abs() < 0.5,
+            "PM-004: mesh.bounds.y - bounds.y ({:.1}) must equal scroll_y ({:.1})",
+            delta,
+            scroll_y
+        );
+    }
+
+    #[test]
+    fn test_pm004_rounded_border_no_double_scroll() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame(SceneKey::BASE);
+
+        let scroll_y: f32 = 50.0;
+        let original_y: f32 = 150.0;
+        batcher.push_scroll((0.0, scroll_y));
+        batcher.add_rounded_border(
+            RectF::new(10.0, original_y, 80.0, 30.0),
+            Color::WHITE,
+            Color::new(0.5, 0.5, 0.5, 1.0),
+            1.0,
+            4.0,
+            0,
+        );
+
+        // First path draw is the fill
+        let pd = &batcher.path_draws()[0];
+        // Mesh vertices are in unscrolled content-local space
+        assert!(
+            (pd.mesh.bounds.y - original_y).abs() < 0.5,
+            "PM-004: border fill mesh.bounds.y ({:.1}) must be in unscrolled space ({:.1})",
+            pd.mesh.bounds.y,
+            original_y
+        );
+        // Bounds are scroll-adjusted (single application)
+        let expected_scrolled_y = original_y - scroll_y;
+        assert!(
+            (pd.bounds.y - expected_scrolled_y).abs() < 0.5,
+            "PM-004: border fill bounds.y ({:.1}) must equal original_y - scroll_y ({:.1})",
+            pd.bounds.y,
+            expected_scrolled_y
+        );
+        // Delta between mesh and bounds equals scroll_y
+        let delta = pd.mesh.bounds.y - pd.bounds.y;
+        assert!(
+            (delta - scroll_y).abs() < 0.5,
+            "PM-004: border fill mesh.bounds.y - bounds.y ({:.1}) must equal scroll_y ({:.1})",
+            delta,
+            scroll_y
+        );
+    }
+
+    #[test]
+    fn test_pm004_pipeline_parity_rect_vs_path() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame(SceneKey::BASE);
+
+        let scroll_y: f32 = 60.0;
+        let original_y: f32 = 180.0;
+        batcher.push_scroll((0.0, scroll_y));
+
+        // Flat rect via rect pipeline
+        batcher.add_rect(RectF::new(10.0, original_y, 80.0, 30.0), Color::WHITE, 0);
+        // Rounded rect via path pipeline
+        batcher.add_rounded_rect(
+            RectF::new(10.0, original_y, 80.0, 30.0),
+            Color::WHITE,
+            4.0,
+            0,
+        );
+
+        // Extract flat rect Y from primitives
+        let flat_rect_y = match &batcher.primitives()[0].data {
+            PrimitiveData::Rect { rect, .. } => rect.y,
+            other => panic!("Expected Rect primitive, got {:?}", other),
+        };
+        // Extract path bounds Y
+        let path_bounds_y = batcher.path_draws()[0].bounds.y;
+
+        // Pipeline parity: both pipelines must produce the same scrolled Y
+        assert!(
+            (flat_rect_y - path_bounds_y).abs() < 0.5,
+            "PM-004 parity: flat rect Y ({:.1}) must equal path bounds Y ({:.1})",
+            flat_rect_y,
+            path_bounds_y
+        );
+    }
 }
