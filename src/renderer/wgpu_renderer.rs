@@ -563,6 +563,85 @@ impl WgpuRenderer {
         // and capability querying.
         drop(surface);
 
+        Self::init_core(
+            instance,
+            device,
+            queue,
+            surface_format,
+            default_present_mode,
+            default_alpha_mode,
+            use_cpu_fallback,
+            scale_factor,
+        )
+    }
+
+    /// Create a headless WgpuRenderer without a window or surface.
+    ///
+    /// Returns `None` if no GPU adapter is available (e.g. headless CI).
+    /// The renderer can compile draw plans but cannot present to a surface.
+    /// Use `register_headless_render_target()` to register compile-phase targets.
+    pub async fn new_headless() -> Option<Self> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..Default::default()
+        });
+
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            })
+            .await
+            .ok()?;
+
+        let use_cpu_fallback = should_use_cpu_fallback(&adapter);
+
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: Default::default(),
+                label: None,
+                trace: Default::default(),
+            })
+            .await
+            .ok()?;
+
+        let device = Arc::new(device);
+        let queue = Arc::new(queue);
+
+        // Headless: use standard sRGB format (no surface caps to query)
+        let surface_format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let default_present_mode = wgpu::PresentMode::AutoVsync;
+        let default_alpha_mode = wgpu::CompositeAlphaMode::Auto;
+
+        Some(Self::init_core(
+            instance,
+            device,
+            queue,
+            surface_format,
+            default_present_mode,
+            default_alpha_mode,
+            use_cpu_fallback,
+            1.0,
+        ))
+    }
+
+    /// Shared initialization core: creates all pipelines, buffers, bind groups, and subsystems.
+    ///
+    /// Both `new()` and `new_headless()` delegate here after adapter/device creation.
+    /// No surface or window state is touched — only GPU pipeline and subsystem setup.
+    fn init_core(
+        instance: wgpu::Instance,
+        device: Arc<wgpu::Device>,
+        queue: Arc<wgpu::Queue>,
+        surface_format: wgpu::TextureFormat,
+        default_present_mode: wgpu::PresentMode,
+        default_alpha_mode: wgpu::CompositeAlphaMode,
+        use_cpu_fallback: bool,
+        scale_factor: f32,
+    ) -> Self {
         let (rect_pipeline, rect_globals_layout, rect_rounded_clip_layout) =
             Self::create_rect_pipeline(&device, surface_format);
 
@@ -822,6 +901,20 @@ impl WgpuRenderer {
             // RFC-HAL-081B: Multi-surface is the only mode
             multi_targets: crate::renderer::render_target::RenderTargetRegistry::new(),
         }
+    }
+
+    /// Register a headless render target (no wgpu::Surface).
+    ///
+    /// Provides compile-phase metadata only. Cannot be used for rendering.
+    /// Useful for testing compile_multi without a real window.
+    pub fn register_headless_render_target(
+        &mut self,
+        surface_id: SurfaceId,
+        physical_size: (u32, u32),
+        scale_factor: f32,
+    ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
+        self.multi_targets
+            .register_headless(surface_id, physical_size, scale_factor)
     }
 
     fn create_rect_pipeline(

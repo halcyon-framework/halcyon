@@ -151,8 +151,8 @@ impl SurfaceBundle {
 /// and per-surface BG attachment for LCD-AA text compositing.
 /// Acquisition state is per-entry, not global.
 pub(crate) struct RenderTargetEntry {
-    /// The GPU surface bundle.
-    bundle: SurfaceBundle,
+    /// Surface or headless backing.
+    kind: RenderTargetKind,
     /// Whether this target is currently acquired.
     /// Uses Cell for interior mutability (guard drops can release).
     acquired: Cell<bool>,
@@ -186,7 +186,7 @@ pub(crate) struct RenderTargetEntry {
 impl RenderTargetEntry {
     fn new(bundle: SurfaceBundle, initial_size: (u32, u32), scale_factor: f32) -> Self {
         Self {
-            bundle,
+            kind: RenderTargetKind::Surface(bundle),
             acquired: Cell::new(false),
             configured_size_px: Cell::new(initial_size),
             scale_factor: Cell::new(scale_factor),
@@ -197,6 +197,28 @@ impl RenderTargetEntry {
             text_bind_group: None,
         }
     }
+
+    fn new_headless(initial_size: (u32, u32), scale_factor: f32) -> Self {
+        Self {
+            kind: RenderTargetKind::Headless,
+            acquired: Cell::new(false),
+            configured_size_px: Cell::new(initial_size),
+            scale_factor: Cell::new(scale_factor),
+            bg_texture: None,
+            bg_view: None,
+            bg_format: None,
+            bg_size_px: (0, 0),
+            text_bind_group: None,
+        }
+    }
+}
+
+/// Render target backing: either a real surface or headless (compile-phase only).
+pub(crate) enum RenderTargetKind {
+    /// Surface-backed target for windowed rendering.
+    Surface(SurfaceBundle),
+    /// Headless target (compile-phase queries only, no surface for presentation).
+    Headless,
 }
 
 /// RFC-HAL-081B: Registry of render targets (hardened).
@@ -216,7 +238,7 @@ impl RenderTargetEntry {
 /// Acquisition state is per-target (stored in RenderTargetEntry), not global.
 /// No allocations occur during acquire/release/iteration.
 pub struct RenderTargetRegistry {
-    /// Map from SurfaceId to RenderTargetEntry (bundle + acquired flag).
+    /// Map from SurfaceId to RenderTargetEntry (unified: surface-backed or headless).
     targets: HashMap<SurfaceId, RenderTargetEntry>,
 }
 
@@ -258,6 +280,27 @@ impl RenderTargetRegistry {
         Ok(())
     }
 
+    /// Register a headless render target (no wgpu::Surface).
+    ///
+    /// Provides `configured_size_px` and `scale_factor` for compile-phase queries
+    /// without requiring a real window or surface. Used for headless/test scenarios
+    /// where compile_multi must run but render_multi is never called.
+    pub fn register_headless(
+        &mut self,
+        id: SurfaceId,
+        configured_size: (u32, u32),
+        scale_factor: f32,
+    ) -> Result<(), RenderTargetError> {
+        if self.targets.contains_key(&id) {
+            return Err(RenderTargetError::DuplicateRegistration { surface_id: id });
+        }
+        self.targets.insert(
+            id,
+            RenderTargetEntry::new_headless(configured_size, scale_factor),
+        );
+        Ok(())
+    }
+
     /// INV-RT-003/009: Unregister a render target.
     ///
     /// # Returns
@@ -265,7 +308,10 @@ impl RenderTargetRegistry {
     /// * `Ok(bundle)` - Target removed successfully
     /// * `Err(NotRegistered)` - SurfaceId not found
     /// * `Err(UnregisterWhileAcquired)` - Target is currently acquired
-    pub fn unregister(&mut self, id: SurfaceId) -> Result<SurfaceBundle, RenderTargetError> {
+    pub fn unregister(
+        &mut self,
+        id: SurfaceId,
+    ) -> Result<Option<SurfaceBundle>, RenderTargetError> {
         // Check registration and acquired state in one lookup
         let is_acquired = match self.targets.get(&id) {
             None => return Err(RenderTargetError::NotRegistered { surface_id: id }),
@@ -279,7 +325,10 @@ impl RenderTargetRegistry {
 
         // Remove atomically (INV-RT-003) - entry exists, not acquired
         let entry = self.targets.remove(&id).expect("entry exists");
-        Ok(entry.bundle)
+        match entry.kind {
+            RenderTargetKind::Surface(bundle) => Ok(Some(bundle)),
+            RenderTargetKind::Headless => Ok(None),
+        }
     }
 
     /// INV-RT-004: Configure a registered render target.
@@ -316,7 +365,9 @@ impl RenderTargetRegistry {
         // This ensures the stored size always matches what Surface::configure() receives.
         entry.configured_size_px.set((config.width, config.height));
 
-        entry.bundle.configure(device, config);
+        if let RenderTargetKind::Surface(bundle) = &entry.kind {
+            bundle.configure(device, config);
+        }
         Ok(())
     }
 
@@ -427,7 +478,10 @@ impl RenderTargetRegistry {
     /// and properly enforces the ownership model.
     #[cfg(debug_assertions)]
     pub fn get(&self, id: SurfaceId) -> Option<&SurfaceBundle> {
-        self.targets.get(&id).map(|e| &e.bundle)
+        self.targets.get(&id).and_then(|e| match &e.kind {
+            RenderTargetKind::Surface(bundle) => Some(bundle),
+            RenderTargetKind::Headless => None,
+        })
     }
 
     /// Get a mutable reference to a target's bundle (debug-only).
@@ -437,7 +491,10 @@ impl RenderTargetRegistry {
     /// and properly enforces the ownership model.
     #[cfg(debug_assertions)]
     pub fn get_mut(&mut self, id: SurfaceId) -> Option<&mut SurfaceBundle> {
-        self.targets.get_mut(&id).map(|e| &mut e.bundle)
+        self.targets.get_mut(&id).and_then(|e| match &mut e.kind {
+            RenderTargetKind::Surface(bundle) => Some(bundle),
+            RenderTargetKind::Headless => None,
+        })
     }
 
     /// Check if a target is registered (debug-only).
@@ -475,14 +532,20 @@ impl RenderTargetRegistry {
         self.targets
             .iter()
             .filter(|(_, e)| !e.acquired.get())
-            .map(|(id, e)| (id, &e.bundle))
+            .filter_map(|(id, e)| match &e.kind {
+                RenderTargetKind::Surface(bundle) => Some((id, bundle)),
+                RenderTargetKind::Headless => None,
+            })
     }
 
     /// Iterate over ALL registered targets (includes acquired).
     ///
     /// Use this when you need to see all targets regardless of acquisition state.
     pub fn iter_all(&self) -> impl Iterator<Item = (&SurfaceId, &SurfaceBundle)> {
-        self.targets.iter().map(|(id, e)| (id, &e.bundle))
+        self.targets.iter().filter_map(|(id, e)| match &e.kind {
+            RenderTargetKind::Surface(bundle) => Some((id, bundle)),
+            RenderTargetKind::Headless => None,
+        })
     }
 
     /// Iterate mutably over all registered targets (excludes acquired).
@@ -492,7 +555,10 @@ impl RenderTargetRegistry {
         self.targets
             .iter_mut()
             .filter(|(_, e)| !e.acquired.get())
-            .map(|(id, e)| (id, &mut e.bundle))
+            .filter_map(|(id, e)| match &mut e.kind {
+                RenderTargetKind::Surface(bundle) => Some((id, bundle)),
+                RenderTargetKind::Headless => None,
+            })
     }
 
     // ========================================================================
@@ -601,7 +667,10 @@ impl RenderTargetRegistry {
 
     /// Iterate over all surface IDs (for per-surface BG attachment updates).
     pub fn surface_ids(&self) -> impl Iterator<Item = SurfaceId> + '_ {
-        self.targets.keys().copied()
+        self.targets.iter().filter_map(|(id, e)| match &e.kind {
+            RenderTargetKind::Surface(_) => Some(*id),
+            RenderTargetKind::Headless => None,
+        })
     }
 }
 
@@ -634,12 +703,15 @@ impl<'a> AcquiredTargetGuard<'a> {
     pub fn bundle(&self) -> &SurfaceBundle {
         // SAFETY: We verified the target exists in acquire(), and we hold a reference
         // to the registry preventing removal.
-        &self
+        let entry = self
             .registry
             .targets
             .get(&self.surface_id)
-            .expect("INV-RT-005: acquired target must exist")
-            .bundle
+            .expect("INV-RT-005: acquired target must exist");
+        match &entry.kind {
+            RenderTargetKind::Surface(bundle) => bundle,
+            RenderTargetKind::Headless => unreachable!("headless targets cannot be acquired"),
+        }
     }
 
     /// Get the current texture for rendering.
