@@ -1297,17 +1297,14 @@ impl Batcher {
         // Scroll translation is applied exactly once in add_path.
         #[cfg(debug_assertions)]
         {
-            let (scroll_x, scroll_y) = self.current_scroll_offset;
-            if scroll_x != 0.0 || scroll_y != 0.0 {
-                debug_assert!(
-                    path_draw.transform[2].abs() < 0.001 && path_draw.transform[5].abs() < 0.001,
-                    "RFC-PM-004: PathDraw transform contains pre-applied translation \
-                     (tx={:.1}, ty={:.1}) before add_path scroll application. \
-                     Scroll translation must be applied exactly once in add_path.",
-                    path_draw.transform[2],
-                    path_draw.transform[5]
-                );
-            }
+            debug_assert!(
+                path_draw.transform[2].abs() < 0.001 && path_draw.transform[5].abs() < 0.001,
+                "RFC-PM-004: PathDraw transform contains pre-applied translation \
+                 (tx={:.1}, ty={:.1}) before add_path scroll application. \
+                 Scroll translation must be applied exactly once in add_path.",
+                path_draw.transform[2],
+                path_draw.transform[5]
+            );
         }
         // Assign clip_id from current clip state
         path_draw.clip_id = self.get_or_create_path_clip_id();
@@ -4628,7 +4625,12 @@ mod tests {
         batcher.add_rounded_border(
             RectF::new(10.0, original_y, 80.0, 30.0),
             Color::WHITE,
-            Color::new(0.5, 0.5, 0.5, 1.0),
+            Color {
+                r: 0.5,
+                g: 0.5,
+                b: 0.5,
+                a: 1.0,
+            },
             1.0,
             4.0,
             0,

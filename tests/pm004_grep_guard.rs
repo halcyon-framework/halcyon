@@ -1,61 +1,58 @@
-Two corrections. Important.
+/// RFC-PM-004 Grep Guard: Ensures `add_rounded_rect` and `add_rounded_border`
+/// never call `apply_scroll_to_rect` or `current_scroll()` in their path branches.
+/// Scroll must be applied exactly once by `add_path`.
 
-1️⃣ Debug assertion is still wrong
+const BATCHER_SRC: &str = include_str!("../src/renderer/batcher.rs");
 
-He reintroduced the runtime condition:
-
-if scroll_x != 0.0 || scroll_y != 0.0 {
-
-You explicitly removed that.
-
-Contract invariants must not depend on runtime scroll state.
-
-Tell him to remove that if block entirely.
-
-The assertion must always run in debug, regardless of scroll:
-
-#[cfg(debug_assertions)]
-{
-debug_assert!(
-path_draw.transform[2].abs() < 0.001
-&& path_draw.transform[5].abs() < 0.001,
-"RFC-PM-004: PathDraw transform contains pre-applied translation \
-         (tx={:.1}, ty={:.1}) before add_path scroll application. \
-         Scroll translation must be applied exactly once in add_path.",
-path_draw.transform[2],
-path_draw.transform[5]
-);
+/// Extract the body text between a function start marker and the next `pub fn` or end of file.
+fn extract_fn_body(source: &str, fn_name: &str) -> String {
+    let marker = format!("fn {fn_name}");
+    let start = source
+        .find(&marker)
+        .unwrap_or_else(|| panic!("Could not find `{marker}` in batcher.rs"));
+    let rest = &source[start..];
+    let body_end = rest[1..]
+        .find("\n    pub fn")
+        .map(|i| i + 1)
+        .unwrap_or(rest.len());
+    rest[..body_end].to_string()
 }
 
-No scroll checks. Ever.
+#[test]
+fn test_pm004_grep_guard_rounded_rect_no_scroll_calls() {
+    let body = extract_fn_body(BATCHER_SRC, "add_rounded_rect");
 
-⸻
+    // Isolate the path branch (before else) — this is the PM-004 contract surface.
+    // The else branch (flat rect fallback) legitimately uses apply_scroll_to_rect via add_rect.
+    let else_pos = body
+        .find("} else {")
+        .expect("add_rounded_rect must have an else branch");
+    let path_branch = &body[..else_pos];
 
-2️⃣ Grep guard is too permissive
+    // Path branch must not call apply_scroll_to_rect — no exceptions.
+    assert!(
+        !path_branch.contains("apply_scroll_to_rect("),
+        "PM-004 grep guard: add_rounded_rect path branch must not call apply_scroll_to_rect.\n\
+         Scroll is applied by add_path for all path draws."
+    );
 
-This condition:
+    // Path branch must not call current_scroll().
+    assert!(
+        !path_branch.contains("current_scroll()"),
+        "PM-004 grep guard: add_rounded_rect path branch must not call current_scroll()"
+    );
+}
 
-!body.contains("apply_scroll_to_rect(") || body.contains("// No radius or transparent")
-
-This is a loophole.
-
-It allows apply_scroll_to_rect( as long as a comment exists.
-
-That defeats the whole point of a structural guard.
-
-Fix:
-•	Strictly forbid apply_scroll_to_rect( in add_rounded_border
-•	In add_rounded_rect, allow it only inside the fallback branch.
-
-Simpler and safer:
-
-Split the function at if radius > 0.0 and only inspect the path branch.
-
-No OR logic.
-No comment-based exemptions.
-
-⸻
-
-Everything else is solid.
-
-Fix those two things before committing.
+#[test]
+fn test_pm004_grep_guard_rounded_border_no_scroll_calls() {
+    let body = extract_fn_body(BATCHER_SRC, "add_rounded_border");
+    assert!(
+        !body.contains("apply_scroll_to_rect("),
+        "PM-004 grep guard: add_rounded_border must not call apply_scroll_to_rect.\n\
+         Scroll is applied by add_path for all path draws."
+    );
+    assert!(
+        !body.contains("current_scroll()"),
+        "PM-004 grep guard: add_rounded_border must not call current_scroll()"
+    );
+}
