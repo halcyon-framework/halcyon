@@ -6,9 +6,9 @@
 //! - Both use the same checkerboard texture (texture_id = 1)
 //!
 //! Verifies:
-//! - register_image_texture() → bind group creation → scene → render
+//! - register_image_rgba8_srgb() → internal texture + bind group creation → scene → render
 //! - Rounded clip coverage on image quads
-//! - Missing texture_id behavior (debug: panic, release: skip)
+//! - unregister_image() behavior (INV-IMG-005: debug panic / release skip)
 
 use halcyon::compositor::{Compositor, SceneKey};
 use halcyon::core::math::RectF;

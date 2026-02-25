@@ -302,10 +302,10 @@ enum GpuUpdate {
 /// 4. Compile: `renderer.compile_multi(&draw_plan)`
 /// 5. Render: `renderer.render_multi(compiled)`
 
-/// RFC-HAL-263 Section 4: Per-texture GPU resource entry.
+/// RFC-HAL-263: Per-texture GPU resource entry.
 ///
-/// Owns all GPU handles for an image texture: the texture itself, its view,
-/// and the bind group. Single HashMap<u64, ImageTextureEntry> is the source of truth.
+/// Owns all GPU handles for an image texture: Texture + TextureView + BindGroup.
+/// Single `image_textures: HashMap<u64, ImageTextureEntry>` is the source of truth.
 struct ImageTextureEntry {
     #[allow(dead_code)] // Kept alive to prevent wgpu::Texture drop
     texture: wgpu::Texture,
@@ -361,9 +361,9 @@ pub struct WgpuRenderer {
     image_pipeline: wgpu::RenderPipeline,
     image_bind_group_layout: wgpu::BindGroupLayout,
     image_sampler: wgpu::Sampler,
-    /// RFC-HAL-263 Section 4: Per-texture GPU resources (single source of truth).
+    /// RFC-HAL-263: Per-texture GPU resources (single source of truth).
     /// Each entry owns Texture + TextureView + BindGroup.
-    /// Keyed by texture_id (u64). image_textures.len() == number of registered textures.
+    /// Invariant: image_textures.len() == number of registered textures.
     image_textures: std::collections::HashMap<u64, ImageTextureEntry>,
 
     // Last frame's batch layout, for RFC-039 diffing
@@ -1019,7 +1019,7 @@ impl WgpuRenderer {
         (pipeline, image_bind_group_layout)
     }
 
-    /// RFC-HAL-263 Section 7: Create a bind group for a specific image texture.
+    /// RFC-HAL-263: Create a bind group for a specific image texture.
     ///
     /// Each per-texture bind group contains:
     /// - binding(0): texture_view for this texture_id
@@ -1291,7 +1291,7 @@ impl WgpuRenderer {
         self.image_bind_group_layout = image_bind_group_layout;
         // RFC-HAL-263 Section 10: Device loss / format change invalidates all GPU resources.
         // Clear entire image_textures — textures and bind groups are both invalid.
-        // Callers must re-register via register_image_rgba8_srgb() / register_image_texture().
+        // Callers must re-register via register_image_rgba8_srgb().
         self.image_textures.clear();
 
         // RFC-HAL-081B: Per-surface BG attachment management
@@ -2133,12 +2133,12 @@ impl WgpuRenderer {
     // RFC-HAL-263: Image Texture Registration API
     // ========================================================================
 
-    /// RFC-HAL-263 Section 4/7: Register an image texture for use by the Image pipeline.
+    /// RFC-HAL-263: Register an image texture for use by the Image pipeline.
     ///
     /// This is the ONLY legal way to make a `texture_id` usable by ImageNode.
     /// Must be called before any scene references this texture_id.
     ///
-    /// The texture entry owns all GPU handles: Texture + TextureView + BindGroup.
+    /// Creates a single ImageTextureEntry owning Texture + TextureView + BindGroup.
     ///
     /// # Arguments
     ///
@@ -4090,8 +4090,7 @@ impl WgpuRenderer {
                         );
                     }
 
-                    // RFC-HAL-263 Section 7: Per-texture bind group lookup.
-                    // Release: skip batch if texture missing (compile should have caught this).
+                    // INV-IMG-001: Per-texture entry lookup (compile should have caught missing).
                     let tex_id = match batch.key.texture_id {
                         Some(id) => id,
                         None => continue,
@@ -4101,7 +4100,7 @@ impl WgpuRenderer {
                         None => {
                             #[cfg(debug_assertions)]
                             panic!(
-                                "INV-IMG-001: Image batch texture_id={} has no entry in Execute phase",
+                                "INV-IMG-001: Execute phase found no entry for texture_id={} — compile should have rejected this",
                                 tex_id
                             );
                             #[cfg(not(debug_assertions))]
@@ -4109,7 +4108,7 @@ impl WgpuRenderer {
                         }
                     };
 
-                    // RFC-HAL-263 Section 6: Rounded clip dynamic offset (same model as Rect)
+                    // Rounded clip dynamic offset (same model as Rect)
                     let clip_offset = rounded_clip_offsets
                         .get(&batch.clip_state.hash)
                         .copied()
@@ -4421,7 +4420,7 @@ impl WgpuRenderer {
                         );
                     }
 
-                    // RFC-HAL-263 Section 7: Per-texture bind group lookup.
+                    // INV-IMG-001: Per-texture entry lookup (overlay pass).
                     let tex_id = match batch.key.texture_id {
                         Some(id) => id,
                         None => continue,
@@ -4431,7 +4430,7 @@ impl WgpuRenderer {
                         None => {
                             #[cfg(debug_assertions)]
                             panic!(
-                                "INV-IMG-001: Overlay image batch texture_id={} has no entry in Execute phase",
+                                "INV-IMG-001: Execute phase found no entry for overlay texture_id={} — compile should have rejected this",
                                 tex_id
                             );
                             #[cfg(not(debug_assertions))]
@@ -4439,7 +4438,7 @@ impl WgpuRenderer {
                         }
                     };
 
-                    // RFC-HAL-263 Section 6: Rounded clip dynamic offset
+                    // Rounded clip dynamic offset (same model as Rect)
                     let clip_offset = rounded_clip_offsets
                         .get(&batch.clip_state.hash)
                         .copied()
