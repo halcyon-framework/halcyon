@@ -980,25 +980,17 @@ impl Batcher {
 
     /// Add a rounded rectangle primitive.
     ///
-    /// RFC-HAL-085: Routes through rect pipeline with shader-based corner AA.
-    /// The fragment shader evaluates SDF for corner rounding, not tessellated geometry.
     /// RFC-HAL-085: RoundedRect routes through path pipeline for actual rounded corners.
     /// Shader-level rounding removed per RFC-085; CPU tessellation via path is canonical.
     ///
-    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
+    /// Contract P-001: PathMesh vertices are authored in unscrolled content-local space.
+    /// Scroll is applied once by `add_path` (via transform translation).
+    /// RFC-HAL-086 Stage 7: Scroll applied by add_path (path branch) or add_rect (fallback).
     pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
-        // RFC-HAL-086 Stage 7: Apply scroll offset (content shifts by -offset)
-        let scrolled_rect = self.apply_scroll_to_rect(rect);
-
         // RFC-HAL-085: Route through path pipeline for rounded corners
         if radius > 0.0 && color.a > 0.001 {
-            let path = Path::rounded_rect(
-                scrolled_rect.x,
-                scrolled_rect.y,
-                scrolled_rect.width,
-                scrolled_rect.height,
-                radius,
-            );
+            // P-001: Build mesh from unscrolled rect; add_path applies scroll once.
+            let path = Path::rounded_rect(rect.x, rect.y, rect.width, rect.height, radius);
             let mesh = path.to_mesh();
             let color_arr = [color.r, color.g, color.b, color.a];
             // INV-PATH-ORDER-STABILITY: Use background bias for generic rounded rects
@@ -1006,7 +998,8 @@ impl Batcher {
                 .with_sort_bias(PATH_SORT_BIAS_BACKGROUND);
             self.add_path(path_draw, z_index);
         } else {
-            // No radius or transparent - use rect pipeline
+            // No radius or transparent - rect pipeline; scroll applied by add_rect.
+            let scrolled_rect = self.apply_scroll_to_rect(rect);
             self.add_rect(scrolled_rect, color, z_index);
         }
     }
@@ -1025,25 +1018,13 @@ impl Batcher {
         radius: f32,
         z_index: ZIndex,
     ) {
-        // Apply scroll offset
-        let offset = self.current_scroll();
-        let scrolled_rect = RectF::new(
-            rect.x - offset.0,
-            rect.y - offset.1,
-            rect.width,
-            rect.height,
-        );
+        // Contract P-001: Build all PathMesh geometry from unscrolled rect.
+        // Scroll is applied once by add_path (via transform translation).
 
         // Draw fill if not transparent
         // INV-PATH-ORDER-STABILITY: Background fill uses PATH_SORT_BIAS_BACKGROUND
         if fill_color.a > 0.001 {
-            let path = Path::rounded_rect(
-                scrolled_rect.x,
-                scrolled_rect.y,
-                scrolled_rect.width,
-                scrolled_rect.height,
-                radius,
-            );
+            let path = Path::rounded_rect(rect.x, rect.y, rect.width, rect.height, radius);
             let mesh = path.to_mesh();
             let color_arr = [fill_color.r, fill_color.g, fill_color.b, fill_color.a];
             let path_draw = PathDraw::fill(mesh, color_arr, self.current_scene_key)
@@ -1055,7 +1036,7 @@ impl Batcher {
         // This renders the border as a single filled shape, avoiding seams from stroke approach
         // INV-PATH-ORDER-STABILITY: Border ring uses PATH_SORT_BIAS_BORDER
         if border_color.a > 0.001 && border_width > 0.0 {
-            if let Some(ring_mesh) = Path::build_ring_mesh(scrolled_rect, radius, border_width) {
+            if let Some(ring_mesh) = Path::build_ring_mesh(rect, radius, border_width) {
                 let color_arr = [
                     border_color.r,
                     border_color.g,
