@@ -304,13 +304,13 @@ enum GpuUpdate {
 
 /// RFC-HAL-263 Section 4: Per-texture GPU resource entry.
 ///
-/// Stores the actual wgpu handles for an image texture so the renderer
-/// can manage their lifetime via GpuResourceArena.
+/// Owns all GPU handles for an image texture: the texture itself, its view,
+/// and the bind group. Single HashMap<u64, ImageTextureEntry> is the source of truth.
 struct ImageTextureEntry {
     #[allow(dead_code)] // Kept alive to prevent wgpu::Texture drop
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    arena_id: GpuResourceId,
+    bind_group: wgpu::BindGroup,
 }
 
 pub struct WgpuRenderer {
@@ -361,13 +361,9 @@ pub struct WgpuRenderer {
     image_pipeline: wgpu::RenderPipeline,
     image_bind_group_layout: wgpu::BindGroupLayout,
     image_sampler: wgpu::Sampler,
-    /// RFC-HAL-263 Section 7: Per-texture bind group cache.
-    /// Each bind group contains: texture_view + sampler + rounded_clip_buffer.
-    /// Keyed by texture_id (u64). Recreated on texture creation or device lost.
-    image_bind_groups: std::collections::HashMap<u64, wgpu::BindGroup>,
-    /// RFC-HAL-263 Section 4: Per-texture GPU resources.
-    /// Stores the actual wgpu::Texture + TextureView + arena resource ID.
-    /// Keyed by texture_id (u64). The bind group cache above references these views.
+    /// RFC-HAL-263 Section 4: Per-texture GPU resources (single source of truth).
+    /// Each entry owns Texture + TextureView + BindGroup.
+    /// Keyed by texture_id (u64). image_textures.len() == number of registered textures.
     image_textures: std::collections::HashMap<u64, ImageTextureEntry>,
 
     // Last frame's batch layout, for RFC-039 diffing
@@ -782,7 +778,6 @@ impl WgpuRenderer {
             image_pipeline,
             image_bind_group_layout,
             image_sampler,
-            image_bind_groups: std::collections::HashMap::new(),
             image_textures: std::collections::HashMap::new(),
             last_batches: None,
             window_focused: true,
@@ -1294,23 +1289,10 @@ impl WgpuRenderer {
         );
         self.image_pipeline = image_pipeline;
         self.image_bind_group_layout = image_bind_group_layout;
-        // RFC-HAL-263 Section 10: Clear per-texture resources on device/format change.
-        // Textures survive (wgpu device still valid per RFC Section 10), but bind groups
-        // must be recreated because they reference the old layout.
-        self.image_bind_groups.clear();
-        // Recreate bind groups for surviving textures with the new layout.
-        for (&tex_id, entry) in &self.image_textures {
-            self.image_bind_groups.insert(
-                tex_id,
-                Self::create_image_bind_group(
-                    &self.device,
-                    &self.image_bind_group_layout,
-                    &entry.view,
-                    &self.image_sampler,
-                    &self.rounded_clip_buffer,
-                ),
-            );
-        }
+        // RFC-HAL-263 Section 10: Device loss / format change invalidates all GPU resources.
+        // Clear entire image_textures — textures and bind groups are both invalid.
+        // Callers must re-register via register_image_rgba8_srgb() / register_image_texture().
+        self.image_textures.clear();
 
         // RFC-HAL-081B: Per-surface BG attachment management
         // Each surface gets its own BG texture sized to its configured physical size.
@@ -1527,10 +1509,6 @@ impl WgpuRenderer {
         // RFC-HAL-040 Stage 3: Run metadata GC after advancing epoch.
         // Removes metadata entries whose destruction epoch has matured.
         self.gpu_arena.collect_garbage(self.frame_epoch);
-
-        // RFC-HAL-263 Section 5: Collect image textures whose arena metadata has been GC'd.
-        // This drops wgpu::Texture + TextureView for textures past their destruction horizon.
-        self.collect_image_garbage();
     }
 
     /// RFC-HAL-084 / INV-RG-013: Submit a rendered output and present it.
@@ -2160,10 +2138,7 @@ impl WgpuRenderer {
     /// This is the ONLY legal way to make a `texture_id` usable by ImageNode.
     /// Must be called before any scene references this texture_id.
     ///
-    /// The texture is:
-    /// - Stored in `image_textures` (owns the wgpu::Texture + TextureView)
-    /// - Registered in GpuResourceArena for lifetime tracking
-    /// - Bind group created and cached in `image_bind_groups`
+    /// The texture entry owns all GPU handles: Texture + TextureView + BindGroup.
     ///
     /// # Arguments
     ///
@@ -2172,70 +2147,33 @@ impl WgpuRenderer {
     pub fn register_image_texture(&mut self, texture_id: u64, texture: wgpu::Texture) {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // RFC-HAL-040: Register in arena for lifetime tracking
-        let arena_id = self
-            .gpu_arena
-            .register(GpuResourceKind::Texture, self.frame_epoch);
-
-        // RFC-HAL-263 Section 7: Create and cache bind group
-        let bg = Self::create_image_bind_group(
+        let bind_group = Self::create_image_bind_group(
             &self.device,
             &self.image_bind_group_layout,
             &view,
             &self.image_sampler,
             &self.rounded_clip_buffer,
         );
-        self.image_bind_groups.insert(texture_id, bg);
 
-        // Store texture + view for lifetime management
         self.image_textures.insert(
             texture_id,
             ImageTextureEntry {
                 texture,
                 view,
-                arena_id,
+                bind_group,
             },
         );
     }
 
-    /// RFC-HAL-263 Section 5: Schedule an image texture for destruction.
+    /// RFC-HAL-263: Unregister an image texture, releasing all GPU resources.
     ///
-    /// The texture remains alive for >= 2 frames after the current epoch
-    /// (RFC Section 5.1: SceneSwapchain max age = 2).
+    /// Removes the Texture + TextureView + BindGroup immediately.
+    /// Any subsequent frame that references this texture_id will trigger
+    /// INV-IMG-005 (debug: panic, release: skip).
     ///
-    /// Bind group cache entry is removed immediately (safe because the bind group
-    /// is only needed during compile+execute of frames that reference this texture_id,
-    /// and no new frames will reference it after this call).
-    ///
-    /// The actual wgpu::Texture + TextureView are retained until the destruction
-    /// epoch matures, then cleaned up via `collect_image_garbage()`.
-    pub fn unregister_image_texture(&mut self, texture_id: u64) {
-        // Remove bind group immediately — no future frames will use this texture_id
-        self.image_bind_groups.remove(&texture_id);
-
-        // Schedule arena metadata for destruction with +2 frame safety
-        if let Some(entry) = self.image_textures.get(&texture_id) {
-            // Touch to ensure epoch_last_used is current
-            self.gpu_arena.touch(entry.arena_id, self.frame_epoch);
-            // RFC-HAL-263 Section 5.2: schedule_destroy uses epoch_last_used.next(),
-            // but we need +2 for swapchain safety. We touch with current epoch first,
-            // so safe_epoch = current.next() = current+1. We need current+2.
-            // Advance the metadata's last_used to current+1 before scheduling,
-            // so schedule_destroy yields (current+1).next() = current+2.
-            self.gpu_arena
-                .touch(entry.arena_id, self.frame_epoch.next());
-            self.gpu_arena.schedule_destroy(entry.arena_id);
-        }
-    }
-
-    /// RFC-HAL-263 Section 5: Collect image textures whose destruction epoch has matured.
-    ///
-    /// Called from `advance_frame()` after epoch advancement and arena GC.
-    /// Removes ImageTextureEntry for any texture whose arena metadata has been garbage-collected.
-    fn collect_image_garbage(&mut self) {
-        let arena = &self.gpu_arena;
-        self.image_textures
-            .retain(|_, entry| arena.meta(entry.arena_id).is_some());
+    /// Safe to call even if texture_id is not currently registered (no-op).
+    pub fn unregister_image(&mut self, texture_id: u64) {
+        self.image_textures.remove(&texture_id);
     }
 
     /// RFC-HAL-263: Register an image texture from raw RGBA8 sRGB pixel data.
@@ -3127,19 +3065,19 @@ impl WgpuRenderer {
                 let text_quads =
                     self.build_text_quads_from_surface_primitives(&scene.primitives, scale_factor);
 
-                // RFC-HAL-263 Section 5.3: Compile-phase texture_id validation.
-                // Every Image batch must have a registered bind group. If not:
-                // - Debug: panic (missing texture is a contract violation)
-                // - Release: skip primitive (no draw)
+                // INV-IMG-005: Compile-phase texture_id validation.
+                // Every Image batch must reference a registered texture. If not:
+                // - Debug: panic (unregistered texture is a contract violation)
+                // - Release: skip batch (no draw)
                 for batch in &frame_batches.batches {
                     if batch.key.pipeline != PipelineId::Image {
                         continue;
                     }
                     if let Some(tex_id) = batch.key.texture_id {
-                        if !self.image_bind_groups.contains_key(&tex_id) {
+                        if !self.image_textures.contains_key(&tex_id) {
                             #[cfg(debug_assertions)]
                             panic!(
-                                "RFC-HAL-263 Section 5.3: Image batch references texture_id={} which has no registered bind group. \
+                                "INV-IMG-005: Image batch references texture_id={} which is not registered. \
                                  Register the texture before submitting ImageNodes to the scene.",
                                 tex_id
                             );
@@ -3147,7 +3085,7 @@ impl WgpuRenderer {
                             {
                                 tracing::warn!(
                                     texture_id = tex_id,
-                                    "RFC-HAL-263: Skipping image batch — texture_id has no bind group"
+                                    "INV-IMG-005: Skipping image batch — texture_id not registered"
                                 );
                             }
                         }
@@ -4158,12 +4096,12 @@ impl WgpuRenderer {
                         Some(id) => id,
                         None => continue,
                     };
-                    let image_bg = match self.image_bind_groups.get(&tex_id) {
-                        Some(bg) => bg,
+                    let image_entry = match self.image_textures.get(&tex_id) {
+                        Some(entry) => entry,
                         None => {
                             #[cfg(debug_assertions)]
                             panic!(
-                                "INV-IMG-001: Image batch texture_id={} has no bind group in Execute phase",
+                                "INV-IMG-001: Image batch texture_id={} has no entry in Execute phase",
                                 tex_id
                             );
                             #[cfg(not(debug_assertions))]
@@ -4182,7 +4120,7 @@ impl WgpuRenderer {
                         "INV-IMG-001: Image batch clip_state.hash={} not in rounded_clip_offsets",
                         batch.clip_state.hash
                     );
-                    main_pass.set_bind_group(1, image_bg, &[clip_offset]);
+                    main_pass.set_bind_group(1, &image_entry.bind_group, &[clip_offset]);
 
                     let clip_ref = if batch.clip_state.is_none() {
                         None
@@ -4488,12 +4426,12 @@ impl WgpuRenderer {
                         Some(id) => id,
                         None => continue,
                     };
-                    let image_bg = match self.image_bind_groups.get(&tex_id) {
-                        Some(bg) => bg,
+                    let image_entry = match self.image_textures.get(&tex_id) {
+                        Some(entry) => entry,
                         None => {
                             #[cfg(debug_assertions)]
                             panic!(
-                                "INV-IMG-001: Overlay image batch texture_id={} has no bind group in Execute phase",
+                                "INV-IMG-001: Overlay image batch texture_id={} has no entry in Execute phase",
                                 tex_id
                             );
                             #[cfg(not(debug_assertions))]
@@ -4512,7 +4450,7 @@ impl WgpuRenderer {
                         "INV-IMG-001: Overlay image batch clip_state.hash={} not in rounded_clip_offsets",
                         batch.clip_state.hash
                     );
-                    overlay_pass.set_bind_group(1, image_bg, &[clip_offset]);
+                    overlay_pass.set_bind_group(1, &image_entry.bind_group, &[clip_offset]);
 
                     let clip_ref = if batch.clip_state.is_none() {
                         None
