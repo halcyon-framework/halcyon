@@ -253,52 +253,59 @@ shape_type_id
 
 # **12. Invariants**
 
-**INV-IMG-001 — Phase Separation**
+**INV-IMG-001 — Execute-Phase Resource Guard**
 
-Image textures are created and destroyed only during Compile phase.
+No `create_buffer`, `create_texture`, `create_bind_group`, `write_buffer`, or `write_texture` calls may occur during Execute for the Image pipeline.
+Execute may only: set pipeline, set bind group, set vertex/index buffer, set scissor, draw.
 
-No `create_buffer`, `create_texture`, `create_bind_group`,
-`write_buffer`, or `write_texture` calls may occur
-during Execute for the Image pipeline.
-
-All GPU resource allocation and upload must occur in Compile phase.
+* **Enforcement point:** Execute (main pass + overlay pass)
+* **Debug:** `debug_assert!` / `panic!` on missing entry or out-of-range indices
+* **Release:** `continue` (skip batch silently)
+* **Relationship to INV-IMG-005:** INV-IMG-005 is the primary compile-phase guard; INV-IMG-001 is the last-ditch execute-phase assertion that fires only if INV-IMG-005 was somehow bypassed.
 
 **INV-IMG-002 — Identity by Handle**
 
-SceneGraph stores only `u64` `texture_id`.
-Never GPU references.
+SceneGraph stores only `u64` `texture_id`; never GPU references.
+
+* **Enforcement point:** SceneGraph (structural — no GPU types in ImageNode)
 
 **INV-IMG-003 — Explicit Lifetime**
 
-Texture lifetime is explicit: register → use → unregister.
-No deferred GC. `unregister_image()` removes immediately.
+Texture lifetime is explicit: `register_image_*()` → use → `unregister_image()`. No deferred GC; removal is immediate.
+
+* **Enforcement point:** WgpuRenderer (register/unregister API)
 
 **INV-IMG-004 — Deterministic Merge**
 
-Two Image primitives merge iff DrawBatchKey identical.
+Two Image primitives merge iff their `DrawBatchKey` values are identical.
+
+* **Enforcement point:** Batcher
 
 **INV-IMG-005 — Compile-Phase Texture Validation**
 
-If an Image batch references an unregistered or never-registered `texture_id`:
-debug → panic, release → skip batch.
-Enforced during compile phase before any execute-phase work.
+If an Image batch references an unregistered or never-registered `texture_id`, the compile phase rejects it before any execute-phase work.
+
+* **Enforcement point:** Compile
+* **Debug:** `panic!` with diagnostic message
+* **Release:** `tracing::warn!` + skip batch (no draw)
 
 **INV-IMG-006 — No Implicit Scaling**
 
-ImageNode never derives intrinsic size.
-No DPI scaling occurs in renderer.
+ImageNode never derives intrinsic size. No DPI scaling occurs in renderer.
+
+* **Enforcement point:** SceneGraph / Renderer (structural — no size derivation code exists)
 
 **INV-IMG-007 — No Atlas**
 
-Image textures are not repacked or moved after creation.
+Image textures are not repacked or moved after creation. One texture = one GPU allocation.
+
+* **Enforcement point:** WgpuRenderer (structural — no atlas code exists)
 
 **INV-IMG-008 — Dedicated Geometry Streams**
 
-Image primitives MUST use a dedicated vertex/index buffer stream.
+Image primitives use a dedicated vertex/index buffer stream. Image batches never index into Rect geometry buffers. Per-pipeline vertex/index offsets are maintained independently.
 
-Image batches MUST NOT index into Rect geometry buffers.
-
-Per-pipeline vertex/index offsets are maintained independently for Rect and Image pipelines.
+* **Enforcement point:** Compile / Execute (separate `image_vertex_buffer` / `image_index_buffer`)
 
 ---
 

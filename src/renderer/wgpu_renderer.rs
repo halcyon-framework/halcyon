@@ -3065,10 +3065,9 @@ impl WgpuRenderer {
                 let text_quads =
                     self.build_text_quads_from_surface_primitives(&scene.primitives, scale_factor);
 
-                // INV-IMG-005: Compile-phase texture_id validation.
-                // Every Image batch must reference a registered texture. If not:
-                // - Debug: panic (unregistered texture is a contract violation)
-                // - Release: skip batch (no draw)
+                // INV-IMG-005 (Compile-Phase Texture Validation):
+                // Every Image batch must reference a registered texture.
+                // Debug: panic. Release: warn + skip batch.
                 for batch in &frame_batches.batches {
                     if batch.key.pipeline != PipelineId::Image {
                         continue;
@@ -4060,7 +4059,7 @@ impl WgpuRenderer {
             }
 
             // RFC-HAL-263: Render image batches (underlay only, before text/paths)
-            // INV-IMG-001: Execute phase — NO resource creation permitted.
+            // INV-IMG-001 (Execute-Phase Resource Guard): NO resource creation permitted.
             // Only: set_pipeline, set_bind_group, set_vertex_buffer, set_index_buffer,
             //       set_scissor_rect, draw_indexed.
             if let (Some(vb), Some(ib)) = (&self.image_vertex_buffer, &self.image_index_buffer) {
@@ -4077,7 +4076,7 @@ impl WgpuRenderer {
                         continue;
                     }
 
-                    // INV-IMG-001: Assert compile phase prepared resources for this batch.
+                    // INV-IMG-001: Execute-phase resource guard — assert compile prepared this batch.
                     #[cfg(debug_assertions)]
                     {
                         let end = batch.index_range.end();
@@ -4090,7 +4089,7 @@ impl WgpuRenderer {
                         );
                     }
 
-                    // INV-IMG-001: Per-texture entry lookup (compile should have caught missing).
+                    // INV-IMG-001: Per-texture entry lookup (INV-IMG-005 should have caught missing).
                     let tex_id = match batch.key.texture_id {
                         Some(id) => id,
                         None => continue,
@@ -4100,7 +4099,7 @@ impl WgpuRenderer {
                         None => {
                             #[cfg(debug_assertions)]
                             panic!(
-                                "INV-IMG-001: Execute phase found no entry for texture_id={} — compile should have rejected this",
+                                "INV-IMG-001: Execute phase found no entry for texture_id={} — INV-IMG-005 should have rejected this at compile",
                                 tex_id
                             );
                             #[cfg(not(debug_assertions))]
@@ -4392,7 +4391,7 @@ impl WgpuRenderer {
             }
 
             // RFC-HAL-263: Render overlay image batches
-            // INV-IMG-001: Execute phase — NO resource creation permitted.
+            // INV-IMG-001 (Execute-Phase Resource Guard): NO resource creation permitted.
             if let (Some(vb), Some(ib)) = (&self.image_vertex_buffer, &self.image_index_buffer) {
                 overlay_pass.set_pipeline(&self.image_pipeline);
                 overlay_pass.set_vertex_buffer(0, vb.slice(..));
@@ -4407,7 +4406,7 @@ impl WgpuRenderer {
                         continue;
                     }
 
-                    // INV-IMG-001: Assert compile phase prepared resources for this batch.
+                    // INV-IMG-001: Execute-phase resource guard — assert compile prepared this batch.
                     #[cfg(debug_assertions)]
                     {
                         let end = batch.index_range.end();
@@ -4420,7 +4419,7 @@ impl WgpuRenderer {
                         );
                     }
 
-                    // INV-IMG-001: Per-texture entry lookup (overlay pass).
+                    // INV-IMG-001: Per-texture entry lookup — overlay (INV-IMG-005 should have caught missing).
                     let tex_id = match batch.key.texture_id {
                         Some(id) => id,
                         None => continue,
@@ -4430,7 +4429,7 @@ impl WgpuRenderer {
                         None => {
                             #[cfg(debug_assertions)]
                             panic!(
-                                "INV-IMG-001: Execute phase found no entry for overlay texture_id={} — compile should have rejected this",
+                                "INV-IMG-001: Execute phase found no entry for overlay texture_id={} — INV-IMG-005 should have rejected this at compile",
                                 tex_id
                             );
                             #[cfg(not(debug_assertions))]
