@@ -1704,11 +1704,16 @@ pub fn run_single_frame(
 
     // RFC-HAL-081B + RFC-HAL-163: Build phase — consume scenes to produce DrawPlan
     let frame_counter = renderer.frame_counter();
+    let sf = surface_stack
+        .iter()
+        .next()
+        .map(|desc| renderer.scale_factor(desc.id))
+        .unwrap_or(1.0);
     let draw_plan = draw_plan_builder.build_multi(
         &surface_scenes,
         surface_stack,
         renderer.mesh_cache(),
-        1.0,
+        sf,
         frame_counter,
     );
     // RFC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)

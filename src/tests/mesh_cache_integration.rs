@@ -1,6 +1,6 @@
 use crate::compositor::{Compositor, SceneKey};
 use crate::core::math::RectF;
-use crate::core::scene::{Color, SceneBuilder, SceneGraph};
+use crate::core::scene::{Color, SceneBuilder};
 use crate::renderer::DrawPlanBuilder;
 use crate::renderer::mesh_cache::MeshCache;
 use crate::renderer::path::Path;

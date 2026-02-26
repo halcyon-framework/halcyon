@@ -987,12 +987,40 @@ impl Batcher {
     /// Contract P-001: PathMesh vertices are authored in unscrolled content-local space.
     /// Scroll is applied once by `add_path` (via transform translation).
     /// RFC-HAL-086 Stage 7: Scroll applied by add_path (path branch) or add_rect (fallback).
-    pub fn add_rounded_rect(&mut self, rect: RectF, color: Color, radius: f32, z_index: ZIndex) {
+    pub fn add_rounded_rect(
+        &mut self,
+        rect: RectF,
+        color: Color,
+        radius: f32,
+        z_index: ZIndex,
+        mesh_cache: &mut MeshCache,
+        scale_factor: f32,
+        current_frame: u64,
+    ) {
         // RFC-HAL-085: Route through path pipeline for rounded corners
         if radius > 0.0 && color.a > 0.001 {
             // P-001: Build mesh from unscrolled rect; add_path applies scroll once.
             let path = Path::rounded_rect(rect.x, rect.y, rect.width, rect.height, radius);
-            let mesh = path.to_mesh();
+            // RFC-264 M3: Cache-first tessellation
+            let path_hash = path.content_hash();
+            let bounds = path.bounds();
+            let snap_mode = PixelSnapMode::Center;
+            let key = MeshCacheKey {
+                path_hash,
+                render_width_q: MeshCacheKey::quantize_size(bounds.width),
+                render_height_q: MeshCacheKey::quantize_size(bounds.height),
+                stroke_width_q: 0,
+                is_fill: true,
+                dpr_q: MeshCacheKey::quantize_dpr(scale_factor),
+                snap_mode,
+            };
+            let mesh = if let Some(cached) = mesh_cache.get(&key, current_frame) {
+                cached.clone()
+            } else {
+                let mesh = tessellate_and_snap(&path, snap_mode, scale_factor);
+                mesh_cache.insert(key, mesh.clone(), current_frame);
+                mesh
+            };
             let color_arr = [color.r, color.g, color.b, color.a];
             // INV-PATH-ORDER-STABILITY: Use background bias for generic rounded rects
             let path_draw = PathDraw::fill(mesh, color_arr, self.current_scene_key)
@@ -1018,6 +1046,9 @@ impl Batcher {
         border_width: f32,
         radius: f32,
         z_index: ZIndex,
+        mesh_cache: &mut MeshCache,
+        scale_factor: f32,
+        current_frame: u64,
     ) {
         // Contract P-001: Build all PathMesh geometry from unscrolled rect.
         // Scroll is applied once by add_path (via transform translation).
@@ -1026,7 +1057,26 @@ impl Batcher {
         // INV-PATH-ORDER-STABILITY: Background fill uses PATH_SORT_BIAS_BACKGROUND
         if fill_color.a > 0.001 {
             let path = Path::rounded_rect(rect.x, rect.y, rect.width, rect.height, radius);
-            let mesh = path.to_mesh();
+            // RFC-264 M3: Cache-first tessellation
+            let path_hash = path.content_hash();
+            let bounds = path.bounds();
+            let snap_mode = PixelSnapMode::Center;
+            let key = MeshCacheKey {
+                path_hash,
+                render_width_q: MeshCacheKey::quantize_size(bounds.width),
+                render_height_q: MeshCacheKey::quantize_size(bounds.height),
+                stroke_width_q: 0,
+                is_fill: true,
+                dpr_q: MeshCacheKey::quantize_dpr(scale_factor),
+                snap_mode,
+            };
+            let mesh = if let Some(cached) = mesh_cache.get(&key, current_frame) {
+                cached.clone()
+            } else {
+                let mesh = tessellate_and_snap(&path, snap_mode, scale_factor);
+                mesh_cache.insert(key, mesh.clone(), current_frame);
+                mesh
+            };
             let color_arr = [fill_color.r, fill_color.g, fill_color.b, fill_color.a];
             let path_draw = PathDraw::fill(mesh, color_arr, self.current_scene_key)
                 .with_sort_bias(PATH_SORT_BIAS_BACKGROUND);
@@ -1036,6 +1086,7 @@ impl Batcher {
         // Draw border as ring (outer - inner rounded rect) if visible
         // This renders the border as a single filled shape, avoiding seams from stroke approach
         // INV-PATH-ORDER-STABILITY: Border ring uses PATH_SORT_BIAS_BORDER
+        // INV-VMP-009: Ring mesh is pre-computed by build_ring_mesh — bypasses cache
         if border_color.a > 0.001 && border_width > 0.0 {
             if let Some(ring_mesh) = Path::build_ring_mesh(rect, radius, border_width) {
                 let color_arr = [
@@ -1376,6 +1427,9 @@ impl Batcher {
                         border_node.border_width,
                         border_node.radius,
                         border_node.z_index,
+                        mesh_cache,
+                        scale_factor,
+                        current_frame,
                     );
                 } else {
                     // Rectangular border: use rect pipeline
@@ -1396,6 +1450,9 @@ impl Batcher {
                     rounded_node.color,
                     rounded_node.radius,
                     rounded_node.z_index,
+                    mesh_cache,
+                    scale_factor,
+                    current_frame,
                 );
             }
             SceneNode::Text(text_node) => {
@@ -1532,7 +1589,9 @@ impl Batcher {
                         path_hash,
                         render_width_q: MeshCacheKey::quantize_size(bounds.width),
                         render_height_q: MeshCacheKey::quantize_size(bounds.height),
-                        stroke_width_q: 0, // fill path; stroke width TBD for stroke paths
+                        // TODO(RFC-264): PathNode lacks stroke_width field — stroke meshes use
+                        // width=0 key, safe only while stroke tessellation doesn't vary by width
+                        stroke_width_q: 0,
                         is_fill: !path_node.is_stroke,
                         dpr_q: MeshCacheKey::quantize_dpr(scale_factor),
                         snap_mode,
@@ -4605,6 +4664,9 @@ mod tests {
             Color::WHITE,
             4.0,
             0,
+            &mut MeshCache::new(),
+            1.0,
+            0,
         );
 
         let pd = &batcher.path_draws()[0];
@@ -4661,6 +4723,9 @@ mod tests {
             1.0,
             4.0,
             0,
+            &mut MeshCache::new(),
+            1.0,
+            0,
         );
 
         // First path draw is the fill
@@ -4706,6 +4771,9 @@ mod tests {
             RectF::new(10.0, original_y, 80.0, 30.0),
             Color::WHITE,
             4.0,
+            0,
+            &mut MeshCache::new(),
+            1.0,
             0,
         );
 

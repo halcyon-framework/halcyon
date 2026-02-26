@@ -86,6 +86,8 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
         surface_scenes: &HashMap<SurfaceId, SceneGraph>,
         surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
         mesh_cache: &mut MeshCache,
+        // TODO(RFC-264): Single scale_factor applied to all surfaces. For multi-DPI
+        // multi-window, this should become per-surface lookup inside the build loop.
         scale_factor: f32,
         current_frame: u64,
     ) -> DrawPlan<MultiSurfaceContract> {
