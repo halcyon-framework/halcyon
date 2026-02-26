@@ -10,12 +10,12 @@
 // INV-170-4: Exactly visible_columns - 1 separators.
 // =============================================================================
 
-use halcyon::widgets::tabular_view::{
+use crate::widgets::tabular_view::{
     Column, ColumnGeometryTable, ColumnModel, SEPARATOR_COLOR, SEPARATOR_HOVER_COLOR,
     SEPARATOR_WIDTH, SeparatorSegment, emit_column_separators,
 };
 
-use halcyon::core::paint::Color;
+use crate::core::paint::Color;
 
 #[test]
 fn test_separator_positions_basic() {
@@ -27,7 +27,7 @@ fn test_separator_positions_basic() {
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 450.0, 1);
 
-    let columns = table.columns();
+    let columns = table.columns(1);
     let total_height = 124.0; // header 24 + body 100
 
     let mut segments: Vec<(SeparatorSegment, Color)> = Vec::new();
@@ -62,7 +62,7 @@ fn test_separator_count() {
     table.resolve(&model, 250.0, 1);
 
     let mut count = 0;
-    emit_column_separators(table.columns(), 100.0, None, |_, _| {
+    emit_column_separators(table.columns(1), 100.0, None, |_, _| {
         count += 1;
     });
 
@@ -78,7 +78,7 @@ fn test_no_separator_single_column() {
     table.resolve(&model, 200.0, 1);
 
     let mut count = 0;
-    emit_column_separators(table.columns(), 100.0, None, |_, _| {
+    emit_column_separators(table.columns(1), 100.0, None, |_, _| {
         count += 1;
     });
 
@@ -93,7 +93,7 @@ fn test_no_separator_empty() {
     table.resolve(&model, 500.0, 1);
 
     let mut count = 0;
-    emit_column_separators(table.columns(), 100.0, None, |_, _| {
+    emit_column_separators(table.columns(1), 100.0, None, |_, _| {
         count += 1;
     });
 
@@ -118,10 +118,10 @@ fn test_separator_hidden_columns() {
     table.resolve(&model, 300.0, 1); // visible: 100 + 200 = 300
 
     // Only 2 visible columns resolved
-    assert_eq!(table.columns().len(), 2);
+    assert_eq!(table.columns(1).len(), 2);
 
     let mut count = 0;
-    emit_column_separators(table.columns(), 100.0, None, |_, _| {
+    emit_column_separators(table.columns(1), 100.0, None, |_, _| {
         count += 1;
     });
 
@@ -143,7 +143,7 @@ fn test_separator_height_spans_full() {
     let total_height = header_height + body_height;
 
     let mut segments: Vec<SeparatorSegment> = Vec::new();
-    emit_column_separators(table.columns(), total_height, None, |seg, _| {
+    emit_column_separators(table.columns(1), total_height, None, |seg, _| {
         segments.push(seg);
     });
 
@@ -165,7 +165,7 @@ fn test_separator_hover_color() {
     table.resolve(&model, 300.0, 1);
 
     let mut colors: Vec<Color> = Vec::new();
-    emit_column_separators(table.columns(), 100.0, Some(col_a_id), |_, color| {
+    emit_column_separators(table.columns(1), 100.0, Some(col_a_id), |_, color| {
         colors.push(color);
     });
 
@@ -183,5 +183,5 @@ fn test_separator_unresolved_panics() {
     // This is the same code path as TabularSubstrate::paint() calling
     // self.geometry_table.columns() on unresolved geometry.
     let table = ColumnGeometryTable::new();
-    let _ = table.columns(); // Panics with INVARIANT-6
+    let _ = table.columns(0); // Panics with INVARIANT-6
 }

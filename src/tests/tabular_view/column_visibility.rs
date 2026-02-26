@@ -6,7 +6,7 @@
 // All tests use only public APIs.
 // =============================================================================
 
-use halcyon::widgets::tabular_view::{
+use crate::widgets::tabular_view::{
     Column, ColumnGeometryTable, ColumnModel, ColumnScrollDomain, GeometryView, HeaderDomain,
 };
 
@@ -31,10 +31,10 @@ fn hide_middle_column_shrinks_geometry() {
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 500.0, 1);
 
-    assert_eq!(table.len(), 2);
-    assert_eq!(table.total_width(), 300.0);
+    assert_eq!(table.len(1), 2);
+    assert_eq!(table.total_width(1), 300.0);
 
-    let cols = table.columns();
+    let cols = table.columns(1);
     assert_eq!(cols[0].width, 100.0);
     assert_eq!(cols[0].x_offset, 0.0);
     assert_eq!(cols[1].width, 200.0);
@@ -54,17 +54,17 @@ fn hide_pinned_column_shrinks_pinned_domain() {
 
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 500.0, 1);
-    assert_eq!(table.pinned_count(), 2);
-    assert_eq!(table.pinned_width(), 140.0);
+    assert_eq!(table.pinned_count(1), 2);
+    assert_eq!(table.pinned_width(1), 140.0);
 
     // Hide one pinned column, re-resolve.
     model.set_visible(p1_id, false);
     table.invalidate();
     table.resolve(&model, 500.0, 2);
 
-    assert_eq!(table.pinned_count(), 1);
-    assert_eq!(table.pinned_width(), 60.0);
-    assert_eq!(table.len(), 2);
+    assert_eq!(table.pinned_count(2), 1);
+    assert_eq!(table.pinned_width(2), 60.0);
+    assert_eq!(table.len(2), 2);
 }
 
 // =============================================================================
@@ -88,15 +88,15 @@ fn toggle_preserves_order() {
     model.set_visible(b_id, false);
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 500.0, 1);
-    assert_eq!(table.len(), 2);
+    assert_eq!(table.len(1), 2);
 
     // Show B, re-resolve.
     model.set_visible(b_id, true);
     table.invalidate();
     table.resolve(&model, 500.0, 2);
 
-    assert_eq!(table.len(), 3);
-    let cols = table.columns();
+    assert_eq!(table.len(2), 3);
+    let cols = table.columns(2);
     assert_eq!(cols[0].column_id, a_id);
     assert_eq!(cols[1].column_id, b_id);
     assert_eq!(cols[2].column_id, c_id);
@@ -118,8 +118,8 @@ fn visibility_does_not_change_domain_membership() {
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 500.0, 1);
 
-    assert_eq!(table.pinned_count(), 1);
-    let pinned = table.pinned_columns();
+    assert_eq!(table.pinned_count(1), 1);
+    let pinned = table.pinned_columns(1);
     assert_eq!(pinned[0].column_id, p_id);
     assert_eq!(pinned[0].scroll_domain, ColumnScrollDomain::PinnedLeft);
 }
@@ -130,7 +130,7 @@ fn visibility_does_not_change_domain_membership() {
 
 #[test]
 fn programmatic_api_round_trip() {
-    use halcyon::widgets::tabular_view::TabularSubstrate;
+    use crate::widgets::tabular_view::TabularSubstrate;
 
     let mut substrate = TabularSubstrate::new();
     let col = Column::new(100.0);

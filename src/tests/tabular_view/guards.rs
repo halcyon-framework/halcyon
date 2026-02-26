@@ -17,7 +17,7 @@
 // and TabularSubstrate layout/paint/event phase tests.
 // =============================================================================
 
-use halcyon::widgets::tabular_view::{Column, ColumnGeometryTable, ColumnModel};
+use crate::widgets::tabular_view::{Column, ColumnGeometryTable, ColumnModel};
 
 // The following tests verify invariant enforcement that IS observable
 // through public APIs:
@@ -39,7 +39,7 @@ fn test_double_geometry_resolution_panics() {
 fn test_geometry_read_before_resolution_panics() {
     // RFC-HAL-165 INVARIANT-6: Cannot read geometry before resolution
     let table = ColumnGeometryTable::new();
-    let _ = table.columns(); // Should panic
+    let _ = table.columns(0); // Should panic
 }
 
 #[test]

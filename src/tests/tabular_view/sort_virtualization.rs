@@ -6,8 +6,8 @@
 // All tests use only public APIs via TabularSubstrate.
 // =============================================================================
 
-use halcyon::core::math::RectF;
-use halcyon::widgets::tabular_view::{
+use crate::core::math::RectF;
+use crate::widgets::tabular_view::{
     BodyDomain, Column, ColumnGeometryTable, ColumnId, ColumnModel, GeometryView, RowComparator,
     RowId, RowModel, SortDirection, SortIntent, TabularIntent, TabularSubstrate,
 };
@@ -434,7 +434,7 @@ fn test_sort_realization_identity_stable_and_order_differs() {
     let sorted_indices: Vec<usize> = (0..5).rev().collect();
 
     // Realize with sorted order
-    body.realize_viewport_sorted(view, &sorted_indices);
+    super::test_realize_sorted(&mut body, view, &sorted_indices);
 
     // 1. RowModel identity unchanged
     for (i, &original_id) in row_ids.iter().enumerate() {
@@ -491,7 +491,7 @@ fn test_sorted_virtualization_respects_scroll() {
     let sorted_indices: Vec<usize> = (0..10).rev().collect();
 
     // No scroll: first 3 rows in sorted order should be realized
-    body.realize_viewport_sorted(view, &sorted_indices);
+    super::test_realize_sorted(&mut body, view, &sorted_indices);
 
     // First realized row should be physical index 9 (first in reversed order)
     assert_eq!(body.realized_rows()[0].row_index, 9);
@@ -499,7 +499,7 @@ fn test_sorted_virtualization_respects_scroll() {
 
     // Scroll down 60px (skip 2 rows in sorted order)
     body.set_scroll_y(60.0);
-    body.realize_viewport_sorted(view, &sorted_indices);
+    super::test_realize_sorted(&mut body, view, &sorted_indices);
 
     // After scrolling past sorted[0]=9 and sorted[1]=8, first visible is sorted[2]=7
     assert_eq!(body.realized_rows()[0].row_index, 7);

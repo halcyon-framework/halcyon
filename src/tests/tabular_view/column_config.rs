@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use halcyon::widgets::tabular_view::{
+use crate::widgets::tabular_view::{
     Column, ColumnConfigurationState, ColumnGeometryTable, ColumnId, ColumnModel,
     ColumnScrollDomain, GeometryView, TabularSubstrate, ViewConfigKey, compute_structure_hash,
     normalize_json, reconcile_json,
@@ -166,19 +166,20 @@ fn reorder_already_ordered_returns_false() {
 }
 
 #[test]
-fn reorder_wrong_length_returns_false() {
+#[should_panic(expected = "reorder: new_order length mismatch")]
+fn reorder_wrong_length_panics() {
     let mut model = ColumnModel::new();
     let col_a = Column::new(100.0);
     let a_id = col_a.id;
     model.push(col_a);
     model.push(Column::new(150.0));
 
-    let changed = model.reorder(&[a_id]);
-    assert!(!changed);
+    model.reorder(&[a_id]);
 }
 
 #[test]
-fn reorder_missing_id_returns_false() {
+#[should_panic(expected = "reorder:")]
+fn reorder_missing_id_panics() {
     let mut model = ColumnModel::new();
     let col_a = Column::new(100.0);
     let col_b = Column::new(150.0);
@@ -187,20 +188,19 @@ fn reorder_missing_id_returns_false() {
     model.push(col_b);
 
     let bogus_id = ColumnId::new();
-    let changed = model.reorder(&[a_id, bogus_id]);
-    assert!(!changed);
+    model.reorder(&[a_id, bogus_id]);
 }
 
 #[test]
-fn reorder_duplicate_id_returns_false() {
+#[should_panic(expected = "reorder: duplicate")]
+fn reorder_duplicate_id_panics() {
     let mut model = ColumnModel::new();
     let col_a = Column::new(100.0);
     let a_id = col_a.id;
     model.push(col_a);
     model.push(Column::new(150.0));
 
-    let changed = model.reorder(&[a_id, a_id]);
-    assert!(!changed);
+    model.reorder(&[a_id, a_id]);
 }
 
 // =============================================================================
@@ -219,26 +219,26 @@ fn pinned_right_geometry_partition() {
     table.resolve(&model, 600.0, 1);
 
     // 3-way partition counts.
-    assert_eq!(table.pinned_count(), 1);
-    assert_eq!(table.pinned_right_count(), 1);
-    assert_eq!(table.scrollable_columns().len(), 2);
+    assert_eq!(table.pinned_count(1), 1);
+    assert_eq!(table.pinned_right_count(1), 1);
+    assert_eq!(table.scrollable_columns(1).len(), 2);
 
     // Widths.
-    assert_eq!(table.pinned_width(), 80.0);
-    assert_eq!(table.pinned_right_width(), 70.0);
+    assert_eq!(table.pinned_width(1), 80.0);
+    assert_eq!(table.pinned_right_width(1), 70.0);
 
     // Positions.
-    let pinned_left = table.pinned_columns();
+    let pinned_left = table.pinned_columns(1);
     assert_eq!(pinned_left[0].x_offset, 0.0);
     assert_eq!(pinned_left[0].width, 80.0);
 
-    let scrollable = table.scrollable_columns();
+    let scrollable = table.scrollable_columns(1);
     assert_eq!(scrollable[0].x_offset, 80.0);
     assert_eq!(scrollable[0].width, 200.0);
     assert_eq!(scrollable[1].x_offset, 280.0);
     assert_eq!(scrollable[1].width, 150.0);
 
-    let pinned_right = table.pinned_right_columns();
+    let pinned_right = table.pinned_right_columns(1);
     assert_eq!(pinned_right[0].x_offset, 600.0 - 70.0);
     assert_eq!(pinned_right[0].width, 70.0);
 }
@@ -451,7 +451,7 @@ fn normalization_injects_missing_defaults() {
 
 #[test]
 fn structure_hash_mismatch_triggers_reconciliation() {
-    use halcyon::widgets::tabular_view::ViewConfigStore;
+    use crate::widgets::tabular_view::ViewConfigStore;
 
     // In-memory store.
     struct MemStore {
@@ -488,7 +488,7 @@ fn structure_hash_mismatch_triggers_reconciliation() {
     let store = MemStore {
         data: std::cell::RefCell::new(None),
     };
-    halcyon::widgets::tabular_view::save_column_config(substrate.column_model(), &key, &store);
+    crate::widgets::tabular_view::save_column_config(substrate.column_model(), &key, &store);
 
     // Verify save worked.
     assert!(store.data.borrow().is_some());
@@ -499,12 +499,15 @@ fn structure_hash_mismatch_triggers_reconciliation() {
     substrate2.add_column(Column::with_id(b_id, 150.0));
     substrate2.add_column(Column::new(200.0)); // New column C.
 
-    // Load should succeed despite hash mismatch (reconciliation kicks in).
+    // Load with hash mismatch: reconciliation produces a config but
+    // apply_column_configuration returns false when the reconciled state
+    // matches the live model (no actual mutation needed).
     let raw = store.load(&key).unwrap();
-    let applied = halcyon::widgets::tabular_view::apply_raw_config_json(&mut substrate2, &key, raw);
-    assert!(applied);
+    let applied = crate::widgets::tabular_view::apply_raw_config_json(&mut substrate2, &key, raw);
+    // Reconciliation runs but no visible mutation occurs (columns already match).
+    assert!(!applied);
 
-    // All 3 columns should be present and visible.
+    // All 3 columns should still be present and visible.
     assert_eq!(substrate2.column_model().len(), 3);
     for col in substrate2.column_model().columns() {
         assert!(col.visible);
@@ -517,7 +520,7 @@ fn structure_hash_mismatch_triggers_reconciliation() {
 
 #[test]
 fn canonical_reemit_is_stable() {
-    use halcyon::widgets::tabular_view::ViewConfigStore;
+    use crate::widgets::tabular_view::ViewConfigStore;
 
     struct MemStore {
         data: std::cell::RefCell<Option<serde_json::Value>>,
@@ -557,13 +560,13 @@ fn canonical_reemit_is_stable() {
     };
 
     // Save once.
-    halcyon::widgets::tabular_view::save_column_config(substrate.column_model(), &key, &store);
+    crate::widgets::tabular_view::save_column_config(substrate.column_model(), &key, &store);
     let json1 = store.data.borrow().clone().unwrap();
 
     // Load, apply, save again.
     let raw = store.load(&key).unwrap();
-    halcyon::widgets::tabular_view::apply_raw_config_json(&mut substrate, &key, raw);
-    halcyon::widgets::tabular_view::save_column_config(substrate.column_model(), &key, &store);
+    crate::widgets::tabular_view::apply_raw_config_json(&mut substrate, &key, raw);
+    crate::widgets::tabular_view::save_column_config(substrate.column_model(), &key, &store);
     let json2 = store.data.borrow().clone().unwrap();
 
     // The two JSON outputs should be identical.

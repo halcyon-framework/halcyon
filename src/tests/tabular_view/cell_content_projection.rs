@@ -11,8 +11,8 @@
 // INV-173-5: No geometry mutation.
 // =============================================================================
 
-use halcyon::core::math::RectF;
-use halcyon::widgets::tabular_view::{
+use crate::core::math::RectF;
+use crate::widgets::tabular_view::{
     BodyDomain, Column, ColumnGeometryTable, ColumnModel, GeometryView, RowId, RowModel,
 };
 
@@ -48,7 +48,7 @@ fn test_content_rect_matches_realized_cells() {
     let mut body = setup_body(10);
 
     let indices: Vec<usize> = (0..10).collect();
-    body.realize_viewport_sorted(view, &indices);
+    super::test_realize_sorted(&mut body, view, &indices);
 
     let cells = body.realized_cells();
     let projections = body.content_projections();
@@ -79,7 +79,7 @@ fn test_content_projection_count() {
     let mut body = setup_body(10);
 
     let indices: Vec<usize> = (0..10).collect();
-    body.realize_viewport_sorted(view, &indices);
+    super::test_realize_sorted(&mut body, view, &indices);
 
     assert_eq!(
         body.content_projections().len(),
@@ -100,7 +100,7 @@ fn test_identity_stability_across_scroll() {
     // Realize at scroll=0
     let indices: Vec<usize> = (0..20).collect();
     let view = GeometryView::new(&table, 1);
-    body.realize_viewport_sorted(view, &indices);
+    super::test_realize_sorted(&mut body, view, &indices);
 
     // Capture cell_ids for first realized row
     let first_row_id = body.realized_rows()[0].row_id;
@@ -114,11 +114,11 @@ fn test_identity_stability_across_scroll() {
     // Scroll down then back
     body.set_scroll_y(90.0);
     let view2 = GeometryView::new(&table, 1);
-    body.realize_viewport_sorted(view2, &indices);
+    super::test_realize_sorted(&mut body, view2, &indices);
 
     body.set_scroll_y(0.0);
     let view3 = GeometryView::new(&table, 1);
-    body.realize_viewport_sorted(view3, &indices);
+    super::test_realize_sorted(&mut body, view3, &indices);
 
     // Same row should produce same cell_ids
     let restored: Vec<_> = body
@@ -145,7 +145,7 @@ fn test_teardown_on_scroll_out() {
 
     let indices: Vec<usize> = (0..20).collect();
     let view = GeometryView::new(&table, 1);
-    body.realize_viewport_sorted(view, &indices);
+    super::test_realize_sorted(&mut body, view, &indices);
 
     let count_before = body.content_projections().len();
     assert!(count_before > 0);
@@ -153,7 +153,7 @@ fn test_teardown_on_scroll_out() {
     // Scroll far past all rows (all rows unrealized)
     body.set_scroll_y(10000.0);
     let view2 = GeometryView::new(&table, 1);
-    body.realize_viewport_sorted(view2, &indices);
+    super::test_realize_sorted(&mut body, view2, &indices);
 
     assert_eq!(
         body.content_projections().len(),
@@ -182,7 +182,7 @@ fn test_teardown_on_column_hide() {
     let indices: Vec<usize> = (0..5).collect();
 
     let view = GeometryView::new(&table, 1);
-    body.realize_viewport_sorted(view, &indices);
+    super::test_realize_sorted(&mut body, view, &indices);
 
     let count_2col = body.content_projections().len();
     // 2 columns × realized_rows
@@ -194,7 +194,7 @@ fn test_teardown_on_column_hide() {
     table2.resolve(&model, 100.0, 2); // visible: col_a only = 100
 
     let view2 = GeometryView::new(&table2, 2);
-    body.realize_viewport_sorted(view2, &indices);
+    super::test_realize_sorted(&mut body, view2, &indices);
 
     let count_1col = body.content_projections().len();
     // 1 column × realized_rows
@@ -216,18 +216,18 @@ fn test_no_geometry_mutation() {
     table.resolve(&model, 250.0, 1);
 
     // Snapshot geometry before
-    let columns_before: Vec<_> = table.columns().to_vec();
+    let columns_before: Vec<_> = table.columns(1).to_vec();
 
     let view = GeometryView::new(&table, 1);
     let mut body = setup_body(10);
     let indices: Vec<usize> = (0..10).collect();
-    body.realize_viewport_sorted(view, &indices);
+    super::test_realize_sorted(&mut body, view, &indices);
 
     // Verify content projections exist
     assert!(!body.content_projections().is_empty());
 
     // Geometry unchanged
-    let columns_after = table.columns();
+    let columns_after = table.columns(1);
     assert_eq!(columns_before.len(), columns_after.len());
     for (before, after) in columns_before.iter().zip(columns_after.iter()) {
         assert_eq!(before.column_id, after.column_id);
@@ -248,12 +248,12 @@ fn test_idempotent_realization() {
 
     // Realize once
     let view = GeometryView::new(&table, 1);
-    body.realize_viewport_sorted(view, &indices);
+    super::test_realize_sorted(&mut body, view, &indices);
     let first: Vec<_> = body.content_projections().to_vec();
 
     // Realize again with same state
     let view2 = GeometryView::new(&table, 1);
-    body.realize_viewport_sorted(view2, &indices);
+    super::test_realize_sorted(&mut body, view2, &indices);
     let second: Vec<_> = body.content_projections().to_vec();
 
     assert_eq!(first.len(), second.len());
@@ -277,7 +277,7 @@ fn test_empty_model() {
     body.set_viewport(RectF::new(0.0, 24.0, 300.0, 100.0));
 
     let view = GeometryView::new(&table, 1);
-    body.realize_viewport_sorted(view, &[]);
+    super::test_realize_sorted(&mut body, view, &[]);
 
     assert_eq!(body.content_projections().len(), 0);
     assert_eq!(body.realized_cells().len(), 0);
@@ -293,7 +293,7 @@ fn test_empty_column_model() {
     let indices: Vec<usize> = (0..5).collect();
 
     let view = GeometryView::new(&table, 1);
-    body.realize_viewport_sorted(view, &indices);
+    super::test_realize_sorted(&mut body, view, &indices);
 
     assert_eq!(body.content_projections().len(), 0);
     assert_eq!(body.realized_cells().len(), 0);

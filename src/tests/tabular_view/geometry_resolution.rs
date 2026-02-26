@@ -6,7 +6,7 @@
 // All tests use only public APIs via TabularSubstrate.
 // =============================================================================
 
-use halcyon::widgets::tabular_view::{Column, ColumnGeometryTable, ColumnModel, GeometryView};
+use crate::widgets::tabular_view::{Column, ColumnGeometryTable, ColumnModel, GeometryView};
 
 #[test]
 fn test_basic_resolution() {
@@ -19,10 +19,10 @@ fn test_basic_resolution() {
     table.resolve(&model, 450.0, 1);
 
     assert!(table.is_resolved());
-    assert_eq!(table.len(), 3);
-    assert_eq!(table.total_width(), 450.0);
+    assert_eq!(table.len(1), 3);
+    assert_eq!(table.total_width(1), 450.0);
 
-    let columns = table.columns();
+    let columns = table.columns(1);
     assert_eq!(columns[0].x_offset, 0.0);
     assert_eq!(columns[0].width, 100.0);
     assert_eq!(columns[1].x_offset, 100.0);
@@ -40,18 +40,18 @@ fn test_flex_distribution() {
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 400.0, 1);
 
-    let columns = table.columns();
+    let columns = table.columns(1);
     assert_eq!(columns[0].width, 100.0);
     // Remaining 300 goes to single flex column
     assert_eq!(columns[1].width, 300.0);
-    assert_eq!(table.total_width(), 400.0);
+    assert_eq!(table.total_width(1), 400.0);
 }
 
 #[test]
 #[should_panic(expected = "INVARIANT-6")]
 fn test_read_before_resolution_panics() {
     let table = ColumnGeometryTable::new();
-    let _ = table.columns(); // Should panic
+    let _ = table.columns(0); // Should panic
 }
 
 #[test]
@@ -125,8 +125,8 @@ fn test_single_elastic_absorbs_remainder() {
     model.push(Column::new(0.0).with_flex(1.0));
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 400.0, 1);
-    let cols = table.columns();
+    let cols = table.columns(1);
     assert_eq!(cols[0].width, 100.0);
     assert_eq!(cols[1].width, 300.0);
-    assert_eq!(table.total_width(), 400.0);
+    assert_eq!(table.total_width(1), 400.0);
 }

@@ -58,6 +58,7 @@ mod navigation_projection_boundary_guard;
 // mod listview_smoke;
 pub mod oracles;
 mod tabular_substrate;
+mod tabular_view;
 mod tree;
 mod tree_row_provider;
 mod tree_substrate;

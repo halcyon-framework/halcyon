@@ -6,7 +6,7 @@
 // Validates geometry resolution, invariant enforcement, and slot domain tagging.
 // =============================================================================
 
-use halcyon::widgets::tabular_view::{
+use crate::widgets::tabular_view::{
     Column, ColumnGeometryTable, ColumnModel, ColumnScrollDomain, GeometryView,
 };
 
@@ -25,13 +25,13 @@ fn test_all_scrollable_default() {
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 450.0, 1);
 
-    assert_eq!(table.pinned_count(), 0);
-    assert_eq!(table.pinned_width(), 0.0);
-    assert_eq!(table.total_width(), 450.0);
-    assert_eq!(table.pinned_columns().len(), 0);
-    assert_eq!(table.scrollable_columns().len(), 3);
+    assert_eq!(table.pinned_count(1), 0);
+    assert_eq!(table.pinned_width(1), 0.0);
+    assert_eq!(table.total_width(1), 450.0);
+    assert_eq!(table.pinned_columns(1).len(), 0);
+    assert_eq!(table.scrollable_columns(1).len(), 3);
 
-    let cols = table.columns();
+    let cols = table.columns(1);
     assert_eq!(cols[0].x_offset, 0.0);
     assert_eq!(cols[0].width, 100.0);
     assert_eq!(cols[0].scroll_domain, ColumnScrollDomain::Scrollable);
@@ -50,18 +50,18 @@ fn test_pinned_left_partition() {
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 500.0, 1);
 
-    assert_eq!(table.pinned_count(), 1);
-    assert_eq!(table.pinned_width(), 80.0);
+    assert_eq!(table.pinned_count(1), 1);
+    assert_eq!(table.pinned_width(1), 80.0);
 
     // Pinned column at x=0.
-    let pinned = table.pinned_columns();
+    let pinned = table.pinned_columns(1);
     assert_eq!(pinned.len(), 1);
     assert_eq!(pinned[0].x_offset, 0.0);
     assert_eq!(pinned[0].width, 80.0);
     assert_eq!(pinned[0].scroll_domain, ColumnScrollDomain::PinnedLeft);
 
     // Scrollable columns start at pinned_width.
-    let scrollable = table.scrollable_columns();
+    let scrollable = table.scrollable_columns(1);
     assert_eq!(scrollable.len(), 2);
     assert_eq!(scrollable[0].x_offset, 80.0);
     assert_eq!(scrollable[0].width, 200.0);
@@ -69,7 +69,7 @@ fn test_pinned_left_partition() {
     assert_eq!(scrollable[1].x_offset, 280.0);
     assert_eq!(scrollable[1].width, 150.0);
 
-    assert_eq!(table.total_width(), 430.0);
+    assert_eq!(table.total_width(1), 430.0);
 }
 
 #[test]
@@ -82,11 +82,11 @@ fn test_all_pinned() {
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 500.0, 1);
 
-    assert_eq!(table.pinned_count(), 2);
-    assert_eq!(table.pinned_width(), 250.0);
-    assert_eq!(table.total_width(), 250.0);
-    assert_eq!(table.pinned_columns().len(), 2);
-    assert_eq!(table.scrollable_columns().len(), 0);
+    assert_eq!(table.pinned_count(1), 2);
+    assert_eq!(table.pinned_width(1), 250.0);
+    assert_eq!(table.total_width(1), 250.0);
+    assert_eq!(table.pinned_columns(1).len(), 2);
+    assert_eq!(table.scrollable_columns(1).len(), 0);
 }
 
 #[test]
@@ -95,9 +95,9 @@ fn test_zero_columns() {
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 500.0, 1);
 
-    assert_eq!(table.pinned_count(), 0);
-    assert_eq!(table.pinned_width(), 0.0);
-    assert_eq!(table.total_width(), 0.0);
+    assert_eq!(table.pinned_count(1), 0);
+    assert_eq!(table.pinned_width(1), 0.0);
+    assert_eq!(table.total_width(1), 0.0);
 }
 
 #[test]
@@ -114,10 +114,10 @@ fn test_hidden_pinned_excluded() {
     let mut table = ColumnGeometryTable::new();
     table.resolve(&model, 500.0, 1);
 
-    assert_eq!(table.pinned_count(), 0);
-    assert_eq!(table.pinned_width(), 0.0);
-    assert_eq!(table.scrollable_columns().len(), 1);
-    assert_eq!(table.scrollable_columns()[0].width, 200.0);
+    assert_eq!(table.pinned_count(1), 0);
+    assert_eq!(table.pinned_width(1), 0.0);
+    assert_eq!(table.scrollable_columns(1).len(), 1);
+    assert_eq!(table.scrollable_columns(1)[0].width, 200.0);
 }
 
 // =============================================================================
@@ -151,11 +151,11 @@ fn test_scrollable_elastic_allowed() {
     table.resolve(&model, 500.0, 1);
 
     // Pinned: 80px. Scrollable available: 500 - 80 = 420. Fixed: 100. Flex: 320.
-    assert_eq!(table.pinned_width(), 80.0);
-    let scrollable = table.scrollable_columns();
+    assert_eq!(table.pinned_width(1), 80.0);
+    let scrollable = table.scrollable_columns(1);
     assert_eq!(scrollable[0].width, 100.0);
     assert_eq!(scrollable[1].width, 320.0);
-    assert_eq!(table.total_width(), 500.0);
+    assert_eq!(table.total_width(1), 500.0);
 }
 
 #[test]
@@ -257,12 +257,12 @@ fn test_geometry_independent_of_scroll() {
     table2.resolve(&model, 500.0, 1);
 
     // Both tables produce identical geometry.
-    assert_eq!(table1.total_width(), table2.total_width());
-    assert_eq!(table1.pinned_width(), table2.pinned_width());
-    assert_eq!(table1.pinned_count(), table2.pinned_count());
+    assert_eq!(table1.total_width(1), table2.total_width(1));
+    assert_eq!(table1.pinned_width(1), table2.pinned_width(1));
+    assert_eq!(table1.pinned_count(1), table2.pinned_count(1));
 
-    let cols1 = table1.columns();
-    let cols2 = table2.columns();
+    let cols1 = table1.columns(1);
+    let cols2 = table2.columns(1);
     assert_eq!(cols1.len(), cols2.len());
     for (a, b) in cols1.iter().zip(cols2.iter()) {
         assert_eq!(a.x_offset, b.x_offset);

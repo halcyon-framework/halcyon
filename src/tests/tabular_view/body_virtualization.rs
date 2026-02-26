@@ -6,8 +6,8 @@
 // All tests use only public APIs.
 // =============================================================================
 
-use halcyon::core::math::RectF;
-use halcyon::widgets::tabular_view::{
+use crate::core::math::RectF;
+use crate::widgets::tabular_view::{
     BodyDomain, Column, ColumnGeometryTable, ColumnModel, EditIntent, FocusIntent, GeometryView,
     RowId, RowModel, TabularIntent,
 };
@@ -39,7 +39,7 @@ fn test_body_realize_viewport() {
     let view = GeometryView::new(&table, 1);
     let mut body = setup_body();
 
-    body.realize_viewport(view);
+    super::test_realize(&mut body, view);
 
     // With 100px viewport and 30px rows, should realize ~4 rows
     assert!(body.realized_rows().len() >= 3);
@@ -57,7 +57,7 @@ fn test_body_realize_with_scroll() {
 
     // Scroll down 60px (2 rows)
     body.set_scroll_y(60.0);
-    body.realize_viewport(view);
+    super::test_realize(&mut body, view);
 
     // First realized row should be at index 2
     assert_eq!(body.realized_rows()[0].row_index, 2);
@@ -98,7 +98,7 @@ fn test_body_hit_test() {
     let table = setup_geometry();
     let view = GeometryView::new(&table, 1);
     let mut body = setup_body();
-    body.realize_viewport(view);
+    super::test_realize(&mut body, view);
 
     // Hit first cell of first row
     let result = body.hit_test(50.0, 34.0); // 24px header + 10px into first row
@@ -114,7 +114,7 @@ fn test_body_row_realization_check() {
     let table = setup_geometry();
     let view = GeometryView::new(&table, 1);
     let mut body = setup_body();
-    body.realize_viewport(view);
+    super::test_realize(&mut body, view);
 
     // First realized row should be realized
     let first_row_id = body.realized_rows()[0].row_id;
@@ -129,7 +129,7 @@ fn test_body_row_realization_check() {
 fn test_intent_emission_edit() {
     let body = BodyDomain::new();
     let row_id = RowId::new();
-    let col_id = halcyon::widgets::tabular_view::ColumnId::new();
+    let col_id = crate::widgets::tabular_view::ColumnId::new();
 
     let intent = body.request_begin_edit(row_id, col_id);
     assert!(matches!(
@@ -142,7 +142,7 @@ fn test_intent_emission_edit() {
 fn test_intent_emission_focus() {
     let body = BodyDomain::new();
     let row_id = RowId::new();
-    let col_id = halcyon::widgets::tabular_view::ColumnId::new();
+    let col_id = crate::widgets::tabular_view::ColumnId::new();
 
     let intent = body.request_focus(row_id, col_id);
     assert!(matches!(
@@ -157,7 +157,7 @@ fn test_intent_emission_navigate() {
 
     let intent = body.request_navigate(
         None,
-        halcyon::widgets::tabular_view::NavigationDirection::Down,
+        crate::widgets::tabular_view::NavigationDirection::Down,
     );
     assert!(matches!(
         intent,
@@ -183,7 +183,7 @@ fn test_body_empty_realization() {
     let mut body = BodyDomain::new(); // Empty row model
     body.set_viewport(RectF::new(0.0, 24.0, 300.0, 100.0));
 
-    body.realize_viewport(view);
+    super::test_realize(&mut body, view);
 
     assert!(body.realized_rows().is_empty());
     assert!(body.realized_cells().is_empty());

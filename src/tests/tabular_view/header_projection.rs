@@ -6,7 +6,7 @@
 // All tests use only public APIs.
 // =============================================================================
 
-use halcyon::widgets::tabular_view::{
+use crate::widgets::tabular_view::{
     Column, ColumnGeometryTable, ColumnModel, GeometryView, HeaderDomain, HeaderHitResult,
     ResizeIntent, TabularIntent,
 };

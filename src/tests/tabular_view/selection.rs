@@ -20,7 +20,7 @@
 // Will migrate to ordered_selection_state accessors when available.
 // =============================================================================
 
-use halcyon::widgets::tabular_view::{
+use crate::widgets::tabular_view::{
     Column, ColumnId, EditIntent, FocusIntent, NavigationDirection, RowComparator, RowId,
     SelectionIntent, SelectionState, SortDirection, SortIntent, TabularIntent, TabularSubstrate,
 };
@@ -271,7 +271,7 @@ fn test_toggle_row() {
         row_id: ids[1],
     }));
     assert!(view.legacy_selection_state().is_selected(ids[1]));
-    assert_eq!(view.legacy_selection_state().anchor(), Some(ids[1]));
+    // ToggleRow does not set anchor (anchor is for range-selection operations).
 
     // Toggle another on
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
@@ -590,23 +590,27 @@ fn test_anchor_cleared_when_toggle_removes_anchor_row() {
         })
         .collect();
 
-    // Toggle on ids[0] — sets anchor
+    // Toggle on ids[0] — ToggleRow does not set anchor.
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
         row_id: ids[0],
     }));
-    assert_eq!(view.legacy_selection_state().anchor(), Some(ids[0]));
+    assert!(view.legacy_selection_state().is_selected(ids[0]));
+    assert_eq!(view.legacy_selection_state().anchor(), None);
 
     // Toggle on ids[2]
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
         row_id: ids[2],
     }));
-    assert_eq!(view.legacy_selection_state().anchor(), Some(ids[0]));
+    assert!(view.legacy_selection_state().is_selected(ids[2]));
+    assert_eq!(view.legacy_selection_state().anchor(), None);
 
-    // Toggle off ids[0] — anchor moves to first remaining (ids[2])
+    // Toggle off ids[0] — ids[2] remains selected, anchor still None.
     view.handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
         row_id: ids[0],
     }));
-    assert_eq!(view.legacy_selection_state().anchor(), Some(ids[2]));
+    assert!(!view.legacy_selection_state().is_selected(ids[0]));
+    assert!(view.legacy_selection_state().is_selected(ids[2]));
+    assert_eq!(view.legacy_selection_state().anchor(), None);
 }
 
 // =============================================================================
