@@ -622,6 +622,7 @@ fn inv_e7_range_selection_uses_effective_order() {
 
 /// A) Stable frames: full resolve == 1, short-circuits accumulate.
 #[test]
+#[cfg(debug_assertions)]
 fn geometry_isolation_stable_frames() {
     let (mut view, _row_ids) = create_substrate();
 
@@ -645,6 +646,7 @@ fn geometry_isolation_stable_frames() {
 
 /// B) Scroll does NOT trigger geometry recompute.
 #[test]
+#[cfg(debug_assertions)]
 fn geometry_isolation_scroll() {
     let (mut view, _row_ids) = create_substrate();
     realize(&mut view);
@@ -665,6 +667,7 @@ fn geometry_isolation_scroll() {
 
 /// C) Selection does NOT trigger geometry recompute.
 #[test]
+#[cfg(debug_assertions)]
 fn geometry_isolation_selection() {
     let (mut view, row_ids) = create_substrate();
     realize(&mut view);
@@ -690,6 +693,7 @@ fn geometry_isolation_selection() {
 
 /// D) Column resize DOES trigger geometry recompute.
 #[test]
+#[cfg(debug_assertions)]
 fn geometry_isolation_resize_triggers() {
     let (mut view, _row_ids) = create_substrate();
     realize(&mut view);
@@ -718,6 +722,7 @@ fn geometry_isolation_resize_triggers() {
 
 /// E) Container width change DOES trigger geometry recompute.
 #[test]
+#[cfg(debug_assertions)]
 fn geometry_isolation_width_change_triggers() {
     let (mut view, _row_ids) = create_substrate();
     realize(&mut view);
@@ -738,6 +743,7 @@ fn geometry_isolation_width_change_triggers() {
 
 /// F) Column reorder DOES trigger geometry recompute.
 #[test]
+#[cfg(debug_assertions)]
 fn geometry_isolation_reorder_triggers() {
     // Need 2+ columns for reorder.
     let mut view = TabularSubstrate::new();
@@ -799,6 +805,7 @@ fn geometry_isolation_reorder_triggers() {
 /// (begin → resolve geometry → produce token → prepare_evaluation) so that
 /// EvaluationMode is never None when prepare_evaluation checks it.
 #[test]
+#[cfg(debug_assertions)]
 fn invalidation_graph_geometry_requires_dirty_flag() {
     let (mut view, _row_ids) = create_substrate();
 
@@ -894,6 +901,7 @@ fn geometry_barrier_panics_before_resolve() {
 /// (begin → resolve geometry → produce token → prepare_evaluation) so that
 /// EvaluationMode is never None when prepare_evaluation checks it.
 #[test]
+#[cfg(debug_assertions)]
 fn stable_frame_stamps_epoch_not_full_recompute() {
     let (mut view, _row_ids) = create_substrate();
 

@@ -166,6 +166,7 @@ fn reorder_already_ordered_returns_false() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
 #[should_panic(expected = "reorder: new_order length mismatch")]
 fn reorder_wrong_length_panics() {
     let mut model = ColumnModel::new();
@@ -178,6 +179,7 @@ fn reorder_wrong_length_panics() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
 #[should_panic(expected = "reorder:")]
 fn reorder_missing_id_panics() {
     let mut model = ColumnModel::new();
@@ -192,6 +194,7 @@ fn reorder_missing_id_panics() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
 #[should_panic(expected = "reorder: duplicate")]
 fn reorder_duplicate_id_panics() {
     let mut model = ColumnModel::new();
