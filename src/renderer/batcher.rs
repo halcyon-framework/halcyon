@@ -3116,8 +3116,8 @@ mod tests {
             bounds: RectF::new(0.0, 0.0, 10.0, 10.0),
         };
 
-        // Create path with custom transform
-        let transform = [2.0, 0.5, 100.0, -0.5, 2.0, 200.0];
+        // Create path with custom transform (scale + rotation, zero translation per PM-004)
+        let transform = [2.0, 0.5, 0.0, -0.5, 2.0, 0.0];
         let path_draw =
             PathDraw::fill(mesh, [1.0, 0.0, 0.0, 1.0], SceneKey::BASE).with_transform(transform);
 
