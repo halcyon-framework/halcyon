@@ -447,7 +447,14 @@ fn main() {
                             child_scene.clear_color = theme.colors.surfaces.base0.into();
                             surface_scenes.insert(child_surface_id, child_scene);
 
-                            let draw_plan = draw_plan_builder.build_multi(&surface_scenes, snapshot);
+                            let fc = renderer.frame_counter();
+                            let draw_plan = draw_plan_builder.build_multi(
+                                &surface_scenes,
+                                snapshot,
+                                renderer.mesh_cache(),
+                                1.0,
+                                fc,
+                            );
 
                             // Render via compile_multi/render_multi
                             match renderer.compile_multi(&draw_plan) {

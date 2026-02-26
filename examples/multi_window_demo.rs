@@ -236,8 +236,14 @@ fn main() {
                             // RFC-HAL-163: Create per-surface scene map
                             let surface_scenes: HashMap<_, _> =
                                 snapshot.iter().map(|s| (s.id, scene.clone())).collect();
-                            let draw_plan =
-                                draw_plan_builder.build_multi(&surface_scenes, snapshot);
+                            let fc = renderer.frame_counter();
+                            let draw_plan = draw_plan_builder.build_multi(
+                                &surface_scenes,
+                                snapshot,
+                                renderer.mesh_cache(),
+                                1.0,
+                                fc,
+                            );
 
                             // Render via compile_multi/render_multi
                             match renderer.compile_multi(&draw_plan) {

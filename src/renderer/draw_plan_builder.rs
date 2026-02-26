@@ -31,6 +31,7 @@ use crate::compositor::{
 use crate::core::scene::SceneGraph;
 use crate::renderer::batcher::Batcher;
 use crate::renderer::draw_plan::{DrawPlan, SurfaceSceneData};
+use crate::renderer::mesh_cache::MeshCache;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
@@ -84,6 +85,9 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
         &mut self,
         surface_scenes: &HashMap<SurfaceId, SceneGraph>,
         surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
+        mesh_cache: &mut MeshCache,
+        scale_factor: f32,
+        current_frame: u64,
     ) -> DrawPlan<MultiSurfaceContract> {
         let mut surface_data = HashMap::new();
 
@@ -117,7 +121,8 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
             if let Some(scene) = scene {
                 // Process this surface's scene
                 self.batcher.begin_frame(scene_key);
-                self.batcher.flatten_scene(&scene.root);
+                self.batcher
+                    .flatten_scene(&scene.root, mesh_cache, scale_factor, current_frame);
                 let frame_batches = self.batcher.build_batches();
 
                 // Count BG-affecting nodes for this surface

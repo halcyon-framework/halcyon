@@ -217,8 +217,14 @@ fn main() {
                                     .iter()
                                     .filter_map(|s| Some((s.id, frame.scene.clone())))
                                     .collect();
-                                let draw_plan = draw_plan_builder
-                                    .build_multi(&surface_scenes, frame.surface_stack.clone());
+                                let fc = renderer.frame_counter();
+                                let draw_plan = draw_plan_builder.build_multi(
+                                    &surface_scenes,
+                                    frame.surface_stack.clone(),
+                                    renderer.mesh_cache(),
+                                    1.0,
+                                    fc,
+                                );
                                 // RFC-HAL-084: Compile phase (multi-target)
                                 match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {

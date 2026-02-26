@@ -25,6 +25,7 @@ use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
 use crate::renderer::draw_plan::RectVertex;
 use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind};
+use crate::renderer::mesh_cache::MeshCache;
 use crate::renderer::path_renderer::PathRenderer;
 use crate::renderer::pipelines::path_pipeline::PathVertex;
 use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeline};
@@ -409,6 +410,11 @@ pub struct WgpuRenderer {
     /// RFC-HAL-081B: Number of per-target clip slots in the slab buffer.
     /// Each slot is PATH_CLIPS_SLAB_ALIGNMENT bytes and contains one target's clips.
     path_clips_slab_capacity: u32,
+
+    // RFC-HAL-264: Vector mesh cache (content-addressed tessellation cache)
+    mesh_cache: MeshCache,
+    // RFC-HAL-264: Frame counter for mesh cache LRU eviction
+    frame_counter: u64,
 
     // RFC-HAL-029: Rasterization counter for debugging
     #[cfg(debug_assertions)]
@@ -882,6 +888,8 @@ impl WgpuRenderer {
                 / std::mem::size_of::<ClipRectUniform>() as u64)
                 as u32,
             path_clips_slab_capacity: INITIAL_PATH_CLIPS_SLAB_CAPACITY,
+            mesh_cache: MeshCache::new(),
+            frame_counter: 0,
             #[cfg(debug_assertions)]
             rasterization_count: std::cell::Cell::new(0),
             #[cfg(debug_assertions)]
@@ -1386,6 +1394,8 @@ impl WgpuRenderer {
         // Clear entire image_textures — textures and bind groups are both invalid.
         // Callers must re-register via register_image_rgba8_srgb().
         self.image_textures.clear();
+        // INV-VMP-008: Device loss invalidates all cached meshes.
+        self.mesh_cache.clear();
 
         // RFC-HAL-081B: Per-surface BG attachment management
         // Each surface gets its own BG texture sized to its configured physical size.
@@ -1602,6 +1612,17 @@ impl WgpuRenderer {
         // RFC-HAL-040 Stage 3: Run metadata GC after advancing epoch.
         // Removes metadata entries whose destruction epoch has matured.
         self.gpu_arena.collect_garbage(self.frame_epoch);
+    }
+
+    /// RFC-HAL-264: Access the mesh cache for passing to DrawPlanBuilder::build_multi().
+    /// INV-VMP-001: MeshCache is renderer-owned.
+    pub fn mesh_cache(&mut self) -> &mut MeshCache {
+        &mut self.mesh_cache
+    }
+
+    /// RFC-HAL-264: Current frame counter for mesh cache LRU tracking.
+    pub fn frame_counter(&self) -> u64 {
+        self.frame_counter
     }
 
     /// RFC-HAL-084 / INV-RG-013: Submit a rendered output and present it.
@@ -3572,6 +3593,10 @@ impl WgpuRenderer {
         compiled: crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
     ) -> Vec<crate::renderer::compiled_draw_plan::MultiTargetRenderOutput> {
         use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
+
+        // RFC-HAL-264: Advance frame counter and evict stale mesh cache entries
+        self.frame_counter += 1;
+        self.mesh_cache.evict_stale(self.frame_counter, 120, 16);
 
         // RFC-HAL-084: Phase ordering enforcement (debug only)
         #[cfg(debug_assertions)]

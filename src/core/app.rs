@@ -1703,7 +1703,14 @@ pub fn run_single_frame(
     }
 
     // RFC-HAL-081B + RFC-HAL-163: Build phase — consume scenes to produce DrawPlan
-    let draw_plan = draw_plan_builder.build_multi(&surface_scenes, surface_stack);
+    let frame_counter = renderer.frame_counter();
+    let draw_plan = draw_plan_builder.build_multi(
+        &surface_scenes,
+        surface_stack,
+        renderer.mesh_cache(),
+        1.0,
+        frame_counter,
+    );
     // RFC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
     match renderer.compile_multi(&draw_plan) {
         Ok(Some(compiled)) => {
@@ -5084,7 +5091,15 @@ impl App {
                                 }
 
                                 let draw_plan_start = Instant::now();
-                                let draw_plan = draw_plan_builder.build_multi(&surface_scenes, surface_stack);
+                                let fc = renderer.frame_counter();
+                                let sf = renderer.scale_factor(base_surface_id);
+                                let draw_plan = draw_plan_builder.build_multi(
+                                    &surface_scenes,
+                                    surface_stack,
+                                    renderer.mesh_cache(),
+                                    sf,
+                                    fc,
+                                );
                                 let draw_plan_us = draw_plan_start.elapsed().as_micros();
                                 resize_profiler::add_draw_plan_time_us(draw_plan_us as u64);
 

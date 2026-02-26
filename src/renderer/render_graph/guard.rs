@@ -56,6 +56,7 @@ mod tests {
     use crate::core::scene::{Color, SceneGraph};
     use crate::renderer::draw_plan::DrawPlan;
     use crate::renderer::draw_plan_builder::DrawPlanBuilder;
+    use crate::renderer::mesh_cache::MeshCache;
     use std::collections::HashMap;
 
     /// Helper to create a DrawPlan via compositor path (RFC-HAL-081B mandatory).
@@ -68,7 +69,13 @@ mod tests {
         // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
-        plan_builder.build_multi(&surface_scenes, compositor.snapshot_multi())
+        plan_builder.build_multi(
+            &surface_scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            1.0,
+            0,
+        )
     }
 
     // ========================================================================

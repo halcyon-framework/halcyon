@@ -38,6 +38,7 @@ mod tests {
     use crate::renderer::batcher::{DrawBatch, FlatPrimitive};
     use crate::renderer::draw_plan::DrawPlan;
     use crate::renderer::draw_plan_builder::DrawPlanBuilder;
+    use crate::renderer::mesh_cache::MeshCache;
     use crate::renderer::path::PathDraw;
 
     // ========================================================================
@@ -68,7 +69,13 @@ mod tests {
         // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
-        let plan = builder.build_multi(&surface_scenes, compositor.snapshot_multi());
+        let plan = builder.build_multi(
+            &surface_scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            1.0,
+            0,
+        );
 
         // RFC-HAL-163: Exhaustive destructuring - compile fails if fields added/removed
         let DrawPlan {
@@ -149,7 +156,7 @@ mod tests {
         // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
-        let plan = builder.build_multi(&surface_scenes, snapshot);
+        let plan = builder.build_multi(&surface_scenes, snapshot, &mut MeshCache::new(), 1.0, 0);
         // RFC-HAL-081B: surface_stack is mandatory (not Option), verify it has data
         assert!(!plan.surface_stack.is_empty());
     }
@@ -242,8 +249,13 @@ mod tests {
         // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
-        let plan: DrawPlan<MultiSurfaceContract> =
-            builder.build_multi(&surface_scenes, compositor.snapshot_multi());
+        let plan: DrawPlan<MultiSurfaceContract> = builder.build_multi(
+            &surface_scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            1.0,
+            0,
+        );
 
         // DrawPlan can be passed to compile phase (by value)
         takes_draw_plan(plan);
@@ -271,7 +283,13 @@ mod tests {
         // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
-        let plan = builder.build_multi(&surface_scenes, compositor.snapshot_multi());
+        let plan = builder.build_multi(
+            &surface_scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            1.0,
+            0,
+        );
 
         // RFC-HAL-163: Access per-surface data to verify CPU types
         // Fields are now in surface_data per surface, not on DrawPlan directly

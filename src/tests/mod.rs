@@ -51,6 +51,7 @@ mod interaction_domain_isolation;
 mod linked_scroll_engine;
 mod listview_closed_composite_lock;
 mod mesh_cache;
+mod mesh_cache_integration;
 mod navigation_projection_boundary_guard;
 // TODO: These tests call internal ListView methods that were removed during refactoring.
 // Re-enable once ListView internal test APIs are restored or tests are rewritten.

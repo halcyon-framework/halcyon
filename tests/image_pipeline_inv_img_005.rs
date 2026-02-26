@@ -9,6 +9,7 @@ use halcyon::compositor::{Compositor, SceneKey};
 use halcyon::core::math::RectF;
 use halcyon::core::scene::{Color, SceneBuilder};
 use halcyon::renderer::DrawPlanBuilder;
+use halcyon::renderer::mesh_cache::MeshCache;
 use halcyon::renderer::wgpu_renderer::WgpuRenderer;
 use std::collections::HashMap;
 
@@ -53,7 +54,13 @@ fn setup() -> Option<(
     surface_scenes.insert(surface_id, scene);
 
     let mut draw_plan_builder = DrawPlanBuilder::new();
-    let draw_plan = draw_plan_builder.build_multi(&surface_scenes, surface_stack);
+    let draw_plan = draw_plan_builder.build_multi(
+        &surface_scenes,
+        surface_stack,
+        &mut MeshCache::new(),
+        1.0,
+        0,
+    );
 
     Some((renderer, draw_plan))
 }

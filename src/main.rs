@@ -244,8 +244,14 @@ fn main() {
                                 for surface_desc in frame.surface_stack.iter() {
                                     surface_scenes.insert(surface_desc.id, frame.scene.clone());
                                 }
-                                let draw_plan = draw_plan_builder
-                                    .build_multi(&surface_scenes, frame.surface_stack.clone());
+                                let fc = renderer.frame_counter();
+                                let draw_plan = draw_plan_builder.build_multi(
+                                    &surface_scenes,
+                                    frame.surface_stack.clone(),
+                                    renderer.mesh_cache(),
+                                    scale_factor,
+                                    fc,
+                                );
                                 // RFC-HAL-084: Compile phase (multi-target) — GPU buffer uploads
                                 match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {

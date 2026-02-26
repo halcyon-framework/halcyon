@@ -45,7 +45,8 @@
 use crate::compositor::SceneKey;
 use crate::core::math::{Point, RectF};
 use crate::core::scene::{Color, SceneNode, TextBackgroundSpan, ZIndex};
-use crate::renderer::path::{Path, PathDebugMode, PathDraw};
+use crate::renderer::mesh_cache::{MeshCache, MeshCacheKey, PixelSnapMode};
+use crate::renderer::path::{Path, PathDebugMode, PathDraw, tessellate_and_snap};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -1341,13 +1342,25 @@ impl Batcher {
     /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
     /// (within the renderer module) can drive scene flattening. External code
     /// must go through the compositor → DrawPlanBuilder path.
-    pub(super) fn flatten_scene(&mut self, nodes: &[SceneNode]) {
+    pub(super) fn flatten_scene(
+        &mut self,
+        nodes: &[SceneNode],
+        mesh_cache: &mut MeshCache,
+        scale_factor: f32,
+        current_frame: u64,
+    ) {
         for node in nodes {
-            self.flatten_node(node);
+            self.flatten_node(node, mesh_cache, scale_factor, current_frame);
         }
     }
 
-    fn flatten_node(&mut self, node: &SceneNode) {
+    fn flatten_node(
+        &mut self,
+        node: &SceneNode,
+        mesh_cache: &mut MeshCache,
+        scale_factor: f32,
+        current_frame: u64,
+    ) {
         match node {
             SceneNode::Rect(rect_node) => {
                 self.add_rect(rect_node.rect, rect_node.color, rect_node.z_index);
@@ -1426,7 +1439,7 @@ impl Batcher {
                 // RFC-R-020 Stage 3: Pass rounded corners to push_clip
                 self.push_clip(clip_node.rect, clip_node.rounded);
                 for child in &clip_node.children {
-                    self.flatten_node(child);
+                    self.flatten_node(child, mesh_cache, scale_factor, current_frame);
                 }
                 self.pop_clip();
             }
@@ -1434,7 +1447,7 @@ impl Batcher {
                 // Layers are processed like normal groups for now
                 // Future: offscreen rendering support
                 for child in &layer_node.children {
-                    self.flatten_node(child);
+                    self.flatten_node(child, mesh_cache, scale_factor, current_frame);
                 }
             }
             // RFC-HAL-086 Stage 7: Scroll transform node
@@ -1456,7 +1469,7 @@ impl Batcher {
                 // Push scroll offset, flatten children, pop offset
                 self.push_scroll(scroll_node.offset);
                 for child in &scroll_node.children {
-                    self.flatten_node(child);
+                    self.flatten_node(child, mesh_cache, scale_factor, current_frame);
                 }
                 self.pop_scroll();
             }
@@ -1494,7 +1507,7 @@ impl Batcher {
                     polyline_node.z_index,
                 );
             }
-            // RFC-R-004 Stage 12/15/16/17/18: Path primitive processing with color, stroke flag, debug, and z-index
+            // RFC-R-004 Stage 12/15/16/17/18 + RFC-HAL-264: Path primitive processing
             SceneNode::Path(path_node) => {
                 // RFC-R-004 Stage 15: Convert Color to [f32; 4]
                 let color = [
@@ -1503,11 +1516,34 @@ impl Batcher {
                     path_node.color.b,
                     path_node.color.a,
                 ];
-                // Use pre-computed mesh if available, otherwise tessellate on demand
                 let mesh = if let Some(ref mesh) = path_node.mesh {
+                    // INV-VMP-009: Widget-supplied mesh bypasses cache
                     mesh.clone()
                 } else {
-                    path_node.path.to_mesh()
+                    // RFC-264: Check mesh cache before tessellating
+                    let path_hash = path_node.path.content_hash();
+                    let bounds = path_node.path.bounds();
+                    let snap_mode = if path_node.is_stroke {
+                        PixelSnapMode::Edge
+                    } else {
+                        PixelSnapMode::Center
+                    };
+                    let key = MeshCacheKey {
+                        path_hash,
+                        render_width_q: MeshCacheKey::quantize_size(bounds.width),
+                        render_height_q: MeshCacheKey::quantize_size(bounds.height),
+                        stroke_width_q: 0, // fill path; stroke width TBD for stroke paths
+                        is_fill: !path_node.is_stroke,
+                        dpr_q: MeshCacheKey::quantize_dpr(scale_factor),
+                        snap_mode,
+                    };
+                    if let Some(cached) = mesh_cache.get(&key, current_frame) {
+                        cached.clone()
+                    } else {
+                        let mesh = tessellate_and_snap(&path_node.path, snap_mode, scale_factor);
+                        mesh_cache.insert(key, mesh.clone(), current_frame);
+                        mesh
+                    }
                 };
 
                 if !mesh.vertices.is_empty() && !mesh.indices.is_empty() {
@@ -3198,7 +3234,7 @@ mod tests {
         let scene_node = SceneNode::Path(path_node);
 
         // Flatten the scene node
-        batcher.flatten_scene(&[scene_node]);
+        batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
         // Build batches to get the frame
         let frame = batcher.build_batches();
@@ -3258,7 +3294,7 @@ mod tests {
             .collect();
 
         // Flatten all scene nodes
-        batcher.flatten_scene(&scene_nodes);
+        batcher.flatten_scene(&scene_nodes, &mut MeshCache::new(), 1.0, 0);
 
         // Build batches
         let frame = batcher.build_batches();
@@ -3321,7 +3357,7 @@ mod tests {
         let scene_node = SceneNode::Path(path_node);
 
         // Flatten the scene node
-        batcher.flatten_scene(&[scene_node]);
+        batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
         // Build batches
         let frame = batcher.build_batches();
@@ -3365,7 +3401,7 @@ mod tests {
         // Flatten and verify
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
-        batcher.flatten_scene(&scene.root);
+        batcher.flatten_scene(&scene.root, &mut MeshCache::new(), 1.0, 0);
 
         let frame = batcher.build_batches();
 
@@ -3417,7 +3453,7 @@ mod tests {
         let scene_node = SceneNode::Path(path_node);
 
         // Flatten the scene node
-        batcher.flatten_scene(&[scene_node]);
+        batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
         // Build batches to get the frame
         let frame = batcher.build_batches();
@@ -3453,7 +3489,7 @@ mod tests {
         // Flatten and verify
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
-        batcher.flatten_scene(&scene.root);
+        batcher.flatten_scene(&scene.root, &mut MeshCache::new(), 1.0, 0);
 
         let frame = batcher.build_batches();
 
@@ -3512,7 +3548,7 @@ mod tests {
         let scene_nodes = vec![SceneNode::Path(fill_node), SceneNode::Path(stroke_node)];
 
         // Flatten both
-        batcher.flatten_scene(&scene_nodes);
+        batcher.flatten_scene(&scene_nodes, &mut MeshCache::new(), 1.0, 0);
 
         let frame = batcher.build_batches();
 
@@ -3570,7 +3606,7 @@ mod tests {
         let scene_node = SceneNode::Path(path_node);
 
         // Flatten the scene node
-        batcher.flatten_scene(&[scene_node]);
+        batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
         // Build batches
         let frame = batcher.build_batches();
@@ -3621,7 +3657,7 @@ mod tests {
         };
 
         let scene_node = SceneNode::Path(path_node);
-        batcher.flatten_scene(&[scene_node]);
+        batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
         // Should have path draws + vertex overlay rects
         // 1 path + 3 vertex markers (rects)
@@ -3670,7 +3706,7 @@ mod tests {
         };
 
         let scene_node = SceneNode::Path(path_node);
-        batcher.flatten_scene(&[scene_node]);
+        batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
         // Edges mode: emit lines between consecutive vertices
         // 4 vertices → 3 edges (between consecutive pairs)
@@ -3715,7 +3751,7 @@ mod tests {
         };
 
         let scene_node = SceneNode::Path(path_node);
-        batcher.flatten_scene(&[scene_node]);
+        batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
         // Triangles mode: emit 3 lines per triangle
         // 1 triangle → 3 lines
@@ -3760,7 +3796,7 @@ mod tests {
         };
 
         let scene_node = SceneNode::Path(path_node);
-        batcher.flatten_scene(&[scene_node]);
+        batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
         // Should have path but no overlays
         assert_eq!(batcher.path_draws().len(), 1);
@@ -3813,7 +3849,7 @@ mod tests {
         };
 
         let scene_node = SceneNode::Path(path_node);
-        batcher.flatten_scene(&[scene_node]);
+        batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
         // Even with Some(None), should produce no overlays
         let overlay_count = batcher
@@ -3950,7 +3986,7 @@ mod tests {
         };
 
         let scene_node = SceneNode::Path(path_node);
-        batcher.flatten_scene(&[scene_node]);
+        batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
         // 2 triangles → 6 lines (3 per triangle)
         let line_count = batcher
@@ -4189,7 +4225,7 @@ mod tests {
             key: None,
         };
 
-        batcher.flatten_scene(&[SceneNode::Path(path_node)]);
+        batcher.flatten_scene(&[SceneNode::Path(path_node)], &mut MeshCache::new(), 1.0, 0);
 
         // Verify path draw at z=0 and debug overlays at high z
         assert_eq!(batcher.path_draws().len(), 1);

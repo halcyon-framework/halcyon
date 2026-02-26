@@ -33,6 +33,7 @@
 #[cfg(test)]
 mod tests {
     use crate::compositor::MultiSurfaceContract;
+    use crate::renderer::mesh_cache::MeshCache;
     use crate::renderer::{DrawPlan, DrawPlanBuilder};
 
     /// Verify DrawPlanBuilder is Send + Sync + 'static.
@@ -89,7 +90,8 @@ mod tests {
         // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
-        let _plan: DrawPlan<MultiSurfaceContract> = builder.build_multi(&surface_scenes, snapshot);
+        let _plan: DrawPlan<MultiSurfaceContract> =
+            builder.build_multi(&surface_scenes, snapshot, &mut MeshCache::new(), 1.0, 0);
 
         // If the signature changes to require mutable compositor access,
         // this test will fail to compile.
@@ -230,7 +232,7 @@ mod tests {
         surface_scenes.insert(surface_id, scene);
 
         let mut builder = DrawPlanBuilder::new();
-        let plan = builder.build_multi(&surface_scenes, snapshot);
+        let plan = builder.build_multi(&surface_scenes, snapshot, &mut MeshCache::new(), 1.0, 0);
 
         // Step 3: Verify batches carry the compositor's scene_key (via per-surface data)
         let surface_data = plan
@@ -295,6 +297,12 @@ mod tests {
         surface_scenes.insert(surface_id, scene);
 
         // This compiles because DrawPlanBuilder defaults to MultiSurfaceContract
-        let _plan = builder.build_multi(&surface_scenes, compositor.snapshot_multi());
+        let _plan = builder.build_multi(
+            &surface_scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            1.0,
+            0,
+        );
     }
 }

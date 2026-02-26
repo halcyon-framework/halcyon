@@ -165,9 +165,14 @@ impl ApplicationHandler for ImageDemoApp {
                 let surface_stack = state.compositor.snapshot_multi();
                 let mut surface_scenes = std::collections::HashMap::new();
                 surface_scenes.insert(state.surface_id, scene);
-                let draw_plan = state
-                    .draw_plan_builder
-                    .build_multi(&surface_scenes, surface_stack);
+                let fc = state.renderer.frame_counter();
+                let draw_plan = state.draw_plan_builder.build_multi(
+                    &surface_scenes,
+                    surface_stack,
+                    state.renderer.mesh_cache(),
+                    1.0,
+                    fc,
+                );
 
                 match state.renderer.compile_multi(&draw_plan) {
                     Ok(Some(compiled)) => {

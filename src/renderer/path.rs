@@ -232,6 +232,14 @@ impl Path {
         }
         hasher.finish()
     }
+
+    /// Compute the axis-aligned bounding box of the path.
+    ///
+    /// RFC-HAL-264 §4: Used to construct MeshCacheKey render dimensions.
+    /// Flattens curves to line segments, then computes min/max bounds.
+    pub fn bounds(&self) -> RectF {
+        compute_bounds(&self.flatten())
+    }
 }
 
 impl Default for Path {
