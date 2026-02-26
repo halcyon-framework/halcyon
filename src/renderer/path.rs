@@ -187,12 +187,92 @@ impl Path {
             bounds,
         }
     }
+
+    /// Compute a deterministic content hash of the path command sequence.
+    ///
+    /// RFC-HAL-264 §4.2: Two paths with identical command sequences produce identical hashes.
+    /// Float values are converted to bits via `f32::to_bits()` before hashing.
+    pub fn content_hash(&self) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+
+        let mut hasher = DefaultHasher::new();
+        for cmd in &self.commands {
+            match cmd {
+                PathCommand::MoveTo(x, y) => {
+                    0u8.hash(&mut hasher);
+                    x.to_bits().hash(&mut hasher);
+                    y.to_bits().hash(&mut hasher);
+                }
+                PathCommand::LineTo(x, y) => {
+                    1u8.hash(&mut hasher);
+                    x.to_bits().hash(&mut hasher);
+                    y.to_bits().hash(&mut hasher);
+                }
+                PathCommand::QuadTo(cx, cy, x, y) => {
+                    2u8.hash(&mut hasher);
+                    cx.to_bits().hash(&mut hasher);
+                    cy.to_bits().hash(&mut hasher);
+                    x.to_bits().hash(&mut hasher);
+                    y.to_bits().hash(&mut hasher);
+                }
+                PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                    3u8.hash(&mut hasher);
+                    c1x.to_bits().hash(&mut hasher);
+                    c1y.to_bits().hash(&mut hasher);
+                    c2x.to_bits().hash(&mut hasher);
+                    c2y.to_bits().hash(&mut hasher);
+                    x.to_bits().hash(&mut hasher);
+                    y.to_bits().hash(&mut hasher);
+                }
+                PathCommand::Close => {
+                    4u8.hash(&mut hasher);
+                }
+            }
+        }
+        hasher.finish()
+    }
 }
 
 impl Default for Path {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Tessellate a path and apply pixel snapping per RFC-HAL-264 §8.4.
+///
+/// INV-VMP-005: Pixel snapping is applied once at cache insertion time.
+/// - Converts vertices to physical pixel space (`v * dpr`)
+/// - Snaps per mode (Center: `round`, Edge: `floor + 0.5`)
+/// - Converts back to logical space (`v / dpr`)
+/// - Recomputes bounds from snapped vertices
+/// - For `PixelSnapMode::None`, returns mesh unchanged.
+pub fn tessellate_and_snap(
+    path: &Path,
+    snap_mode: super::mesh_cache::PixelSnapMode,
+    dpr: f32,
+) -> PathMesh {
+    let mut mesh = path.to_mesh();
+
+    if matches!(snap_mode, super::mesh_cache::PixelSnapMode::None) {
+        return mesh;
+    }
+
+    for v in &mut mesh.vertices {
+        let px = v[0] * dpr;
+        let py = v[1] * dpr;
+        let (sx, sy) = match snap_mode {
+            super::mesh_cache::PixelSnapMode::Center => (px.round(), py.round()),
+            super::mesh_cache::PixelSnapMode::Edge => (px.floor() + 0.5, py.floor() + 0.5),
+            super::mesh_cache::PixelSnapMode::None => unreachable!(),
+        };
+        v[0] = sx / dpr;
+        v[1] = sy / dpr;
+    }
+
+    mesh.bounds = compute_bounds(&mesh.vertices);
+    mesh
 }
 
 impl Path {

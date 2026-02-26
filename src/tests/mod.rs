@@ -50,6 +50,7 @@ mod hierarchical_substrate;
 mod interaction_domain_isolation;
 mod linked_scroll_engine;
 mod listview_closed_composite_lock;
+mod mesh_cache;
 mod navigation_projection_boundary_guard;
 // TODO: These tests call internal ListView methods that were removed during refactoring.
 // Re-enable once ListView internal test APIs are restored or tests are rewritten.
@@ -57,6 +58,7 @@ mod navigation_projection_boundary_guard;
 // mod listview_dirty_enforcement;
 // mod listview_smoke;
 pub mod oracles;
+mod path_cache;
 mod scene_text_ownership;
 mod tabular_substrate;
 mod tabular_view;
