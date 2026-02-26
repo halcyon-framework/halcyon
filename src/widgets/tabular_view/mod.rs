@@ -3084,6 +3084,7 @@ mod tests {
         // Setup: Create view with 100 rows of 30px height
         let mut view = TabularSubstrate::new();
         view.add_column(Column::new(100.0));
+        view.set_fixed_row_height(30.0);
 
         let row_ids: Vec<row::RowId> = (0..100).map(|_| row::RowId::new()).collect();
         for &id in &row_ids {
