@@ -672,8 +672,8 @@ impl PathPipeline {
         };
 
         pass.set_pipeline(&self.render_pipeline);
-        pass.set_bind_group(0, globals_bg, &[]);
-        pass.set_bind_group(1, clips_bg, &[]);
+        pass.set_bind_group(0, globals_bg, &[0]);
+        pass.set_bind_group(1, clips_bg, &[0]);
         pass.set_vertex_buffer(0, vertex_buffer.slice(..));
         pass.set_vertex_buffer(1, instance_buffer.slice(..));
         pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
@@ -889,10 +889,10 @@ mod tests {
         device: &wgpu::Device,
         layouts: &PathBindGroupLayouts,
     ) -> (wgpu::BindGroup, wgpu::BindGroup) {
-        // Globals buffer: 16 bytes (viewport_size: vec2<f32> + scale_factor: f32 + _padding: f32)
+        // Globals buffer: 80 bytes (mat4x4<f32>=64 + vec2<f32>=8 + f32=4 + u32=4)
         let globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Test Globals Buffer"),
-            size: 16,
+            size: 80,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });

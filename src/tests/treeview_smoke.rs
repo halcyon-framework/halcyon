@@ -280,7 +280,11 @@ fn test_hit_test_deep_tree_with_scroll_offset() {
 
     // Populate visible_rows via direct HTS query (simulating layout).
     let visible = tv.hts_mut().visible_rows();
-    assert_eq!(visible.len(), 3, "viewport fits 3 rows at 24px");
+    assert_eq!(
+        visible.len(),
+        4,
+        "viewport fits 4 rows at 24px (roots visible)"
+    );
 
     // Scroll down by 1 row (24px).
     tv.hts_mut().scroll_to(24.0);

@@ -211,8 +211,8 @@ mod tests {
         assert!(!state.needs_apply());
         assert!(!state.in_progress());
 
-        // Record pending resize
-        let immediate = state.record_pending((810, 610));
+        // Record pending resize (delta=4px, within RESIZE_IMMEDIATE_THRESHOLD_PX=8)
+        let immediate = state.record_pending((804, 604));
         assert!(!immediate); // Within threshold
         assert!(state.needs_apply());
         assert!(state.in_progress());
@@ -221,7 +221,7 @@ mod tests {
         state.mark_applied();
         assert!(!state.needs_apply());
         assert!(!state.in_progress());
-        assert_eq!(state.last_applied_size, (810, 610));
+        assert_eq!(state.last_applied_size, (804, 604));
     }
 
     #[test]

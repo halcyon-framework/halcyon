@@ -3206,32 +3206,19 @@ mod tests {
         // Verify path was created
         assert_eq!(frame.paths.len(), 1);
 
-        // Verify color was propagated correctly
-        let expected_color = [0.2, 0.4, 0.8, 0.5];
-        assert!(
-            (frame.paths[0].color[0] - expected_color[0]).abs() < 1e-6,
-            "color.r mismatch: {} vs {}",
-            frame.paths[0].color[0],
-            expected_color[0]
-        );
-        assert!(
-            (frame.paths[0].color[1] - expected_color[1]).abs() < 1e-6,
-            "color.g mismatch: {} vs {}",
-            frame.paths[0].color[1],
-            expected_color[1]
-        );
-        assert!(
-            (frame.paths[0].color[2] - expected_color[2]).abs() < 1e-6,
-            "color.b mismatch: {} vs {}",
-            frame.paths[0].color[2],
-            expected_color[2]
-        );
-        assert!(
-            (frame.paths[0].color[3] - expected_color[3]).abs() < 1e-6,
-            "color.a mismatch: {} vs {}",
-            frame.paths[0].color[3],
-            expected_color[3]
-        );
+        // Verify color was propagated correctly.
+        // Color::from_srgb stores LINEAR values — expected must match linear space.
+        let c = Color::from_srgb(0.2, 0.4, 0.8, 0.5);
+        let expected_color = [c.r, c.g, c.b, c.a];
+        for j in 0..4 {
+            assert!(
+                (frame.paths[0].color[j] - expected_color[j]).abs() < 1e-6,
+                "color[{}] mismatch: {} vs {}",
+                j,
+                frame.paths[0].color[j],
+                expected_color[j]
+            );
+        }
     }
 
     #[test]
@@ -3342,8 +3329,10 @@ mod tests {
         // Verify path was created with mesh
         assert_eq!(frame.paths.len(), 1);
 
-        // Verify color from pre-computed mesh path
-        let expected_color = [0.5, 0.25, 0.75, 0.9];
+        // Verify color from pre-computed mesh path.
+        // Color::from_srgb stores LINEAR values — expected must match linear space.
+        let c = Color::from_srgb(0.5, 0.25, 0.75, 0.9);
+        let expected_color = [c.r, c.g, c.b, c.a];
         for j in 0..4 {
             assert!(
                 (frame.paths[0].color[j] - expected_color[j]).abs() < 1e-6,
@@ -3381,7 +3370,9 @@ mod tests {
         let frame = batcher.build_batches();
 
         assert_eq!(frame.paths.len(), 1);
-        let expected_color = [0.3, 0.6, 0.9, 1.0];
+        // Color::from_srgb stores LINEAR values — expected must match linear space.
+        let c = Color::from_srgb(0.3, 0.6, 0.9, 1.0);
+        let expected_color = [c.r, c.g, c.b, c.a];
         for j in 0..4 {
             assert!(
                 (frame.paths[0].color[j] - expected_color[j]).abs() < 1e-6,

@@ -3058,12 +3058,18 @@ mod tests {
             "First scroll sync should detect change from initial state"
         );
 
+        // Consume the token before next update (INV-VZ-34)
+        view.visible_range.take();
+
         // Same scroll offset should return false
         let changed2 = view.update_visible_range_from_scroll(0.0);
         assert!(
             !changed2,
             "Same scroll offset should not change visible range"
         );
+
+        // Consume the token before next update (INV-VZ-34)
+        view.visible_range.take();
 
         // Different scroll offset should return true
         let changed3 = view.update_visible_range_from_scroll(300.0); // Scroll down 10 rows
@@ -3090,6 +3096,8 @@ mod tests {
         view.body
             .set_viewport(RectF::new(0.0, header_height, 100.0, viewport_height));
         view.set_sorted_indices((0..100).collect());
+        view.test_begin_evaluation();
+        view.test_resolve_geometry(100.0);
 
         // Scroll to 0, realize viewport via engine
         view.body.set_scroll_y(0.0);

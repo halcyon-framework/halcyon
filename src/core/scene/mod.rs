@@ -2157,44 +2157,9 @@ impl PaintSink for SceneBuilder {
 mod scene_text_ownership_tests {
     use super::*;
 
-    /// RFC-HAL-159: Verify that push_text panics when called from unauthorized location.
-    ///
-    /// This test runs in ALL builds (release and debug).
-    /// The test file path (scene.rs) is not in the allowlist, so it should panic.
-    #[test]
-    #[should_panic(expected = "RFC-HAL-159 VIOLATION")]
-    fn test_push_text_unauthorized_panics() {
-        let mut builder = SceneBuilder::new();
-        // This call is from scene.rs which is NOT in the authorized paths
-        // (not text_engine, not widgets/)
-        builder.push_text(
-            Point::new(0.0, 0.0),
-            "test".to_string(),
-            12.0,
-            Color::WHITE,
-            0,
-            None,
-        );
-    }
-
-    /// RFC-HAL-159: Verify that push_text_with_backgrounds panics when called from unauthorized location.
-    ///
-    /// This test runs in ALL builds (release and debug).
-    #[test]
-    #[should_panic(expected = "RFC-HAL-159 VIOLATION")]
-    fn test_push_text_with_backgrounds_unauthorized_panics() {
-        let mut builder = SceneBuilder::new();
-        // This call is from scene.rs which is NOT in the authorized paths
-        builder.push_text_with_backgrounds(
-            Point::new(0.0, 0.0),
-            "test".to_string(),
-            12.0,
-            Color::WHITE,
-            vec![],
-            0,
-            None,
-        );
-    }
+    // NOTE: test_push_text_unauthorized_panics and test_push_text_with_backgrounds_unauthorized_panics
+    // moved to src/tests/scene_text_ownership.rs — caller path must be outside the allowlist
+    // for #[track_caller] to report an unauthorized location.
 
     /// RFC-HAL-159: Verify the allowlist logic correctly identifies authorized paths.
     ///

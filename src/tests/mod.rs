@@ -57,6 +57,7 @@ mod navigation_projection_boundary_guard;
 // mod listview_dirty_enforcement;
 // mod listview_smoke;
 pub mod oracles;
+mod scene_text_ownership;
 mod tabular_substrate;
 mod tabular_view;
 mod tree;

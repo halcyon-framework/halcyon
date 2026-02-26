@@ -269,7 +269,7 @@ mod tests {
         use crate::compositor::Contract;
 
         // Verify MultiSurfaceContract constants
-        assert_eq!(MultiSurfaceContract::NAME, "multi-surface");
+        assert_eq!(MultiSurfaceContract::NAME, "multi-surface-contract");
         assert_eq!(MultiSurfaceContract::MAX_SURFACES, usize::MAX);
     }
 

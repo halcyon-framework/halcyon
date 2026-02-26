@@ -78,15 +78,15 @@ impl FontIdentity {
                 let family = face
                     .names()
                     .into_iter()
-                    .find(|n| n.name_id == ttf_parser::name_id::FAMILY)
-                    .and_then(|n| n.to_string())
+                    .filter(|n| n.name_id == ttf_parser::name_id::FAMILY)
+                    .find_map(|n| n.to_string())
                     .unwrap_or_else(|| fallback_family.to_string());
 
                 let ps_name = face
                     .names()
                     .into_iter()
-                    .find(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
-                    .and_then(|n| n.to_string());
+                    .filter(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
+                    .find_map(|n| n.to_string());
 
                 let weight = face
                     .tables()
@@ -331,8 +331,8 @@ impl FontManagerTextEngine {
         ttf_parser::Face::parse(data, 0).ok().and_then(|face| {
             face.names()
                 .into_iter()
-                .find(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
-                .and_then(|n| n.to_string())
+                .filter(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
+                .find_map(|n| n.to_string())
         })
     }
 
@@ -662,7 +662,8 @@ mod tests {
         let data = FontManagerTextEngine::legacy_inter_data();
         let identity = FontIdentity::from_font_data(&data, "Fallback");
 
-        assert_eq!(identity.family_name, "Inter");
+        // InterVariable.ttf FAMILY name (name ID 1) is "Inter Variable"
+        assert_eq!(identity.family_name, "Inter Variable");
         assert!(identity.postscript_name.is_some());
         assert_eq!(identity.weight, FontWeight::Regular);
         assert!(!identity.italic);

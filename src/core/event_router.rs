@@ -4030,6 +4030,8 @@ mod tests {
         // Expected local_pos for grandchild: (20-15, 30-25) = (5, 5)
         let mut router = EventRouter::new();
         let mut domain_state = InteractionDomainState::new();
+        // RFC-079: Enter Routing phase before dispatch (normally done by pipeline orchestrator)
+        router.enter_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "test");
         #[allow(deprecated)]
         {
             let pointer_event = PointerEvent {
