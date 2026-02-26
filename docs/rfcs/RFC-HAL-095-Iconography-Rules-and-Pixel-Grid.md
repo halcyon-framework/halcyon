@@ -3,7 +3,7 @@
 **RFC-HAL-095**
 **Iconography Rules & Pixel Grid Alignment**
 **Author:** Halcyon Architect
-**Status:** PROPOSED
+**Status:** PROPOSED (§1–10 active; §11–12 superseded by RFC-HAL-264 + RFC-HAL-265)
 **Version:** 2.0
 
 **Depends On:**
