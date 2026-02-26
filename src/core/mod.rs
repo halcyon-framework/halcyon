@@ -11,6 +11,7 @@ pub mod event;
 pub mod event_router;
 pub mod glyph_quad;
 pub mod hit_test;
+pub mod icon;
 pub mod input_fusion;
 pub mod input_projection;
 pub mod layout;
