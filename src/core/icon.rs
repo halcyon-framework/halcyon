@@ -21,6 +21,48 @@ impl IconId {
     pub const ARROW_UP: IconId = IconId(8);
     pub const ARROW_DOWN: IconId = IconId(9);
     pub const WARNING: IconId = IconId(10);
+    pub const FOLDER: IconId = IconId(11);
+    pub const FILE: IconId = IconId(12);
+}
+
+/// Semantic color role for a single layer within a multi-layer icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum LayerRole {
+    /// Primary color, used as-is.
+    Base = 0,
+    /// Darkened — multiply RGB by 0.65.
+    Shadow = 1,
+    /// Lightened — lerp RGB toward 1.0 by 0.35.
+    Highlight = 2,
+    /// Strongly darkened — multiply RGB by 0.45. Thin edges/borders.
+    Outline = 3,
+}
+
+impl LayerRole {
+    /// Resolve this role against a base color, returning the concrete RGBA.
+    /// Input and output are (r, g, b, a) with components in 0.0..=1.0.
+    pub fn resolve(self, r: f32, g: f32, b: f32, a: f32) -> (f32, f32, f32, f32) {
+        match self {
+            LayerRole::Base => (r, g, b, a),
+            LayerRole::Shadow => (r * 0.65, g * 0.65, b * 0.65, a),
+            LayerRole::Highlight => (
+                r + (1.0 - r) * 0.35,
+                g + (1.0 - g) * 0.35,
+                b + (1.0 - b) * 0.35,
+                a,
+            ),
+            LayerRole::Outline => (r * 0.45, g * 0.45, b * 0.45, a),
+        }
+    }
+}
+
+/// A single path layer within a multi-layer icon definition.
+#[derive(Debug, Clone)]
+pub struct IconLayer {
+    pub role: LayerRole,
+    pub path: Path,
+    pub fill_rule: FillRule,
 }
 
 /// SVG-compatible fill rule for path tessellation.
@@ -74,10 +116,9 @@ impl IconSize {
 pub struct IconDefinition {
     pub id: IconId,
     pub name: &'static str,
-    pub path: Path,
+    pub layers: Vec<IconLayer>,
     pub viewbox_width: f32,
     pub viewbox_height: f32,
-    pub fill_rule: FillRule,
     pub default_mode: IconRenderMode,
     pub role: IconRole,
     pub path_hash: u64,

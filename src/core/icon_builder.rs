@@ -3,7 +3,9 @@
 //! Constructs `IconDefinition` values from geometric primitives
 //! instead of raw path commands.
 
-use crate::core::icon::{FillRule, IconDefinition, IconId, IconRenderMode, IconRole};
+use crate::core::icon::{
+    FillRule, IconDefinition, IconId, IconLayer, IconRenderMode, IconRole, LayerRole,
+};
 use crate::renderer::path::Path;
 
 /// Circle approximation constant: 4 * (sqrt(2) - 1) / 3
@@ -11,21 +13,39 @@ const KAPPA: f32 = 0.5522847498;
 
 /// High-level icon authoring builder.
 ///
-/// Accumulates geometry from high-level primitives into a `Path`,
+/// Accumulates geometry from high-level primitives into path layers,
 /// then produces an `IconDefinition` via `build()`.
 ///
 /// All drawing methods consume and return `Self` for chaining.
 pub struct IconBuilder {
     viewbox: f32,
-    path: Path,
+    layers: Vec<(LayerRole, Path)>,
+    current_role: LayerRole,
+    current_path: Path,
 }
 
 impl IconBuilder {
     pub fn new(viewbox: f32) -> Self {
         Self {
             viewbox,
-            path: Path::new(),
+            layers: Vec::new(),
+            current_role: LayerRole::Base,
+            current_path: Path::new(),
         }
+    }
+
+    /// Start a new layer with the given role.
+    /// Finalizes the current layer's path and begins accumulating into a new one.
+    /// If the current path is empty, just switches the role without creating an empty layer.
+    pub fn layer(mut self, role: LayerRole) -> Self {
+        if !self.current_path.commands.is_empty() {
+            self.layers.push((
+                self.current_role,
+                std::mem::replace(&mut self.current_path, Path::new()),
+            ));
+        }
+        self.current_role = role;
+        self
     }
 
     /// Filled rectangle along the line from (x0,y0) to (x1,y1),
@@ -41,11 +61,11 @@ impl IconBuilder {
         }
         let px = -dy / len * hsw;
         let py = dx / len * hsw;
-        self.path.move_to(x0 + px, y0 + py);
-        self.path.line_to(x1 + px, y1 + py);
-        self.path.line_to(x1 - px, y1 - py);
-        self.path.line_to(x0 - px, y0 - py);
-        self.path.close();
+        self.current_path.move_to(x0 + px, y0 + py);
+        self.current_path.line_to(x1 + px, y1 + py);
+        self.current_path.line_to(x1 - px, y1 - py);
+        self.current_path.line_to(x0 - px, y0 - py);
+        self.current_path.close();
         self
     }
 
@@ -63,11 +83,11 @@ impl IconBuilder {
             }
             let px = -dy / len * hsw;
             let py = dx / len * hsw;
-            self.path.move_to(x0 + px, y0 + py);
-            self.path.line_to(x1 + px, y1 + py);
-            self.path.line_to(x1 - px, y1 - py);
-            self.path.line_to(x0 - px, y0 - py);
-            self.path.close();
+            self.current_path.move_to(x0 + px, y0 + py);
+            self.current_path.line_to(x1 + px, y1 + py);
+            self.current_path.line_to(x1 - px, y1 - py);
+            self.current_path.line_to(x0 - px, y0 - py);
+            self.current_path.close();
         }
         self
     }
@@ -77,21 +97,21 @@ impl IconBuilder {
         if points.is_empty() {
             return self;
         }
-        self.path.move_to(points[0].0, points[0].1);
+        self.current_path.move_to(points[0].0, points[0].1);
         for &(x, y) in &points[1..] {
-            self.path.line_to(x, y);
+            self.current_path.line_to(x, y);
         }
-        self.path.close();
+        self.current_path.close();
         self
     }
 
     /// Filled rectangle via 4 `line_to` + `close`.
     pub fn rect(mut self, x: f32, y: f32, w: f32, h: f32) -> Self {
-        self.path.move_to(x, y);
-        self.path.line_to(x + w, y);
-        self.path.line_to(x + w, y + h);
-        self.path.line_to(x, y + h);
-        self.path.close();
+        self.current_path.move_to(x, y);
+        self.current_path.line_to(x + w, y);
+        self.current_path.line_to(x + w, y + h);
+        self.current_path.line_to(x, y + h);
+        self.current_path.close();
         self
     }
 
@@ -101,39 +121,40 @@ impl IconBuilder {
         let r = radius;
         let k = KAPPA * r;
         // Start at top edge, after top-left corner
-        self.path.move_to(x + r, y);
+        self.current_path.move_to(x + r, y);
         // Top edge → top-right corner
-        self.path.line_to(x + w - r, y);
-        self.path
+        self.current_path.line_to(x + w - r, y);
+        self.current_path
             .cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
         // Right edge → bottom-right corner
-        self.path.line_to(x + w, y + h - r);
-        self.path
+        self.current_path.line_to(x + w, y + h - r);
+        self.current_path
             .cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
         // Bottom edge → bottom-left corner
-        self.path.line_to(x + r, y + h);
-        self.path
+        self.current_path.line_to(x + r, y + h);
+        self.current_path
             .cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
         // Left edge → top-left corner
-        self.path.line_to(x, y + r);
-        self.path.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
-        self.path.close();
+        self.current_path.line_to(x, y + r);
+        self.current_path
+            .cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+        self.current_path.close();
         self
     }
 
     /// Filled circle via 4 cubic bezier arcs (KAPPA technique).
     pub fn circle(mut self, cx: f32, cy: f32, r: f32) -> Self {
         let k = KAPPA * r;
-        self.path.move_to(cx + r, cy);
-        self.path
+        self.current_path.move_to(cx + r, cy);
+        self.current_path
             .cubic_to(cx + r, cy + k, cx + k, cy + r, cx, cy + r);
-        self.path
+        self.current_path
             .cubic_to(cx - k, cy + r, cx - r, cy + k, cx - r, cy);
-        self.path
+        self.current_path
             .cubic_to(cx - r, cy - k, cx - k, cy - r, cx, cy - r);
-        self.path
+        self.current_path
             .cubic_to(cx + k, cy - r, cx + r, cy - k, cx + r, cy);
-        self.path.close();
+        self.current_path.close();
         self
     }
 
@@ -142,8 +163,8 @@ impl IconBuilder {
     pub fn ring(mut self, cx: f32, cy: f32, r_inner: f32, r_outer: f32) -> Self {
         // Outer circle (clockwise in screen coords)
         let ko = KAPPA * r_outer;
-        self.path.move_to(cx + r_outer, cy);
-        self.path.cubic_to(
+        self.current_path.move_to(cx + r_outer, cy);
+        self.current_path.cubic_to(
             cx + r_outer,
             cy + ko,
             cx + ko,
@@ -151,7 +172,7 @@ impl IconBuilder {
             cx,
             cy + r_outer,
         );
-        self.path.cubic_to(
+        self.current_path.cubic_to(
             cx - ko,
             cy + r_outer,
             cx - r_outer,
@@ -159,7 +180,7 @@ impl IconBuilder {
             cx - r_outer,
             cy,
         );
-        self.path.cubic_to(
+        self.current_path.cubic_to(
             cx - r_outer,
             cy - ko,
             cx - ko,
@@ -167,7 +188,7 @@ impl IconBuilder {
             cx,
             cy - r_outer,
         );
-        self.path.cubic_to(
+        self.current_path.cubic_to(
             cx + ko,
             cy - r_outer,
             cx + r_outer,
@@ -175,12 +196,12 @@ impl IconBuilder {
             cx + r_outer,
             cy,
         );
-        self.path.close();
+        self.current_path.close();
 
         // Inner circle (counter-clockwise for NonZero cutout)
         let ki = KAPPA * r_inner;
-        self.path.move_to(cx + r_inner, cy);
-        self.path.cubic_to(
+        self.current_path.move_to(cx + r_inner, cy);
+        self.current_path.cubic_to(
             cx + r_inner,
             cy - ki,
             cx + ki,
@@ -188,7 +209,7 @@ impl IconBuilder {
             cx,
             cy - r_inner,
         );
-        self.path.cubic_to(
+        self.current_path.cubic_to(
             cx - ki,
             cy - r_inner,
             cx - r_inner,
@@ -196,7 +217,7 @@ impl IconBuilder {
             cx - r_inner,
             cy,
         );
-        self.path.cubic_to(
+        self.current_path.cubic_to(
             cx - r_inner,
             cy + ki,
             cx - ki,
@@ -204,7 +225,7 @@ impl IconBuilder {
             cx,
             cy + r_inner,
         );
-        self.path.cubic_to(
+        self.current_path.cubic_to(
             cx + ki,
             cy + r_inner,
             cx + r_inner,
@@ -212,7 +233,7 @@ impl IconBuilder {
             cx + r_inner,
             cy,
         );
-        self.path.close();
+        self.current_path.close();
 
         self
     }
@@ -256,46 +277,67 @@ impl IconBuilder {
 
         // Outer arc forward
         let first = outer_segs[0];
-        self.path.move_to(first.0, first.1);
+        self.current_path.move_to(first.0, first.1);
         for seg in &outer_segs {
-            self.path.cubic_to(seg.2, seg.3, seg.4, seg.5, seg.6, seg.7);
+            self.current_path
+                .cubic_to(seg.2, seg.3, seg.4, seg.5, seg.6, seg.7);
         }
 
         // Connect to inner arc end
         let last_inner = inner_segs.last().unwrap();
-        self.path.line_to(last_inner.6, last_inner.7);
+        self.current_path.line_to(last_inner.6, last_inner.7);
 
         // Inner arc backward (reverse cubic: swap control points, reverse direction)
         for seg in inner_segs.iter().rev() {
-            self.path.cubic_to(seg.4, seg.5, seg.2, seg.3, seg.0, seg.1);
+            self.current_path
+                .cubic_to(seg.4, seg.5, seg.2, seg.3, seg.0, seg.1);
         }
-        self.path.close();
+        self.current_path.close();
 
         self
     }
 
     /// Consume builder and produce an `IconDefinition`.
     ///
-    /// Computes `path_hash` from the accumulated path, constructs `IconDefinition`
-    /// with `fill_rule: FillRule::NonZero` and `viewbox_width/height` from the builder's viewbox.
+    /// Computes `path_hash` from the accumulated layers, constructs `IconDefinition`
+    /// with `fill_rule: FillRule::NonZero` per layer and `viewbox_width/height` from the builder's viewbox.
     pub fn build(
-        self,
+        mut self,
         id: IconId,
         name: &'static str,
         role: IconRole,
         mode: IconRenderMode,
     ) -> IconDefinition {
-        let path_hash = self.path.content_hash();
+        // Finalize last layer
+        if !self.current_path.commands.is_empty() {
+            self.layers.push((self.current_role, self.current_path));
+        }
+
+        // Compute combined path_hash: ordered fold over (role, layer_hash)
+        let mut hash: u64 = 0;
+        let layers: Vec<IconLayer> = self
+            .layers
+            .into_iter()
+            .map(|(lr, path)| {
+                let layer_hash = path.content_hash();
+                hash = hash.wrapping_mul(31).wrapping_add(layer_hash ^ (lr as u64));
+                IconLayer {
+                    role: lr,
+                    path,
+                    fill_rule: FillRule::NonZero,
+                }
+            })
+            .collect();
+
         IconDefinition {
             id,
             name,
-            path: self.path,
+            layers,
             viewbox_width: self.viewbox,
             viewbox_height: self.viewbox,
-            fill_rule: FillRule::NonZero,
             default_mode: mode,
             role,
-            path_hash,
+            path_hash: hash,
         }
     }
 }

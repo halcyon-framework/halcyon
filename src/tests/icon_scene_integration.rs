@@ -12,10 +12,13 @@ fn make_triangle_def(id: u32) -> IconDefinition {
     IconDefinition {
         id: IconId(id),
         name: "test-triangle",
-        path,
+        layers: vec![IconLayer {
+            role: LayerRole::Base,
+            path,
+            fill_rule: FillRule::NonZero,
+        }],
         viewbox_width: 24.0,
         viewbox_height: 24.0,
-        fill_rule: FillRule::NonZero,
         default_mode: IconRenderMode::Fill,
         role: IconRole::Action,
         path_hash,

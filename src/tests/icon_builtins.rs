@@ -1,11 +1,11 @@
-use crate::core::icon::IconId;
+use crate::core::icon::{IconId, LayerRole};
 use crate::core::icons::builtin_registry;
 use std::collections::HashSet;
 
 #[test]
 fn test_builtin_registry_count() {
     let registry = builtin_registry();
-    assert_eq!(registry.len(), 10);
+    assert_eq!(registry.len(), 12);
 }
 
 #[test]
@@ -22,6 +22,8 @@ fn test_builtin_ids_unique() {
         IconId::ARROW_UP,
         IconId::ARROW_DOWN,
         IconId::WARNING,
+        IconId::FOLDER,
+        IconId::FILE,
     ]
     .to_vec();
 
@@ -29,7 +31,7 @@ fn test_builtin_ids_unique() {
     assert_eq!(
         unique.len(),
         all_ids.len(),
-        "all 10 IconIds must be distinct"
+        "all 12 IconIds must be distinct"
     );
 
     // Also verify each exists in registry
@@ -56,6 +58,8 @@ fn test_builtin_lookup_all() {
         IconId::ARROW_UP,
         IconId::ARROW_DOWN,
         IconId::WARNING,
+        IconId::FOLDER,
+        IconId::FILE,
     ];
     for id in &ids {
         let def = registry.get(*id);
@@ -78,6 +82,8 @@ fn test_builtin_viewbox_24() {
         IconId::ARROW_UP,
         IconId::ARROW_DOWN,
         IconId::WARNING,
+        IconId::FOLDER,
+        IconId::FILE,
     ];
     for id in &ids {
         let def = registry.get(*id).unwrap();
@@ -108,13 +114,22 @@ fn test_builtin_path_hash_consistent() {
         IconId::ARROW_UP,
         IconId::ARROW_DOWN,
         IconId::WARNING,
+        IconId::FOLDER,
+        IconId::FILE,
     ];
     for id in &ids {
         let def = registry.get(*id).unwrap();
+        let recomputed: u64 = {
+            let mut h: u64 = 0;
+            for layer in &def.layers {
+                let lh = layer.path.content_hash();
+                h = h.wrapping_mul(31).wrapping_add(lh ^ (layer.role as u64));
+            }
+            h
+        };
         assert_eq!(
-            def.path_hash,
-            def.path.content_hash(),
-            "{}: path_hash does not match path.content_hash()",
+            def.path_hash, recomputed,
+            "{}: path_hash does not match recomputed layer hash",
             def.name
         );
     }
@@ -134,10 +149,12 @@ fn test_builtin_paths_nonempty() {
         IconId::ARROW_UP,
         IconId::ARROW_DOWN,
         IconId::WARNING,
+        IconId::FOLDER,
+        IconId::FILE,
     ];
     for id in &ids {
         let def = registry.get(*id).unwrap();
-        let mesh = def.path.to_mesh();
+        let mesh = def.layers[0].path.to_mesh();
         assert!(
             !mesh.vertices.is_empty(),
             "{}: path tessellates to empty mesh",

@@ -19,11 +19,11 @@ use halcyon::utils::id::WidgetInternalId;
 
 fn main() {
     println!("=== RFC-HAL-265: Icon Gallery ===");
-    println!("Renders all 10 built-in icons at S/L/XL sizes.");
+    println!("Renders all 12 built-in icons at S/L/XL sizes.");
     println!("Press Escape to exit.");
     println!("=================================\n");
 
-    let app = App::new(AppConfig::new("Icon Gallery (RFC-HAL-265)").with_size(560.0, 260.0));
+    let app = App::new(AppConfig::new("Icon Gallery (RFC-HAL-265)").with_size(640.0, 260.0));
     app.run(IconGalleryScreen::new());
 }
 
@@ -72,7 +72,7 @@ impl Screen for IconGalleryScreen {
 // Widget
 // ============================================================================
 
-const ICON_IDS: [IconId; 10] = [
+const ICON_IDS: [IconId; 12] = [
     IconId::CLOSE,
     IconId::CHEVRON_RIGHT,
     IconId::CHEVRON_DOWN,
@@ -83,6 +83,8 @@ const ICON_IDS: [IconId; 10] = [
     IconId::ARROW_UP,
     IconId::ARROW_DOWN,
     IconId::WARNING,
+    IconId::FOLDER,
+    IconId::FILE,
 ];
 
 const SIZES: [IconSize; 3] = [IconSize::S, IconSize::L, IconSize::XL];

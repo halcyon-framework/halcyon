@@ -1778,8 +1778,17 @@ impl SceneBuilder {
         z_index: ZIndex,
     ) {
         let scale = size / definition.viewbox_width;
-        let scaled_path = definition.path.transformed(scale, x, y);
-        self.push_path(scaled_path, color, z_index, None);
+        for layer in &definition.layers {
+            let (lr, lg, lb, la) = layer.role.resolve(color.r, color.g, color.b, color.a);
+            let layer_color = Color {
+                r: lr,
+                g: lg,
+                b: lb,
+                a: la,
+            };
+            let scaled_path = layer.path.transformed(scale, x, y);
+            self.push_path(scaled_path, layer_color, z_index, None);
+        }
     }
 
     /// RFC-HAL-265: Push an icon from an `IconSpec` + `IconRegistry`.

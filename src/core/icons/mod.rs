@@ -122,11 +122,62 @@ fn def_warning() -> IconDefinition {
         )
 }
 
+fn def_folder() -> IconDefinition {
+    use crate::core::icon::LayerRole;
+    // Classic folder: back panel, front face, tab highlight.
+    // Rendered back-to-front (layers[0] painted first).
+    IconBuilder::new(24.0)
+        // Layer 0: back panel visible above front face (shadow tone)
+        .layer(LayerRole::Shadow)
+        .polygon(&[(2.0, 5.0), (22.0, 5.0), (22.0, 9.0), (2.0, 9.0)])
+        // Layer 1: front face (base tone)
+        .layer(LayerRole::Base)
+        .polygon(&[(2.0, 8.0), (22.0, 8.0), (22.0, 20.0), (2.0, 20.0)])
+        // Layer 2: folder tab (highlight tone)
+        .layer(LayerRole::Highlight)
+        .polygon(&[(2.0, 4.0), (10.0, 4.0), (12.0, 7.0), (2.0, 7.0)])
+        .build(
+            IconId::FOLDER,
+            "folder",
+            IconRole::Structural,
+            IconRenderMode::Fill,
+        )
+}
+
+fn def_file() -> IconDefinition {
+    use crate::core::icon::LayerRole;
+    // Document page with dog-ear fold in upper-right.
+    // Rendered back-to-front.
+    IconBuilder::new(24.0)
+        // Layer 0: page body with corner cut (base tone)
+        .layer(LayerRole::Base)
+        .polygon(&[
+            (5.0, 2.0),
+            (15.0, 2.0),
+            (19.0, 6.0),
+            (19.0, 22.0),
+            (5.0, 22.0),
+        ])
+        // Layer 1: fold face — the visible folded triangle (highlight tone)
+        .layer(LayerRole::Highlight)
+        .polygon(&[(15.0, 2.0), (19.0, 6.0), (15.0, 6.0)])
+        // Layer 2: fold crease shadow — thin line under the fold (shadow tone)
+        .layer(LayerRole::Shadow)
+        .line(15.0, 6.0, 19.0, 6.0, 0.6)
+        .line(15.0, 2.0, 15.0, 6.0, 0.6)
+        .build(
+            IconId::FILE,
+            "file",
+            IconRole::Structural,
+            IconRenderMode::Fill,
+        )
+}
+
 // ============================================================================
 // Registry
 // ============================================================================
 
-/// Construct the built-in icon registry containing all 10 core icons.
+/// Construct the built-in icon registry containing all 12 core icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
     let defs: &'static [IconDefinition] = Box::leak(Box::new([
@@ -140,6 +191,8 @@ pub fn builtin_registry() -> IconRegistry {
         def_arrow_up(),
         def_arrow_down(),
         def_warning(),
+        def_folder(),
+        def_file(),
     ]));
     IconRegistry::new(defs)
 }

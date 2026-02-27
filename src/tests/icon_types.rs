@@ -31,10 +31,13 @@ fn make_dummy_definition(id: u32) -> IconDefinition {
     IconDefinition {
         id: IconId(id),
         name: "test-icon",
-        path,
+        layers: vec![IconLayer {
+            role: LayerRole::Base,
+            path,
+            fill_rule: FillRule::NonZero,
+        }],
         viewbox_width: 16.0,
         viewbox_height: 16.0,
-        fill_rule: FillRule::NonZero,
         default_mode: IconRenderMode::Fill,
         role: IconRole::Action,
         path_hash,
@@ -81,14 +84,17 @@ fn test_icon_definition_path_hash() {
     let def = IconDefinition {
         id: IconId(1),
         name: "hash-test",
-        path,
+        layers: vec![IconLayer {
+            role: LayerRole::Base,
+            path,
+            fill_rule: FillRule::EvenOdd,
+        }],
         viewbox_width: 10.0,
         viewbox_height: 10.0,
-        fill_rule: FillRule::EvenOdd,
         default_mode: IconRenderMode::Stroke,
         role: IconRole::Status,
         path_hash: expected_hash,
     };
 
-    assert_eq!(def.path_hash, def.path.content_hash());
+    assert_eq!(def.path_hash, def.layers[0].path.content_hash());
 }
