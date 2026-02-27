@@ -10,6 +10,19 @@ use crate::renderer::path::Path;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct IconId(pub u32);
 
+impl IconId {
+    pub const CLOSE: IconId = IconId(1);
+    pub const CHEVRON_RIGHT: IconId = IconId(2);
+    pub const CHEVRON_DOWN: IconId = IconId(3);
+    pub const PLUS: IconId = IconId(4);
+    pub const MINUS: IconId = IconId(5);
+    pub const CHECK: IconId = IconId(6);
+    pub const SEARCH: IconId = IconId(7);
+    pub const ARROW_UP: IconId = IconId(8);
+    pub const ARROW_DOWN: IconId = IconId(9);
+    pub const WARNING: IconId = IconId(10);
+}
+
 /// SVG-compatible fill rule for path tessellation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FillRule {
