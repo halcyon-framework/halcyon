@@ -240,6 +240,41 @@ impl Path {
     pub fn bounds(&self) -> RectF {
         compute_bounds(&self.flatten())
     }
+
+    /// Return a new Path with all coordinates scaled uniformly and translated.
+    ///
+    /// Each coordinate is transformed as: x' = x * scale + translate_x, y' = y * scale + translate_y.
+    /// `Close` commands pass through unchanged (no coordinates).
+    pub fn transformed(&self, scale: f32, translate_x: f32, translate_y: f32) -> Path {
+        let commands = self
+            .commands
+            .iter()
+            .map(|cmd| match *cmd {
+                PathCommand::MoveTo(x, y) => {
+                    PathCommand::MoveTo(x * scale + translate_x, y * scale + translate_y)
+                }
+                PathCommand::LineTo(x, y) => {
+                    PathCommand::LineTo(x * scale + translate_x, y * scale + translate_y)
+                }
+                PathCommand::QuadTo(cx, cy, x, y) => PathCommand::QuadTo(
+                    cx * scale + translate_x,
+                    cy * scale + translate_y,
+                    x * scale + translate_x,
+                    y * scale + translate_y,
+                ),
+                PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y) => PathCommand::CubicTo(
+                    c1x * scale + translate_x,
+                    c1y * scale + translate_y,
+                    c2x * scale + translate_x,
+                    c2y * scale + translate_y,
+                    x * scale + translate_x,
+                    y * scale + translate_y,
+                ),
+                PathCommand::Close => PathCommand::Close,
+            })
+            .collect();
+        Path { commands }
+    }
 }
 
 impl Default for Path {

@@ -48,6 +48,7 @@ mod authority_projection;
 mod focus_scroll_neutrality;
 mod hierarchical_substrate;
 mod icon_builtins;
+mod icon_scene_integration;
 mod icon_types;
 mod interaction_domain_isolation;
 mod linked_scroll_engine;

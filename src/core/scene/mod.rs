@@ -1763,6 +1763,45 @@ impl SceneBuilder {
         }));
     }
 
+    /// RFC-HAL-265: Push an icon into the scene.
+    ///
+    /// Resolves the icon's path geometry, scales it from viewbox to `size` logical pixels,
+    /// translates to `(x, y)`, and emits a `SceneNode::Path`. No pre-computed mesh — the
+    /// mesh cache handles tessellation.
+    pub fn push_icon(
+        &mut self,
+        definition: &crate::core::icon::IconDefinition,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+        z_index: ZIndex,
+    ) {
+        let scale = size / definition.viewbox_width;
+        let scaled_path = definition.path.transformed(scale, x, y);
+        self.push_path(scaled_path, color, z_index, None);
+    }
+
+    /// RFC-HAL-265: Push an icon from an `IconSpec` + `IconRegistry`.
+    ///
+    /// Convenience method that looks up the definition by `spec.id`.
+    /// Returns `true` if the icon was found and emitted, `false` if missing (no panic).
+    pub fn push_icon_spec(
+        &mut self,
+        spec: &crate::core::icon::IconSpec,
+        registry: &crate::core::icon::IconRegistry,
+        x: f32,
+        y: f32,
+        z_index: ZIndex,
+    ) -> bool {
+        if let Some(def) = registry.get(spec.id) {
+            self.push_icon(def, x, y, spec.size, spec.color, z_index);
+            true
+        } else {
+            false
+        }
+    }
+
     /// RFC-HAL-086 Stage 8: Push a vertical scrollbar overlay node.
     ///
     /// This creates a hit-testable region for the scrollbar track.
