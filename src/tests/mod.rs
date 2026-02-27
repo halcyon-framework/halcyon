@@ -65,6 +65,7 @@ mod navigation_projection_boundary_guard;
 pub mod oracles;
 mod path_cache;
 mod scene_text_ownership;
+mod svg_path;
 mod tabular_substrate;
 mod tabular_view;
 mod tree;
