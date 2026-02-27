@@ -47,6 +47,7 @@ mod authority_probe_engine;
 mod authority_projection;
 mod focus_scroll_neutrality;
 mod hierarchical_substrate;
+mod icon_builder;
 mod icon_builtins;
 mod icon_scene_integration;
 mod icon_types;
