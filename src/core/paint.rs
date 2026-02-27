@@ -316,6 +316,30 @@ pub trait PaintSink {
     );
 
     // ========================================================================
+    // Path / Icon Drawing
+    // ========================================================================
+
+    /// Push a filled path node.
+    fn push_path(
+        &mut self,
+        path: crate::renderer::path::Path,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
+    /// Push an icon from its definition, scaled to `size` logical pixels and translated to `(x, y)`.
+    fn push_icon(
+        &mut self,
+        definition: &crate::core::icon::IconDefinition,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+        z_index: ZIndex,
+    );
+
+    // ========================================================================
     // Batched Drawing
     // ========================================================================
 

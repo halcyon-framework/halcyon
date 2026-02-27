@@ -2127,6 +2127,28 @@ impl PaintSink for SceneBuilder {
         );
     }
 
+    fn push_path(
+        &mut self,
+        path: crate::renderer::path::Path,
+        color: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_path(path, color.into(), z_index, key);
+    }
+
+    fn push_icon(
+        &mut self,
+        definition: &crate::core::icon::IconDefinition,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: paint::Color,
+        z_index: paint::ZIndex,
+    ) {
+        self.push_icon(definition, x, y, size, color.into(), z_index);
+    }
+
     fn push_rect_mesh(&mut self, rects: &[RectF], color: paint::Color, z_index: paint::ZIndex) {
         self.push_rect_mesh(rects, color.into(), z_index);
     }

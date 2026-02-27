@@ -161,6 +161,26 @@ impl PaintSink for VoidPaintSink {
     ) {
     }
 
+    fn push_path(
+        &mut self,
+        _path: crate::renderer::path::Path,
+        _color: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
+    fn push_icon(
+        &mut self,
+        _definition: &crate::core::icon::IconDefinition,
+        _x: f32,
+        _y: f32,
+        _size: f32,
+        _color: Color,
+        _z_index: ZIndex,
+    ) {
+    }
+
     fn set_current_painting_widget(&mut self, _widget_id: u64) {}
     fn clear_current_painting_widget(&mut self) {}
 
