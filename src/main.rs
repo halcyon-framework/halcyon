@@ -74,6 +74,8 @@ fn main() {
         // No initial screen - this is a minimal harness.
         // For the full demo, run: cargo run --example rfc018_demo
         initial_screen: None,
+        // RFC-HAL-266: Pass initial DPR from OS window
+        initial_scale_factor: window_obj.scale_factor,
     };
 
     // ========================================================================
@@ -200,6 +202,12 @@ fn main() {
                             let physical_size = window.inner_size();
                             let logical_w = physical_size.width as f32 / scale_factor;
                             let logical_h = physical_size.height as f32 / scale_factor;
+
+                            // RFC-HAL-266: Send scale factor change to UI thread
+                            let _ = input_tx.send(RawInputEvent::ScaleFactorChanged {
+                                window_id: WindowId::PRIMARY,
+                                scale_factor: new_scale_factor as f32,
+                            });
 
                             // Send resize to UI thread so layout updates
                             let _ = input_tx.send(RawInputEvent::Resize {

@@ -766,6 +766,9 @@ impl InputFusion {
                     height,
                 });
             }
+            RawInputEvent::ScaleFactorChanged { .. } => {
+                // RFC-HAL-266: Handled by run_ui_loop directly, not fused.
+            }
         }
         self.last_time = Instant::now();
     }

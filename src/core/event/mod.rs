@@ -2036,6 +2036,11 @@ pub enum RawInputEvent {
         width: f32,
         height: f32,
     },
+    /// RFC-HAL-266: Scale factor changed (DPR update from OS).
+    ScaleFactorChanged {
+        window_id: WindowId,
+        scale_factor: f32,
+    },
 }
 
 impl RawInputEvent {
@@ -2049,6 +2054,7 @@ impl RawInputEvent {
             RawInputEvent::TextInput { window_id, .. } => *window_id,
             RawInputEvent::FocusChanged { window_id, .. } => *window_id,
             RawInputEvent::Resize { window_id, .. } => *window_id,
+            RawInputEvent::ScaleFactorChanged { window_id, .. } => *window_id,
         }
     }
 }

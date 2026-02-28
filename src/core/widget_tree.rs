@@ -3160,6 +3160,7 @@ mod tests {
             0,
             &timeline,
             &interpolated_rects,
+            1.0,
         );
 
         // Should have at least 1 clip node for the scroll container
@@ -3218,6 +3219,7 @@ mod tests {
             0,
             &timeline,
             &interpolated_rects,
+            1.0,
         );
 
         // Should have at least 1 clip node for the overflow=Clip container
@@ -3289,6 +3291,7 @@ mod tests {
             0,
             &timeline,
             &interpolated_rects,
+            1.0,
         );
 
         // Should have at least 2 clip nodes (outer and inner scroll containers)
@@ -3357,6 +3360,7 @@ mod tests {
             0,
             &timeline,
             &interpolated_rects,
+            1.0,
         );
 
         // The condition (overflow==Clip OR layout_scroll_offset.is_some()) should

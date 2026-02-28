@@ -88,6 +88,10 @@ impl IconTrackingSink {
 }
 
 impl PaintSink for IconTrackingSink {
+    fn scale_factor(&self) -> f32 {
+        1.0
+    }
+
     fn begin_clip(&mut self, _rect: RectF, _rounded: Option<RoundedCorners>) {}
     fn end_clip(&mut self) {}
     fn begin_scroll(&mut self, _offset: (f32, f32)) {}

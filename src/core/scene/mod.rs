@@ -1008,6 +1008,8 @@ const MAX_SCENE_BUILDER_CLIP_DEPTH: usize = 64;
 /// - `key == None` means the node is ephemeral (recreated every frame).
 pub struct SceneBuilder {
     nodes: Vec<SceneNode>,
+    /// RFC-HAL-266: Device pixel ratio for DPR-aware snapping. Immutable after construction.
+    scale_factor: f32,
     /// RFC-R-020 Stage 5: Stack stores (rect, rounded, start_index) for clip regions
     clip_stack: Vec<(RectF, Option<RoundedCorners>, usize)>,
     /// RFC-HAL-086 Stage 7: Stack stores (offset, start_index) for scroll transforms
@@ -1039,8 +1041,20 @@ pub struct SceneBuilder {
 
 impl SceneBuilder {
     pub fn new() -> Self {
+        Self::with_scale_factor(1.0)
+    }
+
+    /// RFC-HAL-266: Construct with explicit device pixel ratio.
+    /// INV-DPR-002: scale_factor must be positive and finite.
+    pub fn with_scale_factor(scale_factor: f32) -> Self {
+        debug_assert!(
+            scale_factor > 0.0 && scale_factor.is_finite(),
+            "RFC-HAL-266 INV-DPR-002: scale_factor must be positive and finite, got {}",
+            scale_factor
+        );
         Self {
             nodes: Vec::new(),
+            scale_factor,
             clip_stack: Vec::new(),
             scroll_stack: Vec::new(),
             clear_color: Color::BLACK,
@@ -1059,6 +1073,11 @@ impl SceneBuilder {
             #[cfg(debug_assertions)]
             key_to_widget: std::collections::HashMap::new(),
         }
+    }
+
+    /// RFC-HAL-266: Device pixel ratio for the current render target.
+    pub fn scale_factor(&self) -> f32 {
+        self.scale_factor
     }
 
     // ========================================================================
@@ -1777,6 +1796,10 @@ impl SceneBuilder {
         color: Color,
         z_index: ZIndex,
     ) {
+        // RFC-HAL-266 §3.1: Snap icon position to device pixel grid
+        let sf = self.scale_factor;
+        let snapped_x = (x * sf).round() / sf;
+        let snapped_y = (y * sf).round() / sf;
         let scale = size / definition.viewbox_width;
         for layer in &definition.layers {
             let (lr, lg, lb, la) = layer.role.resolve(color.r, color.g, color.b, color.a);
@@ -1786,7 +1809,7 @@ impl SceneBuilder {
                 b: lb,
                 a: la,
             };
-            let scaled_path = layer.path.transformed(scale, x, y);
+            let scaled_path = layer.path.transformed(scale, snapped_x, snapped_y);
             self.push_path(scaled_path, layer_color, z_index, None);
         }
     }
@@ -2017,6 +2040,10 @@ impl Default for SceneBuilder {
 // ============================================================================
 
 impl PaintSink for SceneBuilder {
+    fn scale_factor(&self) -> f32 {
+        self.scale_factor
+    }
+
     fn begin_clip(&mut self, rect: RectF, rounded: Option<paint::RoundedCorners>) {
         self.begin_clip(rect, rounded.map(|r| r.into()));
     }

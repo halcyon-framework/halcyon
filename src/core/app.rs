@@ -1433,6 +1433,7 @@ pub fn build_scene(
     transition_layer: &mut TransitionLayer,
     active_layout_transitions: &mut ActiveLayoutTransitions,
     pending_focus_reveal: Option<TreeWidgetId>,
+    scale_factor: f32,
 ) -> SceneGraph {
     // =========================================================================
     // RFC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
@@ -1613,6 +1614,7 @@ pub fn build_scene(
             frame_time_ms,
             transition_layer.timeline(),
             &interpolated_rects,
+            scale_factor,
         )
     };
 
@@ -1681,6 +1683,7 @@ pub fn run_single_frame(
             &mut transition_layer,
             &mut active_layout_transitions,
             None, // No focus reveal in single-frame render
+            1.0,  // Default DPR for single-frame render
         )
     };
 
@@ -2112,8 +2115,9 @@ pub fn paint_tree(
     frame_time_ms: u64,
     timeline: &crate::core::animation::Timeline,
     interpolated_rects: &InterpolatedVisualRects,
+    scale_factor: f32,
 ) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
-    let mut scene_builder = SceneBuilder::new();
+    let mut scene_builder = SceneBuilder::with_scale_factor(scale_factor);
 
     // Set clear color from theme (fixes black background issue)
     scene_builder.set_clear_color(theme.colors.surfaces.base0.into());
@@ -2415,6 +2419,8 @@ pub struct UiThreadConfig {
     /// the initial screen, which is then pushed onto the screen stack.
     /// The closure runs in the UI thread, so the Screen doesn't need to be Send.
     pub initial_screen: Option<Box<dyn FnOnce() -> Box<dyn Screen> + Send>>,
+    /// RFC-HAL-266: Initial device pixel ratio from the OS window.
+    pub initial_scale_factor: f32,
 }
 
 /// RFC-HAL-044/045: Spawn a UI thread that runs the engine loop.
@@ -2501,6 +2507,8 @@ pub fn run_ui_loop<F>(
     let mut active_layout_transitions = ActiveLayoutTransitions::new();
     // RFC-HAL-265 M8: Icon registry for paint-time icon lookup
     let icon_registry = crate::core::icons::builtin_registry();
+    // RFC-HAL-266: Track current scale factor for scene build
+    let mut scale_factor = config.initial_scale_factor;
     // RFC-HAL-081A: Single-window compositor for surface ordering
     let viewport_rect = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
     let mut compositor = Compositor::new(viewport_rect);
@@ -2528,6 +2536,13 @@ pub fn run_ui_loop<F>(
                         // conditions where an older resize event overwrites correct bounds.
                         let new_viewport = RectF::new(0.0, 0.0, *width, *height);
                         compositor.set_viewport(new_viewport);
+                    }
+                    // RFC-HAL-266: Track scale factor changes for scene build
+                    if let RawInputEvent::ScaleFactorChanged {
+                        scale_factor: sf, ..
+                    } = &raw_event
+                    {
+                        scale_factor = *sf;
                     }
                     input_fusion.process_raw(raw_event, &mut fused_events);
                 }
@@ -2776,6 +2791,7 @@ pub fn run_ui_loop<F>(
             &mut transition_layer,
             &mut active_layout_transitions,
             pending_focus_reveal,
+            scale_factor,
         );
 
         // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
@@ -5023,6 +5039,7 @@ impl App {
                                     &mut transition_layer,
                                     &mut active_layout_transitions,
                                     pending_focus_reveal,
+                                    scale_factor,
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
 

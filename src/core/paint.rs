@@ -259,6 +259,14 @@ pub const LAYER_OVERLAY: ZIndex = 1000;
 /// - Widgets never import SceneBuilder directly
 pub trait PaintSink {
     // ========================================================================
+    // Device Pixel Ratio (RFC-HAL-266)
+    // ========================================================================
+
+    /// RFC-HAL-266: Device pixel ratio for the current render target.
+    /// Widgets use this for DPR-aware snapping (icons, borders, etc.).
+    fn scale_factor(&self) -> f32;
+
+    // ========================================================================
     // Clip/Scroll Stack Management
     // ========================================================================
 
