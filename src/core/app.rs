@@ -4194,10 +4194,13 @@ impl AppRoot {
             let pattern = crate::runtime::binding_registry::InputPattern::from_key_modifiers(
                 *key_code, *modifiers,
             );
-            // Look up action via binding_registry (mutable for lazy resolve), then copy handler
+            // Look up action via binding_registry (mutable for lazy resolve), then copy handler.
+            // RFC-HAL-176: Skip engine-level actions (100..199) — they are dispatched by
+            // the event router which has full context (tree, domain_state, focus).
             let handler_opt = {
                 let action_id = self.context.registry.binding_registry.lookup(&pattern);
                 action_id
+                    .filter(|id| !id.is_engine_action())
                     .and_then(|id| self.context.registry.actions.get(&id))
                     .map(|action| action.handler)
             };

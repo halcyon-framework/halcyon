@@ -20,6 +20,39 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ActionId(pub u64);
 
+/// RFC-HAL-176: Well-known engine action IDs.
+///
+/// These IDs are reserved for engine-level actions that are executed
+/// directly by the event router (which has full context: tree, domain_state,
+/// focus manager). They do NOT use ActionHandler — the router matches
+/// on the ActionId and executes the appropriate logic.
+///
+/// App-level actions (theme toggle, command palette) use IDs starting at 1000+.
+impl ActionId {
+    // -- Spatial navigation (RFC-HAL-176 §6) --
+    pub const FOCUS_LEFT: Self = Self(100);
+    pub const FOCUS_RIGHT: Self = Self(101);
+    pub const FOCUS_UP: Self = Self(102);
+    pub const FOCUS_DOWN: Self = Self(103);
+
+    // -- Structural navigation (RFC-HAL-126) --
+    pub const FOCUS_NEXT: Self = Self(110);
+    pub const FOCUS_PREV: Self = Self(111);
+
+    // -- Mode transitions (RFC-HAL-176 §5) --
+    pub const ENTER_WIDGET: Self = Self(120);
+    pub const RELEASE_CAPTURE: Self = Self(121);
+    pub const EXIT_SCOPE: Self = Self(122);
+
+    // -- Activation (RFC-HAL-176 §5.4) --
+    pub const ACTIVATE: Self = Self(130);
+
+    /// Check if this is an engine-level action that the event router handles.
+    pub fn is_engine_action(self) -> bool {
+        self.0 >= 100 && self.0 < 200
+    }
+}
+
 // ============================================================================
 // ActionHandler (Stage 2)
 // ============================================================================

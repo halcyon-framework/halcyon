@@ -1423,6 +1423,45 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {}
 
     // ========================================================================
+    // RFC-HAL-176: Keyboard Authority Declarations
+    // ========================================================================
+
+    /// RFC-HAL-176: Whether this widget can enter Capture mode.
+    ///
+    /// Widgets that return true will transition the keyboard authority mode
+    /// from Navigation to Capture when activated via `enter_widget` action.
+    /// While in Capture, the widget owns all keyboard input.
+    ///
+    /// Typical capture-eligible widgets: TextField, TextArea, Slider, SpinBox,
+    /// ColorPicker, or any widget that consumes arbitrary keyboard input for mutation.
+    ///
+    /// Widgets that are NOT capture-eligible (Button, Checkbox, Label) receive
+    /// inline activation instead — Enter/Space fires their action without mode change.
+    ///
+    /// INV-176-CAPTURE-1: capture_eligible and defines_focus_scope are mutually exclusive.
+    ///
+    /// Default: false
+    fn capture_eligible(&self) -> bool {
+        false
+    }
+
+    /// RFC-HAL-176: Whether this widget defines a focus scope boundary.
+    ///
+    /// Widgets that return true act as focus scope containers. When entered
+    /// via `enter_widget` action in Navigation mode, a new focus scope is
+    /// pushed and navigation is confined to this widget's focusable descendants.
+    /// Escape pops the scope and returns focus to the container.
+    ///
+    /// Typical scope containers: Panel, List, Tree, TabBar, SplitView.
+    ///
+    /// INV-176-CAPTURE-1: capture_eligible and defines_focus_scope are mutually exclusive.
+    ///
+    /// Default: false
+    fn defines_focus_scope(&self) -> bool {
+        false
+    }
+
+    // ========================================================================
     // RFC-HAL-038 Stage 7: Hover Lifecycle
     // ========================================================================
 

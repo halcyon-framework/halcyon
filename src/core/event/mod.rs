@@ -41,6 +41,36 @@ impl InteractionDomainId {
 }
 
 // ============================================================================
+// RFC-HAL-176: Keyboard Authority Mode
+// ============================================================================
+
+/// RFC-HAL-176: Keyboard authority mode.
+///
+/// Determines how keyboard events are routed:
+/// - Navigation: keys resolve through binding registry for spatial/structural navigation
+/// - Capture: focused widget owns all keyboard input (except release_capture)
+///
+/// INV-176-MODE-1: Exactly one mode active per interaction domain at all times.
+/// INV-176-MODE-2: Mode transitions occur only via explicit action dispatch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyboardAuthorityMode {
+    /// Keyboard events route through binding registry.
+    /// hjkl/arrows for spatial nav, Tab for structural nav, Enter to activate/enter.
+    Navigation,
+    /// Focused widget owns all keyboard input.
+    /// Only release_capture (Escape) is handled by the engine.
+    Capture,
+}
+
+impl Default for KeyboardAuthorityMode {
+    fn default() -> Self {
+        // System starts in Navigation mode.
+        // INV-176-MODE-3: Default mode is Navigation.
+        Self::Navigation
+    }
+}
+
+// ============================================================================
 // RFC-HAL-009: Event Types
 // ============================================================================
 
@@ -2311,6 +2341,8 @@ pub struct InteractionDomainState {
     pub hovered_widget: Option<TreeWidgetId>,
     /// RFC-HAL-038: Scroll capture owner (NOT pointer capture)
     pub scroll_capture_owner: Option<TreeWidgetId>,
+    /// RFC-HAL-176: Current keyboard authority mode for this domain.
+    pub keyboard_mode: KeyboardAuthorityMode,
 }
 
 impl InteractionDomainState {
@@ -2323,6 +2355,7 @@ impl InteractionDomainState {
             gesture_registry: GestureRegistry::new(),
             hovered_widget: None,
             scroll_capture_owner: None,
+            keyboard_mode: KeyboardAuthorityMode::default(),
         }
     }
 }
