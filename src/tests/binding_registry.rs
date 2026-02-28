@@ -214,3 +214,40 @@ fn test_from_conversions() {
     assert!(from_method.shift);
     assert!(!from_method.meta);
 }
+
+#[test]
+fn test_engine_action_ids_are_engine() {
+    assert!(ActionId::FOCUS_LEFT.is_engine_action());
+    assert!(ActionId::FOCUS_RIGHT.is_engine_action());
+    assert!(ActionId::FOCUS_UP.is_engine_action());
+    assert!(ActionId::FOCUS_DOWN.is_engine_action());
+    assert!(ActionId::FOCUS_NEXT.is_engine_action());
+    assert!(ActionId::FOCUS_PREV.is_engine_action());
+    assert!(ActionId::ENTER_WIDGET.is_engine_action());
+    assert!(ActionId::RELEASE_CAPTURE.is_engine_action());
+    assert!(ActionId::EXIT_SCOPE.is_engine_action());
+    assert!(ActionId::ACTIVATE.is_engine_action());
+}
+
+#[test]
+fn test_app_actions_not_engine() {
+    assert!(!ActionId(1).is_engine_action()); // theme toggle
+    assert!(!ActionId(2).is_engine_action()); // action palette
+    assert!(!ActionId(1000).is_engine_action());
+}
+
+#[test]
+fn test_keyboard_mode_default() {
+    use crate::core::event::KeyboardAuthorityMode;
+    assert_eq!(
+        KeyboardAuthorityMode::default(),
+        KeyboardAuthorityMode::Navigation
+    );
+}
+
+#[test]
+fn test_domain_state_default_mode() {
+    use crate::core::event::{InteractionDomainState, KeyboardAuthorityMode};
+    let state = InteractionDomainState::new();
+    assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+}

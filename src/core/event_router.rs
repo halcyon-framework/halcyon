@@ -2569,6 +2569,115 @@ impl EventRouter {
     }
 
     // ========================================================================
+    // RFC-HAL-176: Engine Action Dispatch
+    // ========================================================================
+
+    /// RFC-HAL-176: Execute an engine-level action.
+    ///
+    /// Called by process_frame when binding lookup resolves to an engine ActionId.
+    /// The router has full context (tree, domain_state, focus) to execute these.
+    ///
+    /// Returns true if the action was handled.
+    pub fn handle_engine_action(
+        &mut self,
+        tree: &mut WidgetTree,
+        action_id: crate::runtime::actions::ActionId,
+        root: Option<crate::core::widget_tree::NodeId>,
+        domain_state: &mut InteractionDomainState,
+    ) -> bool {
+        use crate::core::event::KeyboardAuthorityMode;
+        use crate::runtime::actions::ActionId;
+
+        match action_id {
+            ActionId::FOCUS_NEXT => {
+                if let Some(root_id) = root {
+                    self.handle_tab_navigation(tree, root_id, false, domain_state)
+                } else {
+                    false
+                }
+            }
+            ActionId::FOCUS_PREV => {
+                if let Some(root_id) = root {
+                    self.handle_tab_navigation(tree, root_id, true, domain_state)
+                } else {
+                    false
+                }
+            }
+            ActionId::ACTIVATE => self.activate_focused_widget(tree, domain_state),
+            ActionId::EXIT_SCOPE => self.handle_escape(tree, domain_state),
+            ActionId::ENTER_WIDGET => {
+                let Some(focused_id) = domain_state.focus_manager.focused() else {
+                    return false;
+                };
+                let Some(node_id) = tree.find_node_by_widget_id(focused_id) else {
+                    return false;
+                };
+
+                // Read widget declarations (immutable borrow)
+                let (is_capture, is_activate, _is_scope) = {
+                    let Some(node) = tree.node(node_id) else {
+                        return false;
+                    };
+                    (
+                        node.widget.capture_eligible(),
+                        node.widget.accepts_keyboard_activation(),
+                        node.widget.defines_focus_scope(),
+                    )
+                };
+
+                if is_capture {
+                    // Enter capture mode
+                    domain_state.keyboard_mode = KeyboardAuthorityMode::Capture;
+                    tracing::debug!(
+                        "RFC-HAL-176: Entered Capture mode for widget {:?}",
+                        focused_id
+                    );
+                    return true;
+                }
+                if is_activate {
+                    return self.activate_focused_widget(tree, domain_state);
+                }
+                // defines_focus_scope → Phase 3 (push scope, not yet implemented)
+                false
+            }
+            ActionId::RELEASE_CAPTURE => {
+                domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
+                tracing::debug!("RFC-HAL-176: Released capture, returned to Navigation mode");
+                true
+            }
+            ActionId::FOCUS_LEFT => {
+                if let Some(root_id) = root {
+                    self.navigate_directional(tree, root_id, Direction::Left, domain_state)
+                } else {
+                    false
+                }
+            }
+            ActionId::FOCUS_RIGHT => {
+                if let Some(root_id) = root {
+                    self.navigate_directional(tree, root_id, Direction::Right, domain_state)
+                } else {
+                    false
+                }
+            }
+            ActionId::FOCUS_UP => {
+                if let Some(root_id) = root {
+                    self.navigate_directional(tree, root_id, Direction::Up, domain_state)
+                } else {
+                    false
+                }
+            }
+            ActionId::FOCUS_DOWN => {
+                if let Some(root_id) = root {
+                    self.navigate_directional(tree, root_id, Direction::Down, domain_state)
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    // ========================================================================
     // RFC-HAL-038 Stage 7: Hover Lifecycle
     // ========================================================================
 
@@ -3551,6 +3660,17 @@ impl EventRouter {
                         );
                         return;
                     }
+                }
+
+                // RFC-HAL-176: In Capture mode, widget owns all keys.
+                // If widget didn't handle the key, no fallback navigation.
+                // (Escape is handled by app.rs engine action dispatch before reaching here.)
+                if domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture
+                {
+                    self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+                    self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                    self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                    return;
                 }
 
                 // Fallback logic: only reached if no focused widget or widget didn't handle key
