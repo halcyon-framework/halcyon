@@ -566,6 +566,12 @@ impl Widget for TreeViewBody {
                     let icon_x = cell_x + indent + TREE_INDENT_STEP;
                     let icon_y = row_y + (row_height - icon_size) / 2.0;
 
+                    let icon_color = if vr.has_children {
+                        cx.theme.colors.icons.folder
+                    } else {
+                        cx.theme.colors.icons.file
+                    };
+
                     if vr.has_children {
                         if let Some(def) = cx.icon_registry.get(IconId::FOLDER) {
                             cx.scene.push_icon(
@@ -573,7 +579,7 @@ impl Widget for TreeViewBody {
                                 icon_x,
                                 icon_y,
                                 icon_size,
-                                text_color,
+                                icon_color,
                                 LAYER_CONTENT,
                             );
                         }
@@ -584,7 +590,7 @@ impl Widget for TreeViewBody {
                                 icon_x,
                                 icon_y,
                                 icon_size,
-                                text_color,
+                                icon_color,
                                 LAYER_CONTENT,
                             );
                         }

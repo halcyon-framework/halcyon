@@ -639,6 +639,10 @@ pub struct IconColors {
     pub muted: Color,
     /// Active/selected state icons
     pub accent: Color,
+    /// Folder icon base color (warm amber/orange)
+    pub folder: Color,
+    /// File icon base color (cool steel blue)
+    pub file: Color,
 }
 
 /// Border colors — per RFC-HAL-096 Section 3.3
@@ -802,6 +806,8 @@ impl ColorSpec {
             secondary: Color::from_hex(0x9DA3AE),
             muted: Color::from_hex(0x5C6370),
             accent: Color::from_hex(0x5A7896), // Muted slate blue
+            folder: Color::from_srgb(0.85, 0.52, 0.15, 1.0), // Warm amber/orange
+            file: Color::from_srgb(0.55, 0.63, 0.75, 1.0), // Cool steel blue
         };
         let borders = BorderColors {
             subtle: Color::from_hex(0x2A2D33),
@@ -892,6 +898,8 @@ impl ColorSpec {
             secondary: Color::from_hex(0x5C6370),
             muted: Color::from_hex(0x9DA3AE),
             accent: Color::from_hex(0x4A90D9),
+            folder: Color::from_srgb(0.85, 0.52, 0.15, 1.0), // Warm amber/orange
+            file: Color::from_srgb(0.55, 0.63, 0.75, 1.0),   // Cool steel blue
         };
         let borders = BorderColors {
             subtle: Color::from_hex(0xE0E2E5),
