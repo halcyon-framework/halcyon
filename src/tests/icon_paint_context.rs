@@ -238,7 +238,7 @@ fn test_push_icon_through_paint_context() {
 
     // Push folder icon through the PaintContext scene sink
     let folder_def = cx.icon_registry.get(IconId::FOLDER).unwrap();
-    assert_eq!(folder_def.layers.len(), 4, "folder should have 4 layers");
+    assert_eq!(folder_def.layers.len(), 3, "folder should have 3 layers");
     cx.scene
         .push_icon(folder_def, 10.0, 20.0, 14.0, Color::WHITE, 0);
 

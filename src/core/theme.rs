@@ -806,8 +806,8 @@ impl ColorSpec {
             secondary: Color::from_hex(0x9DA3AE),
             muted: Color::from_hex(0x5C6370),
             accent: Color::from_hex(0x5A7896), // Muted slate blue
-            folder: Color::from_srgb(0.85, 0.52, 0.15, 1.0), // Warm amber/orange
-            file: Color::from_srgb(0.55, 0.63, 0.75, 1.0), // Cool steel blue
+            folder: Color::from_srgb(0.95, 0.68, 0.25, 1.0), // Bright warm orange
+            file: Color::from_srgb(0.88, 0.87, 0.84, 1.0), // Warm off-white/cream paper
         };
         let borders = BorderColors {
             subtle: Color::from_hex(0x2A2D33),
@@ -898,8 +898,8 @@ impl ColorSpec {
             secondary: Color::from_hex(0x5C6370),
             muted: Color::from_hex(0x9DA3AE),
             accent: Color::from_hex(0x4A90D9),
-            folder: Color::from_srgb(0.85, 0.52, 0.15, 1.0), // Warm amber/orange
-            file: Color::from_srgb(0.55, 0.63, 0.75, 1.0),   // Cool steel blue
+            folder: Color::from_srgb(0.95, 0.68, 0.25, 1.0), // Bright warm orange
+            file: Color::from_srgb(0.88, 0.87, 0.84, 1.0),   // Warm off-white/cream paper
         };
         let borders = BorderColors {
             subtle: Color::from_hex(0xE0E2E5),

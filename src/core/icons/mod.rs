@@ -124,7 +124,7 @@ fn def_warning() -> IconDefinition {
 
 fn def_folder() -> IconDefinition {
     use crate::core::icon::LayerRole;
-    // Classic folder: back panel, front face, tab, outline border.
+    // Classic folder: back panel, front face, tab.
     // Rendered back-to-front (layers[0] painted first).
     IconBuilder::new(24.0)
         // Layer 0: back panel visible above front face (shadow tone)
@@ -136,16 +136,6 @@ fn def_folder() -> IconDefinition {
         // Layer 2: folder tab (highlight tone)
         .layer(LayerRole::Highlight)
         .polygon(&[(2.0, 3.0), (11.0, 3.0), (13.0, 7.0), (2.0, 7.0)])
-        // Layer 3: outline border — full combined silhouette (outline tone)
-        .layer(LayerRole::Outline)
-        .polygon(&[
-            (2.0, 3.0),
-            (11.0, 3.0),
-            (13.0, 7.0),
-            (22.0, 7.0),
-            (22.0, 21.0),
-            (2.0, 21.0),
-        ])
         .build(
             IconId::FOLDER,
             "folder",
@@ -162,11 +152,11 @@ fn def_file() -> IconDefinition {
         // Layer 0: page body with corner cut (base tone)
         .layer(LayerRole::Base)
         .polygon(&[
-            (6.0, 2.0),
+            (4.0, 2.0),
             (16.0, 2.0),
             (20.0, 6.0),
             (20.0, 22.0),
-            (6.0, 22.0),
+            (4.0, 22.0),
         ])
         // Layer 1: fold face — the visible folded triangle (highlight tone)
         .layer(LayerRole::Highlight)
@@ -175,15 +165,6 @@ fn def_file() -> IconDefinition {
         .layer(LayerRole::Shadow)
         .line(16.0, 6.0, 20.0, 6.0, 0.6)
         .line(16.0, 2.0, 16.0, 6.0, 0.6)
-        // Layer 3: outline border — full page+fold silhouette (outline tone)
-        .layer(LayerRole::Outline)
-        .polygon(&[
-            (6.0, 2.0),
-            (16.0, 2.0),
-            (20.0, 6.0),
-            (20.0, 22.0),
-            (6.0, 22.0),
-        ])
         .build(
             IconId::FILE,
             "file",
@@ -206,19 +187,6 @@ fn def_folder_open() -> IconDefinition {
         // Layer 2: Highlight (lid top edge)
         .layer(LayerRole::Highlight)
         .polygon(&[(2.0, 2.0), (11.0, 2.0), (13.0, 5.0), (2.0, 5.0)])
-        // Layer 3: Outline (combined silhouette)
-        .layer(LayerRole::Outline)
-        .polygon(&[
-            (2.0, 2.0),
-            (11.0, 2.0),
-            (13.0, 5.0),
-            (22.0, 5.0),
-            (23.0, 10.0),
-            (21.0, 21.0),
-            (3.0, 21.0),
-            (1.0, 10.0),
-            (2.0, 8.0),
-        ])
         .build(
             IconId::FOLDER_OPEN,
             "folder-open",

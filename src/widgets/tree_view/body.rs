@@ -562,7 +562,7 @@ impl Widget for TreeViewBody {
                 if tree_slot.map_or(false, |s| s.column_id == slot.column_id) {
                     // --- Tree column: icon + text label (disclosure handled by child widget) ---
                     let icon_size = (row_height * 0.7).floor().clamp(12.0, 18.0);
-                    let icon_gap = 1.0_f32;
+                    let icon_gap = 3.0_f32;
                     let icon_x = cell_x + indent + TREE_INDENT_STEP;
                     let icon_y = row_y + (row_height - icon_size) / 2.0;
 
@@ -601,14 +601,8 @@ impl Widget for TreeViewBody {
                         }
                     }
 
-                    let text_x =
-                        cell_x + indent + TREE_INDENT_STEP + icon_size + icon_gap + text_padding;
-                    let max_w = slot.width
-                        - indent
-                        - TREE_INDENT_STEP
-                        - icon_size
-                        - icon_gap
-                        - text_padding;
+                    let text_x = cell_x + indent + TREE_INDENT_STEP + icon_size + icon_gap;
+                    let max_w = slot.width - indent - TREE_INDENT_STEP - icon_size - icon_gap;
                     if max_w > 0.0 && !vr.label.is_empty() {
                         let run = cx.text_engine.shape(&vr.label, font_size);
                         let text_y = row_y + (row_height - run.height) / 2.0;

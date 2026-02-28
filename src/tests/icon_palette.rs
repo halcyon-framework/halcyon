@@ -43,16 +43,15 @@ fn test_round_trip_single() {
 fn test_round_trip_multi_layer() {
     let reg = builtin_registry();
     let folder = reg.get(IconId::FOLDER).unwrap();
-    assert_eq!(folder.layers.len(), 4, "folder should have 4 layers");
+    assert_eq!(folder.layers.len(), 3, "folder should have 3 layers");
     let data = serialize_palette(&[folder]);
     let result = deserialize_palette(&data).unwrap();
     assert_eq!(result.len(), 1);
     let r = &result[0];
-    assert_eq!(r.layers.len(), 4);
+    assert_eq!(r.layers.len(), 3);
     assert_eq!(r.layers[0].role, LayerRole::Shadow);
     assert_eq!(r.layers[1].role, LayerRole::Base);
     assert_eq!(r.layers[2].role, LayerRole::Highlight);
-    assert_eq!(r.layers[3].role, LayerRole::Outline);
     assert_eq!(r.path_hash, folder.path_hash);
 }
 

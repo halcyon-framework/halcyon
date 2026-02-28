@@ -228,7 +228,7 @@ pub fn emit_tree_guide_segments<F>(
 ) where
     F: FnMut(TreeGuideSegment),
 {
-    const GUIDE_TO_NODE_GAP: f32 = 1.0;
+    const GUIDE_TO_NODE_GAP: f32 = 0.0;
 
     let half_lw = line_width * 0.5;
 

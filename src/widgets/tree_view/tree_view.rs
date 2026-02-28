@@ -415,14 +415,14 @@ impl TreeView {
 
         if is_tree_col {
             let icon_size = (row_height * 0.7).floor().clamp(12.0, 18.0);
-            let icon_gap = 1.0_f32;
+            let icon_gap = 3.0_f32;
 
             for vr in visible_rows {
                 if vr.label.is_empty() {
                     continue;
                 }
                 let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                let prefix = indent + TREE_INDENT_STEP + icon_size + icon_gap + self.text_padding;
+                let prefix = indent + TREE_INDENT_STEP + icon_size + icon_gap;
                 let run = text_engine.shape(&vr.label, self.font_size);
                 max_width = max_width.max(prefix + run.width);
             }

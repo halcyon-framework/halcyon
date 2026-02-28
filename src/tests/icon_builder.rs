@@ -394,7 +394,7 @@ fn original_hashes() -> [(IconId, u64); 13] {
         single_base_hash(&p)
     };
 
-    // folder (4 layers: Shadow, Base, Highlight, Outline)
+    // folder (3 layers: Shadow, Base, Highlight)
     let folder_hash = {
         let mut h: u64 = 0;
         // Layer 0: Shadow — back panel
@@ -427,31 +427,19 @@ fn original_hashes() -> [(IconId, u64); 13] {
         h = h
             .wrapping_mul(31)
             .wrapping_add(p2.content_hash() ^ (LayerRole::Highlight as u64));
-        // Layer 3: Outline — full silhouette border
-        let mut p3 = Path::new();
-        p3.move_to(2.0, 3.0);
-        p3.line_to(11.0, 3.0);
-        p3.line_to(13.0, 7.0);
-        p3.line_to(22.0, 7.0);
-        p3.line_to(22.0, 21.0);
-        p3.line_to(2.0, 21.0);
-        p3.close();
-        h = h
-            .wrapping_mul(31)
-            .wrapping_add(p3.content_hash() ^ (LayerRole::Outline as u64));
         h
     };
 
-    // file (4 layers: Base, Highlight, Shadow, Outline)
+    // file (3 layers: Base, Highlight, Shadow)
     let file_hash = {
         let mut h: u64 = 0;
-        // Layer 0: Base — page body
+        // Layer 0: Base — page body (shifted left: x=4 instead of 6)
         let mut p0 = Path::new();
-        p0.move_to(6.0, 2.0);
+        p0.move_to(4.0, 2.0);
         p0.line_to(16.0, 2.0);
         p0.line_to(20.0, 6.0);
         p0.line_to(20.0, 22.0);
-        p0.line_to(6.0, 22.0);
+        p0.line_to(4.0, 22.0);
         p0.close();
         h = h
             .wrapping_mul(31)
@@ -472,21 +460,10 @@ fn original_hashes() -> [(IconId, u64); 13] {
         h = h
             .wrapping_mul(31)
             .wrapping_add(p2.content_hash() ^ (LayerRole::Shadow as u64));
-        // Layer 3: Outline — full page+fold silhouette
-        let mut p3 = Path::new();
-        p3.move_to(6.0, 2.0);
-        p3.line_to(16.0, 2.0);
-        p3.line_to(20.0, 6.0);
-        p3.line_to(20.0, 22.0);
-        p3.line_to(6.0, 22.0);
-        p3.close();
-        h = h
-            .wrapping_mul(31)
-            .wrapping_add(p3.content_hash() ^ (LayerRole::Outline as u64));
         h
     };
 
-    // folder_open (4 layers: Shadow, Base, Highlight, Outline)
+    // folder_open (3 layers: Shadow, Base, Highlight)
     let folder_open_hash = {
         let mut h: u64 = 0;
         // Layer 0: Shadow — back panel / lid
@@ -519,21 +496,6 @@ fn original_hashes() -> [(IconId, u64); 13] {
         h = h
             .wrapping_mul(31)
             .wrapping_add(p2.content_hash() ^ (LayerRole::Highlight as u64));
-        // Layer 3: Outline — combined silhouette
-        let mut p3 = Path::new();
-        p3.move_to(2.0, 2.0);
-        p3.line_to(11.0, 2.0);
-        p3.line_to(13.0, 5.0);
-        p3.line_to(22.0, 5.0);
-        p3.line_to(23.0, 10.0);
-        p3.line_to(21.0, 21.0);
-        p3.line_to(3.0, 21.0);
-        p3.line_to(1.0, 10.0);
-        p3.line_to(2.0, 8.0);
-        p3.close();
-        h = h
-            .wrapping_mul(31)
-            .wrapping_add(p3.content_hash() ^ (LayerRole::Outline as u64));
         h
     };
 
