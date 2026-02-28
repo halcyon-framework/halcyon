@@ -4190,14 +4190,14 @@ impl AppRoot {
             ..
         } = event
         {
-            // Build a shortcut from the key event
-            let shortcut =
-                crate::runtime::actions::Shortcut::from_key_and_modifiers(*key_code, *modifiers);
-            // Look up action and copy handler function pointer (immutable borrow ends in this block)
+            // RFC-HAL-020C: Layered binding lookup
+            let pattern = crate::runtime::binding_registry::InputPattern::from_key_modifiers(
+                *key_code, *modifiers,
+            );
+            // Look up action via binding_registry (mutable for lazy resolve), then copy handler
             let handler_opt = {
-                self.context
-                    .registry
-                    .find_action_by_shortcut(&shortcut)
+                let action_id = self.context.registry.binding_registry.lookup(&pattern);
+                action_id
                     .and_then(|id| self.context.registry.actions.get(&id))
                     .map(|action| action.handler)
             };

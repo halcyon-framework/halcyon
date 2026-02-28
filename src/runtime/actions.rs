@@ -4,6 +4,9 @@
 // ============================================================================
 
 use crate::core::event::{KeyCode, Modifiers};
+use crate::runtime::binding_registry::{
+    Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern,
+};
 use std::collections::HashMap;
 
 // ============================================================================
@@ -184,9 +187,12 @@ pub struct Action {
 /// - `list`: Stable, ordered list of all ActionIds (registration order)
 pub struct ActionRegistry {
     pub actions: HashMap<ActionId, Action>,
+    // Deprecated: use binding_registry for shortcut lookup. Retained for existing callers.
     pub shortcut_map: HashMap<Shortcut, ActionId>,
     /// Stage 4: Ordered list of action IDs for stable iteration and search.
     pub list: Vec<ActionId>,
+    /// RFC-HAL-020C: Layered binding tables with conflict resolution.
+    pub binding_registry: BindingRegistry,
 }
 
 impl ActionRegistry {
@@ -196,6 +202,7 @@ impl ActionRegistry {
             actions: HashMap::new(),
             shortcut_map: HashMap::new(),
             list: Vec::new(),
+            binding_registry: BindingRegistry::new(),
         }
     }
 
@@ -209,6 +216,15 @@ impl ActionRegistry {
         // If action has a shortcut, register the mapping
         if let Some(shortcut) = action.shortcut {
             self.shortcut_map.insert(shortcut, id);
+
+            // RFC-HAL-020C: Also register in binding_registry as System/Normal
+            self.binding_registry.add(Binding {
+                pattern: InputPattern::from(&shortcut),
+                action_id: id,
+                layer: BindingLayer::System,
+                priority: BindingPriority::Normal,
+                tag: None,
+            });
         }
 
         // Insert the action
