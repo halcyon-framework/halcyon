@@ -1,0 +1,240 @@
+# RFC-HAL-266: **Device Pixel Ratio Propagation into Scene Build Phase**
+
+### *Completing DPR Availability for Pixel-Accurate Scene Construction*
+
+**Author:** Daedalus
+**Status:** Active
+**Depends on:**
+
+* **RFC-HAL-002** (Constitution & Architectural Invariants)
+* **RFC-HAL-001** (Core Architecture — Phase Model)
+* **RFC-HAL-024** (Coordinate Model)
+* **RFC-HAL-104** (Pixel-Stable Text Metrics)
+* **RFC-HAL-265A** (Icon Visual Rendering Contract §7.2)
+
+---
+
+# 1. Problem Statement
+
+The device pixel ratio (DPR / scale factor) is already present throughout Halcyon:
+
+| Layer | Location | Field |
+|-------|----------|-------|
+| Platform | `Window` | `scale_factor: f32` |
+| Input | `InputFusion` | `scale_factor: f32` |
+| Renderer | `MultiTargets` (per-surface) | `scale_factor: Cell<f32>` |
+| Renderer | `RenderPassDescriptor` | `scale_factor: f32` |
+| Text | `TextQuadBatch` | `scale_factor: f32` |
+| Text | `GlyphQuadParams` | `scale_factor: f32` |
+
+However, DPR is **absent** from the scene build phase:
+
+| Layer | Struct | DPR Available? |
+|-------|--------|----------------|
+| Scene Build | `SceneBuilder` | **NO** |
+| Paint Trait | `PaintSink` | **NO** |
+
+This means widgets painting during Phase 5 (Scene Build) cannot perform DPR-aware operations:
+
+* Icon position snapping (RFC-HAL-265A §7.2)
+* Sub-pixel–aware border alignment
+* DPR-correct rounded corner radius quantization
+* Any future pixel-grid–aligned painting
+
+The DPR is available **before** scene build (from Window/renderer) and **after** scene build (in the renderer). The gap is exactly one phase.
+
+---
+
+# 2. Design
+
+### 2.1 Origin
+
+DPR originates from the OS via `winit::Window::scale_factor()`. This is already captured in `platform::Window::scale_factor` at window creation and updated via `ScaleFactorChanged` events.
+
+Per RFC-HAL-002 Pillar F (Sovereignty), the OS value is an **advisory input**. Halcyon accepts it into engine state but is not obligated to use it verbatim. The engine-owned DPR is the value stored in `MultiTargets` per surface.
+
+### 2.2 Propagation Path
+
+```
+Window::scale_factor (platform origin)
+    ↓ (event intake, Phase 1)
+MultiTargets::set_scale_factor (renderer per-surface storage)
+    ↓ (read at scene build start, Phase 5)
+SceneBuilder::scale_factor (immutable for duration of scene build)
+    ↓ (exposed to widgets via PaintSink)
+PaintSink::scale_factor() -> f32 (read-only accessor)
+```
+
+### 2.3 SceneBuilder Changes
+
+Add `scale_factor: f32` to `SceneBuilder`:
+
+```rust
+pub struct SceneBuilder {
+    // ... existing fields ...
+    /// Device pixel ratio for the target surface.
+    /// Immutable during scene build. Set at construction, read by widgets via PaintSink.
+    scale_factor: f32,
+}
+```
+
+Modify `SceneBuilder::new()` to accept `scale_factor: f32`.
+
+### 2.4 PaintSink Changes
+
+Add a read-only accessor to the `PaintSink` trait:
+
+```rust
+pub trait PaintSink {
+    /// Device pixel ratio for the current render target.
+    /// Widgets use this for DPR-aware snapping (icons, borders, etc.).
+    fn scale_factor(&self) -> f32;
+
+    // ... existing methods ...
+}
+```
+
+### 2.5 Construction Site
+
+`SceneBuilder` is constructed in the frame loop before widget painting begins. The call site must pass the current surface's DPR:
+
+```rust
+let sf = renderer.scale_factor(surface_id);
+let mut builder = SceneBuilder::with_scale_factor(sf);
+```
+
+If `renderer.scale_factor()` returns `None` (no surface registered), default to `1.0`.
+
+---
+
+# 3. Consumers
+
+### 3.1 Icon Position Snapping (RFC-HAL-265A §7.2)
+
+In `SceneBuilder::push_icon`:
+
+```rust
+fn push_icon(&mut self, def: &IconDefinition, x: f32, y: f32, size: f32, color: Color, z_index: ZIndex) {
+    let sf = self.scale_factor;
+    let snapped_x = (x * sf).round() / sf;
+    let snapped_y = (y * sf).round() / sf;
+    let scale = size / def.viewbox_width;
+    // ... layer iteration using snapped_x, snapped_y ...
+}
+```
+
+### 3.2 Future Consumers
+
+* Border alignment snapping
+* Rounded corner radius quantization
+* Divider/separator pixel alignment
+* Any widget requiring physical-pixel-grid awareness during paint
+
+These are not part of this RFC's scope. This RFC only establishes the propagation path. Each consumer defines its own snapping policy.
+
+---
+
+# 4. Invariants
+
+**INV-DPR-001: Immutability During Scene Build**
+
+`SceneBuilder::scale_factor` MUST NOT be mutated after construction. It is set once when the builder is created and remains constant for the entire Phase 5 (Scene Build) pass.
+
+*Rationale:* RFC-HAL-002 Pillar B (Phase Separation). No mid-phase mutation.
+
+**INV-DPR-002: Positive Finite Value**
+
+`scale_factor` MUST be positive (`> 0.0`) and finite (`is_finite() == true`). Constructor panics in debug builds if violated.
+
+*Rationale:* Division by zero in snapping formulas. Consistent with existing `INV-SCISSOR-001` and `INV-CM-004` assertions in the renderer.
+
+**INV-DPR-003: Per-Surface Authority**
+
+In multi-window configurations, each surface has its own DPR. The SceneBuilder's `scale_factor` reflects the **target surface** for the current paint pass. Widgets MUST NOT assume a global DPR.
+
+*Rationale:* RFC-HAL-082 (Multi-Window Architecture). Monitors may have different DPRs.
+
+**INV-DPR-004: No Semantic Authority**
+
+DPR on PaintSink is a **read-only projection** of renderer state into the scene build phase. It does not grant widgets authority over scaling, resolution, or presentation policy.
+
+*Rationale:* RFC-HAL-002 Pillar D (Pure Data In, Explicit Actions Out). Widgets read DPR; they do not set it.
+
+**INV-DPR-005: Test Sink Default**
+
+Test implementations of `PaintSink` (e.g., `VoidPaintSink`, `IconTrackingSink`) MUST return `1.0` from `scale_factor()` unless explicitly configured otherwise.
+
+*Rationale:* Test determinism. Existing tests assume 1x DPI.
+
+---
+
+# 5. Prohibitions
+
+**FORBID-DPR-001: No DPR Mutation During Paint**
+
+Widgets MUST NOT mutate DPR through any mechanism during Phase 5. `PaintSink::scale_factor()` is a getter only. No setter exists on the trait.
+
+**FORBID-DPR-002: No Direct OS Read During Paint**
+
+Widgets MUST NOT read DPR from the OS, Window, or renderer directly. The only legal source during paint is `PaintSink::scale_factor()`.
+
+*Rationale:* RFC-HAL-002 §3.10 (No Hidden Global State). Single source of truth within each phase.
+
+**FORBID-DPR-003: No DPR in Layout Phase**
+
+This RFC does NOT propagate DPR into the layout phase (Phase 4). Layout operates in logical coordinates. If DPR is ever needed in layout, that requires a separate RFC with its own invariants.
+
+*Rationale:* Scope containment. Layout purity (RFC-HAL-002 §4.7).
+
+---
+
+# 6. Relationship to Existing Systems
+
+| RFC | Relationship |
+|-----|-------------|
+| RFC-HAL-002 | Governing constitution. DPR propagation obeys phase separation, no mid-phase mutation, read-only in paint. |
+| RFC-HAL-024 | Coordinate model. DPR converts between logical and physical coordinate spaces. This RFC does not change the coordinate model — it makes an existing value accessible. |
+| RFC-HAL-104 | Text pixel stability. Text already receives DPR via `GlyphQuadParams`. This RFC makes the same value available to non-text painting. |
+| RFC-HAL-265A §7.2 | Icon position snapping. Primary immediate consumer. |
+| RFC-HAL-082 | Multi-window. Per-surface DPR (INV-DPR-003). |
+| RFC-HAL-030 | Presentation policy. DPR is presentation metadata, not semantic authority. |
+
+---
+
+# 7. Migration
+
+### 7.1 SceneBuilder Construction
+
+All `SceneBuilder::new()` call sites become `SceneBuilder::with_scale_factor(sf)`. Existing `new()` can remain as `with_scale_factor(1.0)` for backward compatibility and test convenience.
+
+### 7.2 PaintSink Implementations
+
+Three implementations require update:
+
+1. **`SceneBuilder`** — returns `self.scale_factor`
+2. **`VoidPaintSink`** (test) — returns `1.0`
+3. **`IconTrackingSink`** (test) — returns `1.0`
+
+### 7.3 Frame Loop Wiring
+
+The frame loop (`main.rs`, `app.rs`) must pass `renderer.scale_factor(surface_id)` when constructing SceneBuilder for each paint pass.
+
+---
+
+# 8. Implementation Scope
+
+This RFC is deliberately narrow:
+
+* Add one field to `SceneBuilder`
+* Add one method to `PaintSink`
+* Wire one value from renderer → builder at construction
+* Apply snapping in `push_icon`
+* Update test sinks
+
+It does NOT:
+
+* Change the coordinate model
+* Modify layout
+* Alter text rendering (already has DPR)
+* Introduce new global state
+* Require constitutional amendment
