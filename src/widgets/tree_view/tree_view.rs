@@ -414,7 +414,7 @@ impl TreeView {
         drop(core);
 
         if is_tree_col {
-            let icon_size = (row_height * 0.55).floor().clamp(10.0, 14.0);
+            let icon_size = (row_height * 0.7).floor().clamp(12.0, 18.0);
             let icon_gap = 1.0_f32;
 
             for vr in visible_rows {

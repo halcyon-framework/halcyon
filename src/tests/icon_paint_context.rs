@@ -284,6 +284,7 @@ fn test_all_builtins_accessible() {
         IconId::WARNING,
         IconId::FOLDER,
         IconId::FILE,
+        IconId::FOLDER_OPEN,
     ];
 
     for id in &all_ids {

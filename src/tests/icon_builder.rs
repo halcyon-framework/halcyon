@@ -221,7 +221,7 @@ fn single_base_hash(path: &Path) -> u64 {
 /// Build original icon paths inline and return their content hashes.
 /// This duplicates the pre-builder hand-authored code for regression testing.
 /// Uses the new multi-layer hash algorithm (single Base layer for all originals).
-fn original_hashes() -> [(IconId, u64); 12] {
+fn original_hashes() -> [(IconId, u64); 13] {
     const KAPPA: f32 = 0.5522847498;
     const SW: f32 = 1.5;
     const HSW: f32 = SW / 2.0;
@@ -486,6 +486,57 @@ fn original_hashes() -> [(IconId, u64); 12] {
         h
     };
 
+    // folder_open (4 layers: Shadow, Base, Highlight, Outline)
+    let folder_open_hash = {
+        let mut h: u64 = 0;
+        // Layer 0: Shadow — back panel / lid
+        let mut p0 = Path::new();
+        p0.move_to(2.0, 2.0);
+        p0.line_to(22.0, 2.0);
+        p0.line_to(22.0, 8.0);
+        p0.line_to(2.0, 8.0);
+        p0.close();
+        h = h
+            .wrapping_mul(31)
+            .wrapping_add(p0.content_hash() ^ (LayerRole::Shadow as u64));
+        // Layer 1: Base — front face (trapezoid)
+        let mut p1 = Path::new();
+        p1.move_to(1.0, 10.0);
+        p1.line_to(23.0, 10.0);
+        p1.line_to(21.0, 21.0);
+        p1.line_to(3.0, 21.0);
+        p1.close();
+        h = h
+            .wrapping_mul(31)
+            .wrapping_add(p1.content_hash() ^ (LayerRole::Base as u64));
+        // Layer 2: Highlight — lid top edge
+        let mut p2 = Path::new();
+        p2.move_to(2.0, 2.0);
+        p2.line_to(11.0, 2.0);
+        p2.line_to(13.0, 5.0);
+        p2.line_to(2.0, 5.0);
+        p2.close();
+        h = h
+            .wrapping_mul(31)
+            .wrapping_add(p2.content_hash() ^ (LayerRole::Highlight as u64));
+        // Layer 3: Outline — combined silhouette
+        let mut p3 = Path::new();
+        p3.move_to(2.0, 2.0);
+        p3.line_to(11.0, 2.0);
+        p3.line_to(13.0, 5.0);
+        p3.line_to(22.0, 5.0);
+        p3.line_to(23.0, 10.0);
+        p3.line_to(21.0, 21.0);
+        p3.line_to(3.0, 21.0);
+        p3.line_to(1.0, 10.0);
+        p3.line_to(2.0, 8.0);
+        p3.close();
+        h = h
+            .wrapping_mul(31)
+            .wrapping_add(p3.content_hash() ^ (LayerRole::Outline as u64));
+        h
+    };
+
     [
         (IconId::CLOSE, close_hash),
         (IconId::CHEVRON_RIGHT, chevron_right_hash),
@@ -499,6 +550,7 @@ fn original_hashes() -> [(IconId, u64); 12] {
         (IconId::WARNING, warning_hash),
         (IconId::FOLDER, folder_hash),
         (IconId::FILE, file_hash),
+        (IconId::FOLDER_OPEN, folder_open_hash),
     ]
 }
 

@@ -1,4 +1,4 @@
-//! RFC-HAL-265 §7: Built-in icon set (10 core icons).
+//! RFC-HAL-265 §7: Built-in icon set (13 core icons).
 //!
 //! Icons are authored using `IconBuilder` geometric primitives.
 //! Stroke-style icons use thin filled polygons (~1.5px width).
@@ -192,11 +192,46 @@ fn def_file() -> IconDefinition {
         )
 }
 
+fn def_folder_open() -> IconDefinition {
+    use crate::core::icon::LayerRole;
+    // Open folder: lid tilted back, front face slightly shorter.
+    // Rendered back-to-front (layers[0] painted first).
+    IconBuilder::new(24.0)
+        // Layer 0: Shadow (back panel / lid, tilted)
+        .layer(LayerRole::Shadow)
+        .polygon(&[(2.0, 2.0), (22.0, 2.0), (22.0, 8.0), (2.0, 8.0)])
+        // Layer 1: Base (front face, shorter — folder is "open")
+        .layer(LayerRole::Base)
+        .polygon(&[(1.0, 10.0), (23.0, 10.0), (21.0, 21.0), (3.0, 21.0)])
+        // Layer 2: Highlight (lid top edge)
+        .layer(LayerRole::Highlight)
+        .polygon(&[(2.0, 2.0), (11.0, 2.0), (13.0, 5.0), (2.0, 5.0)])
+        // Layer 3: Outline (combined silhouette)
+        .layer(LayerRole::Outline)
+        .polygon(&[
+            (2.0, 2.0),
+            (11.0, 2.0),
+            (13.0, 5.0),
+            (22.0, 5.0),
+            (23.0, 10.0),
+            (21.0, 21.0),
+            (3.0, 21.0),
+            (1.0, 10.0),
+            (2.0, 8.0),
+        ])
+        .build(
+            IconId::FOLDER_OPEN,
+            "folder-open",
+            IconRole::Structural,
+            IconRenderMode::Fill,
+        )
+}
+
 // ============================================================================
 // Registry
 // ============================================================================
 
-/// Construct the built-in icon registry containing all 12 core icons.
+/// Construct the built-in icon registry containing all 13 core icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
     let defs: &'static [IconDefinition] = Box::leak(Box::new([
@@ -212,6 +247,7 @@ pub fn builtin_registry() -> IconRegistry {
         def_warning(),
         def_folder(),
         def_file(),
+        def_folder_open(),
     ]));
     IconRegistry::new(defs)
 }

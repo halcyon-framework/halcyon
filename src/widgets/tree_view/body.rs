@@ -561,7 +561,7 @@ impl Widget for TreeViewBody {
 
                 if tree_slot.map_or(false, |s| s.column_id == slot.column_id) {
                     // --- Tree column: icon + text label (disclosure handled by child widget) ---
-                    let icon_size = (row_height * 0.55).floor().clamp(10.0, 14.0);
+                    let icon_size = (row_height * 0.7).floor().clamp(12.0, 18.0);
                     let icon_gap = 1.0_f32;
                     let icon_x = cell_x + indent + TREE_INDENT_STEP;
                     let icon_y = row_y + (row_height - icon_size) / 2.0;
@@ -573,7 +573,12 @@ impl Widget for TreeViewBody {
                     };
 
                     if vr.has_children {
-                        if let Some(def) = cx.icon_registry.get(IconId::FOLDER) {
+                        let folder_id = if vr.expanded {
+                            IconId::FOLDER_OPEN
+                        } else {
+                            IconId::FOLDER
+                        };
+                        if let Some(def) = cx.icon_registry.get(folder_id) {
                             cx.scene.push_icon(
                                 def,
                                 icon_x,

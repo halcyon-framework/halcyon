@@ -5,7 +5,7 @@ use std::collections::HashSet;
 #[test]
 fn test_builtin_registry_count() {
     let registry = builtin_registry();
-    assert_eq!(registry.len(), 12);
+    assert_eq!(registry.len(), 13);
 }
 
 #[test]
@@ -24,6 +24,7 @@ fn test_builtin_ids_unique() {
         IconId::WARNING,
         IconId::FOLDER,
         IconId::FILE,
+        IconId::FOLDER_OPEN,
     ]
     .to_vec();
 
@@ -60,6 +61,7 @@ fn test_builtin_lookup_all() {
         IconId::WARNING,
         IconId::FOLDER,
         IconId::FILE,
+        IconId::FOLDER_OPEN,
     ];
     for id in &ids {
         let def = registry.get(*id);
@@ -84,6 +86,7 @@ fn test_builtin_viewbox_24() {
         IconId::WARNING,
         IconId::FOLDER,
         IconId::FILE,
+        IconId::FOLDER_OPEN,
     ];
     for id in &ids {
         let def = registry.get(*id).unwrap();
@@ -116,6 +119,7 @@ fn test_builtin_path_hash_consistent() {
         IconId::WARNING,
         IconId::FOLDER,
         IconId::FILE,
+        IconId::FOLDER_OPEN,
     ];
     for id in &ids {
         let def = registry.get(*id).unwrap();
@@ -151,6 +155,7 @@ fn test_builtin_paths_nonempty() {
         IconId::WARNING,
         IconId::FOLDER,
         IconId::FILE,
+        IconId::FOLDER_OPEN,
     ];
     for id in &ids {
         let def = registry.get(*id).unwrap();

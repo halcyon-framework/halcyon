@@ -23,6 +23,7 @@ impl IconId {
     pub const WARNING: IconId = IconId(10);
     pub const FOLDER: IconId = IconId(11);
     pub const FILE: IconId = IconId(12);
+    pub const FOLDER_OPEN: IconId = IconId(13);
 }
 
 /// Semantic color role for a single layer within a multi-layer icon.
