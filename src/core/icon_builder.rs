@@ -19,9 +19,10 @@ const KAPPA: f32 = 0.5522847498;
 /// All drawing methods consume and return `Self` for chaining.
 pub struct IconBuilder {
     viewbox: f32,
-    layers: Vec<(LayerRole, Path)>,
+    layers: Vec<(LayerRole, Path, bool)>,
     current_role: LayerRole,
     current_path: Path,
+    current_has_computed: bool,
 }
 
 impl IconBuilder {
@@ -31,6 +32,7 @@ impl IconBuilder {
             layers: Vec::new(),
             current_role: LayerRole::Base,
             current_path: Path::new(),
+            current_has_computed: false,
         }
     }
 
@@ -42,9 +44,11 @@ impl IconBuilder {
             self.layers.push((
                 self.current_role,
                 std::mem::replace(&mut self.current_path, Path::new()),
+                self.current_has_computed,
             ));
         }
         self.current_role = role;
+        self.current_has_computed = false;
         self
     }
 
@@ -52,6 +56,7 @@ impl IconBuilder {
     /// perpendicular offset by width/2.
     /// Same math as the `line_segment` helper in `icons/mod.rs`.
     pub fn line(mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32) -> Self {
+        self.current_has_computed = true;
         let hsw = width / 2.0;
         let dx = x1 - x0;
         let dy = y1 - y0;
@@ -71,6 +76,7 @@ impl IconBuilder {
 
     /// Connected sequence of `line()` segments.
     pub fn polyline(mut self, points: &[(f32, f32)], width: f32) -> Self {
+        self.current_has_computed = true;
         let hsw = width / 2.0;
         for pair in points.windows(2) {
             let (x0, y0) = pair[0];
@@ -118,6 +124,7 @@ impl IconBuilder {
     /// Rectangle with circular corner arcs (4 cubic bezier quarter-circles
     /// using KAPPA constant, connected by straight edges).
     pub fn rounded_rect(mut self, x: f32, y: f32, w: f32, h: f32, radius: f32) -> Self {
+        self.current_has_computed = true;
         let r = radius;
         let k = KAPPA * r;
         // Start at top edge, after top-left corner
@@ -144,6 +151,7 @@ impl IconBuilder {
 
     /// Filled circle via 4 cubic bezier arcs (KAPPA technique).
     pub fn circle(mut self, cx: f32, cy: f32, r: f32) -> Self {
+        self.current_has_computed = true;
         let k = KAPPA * r;
         self.current_path.move_to(cx + r, cy);
         self.current_path
@@ -161,6 +169,7 @@ impl IconBuilder {
     /// Filled annulus. Outer circle clockwise, inner circle counter-clockwise
     /// (NonZero fill creates cutout).
     pub fn ring(mut self, cx: f32, cy: f32, r_inner: f32, r_outer: f32) -> Self {
+        self.current_has_computed = true;
         // Outer circle (clockwise in screen coords)
         let ko = KAPPA * r_outer;
         self.current_path.move_to(cx + r_outer, cy);
@@ -250,6 +259,7 @@ impl IconBuilder {
         end_deg: f32,
         width: f32,
     ) -> Self {
+        self.current_has_computed = true;
         let hw = width / 2.0;
         let r_outer = r + hw;
         let r_inner = r - hw;
@@ -310,7 +320,11 @@ impl IconBuilder {
     ) -> IconDefinition {
         // Finalize last layer
         if !self.current_path.commands.is_empty() {
-            self.layers.push((self.current_role, self.current_path));
+            self.layers.push((
+                self.current_role,
+                self.current_path,
+                self.current_has_computed,
+            ));
         }
 
         // Compute combined path_hash: ordered fold over (role, layer_hash)
@@ -318,13 +332,14 @@ impl IconBuilder {
         let layers: Vec<IconLayer> = self
             .layers
             .into_iter()
-            .map(|(lr, path)| {
+            .map(|(lr, path, has_computed)| {
                 let layer_hash = path.content_hash();
                 hash = hash.wrapping_mul(31).wrapping_add(layer_hash ^ (lr as u64));
                 IconLayer {
                     role: lr,
                     path,
                     fill_rule: FillRule::NonZero,
+                    skip_precision: has_computed,
                 }
             })
             .collect();

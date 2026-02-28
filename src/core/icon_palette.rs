@@ -229,6 +229,7 @@ pub fn deserialize_palette(data: &[u8]) -> Result<Vec<IconDefinition>, PaletteEr
                 role: layer_role,
                 path,
                 fill_rule,
+                skip_precision: false,
             });
         }
 

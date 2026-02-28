@@ -4,7 +4,7 @@
 //! No renderer or widget dependencies.
 
 use crate::core::scene::Color;
-use crate::renderer::path::Path;
+use crate::renderer::path::{Path, PathCommand};
 
 /// Stable identity token for icons. 4 bytes, cheap to pass everywhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -64,6 +64,8 @@ pub struct IconLayer {
     pub role: LayerRole,
     pub path: Path,
     pub fill_rule: FillRule,
+    /// True for layers with computed geometry (line/circle expansion). Validator skips precision check.
+    pub skip_precision: bool,
 }
 
 /// SVG-compatible fill rule for path tessellation.
@@ -154,5 +156,113 @@ impl IconRegistry {
 
     pub fn is_empty(&self) -> bool {
         self.definitions.is_empty()
+    }
+}
+
+/// Violation found by `validate_icon` per RFC-HAL-265A.
+#[derive(Debug, Clone)]
+pub enum IconViolation {
+    /// Coordinate outside `[0.0, viewbox]` (1.0 overshoot tolerance for strokes).
+    CoordinateOutOfBounds { layer: usize, x: f32, y: f32 },
+    /// Coordinate not integer or half-integer.
+    CoordinatePrecision { layer: usize, x: f32, y: f32 },
+    /// More than 5 layers.
+    TooManyLayers { count: usize },
+    /// Zero layers.
+    NoLayers,
+    /// Single layer exceeds 24 segments.
+    TooManySegments { layer: usize, count: usize },
+    /// Icon exceeds 72 total segments.
+    TotalSegmentsExceeded { count: usize },
+    /// Viewbox not 24×24 (warning-level, still collected).
+    ViewboxNotStandard { width: f32, height: f32 },
+}
+
+/// Validate an icon definition against the visual rendering contract (RFC-HAL-265A).
+pub fn validate_icon(def: &IconDefinition) -> Result<(), Vec<IconViolation>> {
+    let mut violations = Vec::new();
+
+    if def.layers.is_empty() {
+        violations.push(IconViolation::NoLayers);
+    }
+    if def.layers.len() > 5 {
+        violations.push(IconViolation::TooManyLayers {
+            count: def.layers.len(),
+        });
+    }
+    if (def.viewbox_width - 24.0).abs() > 1e-6 || (def.viewbox_height - 24.0).abs() > 1e-6 {
+        violations.push(IconViolation::ViewboxNotStandard {
+            width: def.viewbox_width,
+            height: def.viewbox_height,
+        });
+    }
+
+    let vw = def.viewbox_width;
+    let vh = def.viewbox_height;
+    let mut total_segments = 0usize;
+
+    for (li, layer) in def.layers.iter().enumerate() {
+        let check_precision = !layer.skip_precision;
+        let mut seg_count = 0usize;
+        for cmd in &layer.path.commands {
+            match *cmd {
+                PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => {
+                    seg_count += 1;
+                    check_coord(&mut violations, li, x, y, vw, vh, check_precision);
+                }
+                PathCommand::QuadTo(cx, cy, x, y) => {
+                    seg_count += 1;
+                    check_coord(&mut violations, li, cx, cy, vw, vh, check_precision);
+                    check_coord(&mut violations, li, x, y, vw, vh, check_precision);
+                }
+                PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                    seg_count += 1;
+                    check_coord(&mut violations, li, c1x, c1y, vw, vh, check_precision);
+                    check_coord(&mut violations, li, c2x, c2y, vw, vh, check_precision);
+                    check_coord(&mut violations, li, x, y, vw, vh, check_precision);
+                }
+                PathCommand::Close => {}
+            }
+        }
+        if seg_count > 24 {
+            violations.push(IconViolation::TooManySegments {
+                layer: li,
+                count: seg_count,
+            });
+        }
+        total_segments += seg_count;
+    }
+
+    if total_segments > 72 {
+        violations.push(IconViolation::TotalSegmentsExceeded {
+            count: total_segments,
+        });
+    }
+
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(violations)
+    }
+}
+
+fn check_coord(
+    violations: &mut Vec<IconViolation>,
+    layer: usize,
+    x: f32,
+    y: f32,
+    vw: f32,
+    vh: f32,
+    check_precision: bool,
+) {
+    if x < -1.0 || x >= vw + 1.0 || y < -1.0 || y >= vh + 1.0 {
+        violations.push(IconViolation::CoordinateOutOfBounds { layer, x, y });
+    }
+    if check_precision {
+        let x_ok = (x * 2.0).fract().abs() < 1e-6;
+        let y_ok = (y * 2.0).fract().abs() < 1e-6;
+        if !x_ok || !y_ok {
+            violations.push(IconViolation::CoordinatePrecision { layer, x, y });
+        }
     }
 }

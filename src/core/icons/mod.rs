@@ -46,14 +46,14 @@ fn def_plus() -> IconDefinition {
     // Original authored as manual rects (vertex order differs from line_segment).
     // rect() preserves the original move_to/line_to sequence for hash parity.
     IconBuilder::new(24.0)
-        .rect(5.0, 11.25, 14.0, 1.5)
-        .rect(11.25, 5.0, 1.5, 14.0)
+        .rect(5.0, 11.0, 14.0, 2.0)
+        .rect(11.0, 5.0, 2.0, 14.0)
         .build(IconId::PLUS, "plus", IconRole::Action, IconRenderMode::Fill)
 }
 
 fn def_minus() -> IconDefinition {
     // Original authored as manual rect — rect() preserves vertex order.
-    IconBuilder::new(24.0).rect(5.0, 11.25, 14.0, 1.5).build(
+    IconBuilder::new(24.0).rect(5.0, 11.0, 14.0, 2.0).build(
         IconId::MINUS,
         "minus",
         IconRole::Action,

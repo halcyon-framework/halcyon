@@ -26,6 +26,7 @@ pub fn icon_from_svg(
         role: LayerRole::Base,
         path,
         fill_rule: FillRule::NonZero,
+        skip_precision: false,
     }];
     Ok(IconDefinition {
         id,
@@ -60,6 +61,7 @@ pub fn icon_from_svg_layers(
             role: layer_role,
             path,
             fill_rule: FillRule::NonZero,
+            skip_precision: false,
         });
     }
     Ok(IconDefinition {

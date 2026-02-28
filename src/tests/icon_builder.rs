@@ -253,15 +253,15 @@ fn original_hashes() -> [(IconId, u64); 13] {
     // plus (manual rects, NOT line_segment)
     let plus_hash = {
         let mut p = Path::new();
-        p.move_to(5.0, 12.0 - HSW);
-        p.line_to(19.0, 12.0 - HSW);
-        p.line_to(19.0, 12.0 + HSW);
-        p.line_to(5.0, 12.0 + HSW);
+        p.move_to(5.0, 11.0);
+        p.line_to(19.0, 11.0);
+        p.line_to(19.0, 13.0);
+        p.line_to(5.0, 13.0);
         p.close();
-        p.move_to(12.0 - HSW, 5.0);
-        p.line_to(12.0 + HSW, 5.0);
-        p.line_to(12.0 + HSW, 19.0);
-        p.line_to(12.0 - HSW, 19.0);
+        p.move_to(11.0, 5.0);
+        p.line_to(13.0, 5.0);
+        p.line_to(13.0, 19.0);
+        p.line_to(11.0, 19.0);
         p.close();
         single_base_hash(&p)
     };
@@ -269,10 +269,10 @@ fn original_hashes() -> [(IconId, u64); 13] {
     // minus (manual rect)
     let minus_hash = {
         let mut p = Path::new();
-        p.move_to(5.0, 12.0 - HSW);
-        p.line_to(19.0, 12.0 - HSW);
-        p.line_to(19.0, 12.0 + HSW);
-        p.line_to(5.0, 12.0 + HSW);
+        p.move_to(5.0, 11.0);
+        p.line_to(19.0, 11.0);
+        p.line_to(19.0, 13.0);
+        p.line_to(5.0, 13.0);
         p.close();
         single_base_hash(&p)
     };

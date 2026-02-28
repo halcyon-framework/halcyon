@@ -16,6 +16,7 @@ fn make_triangle_def(id: u32) -> IconDefinition {
             role: LayerRole::Base,
             path,
             fill_rule: FillRule::NonZero,
+            skip_precision: false,
         }],
         viewbox_width: 24.0,
         viewbox_height: 24.0,

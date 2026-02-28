@@ -53,6 +53,7 @@ mod icon_paint_context;
 mod icon_palette;
 mod icon_scene_integration;
 mod icon_types;
+mod icon_validate;
 mod interaction_domain_isolation;
 mod linked_scroll_engine;
 mod listview_closed_composite_lock;
