@@ -9,6 +9,7 @@ pub mod guard;
 
 use crate::core::authority::AuthorityOwner;
 use crate::core::event::{Event, EventPhase};
+use crate::core::icon::IconRegistry;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, PaintSink, RoundedCorners};
@@ -432,6 +433,7 @@ pub struct PaintContext<'a> {
     pub scene: &'a mut dyn PaintSink,
     pub theme: &'a Theme,
     pub text_engine: &'a mut dyn TextEngine,
+    pub icon_registry: &'a IconRegistry,
     /// RFC-HAL-101 Stage-4C: Frame time in milliseconds for caret blinking
     frame_time_ms: u64,
     /// RFC-HAL-021: Animation timeline for reading interpolated values
@@ -470,6 +472,7 @@ impl<'a> PaintContext<'a> {
         scene: &'a mut dyn PaintSink,
         theme: &'a Theme,
         text_engine: &'a mut dyn TextEngine,
+        icon_registry: &'a IconRegistry,
         frame_time_ms: u64,
         timeline: &'a crate::core::animation::Timeline,
         interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
@@ -480,6 +483,7 @@ impl<'a> PaintContext<'a> {
             scene,
             theme,
             text_engine,
+            icon_registry,
             frame_time_ms,
             timeline,
             interpolated_rects,

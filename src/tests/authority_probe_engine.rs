@@ -478,11 +478,13 @@ fn test_authority_lookup_in_paint() {
     let timeline = crate::core::animation::Timeline::new();
     let interpolated_rects: HashMap<_, _> = HashMap::new();
     let mut overlay_regions = Vec::new();
+    let icon_registry = crate::core::icons::builtin_registry();
     let mut cx = PaintContext::new(
         &tree,
         &mut void_sink,
         &theme,
         &mut text_engine,
+        &icon_registry,
         0,
         &timeline,
         &interpolated_rects,
@@ -659,11 +661,13 @@ fn test_full_phase_sequence() {
         let timeline = crate::core::animation::Timeline::new();
         let interpolated_rects: HashMap<_, _> = HashMap::new();
         let mut overlay_regions = Vec::new();
+        let icon_registry = crate::core::icons::builtin_registry();
         let mut cx = PaintContext::new(
             &tree,
             &mut void_sink,
             &theme,
             &mut text_engine,
+            &icon_registry,
             0,
             &timeline,
             &interpolated_rects,

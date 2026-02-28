@@ -68,6 +68,7 @@ fn main() {
     let mut last_cursor_pos = (0.0, 0.0);
     let mut current_modifiers = Modifiers::default();
     let mut domain_state = InteractionDomainState::new();
+    let icon_registry = halcyon::core::icons::builtin_registry();
 
     // Register shortcuts
     let ctrl_s_id = input_fusion.register_shortcut(
@@ -240,7 +241,7 @@ fn main() {
                             }
 
                             // RFC-HAL-042 Phase-2: Canonical layout + paint + render
-                            run_single_frame(&mut widget_tree, root, constraints, &theme, &mut renderer, &mut draw_plan_builder, &compositor);
+                            run_single_frame(&mut widget_tree, root, constraints, &theme, &icon_registry, &mut renderer, &mut draw_plan_builder, &compositor);
 
                             // RFC-HAL-043: Mark that we actually rendered
                             ticker.mark_rendered(frame_time.now);

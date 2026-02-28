@@ -3150,11 +3150,13 @@ mod tests {
         let timeline = crate::core::animation::Timeline::new();
         // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
+        let icon_registry = crate::core::icons::builtin_registry();
         let (scene, _overlay_regions) = crate::core::app::paint_tree(
             &tree,
             root,
             &theme,
             &mut text_engine,
+            &icon_registry,
             0,
             &timeline,
             &interpolated_rects,
@@ -3206,11 +3208,13 @@ mod tests {
         let timeline = crate::core::animation::Timeline::new();
         // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
+        let icon_registry = crate::core::icons::builtin_registry();
         let (scene, _overlay_regions) = crate::core::app::paint_tree(
             &tree,
             root,
             &theme,
             &mut text_engine,
+            &icon_registry,
             0,
             &timeline,
             &interpolated_rects,
@@ -3275,11 +3279,13 @@ mod tests {
         let timeline = crate::core::animation::Timeline::new();
         // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
+        let icon_registry = crate::core::icons::builtin_registry();
         let (scene, _overlay_regions) = crate::core::app::paint_tree(
             &tree,
             root,
             &theme,
             &mut text_engine,
+            &icon_registry,
             0,
             &timeline,
             &interpolated_rects,
@@ -3341,11 +3347,13 @@ mod tests {
         let timeline = crate::core::animation::Timeline::new();
         // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
+        let icon_registry = crate::core::icons::builtin_registry();
         let (scene, _overlay_regions) = crate::core::app::paint_tree(
             &tree,
             root,
             &theme,
             &mut text_engine,
+            &icon_registry,
             0,
             &timeline,
             &interpolated_rects,

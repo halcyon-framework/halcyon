@@ -302,11 +302,13 @@ fn paint_emits_nothing() {
     let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> =
         std::collections::HashMap::new();
     let mut overlay_hit_regions = Vec::new();
+    let icon_registry = halcyon::core::icons::builtin_registry();
     let mut paint_cx = PaintContext::new(
         &tree,
         &mut scene,
         &theme,
         &mut text_engine,
+        &icon_registry,
         0,
         &timeline,
         &interpolated_rects,

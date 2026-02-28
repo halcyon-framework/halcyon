@@ -1,0 +1,296 @@
+use std::cell::Cell;
+use std::collections::HashMap;
+
+use crate::core::icon::IconId;
+use crate::core::icons::builtin_registry;
+use crate::core::math::RectF;
+use crate::core::paint::{Color, PaintSink, RoundedCorners, TextBackgroundSpan, ZIndex};
+use crate::core::scene_identity::SceneNodeKey;
+use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
+use crate::core::theme::Theme;
+use crate::core::widget::PaintContext;
+use crate::core::widget_tree::WidgetTree;
+
+struct NullTextEngine;
+
+impl TextEngine for NullTextEngine {
+    fn measure(&mut self, _text: &str, _font_size: f32) -> (f32, f32) {
+        (0.0, 0.0)
+    }
+
+    fn metrics(&mut self, _text: &str, _font_size: f32) -> TextMetrics {
+        TextMetrics {
+            ascent: 0.0,
+            descent: 0.0,
+            line_gap: 0.0,
+            line_height: 0.0,
+        }
+    }
+
+    fn shape(&mut self, _text: &str, _font_size: f32) -> GlyphRun {
+        GlyphRun {
+            glyphs: Vec::new(),
+            width: 0.0,
+            height: 0.0,
+            text: String::new(),
+            font_size: 0.0,
+            ascent: 0.0,
+            descent: 0.0,
+        }
+    }
+
+    fn draw(
+        &mut self,
+        _run: &GlyphRun,
+        _x: f32,
+        _y: f32,
+        _color: Color,
+        _sink: &mut dyn PaintSink,
+    ) {
+    }
+
+    fn draw_with_backgrounds(
+        &mut self,
+        _run: &GlyphRun,
+        _x: f32,
+        _y: f32,
+        _color: Color,
+        _backgrounds: Vec<TextBackgroundSpan>,
+        _sink: &mut dyn PaintSink,
+    ) {
+    }
+
+    fn font_metrics(&mut self, _font_size: f32) -> TextMetrics {
+        TextMetrics {
+            ascent: 0.0,
+            descent: 0.0,
+            line_gap: 0.0,
+            line_height: 0.0,
+        }
+    }
+}
+
+/// Paint sink that tracks push_icon calls.
+struct IconTrackingSink {
+    icon_calls: Cell<Vec<u32>>,
+}
+
+impl IconTrackingSink {
+    fn new() -> Self {
+        Self {
+            icon_calls: Cell::new(Vec::new()),
+        }
+    }
+
+    fn take_icon_ids(&self) -> Vec<u32> {
+        self.icon_calls.take()
+    }
+}
+
+impl PaintSink for IconTrackingSink {
+    fn begin_clip(&mut self, _rect: RectF, _rounded: Option<RoundedCorners>) {}
+    fn end_clip(&mut self) {}
+    fn begin_scroll(&mut self, _offset: (f32, f32)) {}
+    fn end_scroll(&mut self) {}
+
+    fn push_rect(
+        &mut self,
+        _rect: RectF,
+        _color: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
+    fn push_border_rect(
+        &mut self,
+        _rect: RectF,
+        _color: Color,
+        _border_width: f32,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
+    fn push_rounded_rect(
+        &mut self,
+        _rect: RectF,
+        _color: Color,
+        _corners: RoundedCorners,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
+    fn push_border_rounded_rect(
+        &mut self,
+        _rect: RectF,
+        _color: Color,
+        _border_width: f32,
+        _corners: RoundedCorners,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
+    fn push_text_with_backgrounds(
+        &mut self,
+        _run: &GlyphRun,
+        _x: f32,
+        _y: f32,
+        _color: Color,
+        _backgrounds: Vec<TextBackgroundSpan>,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
+    fn push_path(
+        &mut self,
+        _path: crate::renderer::path::Path,
+        _color: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
+    fn push_icon(
+        &mut self,
+        definition: &crate::core::icon::IconDefinition,
+        _x: f32,
+        _y: f32,
+        _size: f32,
+        _color: Color,
+        _z_index: ZIndex,
+    ) {
+        let mut ids = self.icon_calls.take();
+        ids.push(definition.id.0);
+        self.icon_calls.set(ids);
+    }
+
+    fn set_current_painting_widget(&mut self, _widget_id: u64) {}
+    fn clear_current_painting_widget(&mut self) {}
+
+    #[cfg(debug_assertions)]
+    fn push_text_probe(
+        &mut self,
+        _position: (f32, f32),
+        _text: &str,
+        _font_size: f32,
+        _color: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+}
+
+#[test]
+fn test_paint_context_has_icon_registry() {
+    let tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = NullTextEngine;
+    let icon_registry = builtin_registry();
+    let mut sink = IconTrackingSink::new();
+    let timeline = crate::core::animation::Timeline::new();
+    let interpolated_rects: HashMap<_, _> = HashMap::new();
+    let mut overlay_regions = Vec::new();
+
+    let cx = PaintContext::new(
+        &tree,
+        &mut sink,
+        &theme,
+        &mut text_engine,
+        &icon_registry,
+        0,
+        &timeline,
+        &interpolated_rects,
+        &mut overlay_regions,
+    );
+
+    assert!(
+        cx.icon_registry.get(IconId::FOLDER).is_some(),
+        "FOLDER must be accessible via PaintContext"
+    );
+}
+
+#[test]
+fn test_push_icon_through_paint_context() {
+    let tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = NullTextEngine;
+    let icon_registry = builtin_registry();
+    let mut sink = IconTrackingSink::new();
+    let timeline = crate::core::animation::Timeline::new();
+    let interpolated_rects: HashMap<_, _> = HashMap::new();
+    let mut overlay_regions = Vec::new();
+
+    let mut cx = PaintContext::new(
+        &tree,
+        &mut sink,
+        &theme,
+        &mut text_engine,
+        &icon_registry,
+        0,
+        &timeline,
+        &interpolated_rects,
+        &mut overlay_regions,
+    );
+
+    // Push folder icon through the PaintContext scene sink
+    let folder_def = cx.icon_registry.get(IconId::FOLDER).unwrap();
+    assert_eq!(folder_def.layers.len(), 3, "folder should have 3 layers");
+    cx.scene
+        .push_icon(folder_def, 10.0, 20.0, 14.0, Color::WHITE, 0);
+
+    // Verify the sink received the call
+    let ids = sink.take_icon_ids();
+    assert_eq!(ids.len(), 1);
+    assert_eq!(ids[0], IconId::FOLDER.0);
+}
+
+#[test]
+fn test_all_builtins_accessible() {
+    let tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = NullTextEngine;
+    let icon_registry = builtin_registry();
+    let mut sink = IconTrackingSink::new();
+    let timeline = crate::core::animation::Timeline::new();
+    let interpolated_rects: HashMap<_, _> = HashMap::new();
+    let mut overlay_regions = Vec::new();
+
+    let cx = PaintContext::new(
+        &tree,
+        &mut sink,
+        &theme,
+        &mut text_engine,
+        &icon_registry,
+        0,
+        &timeline,
+        &interpolated_rects,
+        &mut overlay_regions,
+    );
+
+    let all_ids = [
+        IconId::CLOSE,
+        IconId::CHEVRON_RIGHT,
+        IconId::CHEVRON_DOWN,
+        IconId::PLUS,
+        IconId::MINUS,
+        IconId::CHECK,
+        IconId::SEARCH,
+        IconId::ARROW_UP,
+        IconId::ARROW_DOWN,
+        IconId::WARNING,
+        IconId::FOLDER,
+        IconId::FILE,
+    ];
+
+    for id in &all_ids {
+        assert!(
+            cx.icon_registry.get(*id).is_some(),
+            "builtin {:?} must be accessible via PaintContext",
+            id
+        );
+    }
+}

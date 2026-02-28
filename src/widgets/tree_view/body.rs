@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
+use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::ordered_selection::{
@@ -566,36 +567,27 @@ impl Widget for TreeViewBody {
                     let icon_y = row_y + (row_height - icon_size) / 2.0;
 
                     if vr.has_children {
-                        // Folder icon: filled tab + body (2 rects).
-                        let tab_w = (icon_size * 0.4).floor();
-                        let tab_h = (icon_size * 0.15).floor().max(2.0);
-                        cx.scene.push_rect(
-                            RectF::new(icon_x, icon_y, tab_w, tab_h),
-                            text_color,
-                            LAYER_CONTENT,
-                            None,
-                        );
-                        cx.scene.push_rect(
-                            RectF::new(icon_x, icon_y + tab_h, icon_size, icon_size - tab_h),
-                            text_color,
-                            LAYER_CONTENT,
-                            None,
-                        );
+                        if let Some(def) = cx.icon_registry.get(IconId::FOLDER) {
+                            cx.scene.push_icon(
+                                def,
+                                icon_x,
+                                icon_y,
+                                icon_size,
+                                text_color,
+                                LAYER_CONTENT,
+                            );
+                        }
                     } else {
-                        // File icon: page silhouette with folded corner (2 rects).
-                        let fold = (icon_size * 0.25).floor().max(2.0);
-                        cx.scene.push_rect(
-                            RectF::new(icon_x, icon_y, icon_size - fold, fold),
-                            text_color,
-                            LAYER_CONTENT,
-                            None,
-                        );
-                        cx.scene.push_rect(
-                            RectF::new(icon_x, icon_y + fold, icon_size, icon_size - fold),
-                            text_color,
-                            LAYER_CONTENT,
-                            None,
-                        );
+                        if let Some(def) = cx.icon_registry.get(IconId::FILE) {
+                            cx.scene.push_icon(
+                                def,
+                                icon_x,
+                                icon_y,
+                                icon_size,
+                                text_color,
+                                LAYER_CONTENT,
+                            );
+                        }
                     }
 
                     let text_x =

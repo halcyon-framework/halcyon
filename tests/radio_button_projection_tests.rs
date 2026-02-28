@@ -284,11 +284,13 @@ fn paint_does_not_mutate_button() {
     let timeline = halcyon::core::animation::Timeline::new();
     let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
     let mut overlay_hit_regions = Vec::new();
+    let icon_registry = halcyon::core::icons::builtin_registry();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
         &theme,
         &mut text_engine,
+        &icon_registry,
         0,
         &timeline,
         &interpolated_rects,
@@ -326,11 +328,13 @@ fn paint_does_not_mutate_group_state() {
     let timeline = halcyon::core::animation::Timeline::new();
     let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
     let mut overlay_hit_regions = Vec::new();
+    let icon_registry = halcyon::core::icons::builtin_registry();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
         &theme,
         &mut text_engine,
+        &icon_registry,
         0,
         &timeline,
         &interpolated_rects,

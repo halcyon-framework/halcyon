@@ -1427,6 +1427,7 @@ pub fn build_scene(
     constraints: Constraints,
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
+    icon_registry: &crate::core::icon::IconRegistry,
     frame_time_ms: u64,
     frame_dt: f32,
     transition_layer: &mut TransitionLayer,
@@ -1608,6 +1609,7 @@ pub fn build_scene(
             root,
             theme,
             text_engine,
+            icon_registry,
             frame_time_ms,
             transition_layer.timeline(),
             &interpolated_rects,
@@ -1651,6 +1653,7 @@ pub fn run_single_frame(
     root: NodeId,
     constraints: Constraints,
     theme: &Theme,
+    icon_registry: &crate::core::icon::IconRegistry,
     renderer: &mut WgpuRenderer,
     draw_plan_builder: &mut crate::renderer::DrawPlanBuilder,
     compositor: &crate::compositor::Compositor,
@@ -1672,6 +1675,7 @@ pub fn run_single_frame(
             constraints,
             theme,
             text_engine,
+            icon_registry,
             0,
             0.016, // Default dt for single-frame render
             &mut transition_layer,
@@ -2104,6 +2108,7 @@ pub fn paint_tree(
     root: NodeId,
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
+    icon_registry: &crate::core::icon::IconRegistry,
     frame_time_ms: u64,
     timeline: &crate::core::animation::Timeline,
     interpolated_rects: &InterpolatedVisualRects,
@@ -2121,6 +2126,7 @@ pub fn paint_tree(
         &mut scene_builder,
         theme,
         text_engine,
+        icon_registry,
         frame_time_ms,
         timeline,
         interpolated_rects,
@@ -2493,6 +2499,8 @@ pub fn run_ui_loop<F>(
     // RFC-HAL-078 Stage 2: Engine-owned storage for active layout transitions
     // RFC-HAL-078 FIX: Candidate collection buffer now local to build_scene
     let mut active_layout_transitions = ActiveLayoutTransitions::new();
+    // RFC-HAL-265 M8: Icon registry for paint-time icon lookup
+    let icon_registry = crate::core::icons::builtin_registry();
     // RFC-HAL-081A: Single-window compositor for surface ordering
     let viewport_rect = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
     let mut compositor = Compositor::new(viewport_rect);
@@ -2762,6 +2770,7 @@ pub fn run_ui_loop<F>(
             constraints,
             &theme,
             text_engine.as_mut(),
+            &icon_registry,
             frame_time_ms,
             frame_dt,
             &mut transition_layer,
@@ -4477,6 +4486,8 @@ impl App {
         // RFC-HAL-078 Stage 3: Engine-owned storage for active layout transitions
         // RFC-HAL-078 FIX: Now mutable since binding happens inside build_scene
         let mut active_layout_transitions = ActiveLayoutTransitions::new();
+        // RFC-HAL-265 M8: Icon registry for paint-time icon lookup
+        let icon_registry = crate::core::icons::builtin_registry();
         // RFC-HAL-081B: Create compositor for surface-ordered rendering
         // Multi-surface contract: base surface covering viewport with scene_key=BASE
         let viewport_rect = RectF::new(0.0, 0.0, self.config.width, self.config.height);
@@ -5006,6 +5017,7 @@ impl App {
                                     constraints,
                                     &theme,
                                     renderer.text_engine_mut(),
+                                    &icon_registry,
                                     frame_time_ms,
                                     frame_dt,
                                     &mut transition_layer,

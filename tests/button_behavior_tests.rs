@@ -587,11 +587,13 @@ fn test_paint_does_not_emit_callback() {
     let timeline = halcyon::core::animation::Timeline::new();
     let interpolated_rects = HashMap::new();
     let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
+    let icon_registry = halcyon::core::icons::builtin_registry();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
         &theme,
         &mut text_engine,
+        &icon_registry,
         0,
         &timeline,
         &interpolated_rects,

@@ -192,11 +192,13 @@ fn paint_uses_shared_state() {
     let timeline = halcyon::core::animation::Timeline::new();
     let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
     let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
+    let icon_registry = halcyon::core::icons::builtin_registry();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
         &theme,
         &mut text_engine,
+        &icon_registry,
         0,
         &timeline,
         &interpolated_rects,
@@ -234,11 +236,13 @@ fn paint_does_not_mutate_state() {
     let timeline = halcyon::core::animation::Timeline::new();
     let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
     let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
+    let icon_registry = halcyon::core::icons::builtin_registry();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
         &theme,
         &mut text_engine,
+        &icon_registry,
         0,
         &timeline,
         &interpolated_rects,
@@ -269,11 +273,13 @@ fn paint_does_not_mutate_members() {
     let timeline = halcyon::core::animation::Timeline::new();
     let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
     let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
+    let icon_registry = halcyon::core::icons::builtin_registry();
     let mut cx = PaintContext::new(
         &tree,
         &mut scene,
         &theme,
         &mut text_engine,
+        &icon_registry,
         0,
         &timeline,
         &interpolated_rects,

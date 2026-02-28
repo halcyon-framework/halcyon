@@ -67,6 +67,7 @@ fn main() {
     let mut last_cursor_pos = (0.0, 0.0);
     let mut current_modifiers = Modifiers::default();
     let mut domain_state = InteractionDomainState::new();
+    let icon_registry = halcyon::core::icons::builtin_registry();
 
     println!("=== Input Fusion Debug ===");
     println!("Move mouse, click, scroll, and press keys to see fused events");
@@ -209,6 +210,7 @@ fn main() {
                                 root,
                                 constraints,
                                 &theme,
+                                &icon_registry,
                                 &mut renderer,
                                 &mut draw_plan_builder,
                                 &compositor,

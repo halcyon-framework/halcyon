@@ -53,11 +53,13 @@ fn main() {
     let timeline = Timeline::new();
     // RFC-HAL-078 Stage 3: Empty interpolated rects for single-frame paint
     let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
+    let icon_registry = halcyon::core::icons::builtin_registry();
     let _scene = paint_tree(
         &tree,
         root,
         &theme,
         &mut text_engine_stub,
+        &icon_registry,
         0,
         &timeline,
         &interpolated_rects,
