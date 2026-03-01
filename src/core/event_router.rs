@@ -2452,22 +2452,29 @@ impl EventRouter {
         }
 
         // Sort candidates by:
-        // 1. Perpendicular axis offset (minimize)
+        // 1. Perpendicular axis offset (minimize) — with tolerance band
         // 2. Travel axis distance (minimize)
         // 3. DFS index (tiebreaker)
+        //
+        // Perpendicular tolerance: candidates within this band on the cross-axis
+        // are considered equally aligned and sorted by travel distance instead.
+        // Must be large enough to absorb proportional-font width jitter (~2px)
+        // and minor layout rounding, but small enough to distinguish columns/rows.
+        const PERP_TOLERANCE: f32 = 10.0;
+
         candidates.sort_by(|a, b| {
             let (_, ax, ay, a_idx) = *a;
             let (_, bx, by, b_idx) = *b;
 
             match direction {
                 Direction::Up | Direction::Down => {
-                    // Perpendicular = x offset
+                    // Perpendicular = x offset from focused center
                     let perp_a = (ax - focused_center_x).abs();
                     let perp_b = (bx - focused_center_x).abs();
-                    if (perp_a - perp_b).abs() > 0.01 {
+                    if (perp_a - perp_b).abs() > PERP_TOLERANCE {
                         return perp_a.partial_cmp(&perp_b).unwrap();
                     }
-                    // Travel = y distance
+                    // Within tolerance band: sort by travel distance
                     let travel_a = (ay - focused_center_y).abs();
                     let travel_b = (by - focused_center_y).abs();
                     if (travel_a - travel_b).abs() > 0.01 {
@@ -2475,13 +2482,13 @@ impl EventRouter {
                     }
                 }
                 Direction::Left | Direction::Right => {
-                    // Perpendicular = y offset
+                    // Perpendicular = y offset from focused center
                     let perp_a = (ay - focused_center_y).abs();
                     let perp_b = (by - focused_center_y).abs();
-                    if (perp_a - perp_b).abs() > 0.01 {
+                    if (perp_a - perp_b).abs() > PERP_TOLERANCE {
                         return perp_a.partial_cmp(&perp_b).unwrap();
                     }
-                    // Travel = x distance
+                    // Within tolerance band: sort by travel distance
                     let travel_a = (ax - focused_center_x).abs();
                     let travel_b = (bx - focused_center_x).abs();
                     if (travel_a - travel_b).abs() > 0.01 {
