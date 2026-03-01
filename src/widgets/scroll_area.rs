@@ -522,15 +522,19 @@ impl ScrollArea {
         // Compute target scroll based on alignment
         let target_scroll = match align {
             ScrollAlign::Nearest => {
+                // Reveal margin: breathing room so the focused widget doesn't
+                // sit flush against the viewport edge after auto-scroll.
+                let reveal_margin = 4.0;
+
                 let view_top = current_scroll;
                 let view_bottom = current_scroll + visible_viewport_height;
 
                 if rect.y < view_top {
-                    // Rect is above viewport: align top
-                    rect.y
+                    // Rect is above viewport: align top with margin
+                    (rect.y - reveal_margin).max(0.0)
                 } else if rect.y + rect.height > view_bottom {
-                    // Rect is below viewport: align bottom
-                    rect.y + rect.height - visible_viewport_height
+                    // Rect is below viewport: align bottom with margin
+                    rect.y + rect.height - visible_viewport_height + reveal_margin
                 } else {
                     // Already visible: no change
                     return;
