@@ -47,6 +47,7 @@ pub mod section_header;
 pub mod separator_group;
 pub mod slider;
 pub mod spin_box;
+pub mod split_pane;
 pub mod switch;
 pub mod tab_bar;
 pub mod tabular_view;

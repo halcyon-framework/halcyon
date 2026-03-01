@@ -1,0 +1,510 @@
+// RFC-HAL-267: SplitPane Container and Resize Invariants
+
+use crate::core::event::{
+    CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
+};
+use crate::core::layout::{Axis, Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
+use crate::core::style::{DecorationStack, DecorationState, FocusStyle};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget_tree::NodeId;
+use crate::utils::id::WidgetInternalId;
+
+/// Handle thickness in logical pixels. Theme-controlled in future; hardcode for now.
+const HANDLE_THICKNESS: f32 = 6.0;
+
+/// Hit zone expansion beyond visual handle (each side).
+const HANDLE_HIT_EXPAND: f32 = 3.0;
+
+/// Keyboard step size in logical pixels.
+const KB_STEP: f32 = 8.0;
+
+/// A two-panel resizable container with a draggable handle.
+///
+/// Horizontal = side-by-side panels, Vertical = stacked panels.
+/// The handle is an internal interactive affordance — not a child widget.
+pub struct SplitPane {
+    id: WidgetInternalId,
+    /// First child (left or top)
+    pub leading: NodeId,
+    /// Second child (right or bottom)
+    pub trailing: NodeId,
+    /// Horizontal = side-by-side, Vertical = stacked
+    orientation: Axis,
+    /// Current split ratio [0.0, 1.0] — fraction of available space to leading panel
+    split_ratio: f32,
+    /// Ratio to restore on double-click reset
+    initial_ratio: f32,
+    /// Min size for leading panel (logical px along split axis)
+    leading_min: f32,
+    /// Min size for trailing panel (logical px along split axis)
+    trailing_min: f32,
+    /// Drag state: Some during active drag, None otherwise
+    drag_state: Option<DragState>,
+    /// Whether the handle currently has keyboard focus
+    focused: bool,
+    /// Whether the pointer is currently hovering the handle hit zone
+    handle_hovered: bool,
+    /// Cached layout bounds (set during layout, read during paint/event)
+    layout_bounds: Size,
+    /// Callback fired when split_ratio changes. Advisory — SplitPane owns the ratio.
+    pub on_ratio_changed: Option<Box<dyn FnMut(f32)>>,
+}
+
+struct DragState {
+    /// Split ratio at drag start (for cancel/restore)
+    start_ratio: f32,
+    /// Pointer position along split axis at drag start
+    start_pos: f32,
+    /// Available space at drag start (for delta→ratio conversion)
+    available: f32,
+}
+
+impl SplitPane {
+    pub fn horizontal(leading: NodeId, trailing: NodeId) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            leading,
+            trailing,
+            orientation: Axis::Horizontal,
+            split_ratio: 0.5,
+            initial_ratio: 0.5,
+            leading_min: 0.0,
+            trailing_min: 0.0,
+            drag_state: None,
+            focused: false,
+            handle_hovered: false,
+            layout_bounds: Size::new(0.0, 0.0),
+            on_ratio_changed: None,
+        }
+    }
+
+    pub fn vertical(leading: NodeId, trailing: NodeId) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            leading,
+            trailing,
+            orientation: Axis::Vertical,
+            split_ratio: 0.5,
+            initial_ratio: 0.5,
+            leading_min: 0.0,
+            trailing_min: 0.0,
+            drag_state: None,
+            focused: false,
+            handle_hovered: false,
+            layout_bounds: Size::new(0.0, 0.0),
+            on_ratio_changed: None,
+        }
+    }
+
+    pub fn initial_ratio(mut self, ratio: f32) -> Self {
+        let r = ratio.clamp(0.0, 1.0);
+        self.split_ratio = r;
+        self.initial_ratio = r;
+        self
+    }
+
+    pub fn leading_min(mut self, min: f32) -> Self {
+        self.leading_min = min;
+        self
+    }
+
+    pub fn trailing_min(mut self, min: f32) -> Self {
+        self.trailing_min = min;
+        self
+    }
+
+    pub fn on_ratio_changed<F: FnMut(f32) + 'static>(mut self, f: F) -> Self {
+        self.on_ratio_changed = Some(Box::new(f));
+        self
+    }
+
+    /// Total space along the split axis from cached layout bounds.
+    fn axis_total(&self) -> f32 {
+        match self.orientation {
+            Axis::Horizontal => self.layout_bounds.width,
+            Axis::Vertical => self.layout_bounds.height,
+        }
+    }
+
+    /// Available space for panels (total minus handle thickness).
+    fn available(&self) -> f32 {
+        (self.axis_total() - HANDLE_THICKNESS).max(0.0)
+    }
+
+    /// Leading panel size from current ratio and available space.
+    fn leading_size(&self) -> f32 {
+        let available = self.available();
+        let raw = (available * self.split_ratio).round();
+        raw.clamp(
+            self.leading_min,
+            (available - self.trailing_min).max(self.leading_min),
+        )
+    }
+
+    /// Resize cursor for current orientation.
+    fn resize_cursor(&self) -> CursorIcon {
+        match self.orientation {
+            Axis::Horizontal => CursorIcon::ColResize,
+            Axis::Vertical => CursorIcon::RowResize,
+        }
+    }
+
+    /// Extract pointer position along split axis (widget-local).
+    fn axis_pos(&self, pe: &PointerEvent) -> f32 {
+        match self.orientation {
+            Axis::Horizontal => pe.local_pos.0,
+            Axis::Vertical => pe.local_pos.1,
+        }
+    }
+
+    /// Check if a position along the split axis is within the handle hit zone.
+    fn in_handle_hit_zone(&self, axis_pos: f32) -> bool {
+        let leading = self.leading_size();
+        let hit_start = leading - HANDLE_HIT_EXPAND;
+        let hit_end = leading + HANDLE_THICKNESS + HANDLE_HIT_EXPAND;
+        axis_pos >= hit_start && axis_pos <= hit_end
+    }
+
+    /// Clamp ratio to respect min constraints.
+    fn clamp_ratio(&self, ratio: f32) -> f32 {
+        let available = self.available();
+        if available <= 0.0 {
+            return self.split_ratio;
+        }
+        let min_ratio = if self.leading_min > 0.0 {
+            self.leading_min / available
+        } else {
+            0.0
+        };
+        let max_ratio = if self.trailing_min > 0.0 {
+            1.0 - self.trailing_min / available
+        } else {
+            1.0
+        };
+        ratio.clamp(min_ratio, max_ratio)
+    }
+
+    /// Set ratio, clamp, and fire callback.
+    fn set_ratio(&mut self, ratio: f32) {
+        self.split_ratio = self.clamp_ratio(ratio);
+        if let Some(cb) = &mut self.on_ratio_changed {
+            cb(self.split_ratio);
+        }
+    }
+
+    fn handle_pointer(&mut self, cx: &mut EventContext, pe: &PointerEvent) -> bool {
+        let pos = self.axis_pos(pe);
+
+        match pe.kind {
+            PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
+                if self.in_handle_hit_zone(pos) {
+                    let available = self.available();
+                    self.drag_state = Some(DragState {
+                        start_ratio: self.split_ratio,
+                        start_pos: pos,
+                        available,
+                    });
+                    cx.capture_pointer(PointerButton::Primary);
+                    cx.request_cursor(self.resize_cursor());
+                    return true;
+                }
+                false
+            }
+            PointerEventKind::Move if self.drag_state.is_some() => {
+                let drag = self.drag_state.as_ref().unwrap();
+                if drag.available > 0.0 {
+                    let delta = pos - drag.start_pos;
+                    let proposed = drag.start_ratio + delta / drag.available;
+                    self.set_ratio(proposed);
+                }
+                cx.request_cursor(self.resize_cursor());
+                cx.invalidate_layout();
+                true
+            }
+            PointerEventKind::Up
+                if self.drag_state.is_some() && pe.button == Some(PointerButton::Primary) =>
+            {
+                self.drag_state = None;
+                cx.invalidate_layout();
+                true
+            }
+            PointerEventKind::DoubleClick => {
+                if self.in_handle_hit_zone(pos) {
+                    self.set_ratio(self.initial_ratio);
+                    cx.invalidate_layout();
+                    return true;
+                }
+                false
+            }
+            PointerEventKind::Move => {
+                // Hover detection
+                let in_zone = self.in_handle_hit_zone(pos);
+                if in_zone && !self.handle_hovered {
+                    self.handle_hovered = true;
+                    cx.request_cursor(self.resize_cursor());
+                } else if !in_zone && self.handle_hovered {
+                    self.handle_hovered = false;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn handle_key(&mut self, cx: &mut EventContext, ke: &KeyEvent) -> bool {
+        if !ke.is_down || !self.focused {
+            return false;
+        }
+
+        // Escape during drag: cancel
+        if ke.key_code == KeyCode::Escape && self.drag_state.is_some() {
+            let start = self.drag_state.as_ref().unwrap().start_ratio;
+            self.set_ratio(start);
+            self.drag_state = None;
+            cx.invalidate_layout();
+            return true;
+        }
+
+        let available = self.available();
+        if available <= 0.0 {
+            return false;
+        }
+
+        let step_ratio = KB_STEP / available;
+
+        match (&self.orientation, &ke.key_code) {
+            // Horizontal: Right grows leading, Left shrinks
+            (Axis::Horizontal, KeyCode::Right) => {
+                self.set_ratio(self.split_ratio + step_ratio);
+                cx.invalidate_layout();
+                true
+            }
+            (Axis::Horizontal, KeyCode::Left) => {
+                self.set_ratio(self.split_ratio - step_ratio);
+                cx.invalidate_layout();
+                true
+            }
+            // Vertical: Down grows leading, Up shrinks
+            (Axis::Vertical, KeyCode::Down) => {
+                self.set_ratio(self.split_ratio + step_ratio);
+                cx.invalidate_layout();
+                true
+            }
+            (Axis::Vertical, KeyCode::Up) => {
+                self.set_ratio(self.split_ratio - step_ratio);
+                cx.invalidate_layout();
+                true
+            }
+            // Home/End for any orientation
+            (_, KeyCode::Home) => {
+                let min_ratio = if self.leading_min > 0.0 {
+                    self.leading_min / available
+                } else {
+                    0.0
+                };
+                self.set_ratio(min_ratio);
+                cx.invalidate_layout();
+                true
+            }
+            (_, KeyCode::End) => {
+                let max_ratio = if self.trailing_min > 0.0 {
+                    1.0 - self.trailing_min / available
+                } else {
+                    1.0
+                };
+                self.set_ratio(max_ratio);
+                cx.invalidate_layout();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+impl WidgetDowncast for SplitPane {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for SplitPane {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        // Resolve total along split axis
+        let total = match self.orientation {
+            Axis::Horizontal => {
+                if constraints.max_width.is_finite() {
+                    constraints.max_width
+                } else {
+                    constraints.min_width
+                }
+            }
+            Axis::Vertical => {
+                if constraints.max_height.is_finite() {
+                    constraints.max_height
+                } else {
+                    constraints.min_height
+                }
+            }
+        };
+
+        let cross_max = match self.orientation {
+            Axis::Horizontal => constraints.max_height,
+            Axis::Vertical => constraints.max_width,
+        };
+        let cross_min = match self.orientation {
+            Axis::Horizontal => constraints.min_height,
+            Axis::Vertical => constraints.min_width,
+        };
+
+        let available = (total - HANDLE_THICKNESS).max(0.0);
+        let raw_leading = (available * self.split_ratio).round();
+        let leading_size = raw_leading.clamp(
+            self.leading_min,
+            (available - self.trailing_min).max(self.leading_min),
+        );
+        let trailing_size = available - leading_size;
+
+        // Build child constraints
+        let (leading_c, trailing_c) = match self.orientation {
+            Axis::Horizontal => (
+                Constraints::new(leading_size, leading_size, cross_min, cross_max),
+                Constraints::new(trailing_size, trailing_size, cross_min, cross_max),
+            ),
+            Axis::Vertical => (
+                Constraints::new(cross_min, cross_max, leading_size, leading_size),
+                Constraints::new(cross_min, cross_max, trailing_size, trailing_size),
+            ),
+        };
+
+        // Layout leading child
+        let leading_result_size = cx.layout_child(self.leading, leading_c);
+        cx.set_child_rect(
+            self.leading,
+            RectF::new(
+                0.0,
+                0.0,
+                leading_result_size.width,
+                leading_result_size.height,
+            ),
+        );
+
+        // Layout trailing child
+        let trailing_result_size = cx.layout_child(self.trailing, trailing_c);
+        let trailing_rect = match self.orientation {
+            Axis::Horizontal => RectF::new(
+                leading_size + HANDLE_THICKNESS,
+                0.0,
+                trailing_result_size.width,
+                trailing_result_size.height,
+            ),
+            Axis::Vertical => RectF::new(
+                0.0,
+                leading_size + HANDLE_THICKNESS,
+                trailing_result_size.width,
+                trailing_result_size.height,
+            ),
+        };
+        cx.set_child_rect(self.trailing, trailing_rect);
+
+        // Final size
+        let final_size = match self.orientation {
+            Axis::Horizontal => Size::new(total, cross_max.min(cross_max)),
+            Axis::Vertical => Size::new(cross_max.min(cross_max), total),
+        };
+        let final_size = constraints.constrain(final_size);
+
+        self.layout_bounds = final_size;
+        LayoutResult::fit(final_size)
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let leading = self.leading_size();
+
+        // Handle rect
+        let handle_rect = match self.orientation {
+            Axis::Horizontal => RectF::new(rect.x + leading, rect.y, HANDLE_THICKNESS, rect.height),
+            Axis::Vertical => RectF::new(rect.x, rect.y + leading, rect.width, HANDLE_THICKNESS),
+        };
+
+        // Pick color based on state
+        let color = if self.drag_state.is_some() {
+            cx.theme.colors.accents.primary
+        } else if self.handle_hovered {
+            cx.theme.colors.surfaces.level2
+        } else {
+            cx.theme.colors.borders.default
+        };
+
+        // Build decoration stack
+        let mut stack = DecorationStack::background(color, 0.0);
+        if self.focused {
+            stack = stack.with_focus(FocusStyle::StrokeRect {
+                thickness: 2.0,
+                color: cx.theme.colors.accents.primary,
+                radius: 0.0,
+                layer: 10,
+            });
+        }
+
+        let state = DecorationState {
+            focused: self.focused,
+            hover_t: 0.0,
+            draw_hover: false,
+        };
+        stack.paint(cx.scene, handle_rect, state, 2);
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        match event {
+            Event::Pointer(pe) => self.handle_pointer(cx, pe),
+            Event::Key(ke) => self.handle_key(cx, ke),
+            _ => false,
+        }
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        true
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "SplitPane"
+    }
+
+    fn clip_bounds(&self) -> Option<RectF> {
+        Some(RectF::new(
+            0.0,
+            0.0,
+            self.layout_bounds.width,
+            self.layout_bounds.height,
+        ))
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn on_focus(&mut self, _cx: &mut EventContext) {
+        self.focused = true;
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.focused = false;
+    }
+}
