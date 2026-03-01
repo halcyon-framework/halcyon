@@ -244,7 +244,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
     });
     registry.binding_registry.add(Binding {
         pattern: InputPattern::key_only(KeyCode::Enter),
-        action_id: ActionId::ENTER_WIDGET,
+        action_id: ActionId::ACTIVATE,
         layer: BindingLayer::System,
         priority: BindingPriority::Normal,
         tag: Some("navigation"),

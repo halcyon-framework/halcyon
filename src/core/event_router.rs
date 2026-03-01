@@ -2634,9 +2634,6 @@ impl EventRouter {
                     );
                     return true;
                 }
-                if is_activate {
-                    return self.activate_focused_widget(tree, domain_state);
-                }
                 // defines_focus_scope → Phase 3 (push scope, not yet implemented)
                 false
             }
