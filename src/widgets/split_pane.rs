@@ -10,11 +10,13 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 
-/// Handle thickness in logical pixels. Theme-controlled in future; hardcode for now.
-const HANDLE_THICKNESS: f32 = 6.0;
+/// Layout gap between panels — the actual hit-testable area for drag initiation.
+/// Wider than the visual line so users don't need pixel-perfect aim.
+const HANDLE_GUTTER: f32 = 9.0;
 
-/// Hit zone expansion beyond visual handle (each side).
-const HANDLE_HIT_EXPAND: f32 = 3.0;
+/// Visual thickness of the painted handle bar, centered within the gutter.
+/// Matches theme divider thickness (1px).
+const HANDLE_VISUAL_THICKNESS: f32 = 1.0;
 
 /// Keyboard step size in logical pixels.
 const KB_STEP: f32 = 8.0;
@@ -129,7 +131,7 @@ impl SplitPane {
 
     /// Available space for panels (total minus handle thickness).
     fn available(&self) -> f32 {
-        (self.axis_total() - HANDLE_THICKNESS).max(0.0)
+        (self.axis_total() - HANDLE_GUTTER).max(0.0)
     }
 
     /// Leading panel size from current ratio and available space.
@@ -159,11 +161,10 @@ impl SplitPane {
     }
 
     /// Check if a position along the split axis is within the handle hit zone.
+    /// Check if position is within the gutter (the entire layout gap is the hit zone).
     fn in_handle_hit_zone(&self, axis_pos: f32) -> bool {
         let leading = self.leading_size();
-        let hit_start = leading - HANDLE_HIT_EXPAND;
-        let hit_end = leading + HANDLE_THICKNESS + HANDLE_HIT_EXPAND;
-        axis_pos >= hit_start && axis_pos <= hit_end
+        axis_pos >= leading && axis_pos <= leading + HANDLE_GUTTER
     }
 
     /// Clamp ratio to respect min constraints.
@@ -365,7 +366,7 @@ impl Widget for SplitPane {
             Axis::Vertical => constraints.min_width,
         };
 
-        let available = (total - HANDLE_THICKNESS).max(0.0);
+        let available = (total - HANDLE_GUTTER).max(0.0);
         let raw_leading = (available * self.split_ratio).round();
         let leading_size = raw_leading.clamp(
             self.leading_min,
@@ -401,24 +402,37 @@ impl Widget for SplitPane {
         let trailing_result_size = cx.layout_child(self.trailing, trailing_c);
         let trailing_rect = match self.orientation {
             Axis::Horizontal => RectF::new(
-                leading_size + HANDLE_THICKNESS,
+                leading_size + HANDLE_GUTTER,
                 0.0,
                 trailing_result_size.width,
                 trailing_result_size.height,
             ),
             Axis::Vertical => RectF::new(
                 0.0,
-                leading_size + HANDLE_THICKNESS,
+                leading_size + HANDLE_GUTTER,
                 trailing_result_size.width,
                 trailing_result_size.height,
             ),
         };
         cx.set_child_rect(self.trailing, trailing_rect);
 
-        // Final size
+        // Final size — use max of children's cross sizes when cross-axis is unbounded
+        let cross = if cross_max.is_finite() {
+            cross_max
+        } else {
+            let leading_cross = match self.orientation {
+                Axis::Horizontal => leading_result_size.height,
+                Axis::Vertical => leading_result_size.width,
+            };
+            let trailing_cross = match self.orientation {
+                Axis::Horizontal => trailing_result_size.height,
+                Axis::Vertical => trailing_result_size.width,
+            };
+            leading_cross.max(trailing_cross).max(cross_min)
+        };
         let final_size = match self.orientation {
-            Axis::Horizontal => Size::new(total, cross_max.min(cross_max)),
-            Axis::Vertical => Size::new(cross_max.min(cross_max), total),
+            Axis::Horizontal => Size::new(total, cross),
+            Axis::Vertical => Size::new(cross, total),
         };
         let final_size = constraints.constrain(final_size);
 
@@ -429,17 +443,28 @@ impl Widget for SplitPane {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let leading = self.leading_size();
 
-        // Handle rect
+        // Visual handle: 1px line centered within the gutter
+        let visual_offset = ((HANDLE_GUTTER - HANDLE_VISUAL_THICKNESS) / 2.0).floor();
         let handle_rect = match self.orientation {
-            Axis::Horizontal => RectF::new(rect.x + leading, rect.y, HANDLE_THICKNESS, rect.height),
-            Axis::Vertical => RectF::new(rect.x, rect.y + leading, rect.width, HANDLE_THICKNESS),
+            Axis::Horizontal => RectF::new(
+                rect.x + leading + visual_offset,
+                rect.y,
+                HANDLE_VISUAL_THICKNESS,
+                rect.height,
+            ),
+            Axis::Vertical => RectF::new(
+                rect.x,
+                rect.y + leading + visual_offset,
+                rect.width,
+                HANDLE_VISUAL_THICKNESS,
+            ),
         };
 
-        // Pick color based on state
+        // Pick color based on state — follows border color progression
         let color = if self.drag_state.is_some() {
             cx.theme.colors.accents.primary
         } else if self.handle_hovered {
-            cx.theme.colors.surfaces.level2
+            cx.theme.colors.borders.strong
         } else {
             cx.theme.colors.borders.default
         };
