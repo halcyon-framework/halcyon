@@ -2413,6 +2413,12 @@ impl EventRouter {
         let focused_center_x = focused_rect.x + focused_rect.width / 2.0;
         let focused_center_y = focused_rect.y + focused_rect.height / 2.0;
 
+        // Perpendicular tolerance: widgets within this band on any axis are considered
+        // co-located. Used for both direction filtering and sort comparison.
+        // Must absorb proportional-font width jitter (~2px) and layout rounding (~1px)
+        // while still distinguishing separate columns/rows (100px+ apart).
+        const PERP_TOLERANCE: f32 = 10.0;
+
         // Collect candidates with their geometry and DFS index
         let mut candidates: Vec<(TreeWidgetId, f32, f32, usize)> = Vec::new();
 
@@ -2434,12 +2440,16 @@ impl EventRouter {
             let center_x = rect.x + rect.width / 2.0;
             let center_y = rect.y + rect.height / 2.0;
 
-            // Direction filter
+            // Direction filter with dead zone.
+            // Candidate center must be at least PERP_TOLERANCE pixels in the
+            // navigation direction. Prevents sub-pixel center jitter (from
+            // proportional font widths or layout rounding) from creating false
+            // candidates on the wrong axis.
             let in_direction = match direction {
-                Direction::Up => center_y < focused_center_y,
-                Direction::Down => center_y > focused_center_y,
-                Direction::Left => center_x < focused_center_x,
-                Direction::Right => center_x > focused_center_x,
+                Direction::Up => center_y < focused_center_y - PERP_TOLERANCE,
+                Direction::Down => center_y > focused_center_y + PERP_TOLERANCE,
+                Direction::Left => center_x < focused_center_x - PERP_TOLERANCE,
+                Direction::Right => center_x > focused_center_x + PERP_TOLERANCE,
             };
 
             if in_direction {
@@ -2455,13 +2465,6 @@ impl EventRouter {
         // 1. Perpendicular axis offset (minimize) — with tolerance band
         // 2. Travel axis distance (minimize)
         // 3. DFS index (tiebreaker)
-        //
-        // Perpendicular tolerance: candidates within this band on the cross-axis
-        // are considered equally aligned and sorted by travel distance instead.
-        // Must be large enough to absorb proportional-font width jitter (~2px)
-        // and minor layout rounding, but small enough to distinguish columns/rows.
-        const PERP_TOLERANCE: f32 = 10.0;
-
         candidates.sort_by(|a, b| {
             let (_, ax, ay, a_idx) = *a;
             let (_, bx, by, b_idx) = *b;
