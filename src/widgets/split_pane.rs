@@ -16,7 +16,8 @@ const HANDLE_GUTTER: f32 = 9.0;
 
 /// Visual thickness of the painted handle bar, centered within the gutter.
 /// Matches theme divider thickness (1px).
-const HANDLE_VISUAL_THICKNESS: f32 = 1.0;
+/// 2px: structural weight matching theme borders.b2. Visible on all DPI.
+const HANDLE_VISUAL_THICKNESS: f32 = 2.0;
 
 /// Keyboard step size in logical pixels.
 const KB_STEP: f32 = 8.0;
@@ -208,6 +209,7 @@ impl SplitPane {
                     });
                     cx.capture_pointer(PointerButton::Primary);
                     cx.request_cursor(self.resize_cursor());
+                    cx.request_focus();
                     return true;
                 }
                 false
@@ -522,7 +524,9 @@ impl Widget for SplitPane {
     }
 
     fn focusable(&self) -> bool {
-        true
+        // false: prevents ancestor-walk focus when clicking panel content.
+        // Focus obtained explicitly via cx.request_focus() on handle click.
+        false
     }
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
