@@ -2451,6 +2451,91 @@ where
     })
 }
 
+/// RFC-HAL-176: Dispatch engine-level actions from keyboard events.
+///
+/// Checks KeyDown and TextInput events against the binding registry.
+/// If an engine action (ActionId 100..199) matches, dispatches it via EventRouter.
+///
+/// Returns `true` if the event was consumed by an engine action.
+fn dispatch_engine_action(
+    event: &FusedInputEvent,
+    binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
+    event_router: &mut EventRouter,
+    widget_tree: &mut WidgetTree,
+    active_root: NodeId,
+    domain_state: &mut crate::core::event::InteractionDomainState,
+) -> bool {
+    use crate::core::event::KeyboardAuthorityMode;
+    use crate::runtime::binding_registry::InputPattern;
+
+    // KeyDown: control keys (arrows, Tab, Enter, Escape, Space, F-keys)
+    if let FusedInputEvent::KeyDown {
+        key_code,
+        modifiers,
+        ..
+    } = event
+    {
+        return match domain_state.keyboard_mode {
+            KeyboardAuthorityMode::Capture => {
+                // INV-176-ESC-1: Escape ALWAYS releases capture.
+                // INV-176-ESC-2: No rollback, no cancellation, no widget behavior.
+                if *key_code == crate::core::event::KeyCode::Escape {
+                    domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
+                    tracing::debug!("RFC-HAL-176: Escape released capture, returned to Navigation");
+                    true
+                } else {
+                    false
+                }
+            }
+            KeyboardAuthorityMode::Navigation => {
+                let pattern = InputPattern::from_key_modifiers(*key_code, *modifiers);
+                let action_id = binding_registry.lookup(&pattern);
+                match action_id {
+                    Some(id) if id.is_engine_action() => event_router.handle_engine_action(
+                        widget_tree,
+                        id,
+                        Some(active_root),
+                        domain_state,
+                    ),
+                    _ => false,
+                }
+            }
+        };
+    }
+
+    // TextInput: character keys (hjkl, i, etc.)
+    // Platform layer emits these as TextInput, not KeyDown.
+    if let FusedInputEvent::TextInput {
+        text, modifiers, ..
+    } = event
+    {
+        if text.len() == 1 && !modifiers.ctrl && !modifiers.alt && !modifiers.meta {
+            let ch = text.chars().next().unwrap();
+            return match domain_state.keyboard_mode {
+                KeyboardAuthorityMode::Capture => false,
+                KeyboardAuthorityMode::Navigation => {
+                    let pattern = InputPattern::from_key_modifiers(
+                        crate::core::event::KeyCode::Character(ch),
+                        *modifiers,
+                    );
+                    let action_id = binding_registry.lookup(&pattern);
+                    match action_id {
+                        Some(id) if id.is_engine_action() => event_router.handle_engine_action(
+                            widget_tree,
+                            id,
+                            Some(active_root),
+                            domain_state,
+                        ),
+                        _ => false,
+                    }
+                }
+            };
+        }
+    }
+
+    false
+}
+
 /// RFC-HAL-044/045: Run the UI thread loop (called from within the UI thread).
 ///
 /// This is an infinite loop that:
@@ -2685,57 +2770,16 @@ pub fn run_ui_loop<F>(
                 continue;
             }
 
-            // RFC-HAL-176: Engine action dispatch for KeyDown events.
-            // Binding lookup resolves InputPattern → ActionId.
-            // Engine actions (100..199) are executed by the event router.
-            // Mode determines behavior:
-            //   Capture: only Escape (→ RELEASE_CAPTURE) is intercepted; all other keys
-            //            fall through to route_input_event (widget gets them).
-            //   Navigation: binding lookup drives engine actions (focus nav, activation,
-            //               mode transitions). Unbound keys fall through.
-            if let FusedInputEvent::KeyDown {
-                key_code,
-                modifiers,
-                ..
-            } = &event
-            {
-                use crate::core::event::KeyboardAuthorityMode;
-                use crate::runtime::binding_registry::InputPattern;
-
-                let engine_handled = match domain_state.keyboard_mode {
-                    KeyboardAuthorityMode::Capture => {
-                        // Capture mode: only Escape releases capture.
-                        // INV-176-ESC-1: Escape ALWAYS releases capture.
-                        // INV-176-ESC-2: No rollback, no cancellation, no widget behavior.
-                        if *key_code == crate::core::event::KeyCode::Escape {
-                            domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
-                            tracing::debug!(
-                                "RFC-HAL-176: Escape released capture, returned to Navigation"
-                            );
-                            true
-                        } else {
-                            false // Fall through to route_input_event (widget gets the key)
-                        }
-                    }
-                    KeyboardAuthorityMode::Navigation => {
-                        // Navigation mode: binding lookup → engine action dispatch
-                        let pattern = InputPattern::from_key_modifiers(*key_code, *modifiers);
-                        let action_id = app_root.context.registry.binding_registry.lookup(&pattern);
-                        match action_id {
-                            Some(id) if id.is_engine_action() => event_router.handle_engine_action(
-                                &mut widget_tree,
-                                id,
-                                Some(active_root),
-                                domain_state,
-                            ),
-                            _ => false, // No binding or non-engine action, fall through
-                        }
-                    }
-                };
-
-                if engine_handled {
-                    continue; // Skip route_input_event
-                }
+            // RFC-HAL-176: Engine action dispatch (shared with App::run)
+            if dispatch_engine_action(
+                &event,
+                &mut app_root.context.registry.binding_registry,
+                &mut event_router,
+                &mut widget_tree,
+                active_root,
+                domain_state,
+            ) {
+                continue;
             }
 
             // Fallback: normal widget routing
@@ -4971,6 +5015,17 @@ impl App {
                                     if app_root
                                         .handle_fused_input_modal_first(&event, &mut widget_tree)
                                     {
+                                        continue;
+                                    }
+                                    // RFC-HAL-176: Engine action dispatch (shared with run_ui_loop)
+                                    if dispatch_engine_action(
+                                        &event,
+                                        &mut app_root.context.registry.binding_registry,
+                                        &mut event_router,
+                                        &mut widget_tree,
+                                        active_root,
+                                        domain_state,
+                                    ) {
                                         continue;
                                     }
                                     // RFC-HAL-021 Stage 4: Inject animation capability ONLY for PointerMove
