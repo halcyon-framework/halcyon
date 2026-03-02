@@ -305,16 +305,11 @@ impl Flex {
                 it.final_main
             );
         }
-        // Invariant 4.2.2: Sum of distributed sizes approximately equals available space
-        if main_max_space.is_finite() && !items.is_empty() {
-            debug_assert!(
-                (total_final_main - main_max_space).abs() < 1.0
-                    || total_final_main <= main_max_space,
-                "Flex: total_final_main ({}) should approximately equal main_max_space ({})",
-                total_final_main,
-                main_max_space
-            );
-        }
+        // Note: total_final_main may exceed main_max_space (content overflow).
+        // This is valid in scroll contexts where ScrollArea passes bounded viewport
+        // constraints (RFC-HAL-086 Stage 8) and non-shrinkable children exceed
+        // available space. Overflow is reported via LayoutResult.content_size;
+        // returned size is clamped to constraints below.
 
         // Cross axis sizing - respect min constraint for tight layouts
         let max_child_cross = items.iter().map(|it| it.cross).fold(0.0, f32::max);

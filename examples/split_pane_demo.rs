@@ -8,6 +8,7 @@ use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::replace_widget;
+use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::split_pane::SplitPane;
 
 fn main() {
@@ -81,9 +82,11 @@ impl Screen for SplitPaneDemoScreen {
             0,
         );
 
-        // ── Top-left content ──
+        // ── Top-left content: vertical overflow for scroll testing ──
+        let top_left_scroll =
+            tree.add_child(left_split, Box::new(ScrollArea::new(NodeId(0))), None, 0);
         let top_left_col = tree.add_child(
-            left_split,
+            top_left_scroll,
             Box::new(
                 Flex::column()
                     .with_spacing(8.0)
@@ -92,76 +95,66 @@ impl Screen for SplitPaneDemoScreen {
             None,
             0,
         );
-        tree.add_child(
-            top_left_col,
-            Box::new(Label::new("Top-Left Panel")),
-            None,
-            0,
-        );
-        tree.add_child(
-            top_left_col,
-            Box::new(Label::new("Drag the handles to resize.")),
-            None,
-            1,
-        );
-        tree.add_child(
-            top_left_col,
-            Box::new(Label::new("Double-click to reset.")),
-            None,
-            2,
-        );
+        for i in 0..30 {
+            tree.add_child(
+                top_left_col,
+                Box::new(Label::new(&format!("Top-Left Item {}", i + 1))),
+                None,
+                i,
+            );
+        }
+        // Fix up ScrollArea child reference
+        replace_widget!(tree, top_left_scroll, ScrollArea::new(top_left_col));
 
-        // ── Bottom-left content ──
+        // ── Bottom-left content: horizontal overflow for scroll testing ──
+        let bottom_left_scroll =
+            tree.add_child(left_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
         let bottom_left_col = tree.add_child(
-            left_split,
+            bottom_left_scroll,
             Box::new(
                 Flex::column()
                     .with_spacing(8.0)
                     .with_padding(EdgeInsets::all(16.0)),
             ),
             None,
-            1,
-        );
-        tree.add_child(
-            bottom_left_col,
-            Box::new(Label::new("Bottom-Left Panel")),
-            None,
             0,
         );
-        tree.add_child(
-            bottom_left_col,
-            Box::new(Label::new("Tab to focus handle,")),
-            None,
-            1,
-        );
-        tree.add_child(
-            bottom_left_col,
-            Box::new(Label::new("arrow keys to adjust.")),
-            None,
-            2,
-        );
+        for i in 0..15 {
+            tree.add_child(
+                bottom_left_col,
+                Box::new(Label::new(&format!(
+                    "Bottom-Left Item {} — this label is intentionally wide to force horizontal scrolling when the panel is narrow",
+                    i + 1
+                ))),
+                None,
+                i as i16,
+            );
+        }
+        replace_widget!(tree, bottom_left_scroll, ScrollArea::new(bottom_left_col));
 
         // Replace vertical split with correct child NodeIds
         replace_widget!(
             tree,
             left_split,
-            SplitPane::vertical(top_left_col, bottom_left_col)
+            SplitPane::vertical(top_left_scroll, bottom_left_scroll)
                 .initial_ratio(0.5)
                 .leading_min(80.0)
                 .trailing_min(80.0)
                 .on_ratio_changed(|r| println!("[SPLIT] Vertical ratio: {:.2}", r))
         );
 
-        // ── Right panel content ──
+        // ── Right panel content: wrapped in ScrollArea for vertical overflow ──
+        let right_scroll =
+            tree.add_child(outer_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
         let right_col = tree.add_child(
-            outer_split,
+            right_scroll,
             Box::new(
                 Flex::column()
                     .with_spacing(12.0)
                     .with_padding(EdgeInsets::all(16.0)),
             ),
             None,
-            1,
+            0,
         );
         tree.add_child(right_col, Box::new(Label::new("Right Panel")), None, 0);
         tree.add_child(right_col, Box::new(FixedSpacer::vertical(8.0)), None, 1);
@@ -183,12 +176,13 @@ impl Screen for SplitPaneDemoScreen {
                 })
             );
         }
+        replace_widget!(tree, right_scroll, ScrollArea::new(right_col));
 
         // Replace outer split with correct child NodeIds
         replace_widget!(
             tree,
             outer_split,
-            SplitPane::horizontal(left_split, right_col)
+            SplitPane::horizontal(left_split, right_scroll)
                 .initial_ratio(0.4)
                 .leading_min(150.0)
                 .trailing_min(200.0)
