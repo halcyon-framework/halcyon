@@ -1553,6 +1553,15 @@ impl Widget for ScrollArea {
                             return false;
                         }
 
+                        // SHIFT+scroll: swap axes for horizontal scrolling.
+                        // Standard platform behavior (Windows, macOS).
+                        // Only swap when delta_x is zero (pure vertical input).
+                        let (delta_x, delta_y) = if pe.modifiers.shift && delta_x == 0.0 {
+                            (delta_y, 0.0)
+                        } else {
+                            (delta_x, delta_y)
+                        };
+
                         // INV-RESIZE-HSCROLL-2: Zero delta_x when horizontal scroll is frozen
                         // (e.g., during column resize drag).
                         let frozen = self.horizontal_freeze.as_ref().map_or(false, |f| f.get());
