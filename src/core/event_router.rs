@@ -3540,20 +3540,36 @@ impl EventRouter {
 
                 // ===== PHASE 2: HitTest =====
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
-                let owner_id = domain_state.scroll_capture_owner;
-                let hit_result = if owner_id.is_none() {
-                    tree.hit_test(pos.x, pos.y)
-                } else {
-                    None
-                };
+                let hit_result = tree.hit_test(pos.x, pos.y);
                 self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
 
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
-                if let Some(owner_id) = owner_id {
-                    // Phase 2: Scroll capture held - route directly to owner
-                    if tree.find_node_by_widget_id(owner_id).is_some() {
+                if let Some(hit_result) = hit_result {
+                    let target_id = hit_result.widget_id;
+                    let event_path = self.build_event_path(tree, target_id);
+
+                    // Find nearest scrollable ancestor (target → root)
+                    let mut scroll_target = None;
+                    for i in (0..event_path.len()).rev() {
+                        let widget_id = event_path[i];
+                        if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+                            let wants_scroll = tree
+                                .node(node_id)
+                                .map(|node| node.widget.wants_scroll())
+                                .unwrap_or(false);
+
+                            if wants_scroll {
+                                scroll_target = Some(widget_id);
+                                break;
+                            }
+                        }
+                    }
+
+                    if let Some(scroll_widget_id) = scroll_target {
+                        domain_state.scroll_capture_owner = Some(scroll_widget_id);
+
                         let pointer_event = PointerEvent {
                             id: PointerId::MOUSE,
                             global_pos: (pos.x, pos.y),
@@ -3566,7 +3582,7 @@ impl EventRouter {
                             modifiers: self.current_modifiers,
                             pointer_type: PointerType::Mouse,
                         };
-                        let event_path = self.build_event_path(tree, owner_id);
+                        let event_path = self.build_event_path(tree, scroll_widget_id);
                         self.dispatch_pointer_event(
                             tree,
                             &event_path,
@@ -3574,37 +3590,13 @@ impl EventRouter {
                             text_engine_ptr,
                             domain_state,
                         );
+                    } else {
+                        // No scrollable widget found — clear stale capture
+                        domain_state.scroll_capture_owner = None;
                     }
-                } else if let Some(hit_result) = hit_result {
-                    // Phase 1: Establish scroll_capture_owner
-                    let target_id = hit_result.widget_id;
-                    let event_path = self.build_event_path(tree, target_id);
-
-                    for i in (0..event_path.len()).rev() {
-                        let widget_id = event_path[i];
-                        if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
-                            let wants_scroll = tree
-                                .node(node_id)
-                                .map(|node| node.widget.wants_scroll())
-                                .unwrap_or(false);
-
-                            if wants_scroll {
-                                domain_state.scroll_capture_owner = Some(widget_id);
-                                tracing::debug!(
-                                    "RFC-HAL-038: Scroll capture established for {:?}",
-                                    widget_id.0
-                                );
-                                // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
-                                self.complete_remaining_phases(
-                                    InputPipelinePhase::Routing,
-                                    pointer_id,
-                                    event_kind,
-                                );
-                                return;
-                            }
-                        }
-                    }
-                    // No scrollable widget found - drop event
+                } else {
+                    // Hit-test missed — clear stale capture
+                    domain_state.scroll_capture_owner = None;
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
