@@ -508,7 +508,12 @@ impl Flex {
             }
         }
         // Use the larger of actual size and aggregated content_size for scroll extent
-        let full_content_main = total_content_main.max(actual_content_main);
+        // PM-005-R1: Report pre-shrink natural size as content_size.
+        // total_base is the measurement-pass total (natural child sizes + spacing).
+        // When shrink compresses children, actual_content_main and total_content_main
+        // reflect compressed sizes. ScrollArea needs the natural extent to detect
+        // overflow and enable scrolling.
+        let full_content_main = total_content_main.max(actual_content_main).max(total_base);
         let full_content_cross = max_content_cross.max(cross_size_final);
         let full_content = size_from_axes(full_content_main, full_content_cross, self.axis);
         let full_bm = compute_box_model(full_content, margin, border, padding);

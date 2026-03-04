@@ -1092,14 +1092,17 @@ impl Widget for ScrollArea {
         // RFC-HAL-086 Stage 8 (REVISED): Width ALWAYS constrained to viewport.
         // - Child uses LayoutResult.content_size.width to report overflow (W_content).
         // - ScrollArea compares content_size.width > viewport.width for scrollbar visibility.
-        // - NEVER pass INFINITY: child must report content_size, not echo constraints.
-        // INV-LIST-VIEWPORT-1: Viewport height passed as constraint, not via setter.
-        let content_constraints = Constraints::new(
-            0.0,
-            content_viewport_size.width,
-            0.0,
-            content_viewport_size.height,
-        );
+        // - Width NEVER passes INFINITY: child must report content_size, not echo constraints.
+        // PM-005: Height is INFINITY for non-virtualizing children (Flex, etc.) so they
+        // overflow naturally instead of shrink-compressing. Virtualizing children (List,
+        // ListView) receive bounded height per INV-LIST-VIEWPORT-1.
+        let needs_bounded = cx.tree.needs_viewport_constraint(content);
+        let max_h = if self.enable_scrollbar_v && !needs_bounded {
+            f32::INFINITY
+        } else {
+            content_viewport_size.height
+        };
+        let content_constraints = Constraints::new(0.0, content_viewport_size.width, 0.0, max_h);
 
         // RFC-HAL-131A Stage 14: Anchor resolution moved to post-layout phase.
         // See post_layout_resolve_scroll_anchors() in app.rs.
@@ -1159,7 +1162,8 @@ impl Widget for ScrollArea {
             // child should always return finite content_size. Set content_extent directly.
             debug_assert!(
                 content_size.width.is_finite() && content_size.height.is_finite(),
-                "Child returned INFINITY content_size; this should not happen with finite constraints"
+                "Child returned INFINITY content_size; non-virtualizing children with finite \
+                 sub-widgets should return finite content_size even with unbounded constraints"
             );
             // INV-ROOT-INSET-SCROLLABLE: Expand content by inset (horizontal + optional vertical).
             let expanded_content = Size::new(

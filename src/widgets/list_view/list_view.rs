@@ -1094,6 +1094,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         self.id
     }
 
+    fn needs_viewport_constraint(&self) -> bool {
+        true
+    }
+
     fn layout(
         &mut self,
         cx: &mut LayoutContext,

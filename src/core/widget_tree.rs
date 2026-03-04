@@ -805,6 +805,14 @@ impl WidgetTree {
             .unwrap_or(false)
     }
 
+    /// PM-005: Check if a node needs bounded viewport constraints.
+    /// Used by ScrollArea to decide bounded vs. unbounded scroll-axis constraints.
+    pub fn needs_viewport_constraint(&self, node_id: NodeId) -> bool {
+        self.node(node_id)
+            .map(|n| n.widget.needs_viewport_constraint())
+            .unwrap_or(false)
+    }
+
     /// Check if a widget's height is stable under width constraint changes.
     /// Used by Flex wrap to skip redundant relayout passes.
     pub fn height_stable(&self, node_id: NodeId) -> bool {

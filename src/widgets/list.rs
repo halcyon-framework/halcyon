@@ -992,6 +992,10 @@ impl Widget for List {
         self.id
     }
 
+    fn needs_viewport_constraint(&self) -> bool {
+        true
+    }
+
     fn hit_testable(&self) -> bool {
         true
     }

@@ -1232,6 +1232,19 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
+    /// Whether this widget requires bounded viewport constraints from a parent ScrollArea.
+    ///
+    /// Virtualizing widgets (List, ListView) return `true` because they use
+    /// `constraints.max_height` to compute visible slot count and body viewport.
+    /// Non-virtualizing widgets (Flex, Label, etc.) return `false` (default)
+    /// so ScrollArea passes INFINITY on the scroll axis, allowing natural overflow
+    /// instead of shrink-compression.
+    ///
+    /// PM-005: Prevents ScrollArea-Flex constraint feedback oscillation.
+    fn needs_viewport_constraint(&self) -> bool {
+        false
+    }
+
     /// Sync scroll offset from ScrollArea (for virtualizing widgets).
     ///
     /// Called by post_layout_sync_scroll_to_lists() to propagate scroll offset
