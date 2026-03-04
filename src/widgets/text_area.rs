@@ -3317,6 +3317,7 @@ impl TextArea {
             None,  // INV-TEXT-GEOM-PHASE: No text engine in test helper
             None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
             false, // has_pointer_capture
+            false, // RFC-HAL-268: Not relevant for test helpers
         );
         self.handle_scrollbar_down(&mut cx, &pe)
     }
@@ -3340,6 +3341,7 @@ impl TextArea {
             None,  // INV-TEXT-GEOM-PHASE: No text engine in test helper
             None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
             false, // has_pointer_capture
+            false, // RFC-HAL-268: Not relevant for test helpers
         );
         self.handle_scrollbar_h_down(&mut cx, &pe)
     }

@@ -74,6 +74,8 @@ pub struct ScrollContainer {
     /// RFC-HAL-086 Stage 12: Whether we've had active drag input this session.
     /// Used to clear pending state on end_drag().
     has_drag_raw: bool,
+    /// RFC-HAL-268: Force needs_animation to return true (proximity scroll active)
+    force_animate: bool,
 }
 
 impl Default for ScrollContainer {
@@ -108,6 +110,7 @@ impl ScrollContainer {
             drag_pending_y: None,
             drag_input_alpha: Self::DEFAULT_DRAG_INPUT_ALPHA,
             has_drag_raw: false,
+            force_animate: false,
         }
     }
 
@@ -254,6 +257,9 @@ impl ScrollContainer {
     /// - Drag mode: always true (decouple from PointerMove frequency)
     /// - Normal mode: true if visual is catching up to target (inertia)
     pub fn needs_animation(&self) -> bool {
+        if self.force_animate {
+            return true;
+        }
         match self.input_mode {
             ScrollInputMode::Drag => true,
             ScrollInputMode::Normal => {
@@ -262,6 +268,11 @@ impl ScrollContainer {
                 (tx - vx).abs() > 0.1 || (ty - vy).abs() > 0.1
             }
         }
+    }
+
+    /// RFC-HAL-268: Set force-animate flag for proximity scroll
+    pub fn set_force_animate(&mut self, force: bool) {
+        self.force_animate = force;
     }
 
     /// Begin drag mode: uses DRAG_LERP smoothing for responsive thumb tracking.

@@ -52,6 +52,38 @@ use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 /// INV-RESIZE-ARM-FORWARDING: Used to scope PointerDown bubbling to separator regions.
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
+/// RFC-HAL-268: Proximity scroll state
+#[derive(Debug, Clone)]
+struct ProximityScrollState {
+    /// Whether proximity scrolling is currently active
+    active: bool,
+    /// Last known cursor position in local (viewport) coordinates
+    cursor_pos: (f32, f32),
+    /// Timestamp of last frame update for dt computation
+    last_tick: std::time::Instant,
+    /// Activation source (for correct deactivation logic)
+    source: ProximityScrollSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ProximityScrollSource {
+    None,
+    CtrlDoubleTap,
+    ModifierCombo,
+    MiddleMouse,
+}
+
+impl Default for ProximityScrollState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            cursor_pos: (0.0, 0.0),
+            last_tick: std::time::Instant::now(),
+            source: ProximityScrollSource::None,
+        }
+    }
+}
+
 /// Scrolling container for large content.
 ///
 /// RFC-HAL-131A: ScrollArea owns canonical ScrollState. No smoothing; logical_offset is visual.
@@ -141,6 +173,8 @@ pub struct ScrollArea {
     /// When set and true, delta_x is zeroed in scroll events.
     /// INV-RESIZE-HSCROLL-2: While dragging, scroll_x is frozen.
     horizontal_freeze: Option<Rc<Cell<bool>>>,
+    /// RFC-HAL-268: Proximity scroll state
+    proximity: ProximityScrollState,
 }
 
 impl ScrollArea {
@@ -180,6 +214,7 @@ impl ScrollArea {
             use_vertical_inset: true,
             cached_separator_bands: Vec::new(),
             horizontal_freeze: None,
+            proximity: ProximityScrollState::default(),
         }
     }
 
@@ -1000,6 +1035,64 @@ impl DeferredWiring for ScrollArea {
     }
 }
 
+// RFC-HAL-268: Proximity scroll helpers
+impl ScrollArea {
+    /// RFC-HAL-268: Check proximity scroll activation conditions
+    fn check_proximity_activation(
+        &self,
+        modifiers: &crate::core::event::Modifiers,
+        ctrl_double_tap: bool,
+    ) -> ProximityScrollSource {
+        if ctrl_double_tap {
+            return ProximityScrollSource::CtrlDoubleTap;
+        }
+        // Alt+Ctrl (Windows/Linux) or Option+Cmd (macOS)
+        if modifiers.alt && (modifiers.ctrl || modifiers.meta) {
+            return ProximityScrollSource::ModifierCombo;
+        }
+        ProximityScrollSource::None
+    }
+
+    /// RFC-HAL-268: Compute proximity scroll speed from cursor position.
+    /// Returns (speed_x, speed_y) in pixels per second.
+    fn compute_proximity_speed(&self, cursor: (f32, f32), viewport: (f32, f32)) -> (f32, f32) {
+        const DEAD_ZONE: f32 = 0.35; // 35% of half-extent from center
+        const MAX_SPEED: f32 = 800.0; // pixels per second at edge
+        const EASE_POWER: f32 = 2.0; // quadratic
+
+        let compute_axis = |pos: f32, extent: f32| -> f32 {
+            if extent <= 0.0 {
+                return 0.0;
+            }
+            let center = extent / 2.0;
+            let half = extent / 2.0;
+            let d = (pos - center) / half; // normalized [-1, 1]
+            let abs_d = d.abs();
+            if abs_d < DEAD_ZONE {
+                return 0.0;
+            }
+            let remapped = (abs_d - DEAD_ZONE) / (1.0 - DEAD_ZONE); // [0, 1]
+            let eased = remapped.powf(EASE_POWER);
+            d.signum() * eased * MAX_SPEED
+        };
+
+        let speed_x = if self.enable_scrollbar_h {
+            compute_axis(cursor.0, viewport.0)
+        } else {
+            0.0
+        };
+        let speed_y = compute_axis(cursor.1, viewport.1);
+        (speed_x, speed_y)
+    }
+
+    /// RFC-HAL-268: Deactivate proximity scroll and clean up
+    fn deactivate_proximity_scroll(&mut self) {
+        self.proximity.active = false;
+        self.proximity.source = ProximityScrollSource::None;
+        self.smooth.set_force_animate(false);
+    }
+}
+
 impl Widget for ScrollArea {
     fn layout(
         &mut self,
@@ -1191,6 +1284,38 @@ impl Widget for ScrollArea {
             // Sync target offset: state.logical_offset is authoritative (input target).
             let offset = self.state.logical_offset;
             self.smooth.set_target_offset((offset.x, offset.y));
+
+            // RFC-HAL-268: Proximity scroll — frame-driven offset update
+            // INV-PROX-SCROLL-1: px/sec × dt, never event-driven
+            if self.proximity.active {
+                let now = std::time::Instant::now();
+                let dt = now.duration_since(self.proximity.last_tick).as_secs_f32();
+                self.proximity.last_tick = now;
+
+                // Clamp dt to avoid jumps after stalls
+                let dt = dt.min(0.1);
+
+                let viewport = (container_size.width, container_size.height);
+                let (speed_x, speed_y) =
+                    self.compute_proximity_speed(self.proximity.cursor_pos, viewport);
+                let dx = speed_x * dt;
+                let dy = speed_y * dt;
+
+                if dx.abs() > 0.01 || dy.abs() > 0.01 {
+                    let current = self.state.logical_offset;
+                    let max_x = (self.state.content_extent.width
+                        - self.state.viewport_extent.width)
+                        .max(0.0);
+                    let max_y = (self.state.content_extent.height
+                        - self.state.viewport_extent.height)
+                        .max(0.0);
+                    let new_x = (current.x + dx).clamp(0.0, max_x);
+                    let new_y = (current.y + dy).clamp(0.0, max_y);
+                    self.state.logical_offset.x = new_x;
+                    self.state.logical_offset.y = new_y;
+                    self.smooth.set_target_offset((new_x, new_y));
+                }
+            }
 
             // RFC-HAL-086 Stage 10: Cancel active drags when content size ACTUALLY changes.
             // During drag, we capture track geometry at mouse-down. If content changes
@@ -1431,6 +1556,18 @@ impl Widget for ScrollArea {
                 // (SceneNode::ScrollbarV/H makes ScrollArea the hit target when clicking scrollbars)
                 if phase == EventPhase::Target {
                     if let PointerEventKind::Down = pe.kind {
+                        // RFC-HAL-268: Middle mouse activates proximity scroll
+                        if pe.button == Some(crate::core::event::PointerButton::Auxiliary)
+                            && !cx.has_pointer_capture()
+                        {
+                            self.proximity.active = true;
+                            self.proximity.source = ProximityScrollSource::MiddleMouse;
+                            self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
+                            self.proximity.last_tick = std::time::Instant::now();
+                            self.smooth.set_force_animate(true);
+                            return true;
+                        }
+
                         #[cfg(debug_assertions)]
                         tracing::debug!(
                             "[SCROLLAREA] Target phase Down: calling handle_scrollbar_down"
@@ -1441,6 +1578,16 @@ impl Widget for ScrollArea {
                                 "[SCROLLAREA] handle_scrollbar_down returned true, v_drag={}",
                                 self.scrollbar_v.dragging
                             );
+                            return true;
+                        }
+                    }
+                    // RFC-HAL-268: Middle mouse release deactivates proximity scroll
+                    if let PointerEventKind::Up = pe.kind {
+                        if pe.button == Some(crate::core::event::PointerButton::Auxiliary)
+                            && self.proximity.active
+                            && self.proximity.source == ProximityScrollSource::MiddleMouse
+                        {
+                            self.deactivate_proximity_scroll();
                             return true;
                         }
                     }
@@ -1587,6 +1734,34 @@ impl Widget for ScrollArea {
                         // Target phase: update scrollbar hover, then allow bubble.
                         // INV-HOVER-FORWARD-STABLE: ScrollArea processes first, then bubbles.
                         self.update_scrollbar_hover(pe);
+
+                        // RFC-HAL-268: Proximity scroll activation (modifier-based)
+                        // INV-PROX-SCROLL-4: Blocked during pointer capture
+                        if !cx.has_pointer_capture() {
+                            let source = self.check_proximity_activation(
+                                &pe.modifiers,
+                                cx.ctrl_double_tap_active(),
+                            );
+                            if source != ProximityScrollSource::None {
+                                if !self.proximity.active {
+                                    self.proximity.active = true;
+                                    self.proximity.source = source;
+                                    self.proximity.last_tick = std::time::Instant::now();
+                                    self.smooth.set_force_animate(true);
+                                }
+                                self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
+                            } else if self.proximity.active
+                                && matches!(
+                                    self.proximity.source,
+                                    ProximityScrollSource::CtrlDoubleTap
+                                        | ProximityScrollSource::ModifierCombo
+                                )
+                            {
+                                // Modifier released — deactivate
+                                self.deactivate_proximity_scroll();
+                            }
+                        }
+
                         false // Allow bubble to parent for separator hover.
                     }
                     _ => false,

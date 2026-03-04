@@ -25,6 +25,17 @@ use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
 use std::cell::Cell;
 
+/// RFC-HAL-268: Double-tap Ctrl detection for proximity scroll
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum CtrlDoubleTapState {
+    /// No recent Ctrl activity
+    Idle,
+    /// First Ctrl released, waiting for second press
+    WaitingSecondPress(std::time::Instant),
+    /// Double-tap confirmed, Ctrl held
+    Active,
+}
+
 // ============================================================================
 // RFC-HAL-038 Stage 5: Directional Navigation
 // ============================================================================
@@ -84,6 +95,8 @@ pub struct EventRouter {
     /// INV-079-NO-DISPATCH-PREHITTEST: Widget dispatch forbidden during PreHitTest/HitTest.
     /// INV-079-NO-HITTEST-ROUTING: Hit-test forbidden during Routing/PostProcess.
     current_phase: Cell<Option<InputPipelinePhase>>,
+    /// RFC-HAL-268: Double-tap Ctrl state machine for proximity scroll
+    ctrl_double_tap: CtrlDoubleTapState,
 }
 
 impl EventRouter {
@@ -101,6 +114,8 @@ impl EventRouter {
             requested_cursor: None,
             // RFC-HAL-079: No phase active initially
             current_phase: Cell::new(None),
+            // RFC-HAL-268: No double-tap activity
+            ctrl_double_tap: CtrlDoubleTapState::Idle,
         }
     }
 
@@ -297,6 +312,11 @@ impl EventRouter {
     /// Called at start of each frame alongside reset_continuous_frames_request.
     pub fn reset_cursor_request(&mut self) {
         self.requested_cursor = None;
+    }
+
+    /// RFC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)
+    fn is_ctrl_double_tap_active(&self) -> bool {
+        matches!(self.ctrl_double_tap, CtrlDoubleTapState::Active)
     }
 
     /// RFC-HAL-056: Get clipboard pointer for EventContext
@@ -1036,6 +1056,7 @@ impl EventRouter {
                     text_engine_ptr.map(|p| unsafe { &mut *p }),
                     None, // RFC-HAL-021 Stage 2.5: Animation capability optional
                     has_capture,
+                    self.is_ctrl_double_tap_active(),
                 );
                 let handled = node.widget.handle_event(&mut cx, event, phase);
 
@@ -1284,6 +1305,7 @@ impl EventRouter {
                                 None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                                 None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
                                 false, // Capture not relevant for lifecycle callbacks
+                                false, // RFC-HAL-268: Not relevant for lifecycle callbacks
                             );
                             node.widget.on_gesture_cancel(&mut cx, *loser_kind);
                             tracing::debug!(
@@ -1306,6 +1328,7 @@ impl EventRouter {
                             None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                             None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture commit
                             false, // Capture not relevant for lifecycle callbacks
+                            false, // RFC-HAL-268: Not relevant for lifecycle callbacks
                         );
                         node.widget.on_gesture_commit(&mut cx, winner_kind);
                         tracing::debug!(
@@ -1433,6 +1456,7 @@ impl EventRouter {
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                         None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
                         false, // Capture not relevant for lifecycle callbacks
+                        false, // RFC-HAL-268: Not relevant for lifecycle callbacks
                     );
                     node.widget.on_gesture_cancel(&mut cx, *kind);
                     tracing::debug!(
@@ -1735,6 +1759,7 @@ impl EventRouter {
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                         None, // RFC-HAL-021 Stage 2.5: Animation optional
                         false, // Capture not relevant for projected actions
+                        false, // RFC-HAL-268: Not relevant for projected actions
                     );
 
                     match action {
@@ -1780,6 +1805,7 @@ impl EventRouter {
                     None,  // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                     None,  // RFC-HAL-021 Stage 2.5: Animation optional
                     false, // Capture not relevant for projected actions
+                    false, // RFC-HAL-268: Not relevant for projected actions
                 );
 
                 // INV-NO-IMPLICIT-REALIZE-1: handle_projected_action must not trigger realization
@@ -1896,6 +1922,7 @@ impl EventRouter {
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                         None, // RFC-HAL-021 Stage 2.5: Animation not needed for blur
                         false, // Capture not relevant for lifecycle callbacks
+                        false, // RFC-HAL-268: Not relevant for lifecycle callbacks
                     );
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
@@ -1918,6 +1945,7 @@ impl EventRouter {
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                         None, // RFC-HAL-021 Stage 2.5: Animation not needed for focus
                         false, // Capture not relevant for lifecycle callbacks
+                        false, // RFC-HAL-268: Not relevant for lifecycle callbacks
                     );
                     node.widget.on_focus(&mut cx);
                     tracing::debug!(
@@ -1982,6 +2010,7 @@ impl EventRouter {
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                         None, // RFC-HAL-021 Stage 2.5: Animation not needed for blur
                         false, // Capture not relevant for lifecycle callbacks
+                        false, // RFC-HAL-268: Not relevant for lifecycle callbacks
                     );
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
@@ -2566,6 +2595,7 @@ impl EventRouter {
                 None,  // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                 None,  // RFC-HAL-021 Stage 2.5: Animation optional
                 false, // Capture not relevant for lifecycle callbacks
+                false, // RFC-HAL-268: Not relevant for lifecycle callbacks
             );
             node.widget.on_keyboard_activate(&mut cx);
             tracing::debug!(
@@ -2757,6 +2787,7 @@ impl EventRouter {
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                         anim_for_leave,
                         false, // Capture not relevant for lifecycle callbacks
+                        false, // RFC-HAL-268: Not relevant for lifecycle callbacks
                     );
                     node.widget.on_hover_leave(&mut cx);
                     tracing::debug!(
@@ -2782,6 +2813,7 @@ impl EventRouter {
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                         animation, // Remaining animation (or None if consumed by on_hover_leave)
                         false, // Capture not relevant for lifecycle callbacks
+                        false, // RFC-HAL-268: Not relevant for lifecycle callbacks
                     );
                     node.widget.on_hover_enter(&mut cx);
                     tracing::debug!(
@@ -3619,6 +3651,33 @@ impl EventRouter {
                 // Update current modifiers state for pointer events
                 self.current_modifiers = modifiers;
 
+                // RFC-HAL-268: Double-tap Ctrl detection
+                if key_code == KeyCode::Control && !repeat {
+                    match self.ctrl_double_tap {
+                        CtrlDoubleTapState::WaitingSecondPress(t)
+                            if t.elapsed() < std::time::Duration::from_millis(300) =>
+                        {
+                            self.ctrl_double_tap = CtrlDoubleTapState::Active;
+                        }
+                        _ => {
+                            // First press or timeout — reset (will transition on release)
+                            self.ctrl_double_tap = CtrlDoubleTapState::Idle;
+                        }
+                    }
+                }
+                // Any non-modifier key aborts waiting state
+                if !matches!(
+                    key_code,
+                    KeyCode::Control | KeyCode::Shift | KeyCode::Alt | KeyCode::Meta
+                ) {
+                    if matches!(
+                        self.ctrl_double_tap,
+                        CtrlDoubleTapState::WaitingSecondPress(_)
+                    ) {
+                        self.ctrl_double_tap = CtrlDoubleTapState::Idle;
+                    }
+                }
+
                 // ===== PHASE 1: PreHitTest =====
                 self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
                 self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
@@ -3907,6 +3966,25 @@ impl EventRouter {
 
                 // Update current modifiers state for pointer events
                 self.current_modifiers = modifiers;
+
+                // RFC-HAL-268: Double-tap Ctrl detection
+                if key_code == KeyCode::Control {
+                    match self.ctrl_double_tap {
+                        CtrlDoubleTapState::Active => {
+                            // Ctrl released while active — deactivate
+                            self.ctrl_double_tap = CtrlDoubleTapState::Idle;
+                        }
+                        CtrlDoubleTapState::Idle => {
+                            // First Ctrl release — start waiting for second press
+                            self.ctrl_double_tap =
+                                CtrlDoubleTapState::WaitingSecondPress(std::time::Instant::now());
+                        }
+                        CtrlDoubleTapState::WaitingSecondPress(_) => {
+                            // Released again while waiting — reset
+                            self.ctrl_double_tap = CtrlDoubleTapState::Idle;
+                        }
+                    }
+                }
 
                 // ===== PHASE 1: PreHitTest =====
                 self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);

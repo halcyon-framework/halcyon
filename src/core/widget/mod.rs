@@ -689,6 +689,8 @@ pub struct EventContext<'a> {
     /// Widgets set this during hover to show resize/text/pointer cursors.
     /// The event router collects the last request and applies it after dispatch.
     cursor_requested: Option<crate::core::event::CursorIcon>,
+    /// RFC-HAL-268: True when Ctrl was double-tapped and is held
+    ctrl_double_tap_active: bool,
 }
 
 impl<'a> EventContext<'a> {
@@ -700,6 +702,7 @@ impl<'a> EventContext<'a> {
         text_engine: Option<&'a mut dyn TextEngine>,
         animation: Option<crate::core::animation::AnimationContext<'a>>,
         has_pointer_capture: bool,
+        ctrl_double_tap_active: bool,
     ) -> Self {
         Self {
             widget_id,
@@ -729,6 +732,8 @@ impl<'a> EventContext<'a> {
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
             cursor_requested: None,
+            // RFC-HAL-268: Double-tap Ctrl state
+            ctrl_double_tap_active,
         }
     }
 
@@ -776,6 +781,8 @@ impl<'a> EventContext<'a> {
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
             cursor_requested: None,
+            // RFC-HAL-268: Not propagated through fused path
+            ctrl_double_tap_active: false,
         }
     }
 
@@ -835,6 +842,11 @@ impl<'a> EventContext<'a> {
     /// Scrollbar drag establishes capture (via capture_pointer()). Wheel scroll does not.
     pub fn has_pointer_capture(&self) -> bool {
         self.has_pointer_capture
+    }
+
+    /// RFC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)
+    pub fn ctrl_double_tap_active(&self) -> bool {
+        self.ctrl_double_tap_active
     }
 
     // ========================================================================

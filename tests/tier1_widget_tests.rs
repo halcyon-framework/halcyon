@@ -244,6 +244,7 @@ fn test_button_state_machine() {
         None,  // INV-TEXT-GEOM-PHASE: No text engine in test
         None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
         false, // has_pointer_capture
+        false, // RFC-HAL-268: Not relevant for tests
     );
     let down_event = Event::Pointer(PointerEvent {
         id: PointerId::MOUSE,
@@ -268,6 +269,7 @@ fn test_button_state_machine() {
         None,  // INV-TEXT-GEOM-PHASE: No text engine in test
         None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
         false, // has_pointer_capture
+        false, // RFC-HAL-268: Not relevant for tests
     );
     let up_event = Event::Pointer(PointerEvent {
         id: PointerId::MOUSE,

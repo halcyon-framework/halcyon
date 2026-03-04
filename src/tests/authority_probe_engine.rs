@@ -317,6 +317,7 @@ fn test_intent_emission_in_event() {
         None,
         None,
         false,
+        false, // RFC-HAL-268: Not relevant for tests
     );
 
     // Create pointer down event
@@ -386,6 +387,7 @@ fn test_deferred_mutation() {
             None,
             None,
             false,
+            false, // RFC-HAL-268: Not relevant for tests
         );
 
         let event = Event::Pointer(PointerEvent {
@@ -564,6 +566,7 @@ fn test_full_phase_sequence() {
             None,
             None,
             false,
+            false, // RFC-HAL-268: Not relevant for tests
         );
 
         let event = Event::Pointer(PointerEvent {
@@ -761,6 +764,7 @@ fn test_multiple_intents_in_frame() {
             None,
             None,
             false,
+            false, // RFC-HAL-268: Not relevant for tests
         );
 
         let event = Event::Pointer(PointerEvent {
@@ -841,6 +845,7 @@ fn test_intent_best_effort_owner_removed() {
             None,
             None,
             false,
+            false, // RFC-HAL-268: Not relevant for tests
         );
 
         let event = Event::Pointer(PointerEvent {
@@ -1239,6 +1244,7 @@ fn test_emit_intent_returns_false_when_no_authority() {
         None,
         None,
         false,
+        false, // RFC-HAL-268: Not relevant for tests
     );
 
     let event = Event::Pointer(PointerEvent {
