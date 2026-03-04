@@ -76,8 +76,11 @@ impl Widget for Label {
         let final_width = width.clamp(constraints.min_width, constraints.max_width);
         let final_height = height.clamp(constraints.min_height, constraints.max_height);
 
-        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
-        LayoutResult::fit(Size::new(final_width, final_height))
+        // PM-005: Report natural text extent as content_size so ScrollArea
+        // can detect horizontal overflow even when rendered size is clamped.
+        let constrained = Size::new(final_width, final_height);
+        let natural = Size::new(width, height);
+        LayoutResult::new(constrained, natural)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

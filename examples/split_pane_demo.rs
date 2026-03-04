@@ -130,7 +130,11 @@ impl Screen for SplitPaneDemoScreen {
                 i as i16,
             );
         }
-        replace_widget!(tree, bottom_left_scroll, ScrollArea::new(bottom_left_col));
+        replace_widget!(
+            tree,
+            bottom_left_scroll,
+            ScrollArea::new(bottom_left_col).enable_horizontal_scrollbar(true)
+        );
 
         // Replace vertical split with correct child NodeIds
         replace_widget!(
