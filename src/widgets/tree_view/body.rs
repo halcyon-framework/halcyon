@@ -961,6 +961,10 @@ impl Widget for TreeViewBody {
         self.id
     }
 
+    fn needs_viewport_constraint(&self) -> bool {
+        true
+    }
+
     fn debug_type_name(&self) -> &'static str {
         "TreeViewBody"
     }
