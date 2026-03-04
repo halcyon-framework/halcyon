@@ -1285,38 +1285,6 @@ impl Widget for ScrollArea {
             let offset = self.state.logical_offset;
             self.smooth.set_target_offset((offset.x, offset.y));
 
-            // RFC-HAL-268: Proximity scroll — frame-driven offset update
-            // INV-PROX-SCROLL-1: px/sec × dt, never event-driven
-            if self.proximity.active {
-                let now = std::time::Instant::now();
-                let dt = now.duration_since(self.proximity.last_tick).as_secs_f32();
-                self.proximity.last_tick = now;
-
-                // Clamp dt to avoid jumps after stalls
-                let dt = dt.min(0.1);
-
-                let viewport = (container_size.width, container_size.height);
-                let (speed_x, speed_y) =
-                    self.compute_proximity_speed(self.proximity.cursor_pos, viewport);
-                let dx = speed_x * dt;
-                let dy = speed_y * dt;
-
-                if dx.abs() > 0.01 || dy.abs() > 0.01 {
-                    let current = self.state.logical_offset;
-                    let max_x = (self.state.content_extent.width
-                        - self.state.viewport_extent.width)
-                        .max(0.0);
-                    let max_y = (self.state.content_extent.height
-                        - self.state.viewport_extent.height)
-                        .max(0.0);
-                    let new_x = (current.x + dx).clamp(0.0, max_x);
-                    let new_y = (current.y + dy).clamp(0.0, max_y);
-                    self.state.logical_offset.x = new_x;
-                    self.state.logical_offset.y = new_y;
-                    self.smooth.set_target_offset((new_x, new_y));
-                }
-            }
-
             // RFC-HAL-086 Stage 10: Cancel active drags when content size ACTUALLY changes.
             // During drag, we capture track geometry at mouse-down. If content changes
             // (items added/removed), the captured geometry becomes stale.
@@ -1552,22 +1520,80 @@ impl Widget for ScrollArea {
                     }
                 }
 
+                // RFC-HAL-268: Proximity scroll — runs in all phases (Target + Bubble)
+                if let PointerEventKind::Move = pe.kind {
+                    if !cx.has_pointer_capture() {
+                        let source = self
+                            .check_proximity_activation(&pe.modifiers, cx.ctrl_double_tap_active());
+                        #[cfg(debug_assertions)]
+                        if source != ProximityScrollSource::None {
+                            eprintln!(
+                                "[PROX] phase={:?} source={:?} active={} mods=ctrl:{} alt:{} meta:{} dbl_tap={} pos=({:.0},{:.0})",
+                                phase,
+                                source,
+                                self.proximity.active,
+                                pe.modifiers.ctrl,
+                                pe.modifiers.alt,
+                                pe.modifiers.meta,
+                                cx.ctrl_double_tap_active(),
+                                pe.local_pos.0,
+                                pe.local_pos.1,
+                            );
+                        }
+                        if source != ProximityScrollSource::None {
+                            if !self.proximity.active {
+                                self.proximity.active = true;
+                                self.proximity.source = source;
+                                self.proximity.last_tick = std::time::Instant::now();
+                                self.smooth.set_force_animate(true);
+                            }
+                            self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
+                        } else if self.proximity.active
+                            && matches!(
+                                self.proximity.source,
+                                ProximityScrollSource::CtrlDoubleTap
+                                    | ProximityScrollSource::ModifierCombo
+                            )
+                        {
+                            self.deactivate_proximity_scroll();
+                        }
+                    }
+                    // Update cursor pos even during active middle-mouse proximity
+                    if self.proximity.active
+                        && self.proximity.source == ProximityScrollSource::MiddleMouse
+                    {
+                        self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
+                    }
+                }
+
+                // RFC-HAL-268: Middle mouse proximity scroll — runs in all phases
+                if let PointerEventKind::Down = pe.kind {
+                    if pe.button == Some(crate::core::event::PointerButton::Auxiliary)
+                        && !cx.has_pointer_capture()
+                        && !self.proximity.active
+                    {
+                        self.proximity.active = true;
+                        self.proximity.source = ProximityScrollSource::MiddleMouse;
+                        self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
+                        self.proximity.last_tick = std::time::Instant::now();
+                        self.smooth.set_force_animate(true);
+                        return true;
+                    }
+                }
+                if let PointerEventKind::Up = pe.kind {
+                    if pe.button == Some(crate::core::event::PointerButton::Auxiliary)
+                        && self.proximity.active
+                        && self.proximity.source == ProximityScrollSource::MiddleMouse
+                    {
+                        self.deactivate_proximity_scroll();
+                        return true;
+                    }
+                }
+
                 // RFC-HAL-086 Stage 8: Handle scrollbar clicks in Target phase
                 // (SceneNode::ScrollbarV/H makes ScrollArea the hit target when clicking scrollbars)
                 if phase == EventPhase::Target {
                     if let PointerEventKind::Down = pe.kind {
-                        // RFC-HAL-268: Middle mouse activates proximity scroll
-                        if pe.button == Some(crate::core::event::PointerButton::Auxiliary)
-                            && !cx.has_pointer_capture()
-                        {
-                            self.proximity.active = true;
-                            self.proximity.source = ProximityScrollSource::MiddleMouse;
-                            self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
-                            self.proximity.last_tick = std::time::Instant::now();
-                            self.smooth.set_force_animate(true);
-                            return true;
-                        }
-
                         #[cfg(debug_assertions)]
                         tracing::debug!(
                             "[SCROLLAREA] Target phase Down: calling handle_scrollbar_down"
@@ -1578,16 +1604,6 @@ impl Widget for ScrollArea {
                                 "[SCROLLAREA] handle_scrollbar_down returned true, v_drag={}",
                                 self.scrollbar_v.dragging
                             );
-                            return true;
-                        }
-                    }
-                    // RFC-HAL-268: Middle mouse release deactivates proximity scroll
-                    if let PointerEventKind::Up = pe.kind {
-                        if pe.button == Some(crate::core::event::PointerButton::Auxiliary)
-                            && self.proximity.active
-                            && self.proximity.source == ProximityScrollSource::MiddleMouse
-                        {
-                            self.deactivate_proximity_scroll();
                             return true;
                         }
                     }
@@ -1735,33 +1751,6 @@ impl Widget for ScrollArea {
                         // INV-HOVER-FORWARD-STABLE: ScrollArea processes first, then bubbles.
                         self.update_scrollbar_hover(pe);
 
-                        // RFC-HAL-268: Proximity scroll activation (modifier-based)
-                        // INV-PROX-SCROLL-4: Blocked during pointer capture
-                        if !cx.has_pointer_capture() {
-                            let source = self.check_proximity_activation(
-                                &pe.modifiers,
-                                cx.ctrl_double_tap_active(),
-                            );
-                            if source != ProximityScrollSource::None {
-                                if !self.proximity.active {
-                                    self.proximity.active = true;
-                                    self.proximity.source = source;
-                                    self.proximity.last_tick = std::time::Instant::now();
-                                    self.smooth.set_force_animate(true);
-                                }
-                                self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
-                            } else if self.proximity.active
-                                && matches!(
-                                    self.proximity.source,
-                                    ProximityScrollSource::CtrlDoubleTap
-                                        | ProximityScrollSource::ModifierCombo
-                                )
-                            {
-                                // Modifier released — deactivate
-                                self.deactivate_proximity_scroll();
-                            }
-                        }
-
                         false // Allow bubble to parent for separator hover.
                     }
                     _ => false,
@@ -1773,6 +1762,50 @@ impl Widget for ScrollArea {
 
     fn id(&self) -> WidgetInternalId {
         self.id
+    }
+
+    fn update(&mut self, dt: f32) {
+        // RFC-HAL-268: Proximity scroll — frame-driven offset update
+        // INV-PROX-SCROLL-1: px/sec × dt, never event-driven
+        // Runs in update() (not layout()) because layout may be skipped by the dirty cache.
+        if self.proximity.active {
+            let dt = dt.min(0.1);
+            let viewport = (
+                self.state.viewport_extent.width,
+                self.state.viewport_extent.height,
+            );
+            let (speed_x, speed_y) =
+                self.compute_proximity_speed(self.proximity.cursor_pos, viewport);
+            let dx = speed_x * dt;
+            let dy = speed_y * dt;
+
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[PROX-UPDATE] dt={:.4} cursor=({:.0},{:.0}) viewport=({:.0},{:.0}) speed=({:.1},{:.1}) dx={:.2} dy={:.2}",
+                dt,
+                self.proximity.cursor_pos.0,
+                self.proximity.cursor_pos.1,
+                viewport.0,
+                viewport.1,
+                speed_x,
+                speed_y,
+                dx,
+                dy,
+            );
+
+            if dx.abs() > 0.01 || dy.abs() > 0.01 {
+                let current = self.state.logical_offset;
+                let max_x =
+                    (self.state.content_extent.width - self.state.viewport_extent.width).max(0.0);
+                let max_y =
+                    (self.state.content_extent.height - self.state.viewport_extent.height).max(0.0);
+                let new_x = (current.x + dx).clamp(0.0, max_x);
+                let new_y = (current.y + dy).clamp(0.0, max_y);
+                self.state.logical_offset.x = new_x;
+                self.state.logical_offset.y = new_y;
+                self.smooth.set_target_offset((new_x, new_y));
+            }
+        }
     }
 
     fn hit_testable(&self) -> bool {
