@@ -619,6 +619,79 @@ impl<'a> PaintContext<'a> {
         let interpolated = self.interpolated_rects.get(&widget_id).copied();
         interpolated.unwrap_or(authoritative_rect)
     }
+
+    /// RFC-R-013-v2: Emit a drop shadow behind a rect/rounded rect.
+    /// Shadow is drawn at z_index - 1 (below the shape).
+    pub fn paint_drop_shadow(
+        &mut self,
+        shape_rect: RectF,
+        shape_radius: f32,
+        offset: (f32, f32),
+        blur_radius: f32,
+        color: crate::core::paint::Color,
+    ) {
+        use crate::core::paint::ShadowMode;
+        // z_index 1 = below typical widget content (z=2+)
+        self.scene.push_shadow(
+            shape_rect,
+            shape_radius,
+            ShadowMode::Drop,
+            offset,
+            0.0,
+            blur_radius,
+            color,
+            1,
+            None,
+        );
+    }
+
+    /// RFC-R-013-v2: Emit a drop shadow with spread.
+    pub fn paint_drop_shadow_spread(
+        &mut self,
+        shape_rect: RectF,
+        shape_radius: f32,
+        offset: (f32, f32),
+        spread: f32,
+        blur_radius: f32,
+        color: crate::core::paint::Color,
+        z_index: crate::core::paint::ZIndex,
+    ) {
+        use crate::core::paint::ShadowMode;
+        self.scene.push_shadow(
+            shape_rect,
+            shape_radius,
+            ShadowMode::Drop,
+            offset,
+            spread,
+            blur_radius,
+            color,
+            z_index,
+            None,
+        );
+    }
+
+    /// RFC-R-013-v2: Emit an inner shadow inside a rect.
+    pub fn paint_inner_shadow(
+        &mut self,
+        shape_rect: RectF,
+        shape_radius: f32,
+        blur_radius: f32,
+        color: crate::core::paint::Color,
+        z_index: crate::core::paint::ZIndex,
+    ) {
+        use crate::core::paint::ShadowMode;
+        self.scene.push_shadow(
+            shape_rect,
+            shape_radius,
+            ShadowMode::Inner,
+            (0.0, 0.0),
+            0.0,
+            blur_radius,
+            color,
+            z_index,
+            None,
+        );
+    }
 }
 
 /// Context provided during event handling (RFC-HAL-009)

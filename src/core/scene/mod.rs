@@ -444,17 +444,8 @@ pub const LAYER_OVERLAY: ZIndex = 1000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SceneNodeId(pub usize);
 
-/// RFC-R-013-v2: Shadow rendering mode
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ShadowMode {
-    /// Gaussian falloff outside shape boundary (drop shadow)
-    Drop = 0,
-    /// Gaussian falloff inside shape boundary (inner shadow)
-    Inner = 1,
-    /// Gaussian band at fixed distance from shape boundary (focus ring)
-    Ring = 2,
-}
+/// RFC-R-013-v2: Re-export ShadowMode from paint module
+pub use crate::core::paint::ShadowMode;
 
 /// Scene graph node types
 #[derive(Debug, Clone)]
@@ -1965,6 +1956,35 @@ impl SceneBuilder {
         );
     }
 
+    /// RFC-R-013-v2: Push a shadow node.
+    #[track_caller]
+    pub fn push_shadow(
+        &mut self,
+        shape_rect: RectF,
+        shape_radius: f32,
+        mode: ShadowMode,
+        offset: (f32, f32),
+        spread: f32,
+        blur_radius: f32,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+        self.nodes.push(SceneNode::Shadow(ShadowNode {
+            shape_rect,
+            shape_radius,
+            mode,
+            offset,
+            spread,
+            blur_radius,
+            color,
+            z_index,
+            key,
+        }));
+    }
+
     /// DEBUG: Print per-frame primitive counts and callsites.
     /// Call this before build() to see what was pushed this frame.
     #[cfg(debug_assertions)]
@@ -2203,6 +2223,31 @@ impl PaintSink for SceneBuilder {
             color.into(),
             border_width,
             radius,
+            z_index,
+            key,
+        );
+    }
+
+    fn push_shadow(
+        &mut self,
+        shape_rect: RectF,
+        shape_radius: f32,
+        mode: paint::ShadowMode,
+        offset: (f32, f32),
+        spread: f32,
+        blur_radius: f32,
+        color: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_shadow(
+            shape_rect,
+            shape_radius,
+            mode,
+            offset,
+            spread,
+            blur_radius,
+            color.into(),
             z_index,
             key,
         );

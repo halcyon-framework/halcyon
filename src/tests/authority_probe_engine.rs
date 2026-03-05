@@ -153,6 +153,20 @@ impl PaintSink for VoidPaintSink {
     ) {
     }
 
+    fn push_shadow(
+        &mut self,
+        _shape_rect: RectF,
+        _shape_radius: f32,
+        _mode: crate::core::paint::ShadowMode,
+        _offset: (f32, f32),
+        _spread: f32,
+        _blur_radius: f32,
+        _color: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
     fn push_text_with_backgrounds(
         &mut self,
         _run: &GlyphRun,

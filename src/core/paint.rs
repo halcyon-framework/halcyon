@@ -245,6 +245,23 @@ pub const LAYER_SCROLLBAR: ZIndex = 7;
 pub const LAYER_OVERLAY: ZIndex = 1000;
 
 // ============================================================================
+// SHADOW MODE (owned by paint, not scene)
+// ============================================================================
+
+/// RFC-R-013-v2: Shadow rendering mode (paint-layer definition).
+/// Used by widgets to specify shadow type when calling push_shadow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ShadowMode {
+    /// Gaussian falloff outside shape boundary (drop shadow)
+    Drop = 0,
+    /// Gaussian falloff inside shape boundary (inner shadow)
+    Inner = 1,
+    /// Gaussian band at fixed distance from shape boundary (focus ring)
+    Ring = 2,
+}
+
+// ============================================================================
 // PAINT SINK TRAIT
 // ============================================================================
 
@@ -319,6 +336,20 @@ pub trait PaintSink {
         color: Color,
         border_width: f32,
         corners: RoundedCorners,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
+    /// RFC-R-013-v2: Push an analytical shadow effect.
+    fn push_shadow(
+        &mut self,
+        shape_rect: RectF,
+        shape_radius: f32,
+        mode: ShadowMode,
+        offset: (f32, f32),
+        spread: f32,
+        blur_radius: f32,
+        color: Color,
         z_index: ZIndex,
         key: Option<SceneNodeKey>,
     );
