@@ -132,8 +132,14 @@ impl Window {
             crate::core::event::CursorIcon::NotAllowed => WinitCursor::NotAllowed,
             crate::core::event::CursorIcon::Crosshair => WinitCursor::Crosshair,
             crate::core::event::CursorIcon::Wait => WinitCursor::Wait,
+            crate::core::event::CursorIcon::Hidden => WinitCursor::Default, // unreachable in practice
         };
         self.winit_window.set_cursor(winit_cursor);
+    }
+
+    /// RFC-HAL-268: Show or hide the OS cursor.
+    pub fn set_cursor_visible(&self, visible: bool) {
+        self.winit_window.set_cursor_visible(visible);
     }
 }
 

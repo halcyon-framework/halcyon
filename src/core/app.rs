@@ -5074,7 +5074,12 @@ impl App {
                                 let cursor = event_router
                                     .take_requested_cursor()
                                     .unwrap_or(crate::core::event::CursorIcon::Default);
-                                window.set_cursor(crate::core::event::cursor_to_winit(cursor));
+                                if cursor == crate::core::event::CursorIcon::Hidden {
+                                    window.set_cursor_visible(false);
+                                } else {
+                                    window.set_cursor_visible(true);
+                                    window.set_cursor(crate::core::event::cursor_to_winit(cursor));
+                                }
 
                                 // Process navigation commands
                                 app_root.process_nav_queue();

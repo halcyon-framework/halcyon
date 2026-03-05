@@ -306,6 +306,8 @@ pub enum CursorIcon {
     Crosshair,
     /// Wait / busy
     Wait,
+    /// RFC-HAL-268: Hide cursor entirely (proximity scroll, drawing tools, etc.)
+    Hidden,
 }
 
 /// Convert Halcyon CursorIcon to winit CursorIcon.
@@ -324,6 +326,7 @@ pub fn cursor_to_winit(cursor: CursorIcon) -> winit::window::CursorIcon {
         CursorIcon::NotAllowed => winit::window::CursorIcon::NotAllowed,
         CursorIcon::Crosshair => winit::window::CursorIcon::Crosshair,
         CursorIcon::Wait => winit::window::CursorIcon::Wait,
+        CursorIcon::Hidden => winit::window::CursorIcon::Default, // unreachable in practice
     }
 }
 

@@ -1548,6 +1548,7 @@ impl Widget for ScrollArea {
                             }
                             self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
                             self.apply_proximity_offset();
+                            cx.request_cursor(crate::core::event::CursorIcon::Hidden);
                         } else if self.proximity.active
                             && matches!(
                                 self.proximity.source,
@@ -1564,6 +1565,7 @@ impl Widget for ScrollArea {
                     {
                         self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
                         self.apply_proximity_offset();
+                        cx.request_cursor(crate::core::event::CursorIcon::Hidden);
                     }
                 }
 
