@@ -1067,13 +1067,23 @@ impl ScrollArea {
         let cw = self.state.content_extent.width;
         let ch = self.state.content_extent.height;
 
-        let ratio_x = if vw > 0.0 { cw / vw } else { 0.0 };
-        let ratio_y = if vh > 0.0 { ch / vh } else { 0.0 };
+        // Cap ratio so large content doesn't cause teleportation.
+        // Max ratio 8: 100px mouse displacement = 800px content scroll (~1.5 viewports).
+        const MAX_RATIO: f32 = 8.0;
+        let ratio_x = if vw > 0.0 {
+            (cw / vw).min(MAX_RATIO)
+        } else {
+            0.0
+        };
+        let ratio_y = if vh > 0.0 {
+            (ch / vh).min(MAX_RATIO)
+        } else {
+            0.0
+        };
 
         let new_x = self.proximity.scroll_origin.0 + dx * ratio_x;
         let new_y = self.proximity.scroll_origin.1 + dy * ratio_y;
 
-        // Clamp to valid range
         let max_x = (cw - vw).max(0.0);
         let max_y = (ch - vh).max(0.0);
         let clamped_x = new_x.clamp(0.0, max_x);
@@ -1081,14 +1091,16 @@ impl ScrollArea {
 
         self.state.logical_offset.x = clamped_x;
         self.state.logical_offset.y = clamped_y;
-        // Zero-lag: set both target and visual instantly
-        self.smooth.jump_to_offset((clamped_x, clamped_y));
+        // Smooth convergence via DRAG_LERP (same path as scrollbar thumb drag)
+        self.smooth.set_target_offset((clamped_x, clamped_y));
     }
 
     /// RFC-HAL-268: Deactivate proximity scroll and clean up
     fn deactivate_proximity_scroll(&mut self) {
         self.proximity.active = false;
         self.proximity.source = ProximityScrollSource::None;
+        self.smooth.end_drag();
+        self.smooth.set_force_animate(false);
     }
 }
 
@@ -1531,6 +1543,8 @@ impl Widget for ScrollArea {
                                 self.proximity.anchor = (pe.local_pos.0, pe.local_pos.1);
                                 self.proximity.scroll_origin =
                                     (self.state.logical_offset.x, self.state.logical_offset.y);
+                                self.smooth.begin_drag();
+                                self.smooth.set_force_animate(true);
                             }
                             self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
                             self.apply_proximity_offset();
@@ -1565,6 +1579,8 @@ impl Widget for ScrollArea {
                         self.proximity.scroll_origin =
                             (self.state.logical_offset.x, self.state.logical_offset.y);
                         self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
+                        self.smooth.begin_drag();
+                        self.smooth.set_force_animate(true);
                         cx.capture_pointer(crate::core::event::PointerButton::Auxiliary);
                         return true;
                     }
