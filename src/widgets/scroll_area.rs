@@ -57,11 +57,13 @@ const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 struct ProximityScrollState {
     /// Whether proximity scrolling is currently active
     active: bool,
-    /// Last known cursor position in local (viewport) coordinates
+    /// Cursor position at moment of activation (local coords) — displacement anchor
+    anchor: (f32, f32),
+    /// Scroll offset at moment of activation — for future peek/return mode
+    scroll_origin: (f32, f32),
+    /// Last known cursor position in local coordinates
     cursor_pos: (f32, f32),
-    /// Timestamp of last frame update for dt computation
-    last_tick: std::time::Instant,
-    /// Activation source (for correct deactivation logic)
+    /// Activation source
     source: ProximityScrollSource,
 }
 
@@ -77,8 +79,9 @@ impl Default for ProximityScrollState {
     fn default() -> Self {
         Self {
             active: false,
+            anchor: (0.0, 0.0),
+            scroll_origin: (0.0, 0.0),
             cursor_pos: (0.0, 0.0),
-            last_tick: std::time::Instant::now(),
             source: ProximityScrollSource::None,
         }
     }
@@ -1053,43 +1056,39 @@ impl ScrollArea {
         ProximityScrollSource::None
     }
 
-    /// RFC-HAL-268: Compute proximity scroll speed from cursor position.
-    /// Returns (speed_x, speed_y) in pixels per second.
-    fn compute_proximity_speed(&self, cursor: (f32, f32), viewport: (f32, f32)) -> (f32, f32) {
-        const DEAD_ZONE: f32 = 0.35; // 35% of half-extent from center
-        const MAX_SPEED: f32 = 800.0; // pixels per second at edge
-        const EASE_POWER: f32 = 2.0; // quadratic
+    /// RFC-HAL-268: Apply positional scroll offset from cursor displacement.
+    /// Same ratio as scrollbar thumb drag: content/viewport.
+    fn apply_proximity_offset(&mut self) {
+        let dx = self.proximity.cursor_pos.0 - self.proximity.anchor.0;
+        let dy = self.proximity.cursor_pos.1 - self.proximity.anchor.1;
 
-        let compute_axis = |pos: f32, extent: f32| -> f32 {
-            if extent <= 0.0 {
-                return 0.0;
-            }
-            let center = extent / 2.0;
-            let half = extent / 2.0;
-            let d = (pos - center) / half; // normalized [-1, 1]
-            let abs_d = d.abs();
-            if abs_d < DEAD_ZONE {
-                return 0.0;
-            }
-            let remapped = (abs_d - DEAD_ZONE) / (1.0 - DEAD_ZONE); // [0, 1]
-            let eased = remapped.powf(EASE_POWER);
-            d.signum() * eased * MAX_SPEED
-        };
+        let vw = self.state.viewport_extent.width;
+        let vh = self.state.viewport_extent.height;
+        let cw = self.state.content_extent.width;
+        let ch = self.state.content_extent.height;
 
-        let speed_x = if self.enable_scrollbar_h {
-            compute_axis(cursor.0, viewport.0)
-        } else {
-            0.0
-        };
-        let speed_y = compute_axis(cursor.1, viewport.1);
-        (speed_x, speed_y)
+        let ratio_x = if vw > 0.0 { cw / vw } else { 0.0 };
+        let ratio_y = if vh > 0.0 { ch / vh } else { 0.0 };
+
+        let new_x = self.proximity.scroll_origin.0 + dx * ratio_x;
+        let new_y = self.proximity.scroll_origin.1 + dy * ratio_y;
+
+        // Clamp to valid range
+        let max_x = (cw - vw).max(0.0);
+        let max_y = (ch - vh).max(0.0);
+        let clamped_x = new_x.clamp(0.0, max_x);
+        let clamped_y = new_y.clamp(0.0, max_y);
+
+        self.state.logical_offset.x = clamped_x;
+        self.state.logical_offset.y = clamped_y;
+        // Zero-lag: set both target and visual instantly
+        self.smooth.jump_to_offset((clamped_x, clamped_y));
     }
 
     /// RFC-HAL-268: Deactivate proximity scroll and clean up
     fn deactivate_proximity_scroll(&mut self) {
         self.proximity.active = false;
         self.proximity.source = ProximityScrollSource::None;
-        self.smooth.set_force_animate(false);
     }
 }
 
@@ -1525,29 +1524,16 @@ impl Widget for ScrollArea {
                     if !cx.has_pointer_capture() {
                         let source = self
                             .check_proximity_activation(&pe.modifiers, cx.ctrl_double_tap_active());
-                        #[cfg(debug_assertions)]
-                        if source != ProximityScrollSource::None {
-                            eprintln!(
-                                "[PROX] phase={:?} source={:?} active={} mods=ctrl:{} alt:{} meta:{} dbl_tap={} pos=({:.0},{:.0})",
-                                phase,
-                                source,
-                                self.proximity.active,
-                                pe.modifiers.ctrl,
-                                pe.modifiers.alt,
-                                pe.modifiers.meta,
-                                cx.ctrl_double_tap_active(),
-                                pe.local_pos.0,
-                                pe.local_pos.1,
-                            );
-                        }
                         if source != ProximityScrollSource::None {
                             if !self.proximity.active {
                                 self.proximity.active = true;
                                 self.proximity.source = source;
-                                self.proximity.last_tick = std::time::Instant::now();
-                                self.smooth.set_force_animate(true);
+                                self.proximity.anchor = (pe.local_pos.0, pe.local_pos.1);
+                                self.proximity.scroll_origin =
+                                    (self.state.logical_offset.x, self.state.logical_offset.y);
                             }
                             self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
+                            self.apply_proximity_offset();
                         } else if self.proximity.active
                             && matches!(
                                 self.proximity.source,
@@ -1563,6 +1549,7 @@ impl Widget for ScrollArea {
                         && self.proximity.source == ProximityScrollSource::MiddleMouse
                     {
                         self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
+                        self.apply_proximity_offset();
                     }
                 }
 
@@ -1574,9 +1561,11 @@ impl Widget for ScrollArea {
                     {
                         self.proximity.active = true;
                         self.proximity.source = ProximityScrollSource::MiddleMouse;
+                        self.proximity.anchor = (pe.local_pos.0, pe.local_pos.1);
+                        self.proximity.scroll_origin =
+                            (self.state.logical_offset.x, self.state.logical_offset.y);
                         self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
-                        self.proximity.last_tick = std::time::Instant::now();
-                        self.smooth.set_force_animate(true);
+                        cx.capture_pointer(crate::core::event::PointerButton::Auxiliary);
                         return true;
                     }
                 }
@@ -1585,6 +1574,7 @@ impl Widget for ScrollArea {
                         && self.proximity.active
                         && self.proximity.source == ProximityScrollSource::MiddleMouse
                     {
+                        cx.release_pointer();
                         self.deactivate_proximity_scroll();
                         return true;
                     }
@@ -1764,47 +1754,16 @@ impl Widget for ScrollArea {
         self.id
     }
 
-    fn update(&mut self, dt: f32) {
-        // RFC-HAL-268: Proximity scroll — frame-driven offset update
-        // INV-PROX-SCROLL-1: px/sec × dt, never event-driven
-        // Runs in update() (not layout()) because layout may be skipped by the dirty cache.
-        if self.proximity.active {
-            let dt = dt.min(0.1);
-            let viewport = (
-                self.state.viewport_extent.width,
-                self.state.viewport_extent.height,
-            );
-            let (speed_x, speed_y) =
-                self.compute_proximity_speed(self.proximity.cursor_pos, viewport);
-            let dx = speed_x * dt;
-            let dy = speed_y * dt;
-
-            #[cfg(debug_assertions)]
-            eprintln!(
-                "[PROX-UPDATE] dt={:.4} cursor=({:.0},{:.0}) viewport=({:.0},{:.0}) speed=({:.1},{:.1}) dx={:.2} dy={:.2}",
-                dt,
-                self.proximity.cursor_pos.0,
-                self.proximity.cursor_pos.1,
-                viewport.0,
-                viewport.1,
-                speed_x,
-                speed_y,
-                dx,
-                dy,
-            );
-
-            if dx.abs() > 0.01 || dy.abs() > 0.01 {
-                let current = self.state.logical_offset;
-                let max_x =
-                    (self.state.content_extent.width - self.state.viewport_extent.width).max(0.0);
-                let max_y =
-                    (self.state.content_extent.height - self.state.viewport_extent.height).max(0.0);
-                let new_x = (current.x + dx).clamp(0.0, max_x);
-                let new_y = (current.y + dy).clamp(0.0, max_y);
-                self.state.logical_offset.x = new_x;
-                self.state.logical_offset.y = new_y;
-                self.smooth.set_target_offset((new_x, new_y));
-            }
+    fn on_hover_leave(&mut self, _cx: &mut EventContext) {
+        // RFC-HAL-268: Cursor left this ScrollArea — deactivate proximity scroll
+        // Only for modifier-activated modes (middle mouse has pointer capture)
+        if self.proximity.active
+            && matches!(
+                self.proximity.source,
+                ProximityScrollSource::CtrlDoubleTap | ProximityScrollSource::ModifierCombo
+            )
+        {
+            self.deactivate_proximity_scroll();
         }
     }
 
