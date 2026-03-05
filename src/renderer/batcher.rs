@@ -1627,6 +1627,10 @@ impl Batcher {
             SceneNode::ScrollbarV(_) | SceneNode::ScrollbarH(_) => {
                 // No rendering - these are hit-test markers only
             }
+            // RFC-R-013-v2 Stage 1: Shadow node present in scene graph, rendering not yet wired.
+            SceneNode::Shadow(_) => {
+                // No rendering in Stage 1 — data only
+            }
         }
     }
 

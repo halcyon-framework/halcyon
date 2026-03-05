@@ -58,6 +58,10 @@ const GLOBALS_UNIFORM_ALIGNMENT: u64 = 256;
 /// Each target's clips are padded to this alignment for dynamic offset binding.
 const PATH_CLIPS_SLAB_ALIGNMENT: u64 = 256;
 
+/// RFC-R-013-v2 Stage 2: Shadow shader source (not yet wired to a pipeline)
+#[allow(dead_code)]
+const SHADOW_SHADER_SRC: &str = include_str!("shaders/shadow.wgsl");
+
 /// RFC-HAL-081B: Per-target slot size for path clips slab buffer.
 /// 1024 bytes = 64 ClipRectUniforms (63 actual clips + 1 fullscreen).
 /// Must be a multiple of PATH_CLIPS_SLAB_ALIGNMENT.

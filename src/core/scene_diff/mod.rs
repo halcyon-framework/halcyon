@@ -346,6 +346,7 @@ fn extract_key(node: &SceneNode) -> Option<SceneNodeKey> {
         SceneNode::Path(n) => n.key,
         SceneNode::ScrollbarV(n) => n.key,
         SceneNode::ScrollbarH(n) => n.key,
+        SceneNode::Shadow(n) => n.key,
     }
 }
 

@@ -444,6 +444,18 @@ pub const LAYER_OVERLAY: ZIndex = 1000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SceneNodeId(pub usize);
 
+/// RFC-R-013-v2: Shadow rendering mode
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ShadowMode {
+    /// Gaussian falloff outside shape boundary (drop shadow)
+    Drop = 0,
+    /// Gaussian falloff inside shape boundary (inner shadow)
+    Inner = 1,
+    /// Gaussian band at fixed distance from shape boundary (focus ring)
+    Ring = 2,
+}
+
 /// Scene graph node types
 #[derive(Debug, Clone)]
 pub enum SceneNode {
@@ -481,6 +493,9 @@ pub enum SceneNode {
     ScrollbarV(ScrollbarVNode),
     /// Horizontal scrollbar track (overlay, does not scroll with content)
     ScrollbarH(ScrollbarHNode),
+    // RFC-R-013-v2: Analytical shadow pipeline
+    /// Drop shadow, inner shadow, or focus ring
+    Shadow(ShadowNode),
 }
 
 // ============================================================================
@@ -508,6 +523,7 @@ impl SceneNode {
             SceneNode::Path(n) => n.key,
             SceneNode::ScrollbarV(n) => n.key,
             SceneNode::ScrollbarH(n) => n.key,
+            SceneNode::Shadow(n) => n.key,
         }
     }
 
@@ -532,6 +548,7 @@ impl SceneNode {
             SceneNode::Path(_) => SceneNodeKind::Path,
             SceneNode::ScrollbarV(_) => SceneNodeKind::ScrollbarV,
             SceneNode::ScrollbarH(_) => SceneNodeKind::ScrollbarH,
+            SceneNode::Shadow(_) => SceneNodeKind::Shadow,
         }
     }
 }
@@ -772,6 +789,34 @@ pub struct ScrollbarHNode {
     pub owner_abs_rect: RectF,
     /// Widget ID of the owning ScrollArea
     pub widget_id: TreeWidgetId,
+    pub key: Option<SceneNodeKey>,
+}
+
+/// RFC-R-013-v2: Analytical shadow effect.
+///
+/// Single-pass fragment shader with rounded-rect SDF and Gaussian falloff.
+/// Supports drop shadows, inner shadows, and focus rings via `mode`.
+///
+/// `key == None` => ephemeral node, recreated every frame.
+#[derive(Debug, Clone)]
+pub struct ShadowNode {
+    /// Bounding rect of the casting shape (logical coordinates)
+    pub shape_rect: RectF,
+    /// Corner radius of the casting shape (0.0 for sharp corners)
+    pub shape_radius: f32,
+    /// Shadow mode: drop, inner, or ring
+    pub mode: ShadowMode,
+    /// Horizontal and vertical offset from shape center (logical pixels)
+    pub offset: (f32, f32),
+    /// Spread: positive expands shadow shape, negative contracts (logical pixels)
+    pub spread: f32,
+    /// Blur radius: Gaussian sigma controlling softness (logical pixels)
+    pub blur_radius: f32,
+    /// Shadow color (typically semi-transparent)
+    pub color: Color,
+    /// Z-index for draw ordering
+    pub z_index: ZIndex,
+    /// Optional scene node key for diffing
     pub key: Option<SceneNodeKey>,
 }
 

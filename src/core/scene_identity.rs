@@ -50,4 +50,5 @@ pub enum SceneNodeKind {
     Path = 13,
     ScrollbarV = 14,
     ScrollbarH = 15,
+    Shadow = 16,
 }
