@@ -3,7 +3,7 @@
 **RFC-R-018**
 **Pattern & Gradient Fill Engine v1**
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** Deferred — After gradient pipeline (R-012-v2)
 **Version:** 1.0
 
 **Depends On:**

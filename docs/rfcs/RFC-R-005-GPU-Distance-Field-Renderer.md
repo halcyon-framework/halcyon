@@ -1,7 +1,7 @@
 # **RFC-R-005 — GPU Distance Field Renderer (Vector SDF Pipeline v2)**
 
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** Retired — SDF functions inlined in shadow/gradient shaders per RFC-R-013-v2. Full SDF pipeline deferred indefinitely.
 **Version:** 1.0
 
 **Depends On:**

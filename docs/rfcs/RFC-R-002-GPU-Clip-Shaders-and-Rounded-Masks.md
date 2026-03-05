@@ -2,7 +2,7 @@
 
 **Author:** Daedalus
 **Date:** 2025-11-24
-**Status:** Design – Not Implemented
+**Status:** Retired — Superseded by RFC-R-020 (GPU Scissoring & Stencilless Clip Regions)
 **Scope:** GPU-level implementation of clip masks
 **Purpose:** Implement shader-side clipping and introduce GPU-fast rounded-rect masking for all clipped regions.
 

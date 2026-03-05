@@ -1,7 +1,7 @@
 # **RFC-R-008 — GPU Composition Graph v1 (Multi-Pass, Ordering, Subpass Fusion)**
 
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** Retired — No current consumer. Composition handled by existing scene graph and batcher.
 **Version:** 1.0
 
 **Depends On:**

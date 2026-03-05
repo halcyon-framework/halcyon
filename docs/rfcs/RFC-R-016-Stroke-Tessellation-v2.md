@@ -3,7 +3,7 @@
 **RFC-R-016**
 **Stroke Tessellation v2**
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** Deferred — After core visual polish (R-013-v2, R-012-v2, R-015-v2)
 **Version:** 1.0
 
 **Depends On:**

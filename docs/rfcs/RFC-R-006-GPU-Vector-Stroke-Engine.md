@@ -1,7 +1,7 @@
 # **RFC-R-006 — GPU Vector Stroke Engine (Analytic Thick Strokes v1)**
 
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** Retired — Stroke rendering handled by RFC-R-004 path pipeline tessellation. Dedicated stroke engine deferred indefinitely.
 **Version:** 1.0
 
 **Depends On:**

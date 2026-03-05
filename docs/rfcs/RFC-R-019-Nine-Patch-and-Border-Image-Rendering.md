@@ -3,7 +3,7 @@
 **RFC-R-019**
 **Nine-Patch & Border-Image Rendering (UI Skinning v1)**
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** Deferred — After theming system
 **Version:** 1.0
 
 **Depends On:**

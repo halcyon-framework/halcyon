@@ -1,7 +1,7 @@
 # **RFC-R-007 — GPU Blend Engine v1 (Linear-Light, Premultiplied, Correct Compositing)**
 
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** Retired — Premultiplied alpha blending sufficient for current needs. Advanced blend modes deferred indefinitely.
 **Version:** 1.0
 
 **Depends On:**

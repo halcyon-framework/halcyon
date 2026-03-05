@@ -1,6 +1,7 @@
-# RFC-HAL-268: Proximity Scroll (Edge-Driven Cursor Scrolling)
+# RFC-HAL-268: Proximity Scroll (Anchor-Displacement Cursor Scrolling)
 
-**Status:** Design Sketch
+**Status:** Active
+**Supersedes:** Original edge-proximity design (v1)
 **Layer:** Widget / Interaction
 **Applies To:** ScrollArea
 **Origin:** User request — convenience scrolling via cursor position

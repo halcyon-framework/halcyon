@@ -1,7 +1,7 @@
 # **RFC-R-010 — GPU Procedural Pattern Fills v1 (Checker, Stripe, Image-Tiled, Noise)**
 
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** Retired — No current consumer. Deferred indefinitely.
 **Version:** 1.0
 
 **Depends On:**

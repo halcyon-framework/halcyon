@@ -9,7 +9,7 @@ Both rewritten as final, production-grade Halcyon renderer RFCs.
 **RFC-R-011**
 **GPU Blend Modes & Composite Operators (Compositor v1)**
 **Author:** Halcyon Architect
-**Status:** Design – Not Implemented
+**Status:** Retired — Depends on R-007 which is retired. Advanced blend modes deferred indefinitely.
 **Version:** 1.0
 
 **Depends On:**
