@@ -5069,16 +5069,32 @@ impl App {
                                 }
 
                                 // INV-CURSOR-EPHEMERAL: Apply cursor request from widgets.
-                                // If a widget requested a cursor during event dispatch, apply it.
-                                // If no cursor was requested, reset to default.
-                                let cursor = event_router
-                                    .take_requested_cursor()
-                                    .unwrap_or(crate::core::event::CursorIcon::Default);
-                                if cursor == crate::core::event::CursorIcon::Hidden {
-                                    window.set_cursor_visible(false);
-                                } else {
-                                    window.set_cursor_visible(true);
+                                // RFC-HAL-268: Sticky cursor-hidden state — Hidden persists across
+                                // events that don't explicitly request a cursor.
+                                let explicit_request = event_router.take_requested_cursor();
+
+                                if let Some(crate::core::event::CursorIcon::Hidden) = explicit_request {
+                                    // Widget explicitly requested hidden — set sticky
+                                    if !event_router.cursor_hidden_sticky {
+                                        window.set_cursor_visible(false);
+                                        event_router.cursor_hidden_sticky = true;
+                                    }
+                                } else if let Some(cursor) = explicit_request {
+                                    // Widget explicitly requested a visible cursor — clear sticky
+                                    if event_router.cursor_hidden_sticky {
+                                        window.set_cursor_visible(true);
+                                        event_router.cursor_hidden_sticky = false;
+                                    }
                                     window.set_cursor(crate::core::event::cursor_to_winit(cursor));
+                                } else {
+                                    // No explicit request this event
+                                    if !event_router.cursor_hidden_sticky {
+                                        // Normal: apply default cursor
+                                        window.set_cursor(crate::core::event::cursor_to_winit(
+                                            crate::core::event::CursorIcon::Default,
+                                        ));
+                                    }
+                                    // If sticky hidden: do nothing, cursor stays hidden
                                 }
 
                                 // Process navigation commands

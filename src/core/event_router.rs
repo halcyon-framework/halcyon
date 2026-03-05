@@ -97,6 +97,9 @@ pub struct EventRouter {
     current_phase: Cell<Option<InputPipelinePhase>>,
     /// RFC-HAL-268: Double-tap Ctrl state machine for proximity scroll
     ctrl_double_tap: CtrlDoubleTapState,
+    /// RFC-HAL-268: Sticky cursor-hidden state for proximity scroll.
+    /// When true, cursor stays hidden across events that don't explicitly request a cursor.
+    pub(crate) cursor_hidden_sticky: bool,
 }
 
 impl EventRouter {
@@ -116,6 +119,8 @@ impl EventRouter {
             current_phase: Cell::new(None),
             // RFC-HAL-268: No double-tap activity
             ctrl_double_tap: CtrlDoubleTapState::Idle,
+            // RFC-HAL-268: Cursor not hidden initially
+            cursor_hidden_sticky: false,
         }
     }
 

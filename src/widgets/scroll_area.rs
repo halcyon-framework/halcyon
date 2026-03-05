@@ -1533,39 +1533,46 @@ impl Widget for ScrollArea {
 
                 // RFC-HAL-268: Proximity scroll — runs in all phases (Target + Bubble)
                 if let PointerEventKind::Move = pe.kind {
-                    if !cx.has_pointer_capture() {
-                        let source = self
-                            .check_proximity_activation(&pe.modifiers, cx.ctrl_double_tap_active());
-                        if source != ProximityScrollSource::None {
-                            if !self.proximity.active {
-                                self.proximity.active = true;
-                                self.proximity.source = source;
-                                self.proximity.anchor = (pe.local_pos.0, pe.local_pos.1);
-                                self.proximity.scroll_origin =
-                                    (self.state.logical_offset.x, self.state.logical_offset.y);
-                                self.smooth.begin_drag();
-                                self.smooth.set_force_animate(true);
-                            }
-                            self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
-                            self.apply_proximity_offset();
-                            cx.request_cursor(crate::core::event::CursorIcon::Hidden);
-                        } else if self.proximity.active
-                            && matches!(
-                                self.proximity.source,
-                                ProximityScrollSource::CtrlDoubleTap
-                                    | ProximityScrollSource::ModifierCombo
-                            )
-                        {
-                            self.deactivate_proximity_scroll();
-                        }
-                    }
-                    // Update cursor pos even during active middle-mouse proximity
-                    if self.proximity.active
-                        && self.proximity.source == ProximityScrollSource::MiddleMouse
-                    {
+                    // Active proximity scroll: update position and check deactivation
+                    if self.proximity.active {
                         self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
                         self.apply_proximity_offset();
                         cx.request_cursor(crate::core::event::CursorIcon::Hidden);
+
+                        // Check modifier release for modifier-activated modes
+                        if matches!(
+                            self.proximity.source,
+                            ProximityScrollSource::CtrlDoubleTap
+                                | ProximityScrollSource::ModifierCombo
+                        ) {
+                            let source = self.check_proximity_activation(
+                                &pe.modifiers,
+                                cx.ctrl_double_tap_active(),
+                            );
+                            if source == ProximityScrollSource::None {
+                                // Modifiers released — deactivate
+                                cx.request_cursor(crate::core::event::CursorIcon::Default);
+                                cx.release_pointer();
+                                self.deactivate_proximity_scroll();
+                            }
+                        }
+                    }
+                    // Not active: check for new activation (only when no capture held)
+                    else if !cx.has_pointer_capture() {
+                        let source = self
+                            .check_proximity_activation(&pe.modifiers, cx.ctrl_double_tap_active());
+                        if source != ProximityScrollSource::None {
+                            self.proximity.active = true;
+                            self.proximity.source = source;
+                            self.proximity.anchor = (pe.local_pos.0, pe.local_pos.1);
+                            self.proximity.scroll_origin =
+                                (self.state.logical_offset.x, self.state.logical_offset.y);
+                            self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
+                            self.smooth.begin_drag();
+                            self.smooth.set_force_animate(true);
+                            cx.capture_pointer(crate::core::event::PointerButton::Auxiliary);
+                            cx.request_cursor(crate::core::event::CursorIcon::Hidden);
+                        }
                     }
                 }
 
@@ -1592,6 +1599,7 @@ impl Widget for ScrollArea {
                         && self.proximity.active
                         && self.proximity.source == ProximityScrollSource::MiddleMouse
                     {
+                        cx.request_cursor(crate::core::event::CursorIcon::Default);
                         cx.release_pointer();
                         self.deactivate_proximity_scroll();
                         return true;
@@ -1773,14 +1781,12 @@ impl Widget for ScrollArea {
     }
 
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
-        // RFC-HAL-268: Cursor left this ScrollArea — deactivate proximity scroll
-        // Only for modifier-activated modes (middle mouse has pointer capture)
-        if self.proximity.active
-            && matches!(
-                self.proximity.source,
-                ProximityScrollSource::CtrlDoubleTap | ProximityScrollSource::ModifierCombo
-            )
-        {
+        // RFC-HAL-268: Safety net — deactivate proximity scroll if hover lost
+        // Normally unreachable during proximity scroll (pointer is captured)
+        if self.proximity.active {
+            // Note: cannot request cursor or release pointer from on_hover_leave
+            // because the event has already been processed. Sticky cursor state
+            // will be cleared on the next explicit cursor request.
             self.deactivate_proximity_scroll();
         }
     }
