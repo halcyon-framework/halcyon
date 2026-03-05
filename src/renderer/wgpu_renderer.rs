@@ -2280,21 +2280,36 @@ impl WgpuRenderer {
         }
     }
 
-    /// RFC-R-013-v2: Build shadow vertex/index buffers from a surface's primitives.
+    /// RFC-R-013-v2: Build shadow vertex/index buffers AND collect unique shadow params.
     fn build_shadow_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
-    ) -> (Vec<ShadowVertex>, Vec<u16>) {
+    ) -> (Vec<ShadowVertex>, Vec<u16>, Vec<(u64, ShadowParamsUniform)>) {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
+        let mut unique_params: std::collections::HashMap<u64, ShadowParamsUniform> =
+            std::collections::HashMap::new();
 
         for prim in primitives.iter() {
             if let PrimitiveData::Shadow {
                 quad_rect,
                 color,
                 offset,
-                ..
+                params,
             } = &prim.data
             {
+                // Collect unique params
+                let hash = params.batch_hash();
+                unique_params
+                    .entry(hash)
+                    .or_insert_with(|| ShadowParamsUniform {
+                        shape_center: [params.shape_center.0, params.shape_center.1],
+                        shape_half_size: [params.shape_half_size.0, params.shape_half_size.1],
+                        shape_radius: params.shape_radius,
+                        sigma: params.sigma,
+                        mode: params.mode,
+                        spread: params.spread,
+                    });
+
                 let base = vertices.len() as u16;
                 let c = [
                     color.r * color.a,
@@ -2335,7 +2350,8 @@ impl WgpuRenderer {
             }
         }
 
-        (vertices, indices)
+        let params_vec: Vec<(u64, ShadowParamsUniform)> = unique_params.into_iter().collect();
+        (vertices, indices, params_vec)
     }
 
     /// RFC-R-013-v2: Upload shadow vertex/index data to dedicated GPU buffers.
@@ -2381,6 +2397,42 @@ impl WgpuRenderer {
             self.queue
                 .write_buffer(ib, 0, bytemuck::cast_slice(indices));
         }
+    }
+
+    /// RFC-R-013-v2: Upload unique shadow params to uniform buffer.
+    /// Returns hash→byte_offset map for dynamic binding.
+    fn upload_shadow_params(
+        &self,
+        unique_params: &[(u64, ShadowParamsUniform)],
+    ) -> std::collections::HashMap<u64, u32> {
+        use std::collections::HashMap;
+
+        let mut offsets: HashMap<u64, u32> = HashMap::new();
+        let mut buffer_data: Vec<u8> = Vec::new();
+
+        for (idx, (hash, uniform)) in unique_params.iter().enumerate() {
+            if idx >= MAX_SHADOW_PARAMS_PER_FRAME {
+                break;
+            }
+
+            let offset = (idx as u64 * ROUNDED_CLIP_UNIFORM_ALIGNMENT) as u32;
+            offsets.insert(*hash, offset);
+
+            let uniform_bytes = bytemuck::bytes_of(uniform);
+            buffer_data.extend_from_slice(uniform_bytes);
+            // Pad to alignment
+            let aligned = ((buffer_data.len() as u64 + ROUNDED_CLIP_UNIFORM_ALIGNMENT - 1)
+                / ROUNDED_CLIP_UNIFORM_ALIGNMENT
+                * ROUNDED_CLIP_UNIFORM_ALIGNMENT) as usize;
+            buffer_data.resize(aligned, 0);
+        }
+
+        if !buffer_data.is_empty() {
+            self.queue
+                .write_buffer(&self.shadow_params_buffer, 0, &buffer_data);
+        }
+
+        offsets
     }
 
     /// Convert text quad to NDC using physical coordinates.
@@ -3481,8 +3533,9 @@ impl WgpuRenderer {
                 all_image_indices.extend(surf_image_idxs);
 
                 // RFC-R-013-v2: Build and accumulate shadow vertices for this surface
-                let (surf_shadow_verts, surf_shadow_idxs) =
+                let (surf_shadow_verts, surf_shadow_idxs, surf_shadow_params) =
                     Self::build_shadow_buffers_from_surface_primitives(&scene.primitives);
+                let shadow_params_offsets = self.upload_shadow_params(&surf_shadow_params);
                 all_shadow_vertices.extend(surf_shadow_verts);
                 all_shadow_indices.extend(surf_shadow_idxs);
 
@@ -3500,6 +3553,7 @@ impl WgpuRenderer {
                         text_quads,
                         clear_color,
                         rounded_clip_offsets,
+                        shadow_params_offsets,
                     },
                 );
             } else {
@@ -3521,6 +3575,7 @@ impl WgpuRenderer {
                         text_quads: Vec::new(),
                         clear_color: wgpu::Color::BLACK,
                         rounded_clip_offsets: HashMap::new(),
+                        shadow_params_offsets: HashMap::new(),
                     },
                 );
             }
@@ -3968,6 +4023,7 @@ impl WgpuRenderer {
                 &surface_compiled.frame_batches,
                 &surface_compiled.text_quads,
                 &surface_compiled.rounded_clip_offsets,
+                &surface_compiled.shadow_params_offsets,
                 surface_compiled.clear_color,
                 globals_offset,
                 path_clips_offset,
@@ -4022,6 +4078,7 @@ impl WgpuRenderer {
         frame_batches: &FrameBatches,
         text_quads: &[crate::core::scene::TextQuad],
         rounded_clip_offsets: &std::collections::HashMap<u64, u32>,
+        shadow_params_offsets: &std::collections::HashMap<u64, u32>,
         clear_color: wgpu::Color,
         globals_offset: u32,
         path_clips_offset: u32,
@@ -4248,6 +4305,66 @@ impl WgpuRenderer {
                 }
             }
 
+            // RFC-R-013-v2: Render shadow batches in bg prepass
+            if let (Some(vb), Some(ib)) = (&self.shadow_vertex_buffer, &self.shadow_index_buffer) {
+                bg_pass.set_pipeline(&self.shadow_pipeline);
+                bg_pass.set_vertex_buffer(0, vb.slice(..));
+                bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches.iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Shadow {
+                        continue;
+                    }
+
+                    let params_hash = batch.key.texture_id.unwrap_or(0);
+                    let params_offset = shadow_params_offsets
+                        .get(&params_hash)
+                        .copied()
+                        .unwrap_or(0);
+                    bg_pass.set_bind_group(1, &self.shadow_params_bind_group, &[params_offset]);
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    #[cfg(debug_assertions)]
+                    {
+                        let end_x = sx as u64 + sw as u64;
+                        let end_y = sy as u64 + sh as u64;
+                        debug_assert!(
+                            end_x <= bg_attach_w as u64 && end_y <= bg_attach_h as u64,
+                            "INV-SCISSOR-ATTACHMENT (bg shadow): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
+                            sx,
+                            sy,
+                            sw,
+                            sh,
+                            end_x,
+                            end_y,
+                            bg_attach_w,
+                            bg_attach_h
+                        );
+                    }
+                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    bg_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
             // Render path draws for this target
             #[cfg(debug_assertions)]
             debug_assert!(
@@ -4431,6 +4548,51 @@ impl WgpuRenderer {
                             physical_size.1
                         );
                     }
+                    main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    main_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // RFC-R-013-v2: Render shadow batches (underlay)
+            if let (Some(vb), Some(ib)) = (&self.shadow_vertex_buffer, &self.shadow_index_buffer) {
+                main_pass.set_pipeline(&self.shadow_pipeline);
+                main_pass.set_vertex_buffer(0, vb.slice(..));
+                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches[..overlay_start].iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Shadow {
+                        continue;
+                    }
+
+                    // Set shadow params uniform with dynamic offset
+                    let params_hash = batch.key.texture_id.unwrap_or(0);
+                    let params_offset = shadow_params_offsets
+                        .get(&params_hash)
+                        .copied()
+                        .unwrap_or(0);
+                    main_pass.set_bind_group(1, &self.shadow_params_bind_group, &[params_offset]);
+
+                    // Scissor clipping
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
                     main_pass.set_scissor_rect(sx, sy, sw, sh);
 
                     let start = batch.index_range.start;
@@ -4749,6 +4911,53 @@ impl WgpuRenderer {
                         .copied()
                         .unwrap_or(0);
                     overlay_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[clip_offset]);
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    overlay_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // RFC-R-013-v2: Render overlay shadow batches
+            if let (Some(vb), Some(ib)) = (&self.shadow_vertex_buffer, &self.shadow_index_buffer) {
+                overlay_pass.set_pipeline(&self.shadow_pipeline);
+                overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                overlay_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches[overlay_start..].iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Shadow {
+                        continue;
+                    }
+
+                    let params_hash = batch.key.texture_id.unwrap_or(0);
+                    let params_offset = shadow_params_offsets
+                        .get(&params_hash)
+                        .copied()
+                        .unwrap_or(0);
+                    overlay_pass.set_bind_group(
+                        1,
+                        &self.shadow_params_bind_group,
+                        &[params_offset],
+                    );
 
                     let clip_ref = if batch.clip_state.is_none() {
                         None
