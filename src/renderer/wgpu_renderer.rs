@@ -22,7 +22,7 @@ use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::FrameEpoch;
 use crate::renderer::batcher::{FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
-use crate::renderer::draw_plan::RectVertex;
+use crate::renderer::draw_plan::{RectVertex, ShadowVertex};
 use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind};
 use crate::renderer::mesh_cache::MeshCache;
@@ -58,9 +58,12 @@ const GLOBALS_UNIFORM_ALIGNMENT: u64 = 256;
 /// Each target's clips are padded to this alignment for dynamic offset binding.
 const PATH_CLIPS_SLAB_ALIGNMENT: u64 = 256;
 
-/// RFC-R-013-v2 Stage 2: Shadow shader source (not yet wired to a pipeline)
-#[allow(dead_code)]
+/// RFC-R-013-v2: Shadow shader source.
 const SHADOW_SHADER_SRC: &str = include_str!("shaders/shadow.wgsl");
+
+/// RFC-R-013-v2: Maximum number of unique shadow param sets per frame.
+/// Each takes one aligned slot (256 bytes) in the shadow params buffer.
+const MAX_SHADOW_PARAMS_PER_FRAME: usize = 64;
 
 /// RFC-HAL-081B: Per-target slot size for path clips slab buffer.
 /// 1024 bytes = 64 ClipRectUniforms (63 actual clips + 1 fullscreen).
@@ -270,6 +273,25 @@ impl RoundedClipUniform {
     }
 }
 
+/// RFC-R-013-v2: Shadow pipeline per-batch uniform.
+/// Must match WGSL: struct ShadowParams
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct ShadowParamsUniform {
+    /// Shape center in logical coordinates
+    shape_center: [f32; 2],
+    /// Shape half-size in logical coordinates
+    shape_half_size: [f32; 2],
+    /// Corner radius (logical pixels)
+    shape_radius: f32,
+    /// Gaussian sigma (logical pixels)
+    sigma: f32,
+    /// Shadow mode: 0=drop, 1=inner, 2=ring
+    mode: u32,
+    /// Spread (logical pixels)
+    spread: f32,
+}
+
 // ============================================================================
 // RFC-HAL-029: Text Vertex imported from pipelines::text_pipeline
 // ============================================================================
@@ -339,6 +361,14 @@ pub struct WgpuRenderer {
     globals_slab_capacity: usize,
     rounded_clip_buffer: wgpu::Buffer,
     rounded_clip_bind_group: wgpu::BindGroup,
+    // RFC-R-013-v2: Shadow pipeline
+    shadow_pipeline: wgpu::RenderPipeline,
+    shadow_params_buffer: wgpu::Buffer,
+    shadow_params_bind_group: wgpu::BindGroup,
+    shadow_vertex_buffer: Option<wgpu::Buffer>,
+    shadow_index_buffer: Option<wgpu::Buffer>,
+    shadow_vertex_capacity: u32,
+    shadow_index_capacity: u32,
     #[cfg(target_os = "macos")]
     text_engine: BackendTextEngine<CoreTextBackend>,
     #[cfg(target_os = "windows")]
@@ -841,6 +871,36 @@ impl WgpuRenderer {
             ..Default::default()
         });
 
+        // RFC-R-013-v2: Shadow pipeline
+        let (shadow_pipeline, shadow_params_layout) =
+            Self::create_shadow_pipeline(&device, surface_format, &rect_globals_layout);
+
+        let shadow_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Shadow Params Buffer"),
+            size: MAX_SHADOW_PARAMS_PER_FRAME as u64 * ROUNDED_CLIP_UNIFORM_ALIGNMENT,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let shadow_params_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Shadow Params Bind Group"),
+            layout: &shadow_params_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &shadow_params_buffer,
+                    offset: 0,
+                    size:
+                        Some(
+                            std::num::NonZeroU64::new(
+                                std::mem::size_of::<ShadowParamsUniform>() as u64
+                            )
+                            .unwrap(),
+                        ),
+                }),
+            }],
+        });
+
         Self {
             instance,
             device,
@@ -855,6 +915,13 @@ impl WgpuRenderer {
             globals_slab_capacity: INITIAL_GLOBALS_SLAB_CAPACITY,
             rounded_clip_buffer,
             rounded_clip_bind_group,
+            shadow_pipeline,
+            shadow_params_buffer,
+            shadow_params_bind_group,
+            shadow_vertex_buffer: None,
+            shadow_index_buffer: None,
+            shadow_vertex_capacity: 0,
+            shadow_index_capacity: 0,
             text_engine,
             vertex_buffer: None,
             index_buffer: None,
@@ -1122,6 +1189,82 @@ impl WgpuRenderer {
         });
 
         (pipeline, image_bind_group_layout)
+    }
+
+    /// RFC-R-013-v2: Create shadow pipeline.
+    ///
+    /// Bind group layout:
+    ///   group(0) = Globals (shared, reused from rect pipeline)
+    ///   group(1) = ShadowParams uniform with dynamic offset (per-batch)
+    ///
+    /// Vertex layout: ShadowVertex (position + color + shadow_offset)
+    fn create_shadow_pipeline(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        globals_layout: &wgpu::BindGroupLayout,
+    ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+        let shadow_params_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Shadow Params Bind Group Layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Shadow Shader"),
+            source: wgpu::ShaderSource::Wgsl(SHADOW_SHADER_SRC.into()),
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Shadow Pipeline Layout"),
+            bind_group_layouts: &[globals_layout, &shadow_params_layout],
+            push_constant_ranges: &[],
+        });
+
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Shadow Pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[ShadowVertex::desc()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent::OVER,
+                        alpha: wgpu::BlendComponent::OVER,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        (pipeline, shadow_params_layout)
     }
 
     /// RFC-HAL-263: Create a bind group for a specific image texture.
@@ -2137,6 +2280,109 @@ impl WgpuRenderer {
         }
     }
 
+    /// RFC-R-013-v2: Build shadow vertex/index buffers from a surface's primitives.
+    fn build_shadow_buffers_from_surface_primitives(
+        primitives: &[crate::renderer::batcher::FlatPrimitive],
+    ) -> (Vec<ShadowVertex>, Vec<u16>) {
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+
+        for prim in primitives.iter() {
+            if let PrimitiveData::Shadow {
+                quad_rect,
+                color,
+                offset,
+                ..
+            } = &prim.data
+            {
+                let base = vertices.len() as u16;
+                let c = [
+                    color.r * color.a,
+                    color.g * color.a,
+                    color.b * color.a,
+                    color.a,
+                ];
+                let off = [offset.0, offset.1];
+
+                // 4 vertices: top-left, top-right, bottom-right, bottom-left
+                vertices.push(ShadowVertex::new([quad_rect.x, quad_rect.y], c, off));
+                vertices.push(ShadowVertex::new(
+                    [quad_rect.x + quad_rect.width, quad_rect.y],
+                    c,
+                    off,
+                ));
+                vertices.push(ShadowVertex::new(
+                    [
+                        quad_rect.x + quad_rect.width,
+                        quad_rect.y + quad_rect.height,
+                    ],
+                    c,
+                    off,
+                ));
+                vertices.push(ShadowVertex::new(
+                    [quad_rect.x, quad_rect.y + quad_rect.height],
+                    c,
+                    off,
+                ));
+
+                // 2 triangles
+                indices.push(base);
+                indices.push(base + 1);
+                indices.push(base + 2);
+                indices.push(base + 2);
+                indices.push(base + 3);
+                indices.push(base);
+            }
+        }
+
+        (vertices, indices)
+    }
+
+    /// RFC-R-013-v2: Upload shadow vertex/index data to dedicated GPU buffers.
+    fn update_shadow_gpu_buffers(&mut self, vertices: &[ShadowVertex], indices: &[u16]) {
+        let vertex_count = vertices.len() as u32;
+        let index_count = indices.len() as u32;
+
+        if vertex_count == 0 || index_count == 0 {
+            return;
+        }
+
+        let need_realloc = self.shadow_vertex_buffer.is_none()
+            || vertex_count > self.shadow_vertex_capacity
+            || index_count > self.shadow_index_capacity;
+
+        if need_realloc {
+            let new_vertex_capacity = (vertex_count * 3 / 2).max(64);
+            let new_index_capacity = (index_count * 3 / 2).max(128);
+
+            self.shadow_vertex_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Shadow Vertex Buffer"),
+                size: (new_vertex_capacity as usize * std::mem::size_of::<ShadowVertex>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+
+            self.shadow_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Shadow Index Buffer"),
+                size: (new_index_capacity as usize * std::mem::size_of::<u16>()) as u64,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+
+            self.shadow_vertex_capacity = new_vertex_capacity;
+            self.shadow_index_capacity = new_index_capacity;
+        }
+
+        if let Some(ref vb) = self.shadow_vertex_buffer {
+            self.queue
+                .write_buffer(vb, 0, bytemuck::cast_slice(vertices));
+        }
+        if let Some(ref ib) = self.shadow_index_buffer {
+            self.queue
+                .write_buffer(ib, 0, bytemuck::cast_slice(indices));
+        }
+    }
+
     /// Convert text quad to NDC using physical coordinates.
     ///
     /// For text rendering, we need pixel-perfect alignment between atlas bitmaps
@@ -2959,6 +3205,9 @@ impl WgpuRenderer {
         // RFC-HAL-263: Separate image vertex/index accumulation
         let mut all_image_vertices: Vec<ImageVertex> = Vec::new();
         let mut all_image_indices: Vec<u16> = Vec::new();
+        // RFC-R-013-v2: Separate shadow vertex/index accumulation
+        let mut all_shadow_vertices: Vec<ShadowVertex> = Vec::new();
+        let mut all_shadow_indices: Vec<u16> = Vec::new();
 
         for surface_desc in draw_plan.surface_stack.iter() {
             let surface_id = surface_desc.id;
@@ -3231,6 +3480,12 @@ impl WgpuRenderer {
                 all_image_vertices.extend(surf_image_verts);
                 all_image_indices.extend(surf_image_idxs);
 
+                // RFC-R-013-v2: Build and accumulate shadow vertices for this surface
+                let (surf_shadow_verts, surf_shadow_idxs) =
+                    Self::build_shadow_buffers_from_surface_primitives(&scene.primitives);
+                all_shadow_vertices.extend(surf_shadow_verts);
+                all_shadow_indices.extend(surf_shadow_idxs);
+
                 // Update global offsets for next surface
                 global_vertex_offset += scene.total_vertices;
                 global_index_offset += scene.total_indices;
@@ -3341,6 +3596,9 @@ impl WgpuRenderer {
         // RFC-HAL-263: Upload image geometry to dedicated GPU buffers
         self.update_image_gpu_buffers(&all_image_vertices, &all_image_indices);
 
+        // RFC-R-013-v2: Upload shadow geometry to dedicated GPU buffers
+        self.update_shadow_gpu_buffers(&all_shadow_vertices, &all_shadow_indices);
+
         // INV-SIZE-001: Use first target's dimensions for text rendering
         let (text_scale_factor, text_physical_w, text_physical_h) =
             if let Some(first) = target_descriptors.first() {
@@ -3438,6 +3696,7 @@ impl WgpuRenderer {
                 PrimitiveData::Ellipse { .. } => {}
                 PrimitiveData::Line { .. } => {}
                 PrimitiveData::Polyline { .. } => {}
+                PrimitiveData::Shadow { .. } => {} // RFC-R-013-v2: separate shadow buffers
             }
         }
 

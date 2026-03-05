@@ -79,6 +79,56 @@ impl RectVertex {
     }
 }
 
+/// RFC-R-013-v2: Shadow pipeline vertex.
+/// Position in logical coords, premultiplied color, shadow offset.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct ShadowVertex {
+    /// Quad corner position (logical coordinates)
+    pub position: [f32; 2],
+    /// Shadow color (premultiplied RGBA)
+    pub color: [f32; 4],
+    /// Shadow offset applied to SDF evaluation point
+    pub shadow_offset: [f32; 2],
+}
+
+impl ShadowVertex {
+    pub fn new(position: [f32; 2], color: [f32; 4], shadow_offset: [f32; 2]) -> Self {
+        Self {
+            position,
+            color,
+            shadow_offset,
+        }
+    }
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ShadowVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                // position: vec2<f32> @ location(0)
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // color: vec4<f32> @ location(1)
+                wgpu::VertexAttribute {
+                    offset: 8,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                // shadow_offset: vec2<f32> @ location(2)
+                wgpu::VertexAttribute {
+                    offset: 24,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+            ],
+        }
+    }
+}
+
 // ============================================================================
 // RFC-HAL-163: Surface-Scoped Scene Data
 // ============================================================================

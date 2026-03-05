@@ -250,6 +250,8 @@ pub enum PipelineId {
     Shape = 5,
     /// RFC-R-004: Path pipeline for tessellated vector paths
     Path = 6,
+    /// RFC-R-013-v2: Analytical shadow pipeline
+    Shadow = 7,
 }
 
 /// Key that determines batch compatibility
@@ -331,6 +333,17 @@ impl DrawBatchKey {
     /// Create a key for images
     pub fn image(clip_hash: u64, texture_id: u64, z_layer: ZIndex) -> Self {
         Self::new(PipelineId::Image, clip_hash, Some(texture_id), z_layer)
+    }
+
+    /// RFC-R-013-v2: Create a key for shadow primitives.
+    /// shadow_params_hash groups shadows with identical params into the same batch.
+    pub fn shadow(clip_hash: u64, shadow_params_hash: u64, z_layer: ZIndex) -> Self {
+        Self::new(
+            PipelineId::Shadow,
+            clip_hash,
+            Some(shadow_params_hash),
+            z_layer,
+        )
     }
 
     /// RFC-R-003: Create a key for shape primitives
@@ -497,6 +510,47 @@ pub enum PrimitiveData {
         width: f32,
         color: Color,
     },
+    /// RFC-R-013-v2: Shadow effect (drop, inner, ring)
+    Shadow {
+        /// Expanded quad rect (includes blur expansion)
+        quad_rect: RectF,
+        /// Shadow color (premultiplied RGBA)
+        color: Color,
+        /// Shadow offset for SDF evaluation
+        offset: (f32, f32),
+        /// Shadow params for per-batch uniform
+        params: ShadowParamsData,
+    },
+}
+
+/// RFC-R-013-v2: Shadow parameters for per-batch uniform binding.
+/// Shadows with identical params batch together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShadowParamsData {
+    pub shape_center: (f32, f32),
+    pub shape_half_size: (f32, f32),
+    pub shape_radius: f32,
+    pub sigma: f32,
+    pub mode: u32,
+    pub spread: f32,
+}
+
+impl ShadowParamsData {
+    /// Compute a hash for batch key grouping.
+    /// Shadows with identical params can batch together.
+    pub fn batch_hash(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.shape_center.0.to_bits().hash(&mut hasher);
+        self.shape_center.1.to_bits().hash(&mut hasher);
+        self.shape_half_size.0.to_bits().hash(&mut hasher);
+        self.shape_half_size.1.to_bits().hash(&mut hasher);
+        self.shape_radius.to_bits().hash(&mut hasher);
+        self.sigma.to_bits().hash(&mut hasher);
+        self.mode.hash(&mut hasher);
+        self.spread.to_bits().hash(&mut hasher);
+        hasher.finish()
+    }
 }
 
 /// Collection of batches for a single frame
@@ -1300,6 +1354,83 @@ impl Batcher {
         // This is a placeholder for the shape pipeline integration
     }
 
+    /// RFC-R-013-v2: Add a shadow primitive.
+    /// Computes expanded quad and shadow params from ShadowNode data.
+    pub fn add_shadow(
+        &mut self,
+        shape_rect: RectF,
+        shape_radius: f32,
+        mode: crate::core::scene::ShadowMode,
+        offset: (f32, f32),
+        spread: f32,
+        blur_radius: f32,
+        color: Color,
+        z_index: ZIndex,
+    ) {
+        use crate::core::scene::ShadowMode;
+
+        let scrolled_rect = self.apply_scroll_to_rect(shape_rect);
+
+        // Compute shape geometry from scrolled rect
+        let cx = scrolled_rect.x + scrolled_rect.width / 2.0;
+        let cy = scrolled_rect.y + scrolled_rect.height / 2.0;
+        let hx = scrolled_rect.width / 2.0;
+        let hy = scrolled_rect.height / 2.0;
+
+        let mode_u32 = match mode {
+            ShadowMode::Drop => 0,
+            ShadowMode::Inner => 1,
+            ShadowMode::Ring => 2,
+        };
+
+        let sigma = blur_radius.max(0.5);
+
+        let params = ShadowParamsData {
+            shape_center: (cx, cy),
+            shape_half_size: (hx, hy),
+            shape_radius,
+            sigma,
+            mode: mode_u32,
+            spread,
+        };
+
+        // Compute expanded quad (room for Gaussian falloff)
+        let expansion = match mode {
+            ShadowMode::Drop => sigma * 3.0 + spread.abs() + offset.0.abs().max(offset.1.abs()),
+            ShadowMode::Inner => 0.0,
+            ShadowMode::Ring => spread.abs() + sigma * 3.0,
+        };
+
+        let quad_rect = if expansion > 0.0 {
+            RectF::new(
+                scrolled_rect.x - expansion + offset.0,
+                scrolled_rect.y - expansion + offset.1,
+                scrolled_rect.width + expansion * 2.0,
+                scrolled_rect.height + expansion * 2.0,
+            )
+        } else {
+            // Inner shadow: quad is the shape itself
+            scrolled_rect
+        };
+
+        let clip_state = self.clip_state();
+        let params_hash = params.batch_hash();
+        let key = DrawBatchKey::shadow(clip_state.hash, params_hash, z_index);
+        let order_key = self.next_order_key();
+
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::Shadow {
+                quad_rect,
+                color,
+                offset,
+                params,
+            },
+            clip_state,
+            order_key,
+        });
+    }
+
     /// RFC-R-004 Stage 13: Get or create a clip_id for the current clip state.
     ///
     /// - If no clip is active (ClipState::is_none()), returns 0 (fullscreen).
@@ -1627,9 +1758,18 @@ impl Batcher {
             SceneNode::ScrollbarV(_) | SceneNode::ScrollbarH(_) => {
                 // No rendering - these are hit-test markers only
             }
-            // RFC-R-013-v2 Stage 1: Shadow node present in scene graph, rendering not yet wired.
-            SceneNode::Shadow(_) => {
-                // No rendering in Stage 1 — data only
+            // RFC-R-013-v2: Shadow pipeline
+            SceneNode::Shadow(shadow_node) => {
+                self.add_shadow(
+                    shadow_node.shape_rect,
+                    shadow_node.shape_radius,
+                    shadow_node.mode,
+                    shadow_node.offset,
+                    shadow_node.spread,
+                    shadow_node.blur_radius,
+                    shadow_node.color,
+                    shadow_node.z_index,
+                );
             }
         }
     }
@@ -1736,6 +1876,8 @@ impl Batcher {
         let mut rect_index_offset: u32 = 0;
         let mut image_vertex_offset: u32 = 0;
         let mut image_index_offset: u32 = 0;
+        let mut shadow_vertex_offset: u32 = 0;
+        let mut shadow_index_offset: u32 = 0;
 
         for prim in &self.primitives {
             // Check if we can extend the current batch
@@ -1755,6 +1897,7 @@ impl Batcher {
                 // RFC-HAL-081A: Pass validated scene_key from compositor
                 let (v_start, i_start) = match prim.key.pipeline {
                     PipelineId::Image => (image_vertex_offset, image_index_offset),
+                    PipelineId::Shadow => (shadow_vertex_offset, shadow_index_offset),
                     _ => (rect_vertex_offset, rect_index_offset),
                 };
                 current_batch = Some(BatchBuilder::new(
@@ -1774,6 +1917,10 @@ impl Batcher {
                     PipelineId::Image => {
                         image_vertex_offset += v_count;
                         image_index_offset += i_count;
+                    }
+                    PipelineId::Shadow => {
+                        shadow_vertex_offset += v_count;
+                        shadow_index_offset += i_count;
                     }
                     _ => {
                         rect_vertex_offset += v_count;
@@ -1946,6 +2093,7 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
         PrimitiveData::Ellipse { .. } => (0, 0), // TODO: SDF quad in Stage 2+
         PrimitiveData::Line { .. } => (0, 0),   // TODO: Line geometry in Stage 2+
         PrimitiveData::Polyline { .. } => (0, 0), // TODO: Polyline geometry in Stage 2+
+        PrimitiveData::Shadow { .. } => (4, 6), // One quad per shadow
     }
 }
 
