@@ -129,6 +129,36 @@ impl ShadowVertex {
     }
 }
 
+/// RFC-R-012-v2: Gradient pipeline vertex.
+/// Position only — all gradient computation in fragment shader from uniforms.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct GradientVertex {
+    /// Quad corner position (logical coordinates)
+    pub position: [f32; 2],
+}
+
+impl GradientVertex {
+    pub fn new(position: [f32; 2]) -> Self {
+        Self { position }
+    }
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GradientVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                // position: vec2<f32> @ location(0)
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+            ],
+        }
+    }
+}
+
 // ============================================================================
 // RFC-HAL-163: Surface-Scoped Scene Data
 // ============================================================================

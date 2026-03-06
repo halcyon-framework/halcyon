@@ -262,6 +262,43 @@ pub enum ShadowMode {
 }
 
 // ============================================================================
+// GRADIENT TYPES (owned by paint, not scene)
+// ============================================================================
+
+/// RFC-R-012-v2: Gradient type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum GradientKind {
+    /// Color interpolation along a direction vector
+    Linear = 0,
+    /// Color interpolation from center outward
+    Radial = 1,
+}
+
+/// RFC-R-012-v2: A single color stop in a gradient.
+#[derive(Debug, Clone, Copy)]
+pub struct ColorStop {
+    /// Position along gradient [0.0 .. 1.0]
+    pub offset: f32,
+    /// Color at this stop (sRGB, converted to linear before upload)
+    pub color: Color,
+}
+
+/// RFC-R-012-v2: Gradient definition.
+/// Coordinates p0/p1 are in normalized rect-local space [0..1].
+#[derive(Debug, Clone)]
+pub struct GradientDef {
+    /// Gradient type
+    pub kind: GradientKind,
+    /// Color stops (minimum 2, maximum 8, ordered by offset)
+    pub stops: Vec<ColorStop>,
+    /// Start point (linear) or center (radial), normalized [0..1]
+    pub p0: (f32, f32),
+    /// End point (linear) or edge point (radial), normalized [0..1]
+    pub p1: (f32, f32),
+}
+
+// ============================================================================
 // PAINT SINK TRAIT
 // ============================================================================
 
@@ -350,6 +387,16 @@ pub trait PaintSink {
         spread: f32,
         blur_radius: f32,
         color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
+    /// RFC-R-012-v2: Push a gradient-filled rectangle.
+    fn push_gradient_rect(
+        &mut self,
+        rect: RectF,
+        radius: f32,
+        gradient: &GradientDef,
         z_index: ZIndex,
         key: Option<SceneNodeKey>,
     );

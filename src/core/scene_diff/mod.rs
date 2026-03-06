@@ -347,6 +347,7 @@ fn extract_key(node: &SceneNode) -> Option<SceneNodeKey> {
         SceneNode::ScrollbarV(n) => n.key,
         SceneNode::ScrollbarH(n) => n.key,
         SceneNode::Shadow(n) => n.key,
+        SceneNode::GradientRect(n) => n.key,
     }
 }
 

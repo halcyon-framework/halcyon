@@ -447,6 +447,9 @@ pub struct SceneNodeId(pub usize);
 /// RFC-R-013-v2: Re-export ShadowMode from paint module
 pub use crate::core::paint::ShadowMode;
 
+/// RFC-R-012-v2: Re-export gradient types from paint module
+pub use crate::core::paint::{ColorStop, GradientDef, GradientKind};
+
 /// Scene graph node types
 #[derive(Debug, Clone)]
 pub enum SceneNode {
@@ -487,6 +490,9 @@ pub enum SceneNode {
     // RFC-R-013-v2: Analytical shadow pipeline
     /// Drop shadow, inner shadow, or focus ring
     Shadow(ShadowNode),
+    // RFC-R-012-v2: Gradient pipeline
+    /// Gradient-filled rectangle (linear or radial)
+    GradientRect(GradientRectNode),
 }
 
 // ============================================================================
@@ -515,6 +521,7 @@ impl SceneNode {
             SceneNode::ScrollbarV(n) => n.key,
             SceneNode::ScrollbarH(n) => n.key,
             SceneNode::Shadow(n) => n.key,
+            SceneNode::GradientRect(n) => n.key,
         }
     }
 
@@ -540,6 +547,7 @@ impl SceneNode {
             SceneNode::ScrollbarV(_) => SceneNodeKind::ScrollbarV,
             SceneNode::ScrollbarH(_) => SceneNodeKind::ScrollbarH,
             SceneNode::Shadow(_) => SceneNodeKind::Shadow,
+            SceneNode::GradientRect(_) => SceneNodeKind::GradientRect,
         }
     }
 }
@@ -805,6 +813,26 @@ pub struct ShadowNode {
     pub blur_radius: f32,
     /// Shadow color (typically semi-transparent)
     pub color: Color,
+    /// Z-index for draw ordering
+    pub z_index: ZIndex,
+    /// Optional scene node key for diffing
+    pub key: Option<SceneNodeKey>,
+}
+
+/// RFC-R-012-v2: Gradient-filled rectangle.
+///
+/// Linear or radial gradient with up to 8 color stops.
+/// Optional rounded corners via `radius`.
+///
+/// `key == None` => ephemeral node, recreated every frame.
+#[derive(Debug, Clone)]
+pub struct GradientRectNode {
+    /// Rectangle bounds (logical coordinates)
+    pub rect: RectF,
+    /// Corner radius (0.0 for sharp corners)
+    pub radius: f32,
+    /// Gradient definition
+    pub gradient: GradientDef,
     /// Z-index for draw ordering
     pub z_index: ZIndex,
     /// Optional scene node key for diffing
@@ -1985,6 +2013,27 @@ impl SceneBuilder {
         }));
     }
 
+    /// RFC-R-012-v2: Push a gradient rect node.
+    #[track_caller]
+    pub fn push_gradient_rect(
+        &mut self,
+        rect: RectF,
+        radius: f32,
+        gradient: GradientDef,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+        self.nodes.push(SceneNode::GradientRect(GradientRectNode {
+            rect,
+            radius,
+            gradient,
+            z_index,
+            key,
+        }));
+    }
+
     /// DEBUG: Print per-frame primitive counts and callsites.
     /// Call this before build() to see what was pushed this frame.
     #[cfg(debug_assertions)]
@@ -2251,6 +2300,17 @@ impl PaintSink for SceneBuilder {
             z_index,
             key,
         );
+    }
+
+    fn push_gradient_rect(
+        &mut self,
+        rect: RectF,
+        radius: f32,
+        gradient: &paint::GradientDef,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_gradient_rect(rect, radius, gradient.clone(), z_index, key);
     }
 
     fn push_path(

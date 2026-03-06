@@ -692,6 +692,89 @@ impl<'a> PaintContext<'a> {
             None,
         );
     }
+
+    /// RFC-R-012-v2: Emit a linear gradient rectangle.
+    pub fn paint_linear_gradient(
+        &mut self,
+        rect: RectF,
+        radius: f32,
+        from: (f32, f32),
+        to: (f32, f32),
+        stops: &[crate::core::paint::ColorStop],
+        z_index: crate::core::paint::ZIndex,
+    ) {
+        use crate::core::paint::{GradientDef, GradientKind};
+        self.scene.push_gradient_rect(
+            rect,
+            radius,
+            &GradientDef {
+                kind: GradientKind::Linear,
+                stops: stops.to_vec(),
+                p0: from,
+                p1: to,
+            },
+            z_index,
+            None,
+        );
+    }
+
+    /// RFC-R-012-v2: Emit a vertical gradient (top color to bottom color).
+    pub fn paint_vertical_gradient(
+        &mut self,
+        rect: RectF,
+        radius: f32,
+        top: crate::core::paint::Color,
+        bottom: crate::core::paint::Color,
+        z_index: crate::core::paint::ZIndex,
+    ) {
+        use crate::core::paint::{ColorStop, GradientDef, GradientKind};
+        self.scene.push_gradient_rect(
+            rect,
+            radius,
+            &GradientDef {
+                kind: GradientKind::Linear,
+                stops: vec![
+                    ColorStop {
+                        offset: 0.0,
+                        color: top,
+                    },
+                    ColorStop {
+                        offset: 1.0,
+                        color: bottom,
+                    },
+                ],
+                p0: (0.0, 0.0),
+                p1: (0.0, 1.0),
+            },
+            z_index,
+            None,
+        );
+    }
+
+    /// RFC-R-012-v2: Emit a radial gradient rectangle.
+    pub fn paint_radial_gradient(
+        &mut self,
+        rect: RectF,
+        radius: f32,
+        center: (f32, f32),
+        edge: (f32, f32),
+        stops: &[crate::core::paint::ColorStop],
+        z_index: crate::core::paint::ZIndex,
+    ) {
+        use crate::core::paint::{GradientDef, GradientKind};
+        self.scene.push_gradient_rect(
+            rect,
+            radius,
+            &GradientDef {
+                kind: GradientKind::Radial,
+                stops: stops.to_vec(),
+                p0: center,
+                p1: edge,
+            },
+            z_index,
+            None,
+        );
+    }
 }
 
 /// Context provided during event handling (RFC-HAL-009)

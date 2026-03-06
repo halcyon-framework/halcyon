@@ -252,6 +252,8 @@ pub enum PipelineId {
     Path = 6,
     /// RFC-R-013-v2: Analytical shadow pipeline
     Shadow = 7,
+    /// RFC-R-012-v2: Gradient-filled rectangle pipeline
+    Gradient = 8,
 }
 
 /// Key that determines batch compatibility
@@ -342,6 +344,16 @@ impl DrawBatchKey {
             PipelineId::Shadow,
             clip_hash,
             Some(shadow_params_hash),
+            z_layer,
+        )
+    }
+
+    /// RFC-R-012-v2: Create a key for gradient primitives.
+    pub fn gradient(clip_hash: u64, gradient_params_hash: u64, z_layer: ZIndex) -> Self {
+        Self::new(
+            PipelineId::Gradient,
+            clip_hash,
+            Some(gradient_params_hash),
             z_layer,
         )
     }
@@ -521,6 +533,58 @@ pub enum PrimitiveData {
         /// Shadow params for per-batch uniform
         params: ShadowParamsData,
     },
+    /// RFC-R-012-v2: Gradient-filled rectangle
+    GradientRect {
+        rect: RectF,
+        radius: f32,
+        params: GradientParamsData,
+    },
+}
+
+/// RFC-R-012-v2: Gradient parameters for per-batch uniform binding.
+/// Gradients with identical params batch together.
+#[derive(Debug, Clone)]
+pub struct GradientParamsData {
+    pub rect_origin: (f32, f32),
+    pub rect_size: (f32, f32),
+    pub p0: (f32, f32),
+    pub p1: (f32, f32),
+    pub corner_radius: f32,
+    pub kind: u32,
+    pub stops: Vec<GradientStopData>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GradientStopData {
+    /// Linear premultiplied RGBA
+    pub color: [f32; 4],
+    pub offset: f32,
+}
+
+impl GradientParamsData {
+    pub fn batch_hash(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.rect_origin.0.to_bits().hash(&mut hasher);
+        self.rect_origin.1.to_bits().hash(&mut hasher);
+        self.rect_size.0.to_bits().hash(&mut hasher);
+        self.rect_size.1.to_bits().hash(&mut hasher);
+        self.p0.0.to_bits().hash(&mut hasher);
+        self.p0.1.to_bits().hash(&mut hasher);
+        self.p1.0.to_bits().hash(&mut hasher);
+        self.p1.1.to_bits().hash(&mut hasher);
+        self.corner_radius.to_bits().hash(&mut hasher);
+        self.kind.hash(&mut hasher);
+        self.stops.len().hash(&mut hasher);
+        for stop in &self.stops {
+            stop.offset.to_bits().hash(&mut hasher);
+            stop.color[0].to_bits().hash(&mut hasher);
+            stop.color[1].to_bits().hash(&mut hasher);
+            stop.color[2].to_bits().hash(&mut hasher);
+            stop.color[3].to_bits().hash(&mut hasher);
+        }
+        hasher.finish()
+    }
 }
 
 /// RFC-R-013-v2: Shadow parameters for per-batch uniform binding.
@@ -1431,6 +1495,66 @@ impl Batcher {
         });
     }
 
+    /// RFC-R-012-v2: Add a gradient rect primitive.
+    pub fn add_gradient_rect(
+        &mut self,
+        rect: RectF,
+        radius: f32,
+        gradient: &crate::core::paint::GradientDef,
+        z_index: ZIndex,
+    ) {
+        use crate::core::paint;
+
+        let scrolled_rect = self.apply_scroll_to_rect(rect);
+
+        let kind_u32 = match gradient.kind {
+            paint::GradientKind::Linear => 0,
+            paint::GradientKind::Radial => 1,
+        };
+
+        // Convert stops to linear premultiplied
+        let stops: Vec<GradientStopData> = gradient
+            .stops
+            .iter()
+            .map(|s| {
+                let r = paint::srgb_to_linear(s.color.r);
+                let g = paint::srgb_to_linear(s.color.g);
+                let b = paint::srgb_to_linear(s.color.b);
+                let a = s.color.a;
+                GradientStopData {
+                    color: [r * a, g * a, b * a, a],
+                    offset: s.offset,
+                }
+            })
+            .collect();
+
+        let params = GradientParamsData {
+            rect_origin: (scrolled_rect.x, scrolled_rect.y),
+            rect_size: (scrolled_rect.width, scrolled_rect.height),
+            p0: gradient.p0,
+            p1: gradient.p1,
+            corner_radius: radius,
+            kind: kind_u32,
+            stops,
+        };
+
+        let clip_state = self.clip_state();
+        let params_hash = params.batch_hash();
+        let key = DrawBatchKey::gradient(clip_state.hash, params_hash, z_index);
+        let order_key = self.next_order_key();
+
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::GradientRect {
+                rect: scrolled_rect,
+                radius,
+                params,
+            },
+            clip_state,
+            order_key,
+        });
+    }
+
     /// RFC-R-004 Stage 13: Get or create a clip_id for the current clip state.
     ///
     /// - If no clip is active (ClipState::is_none()), returns 0 (fullscreen).
@@ -1771,6 +1895,10 @@ impl Batcher {
                     shadow_node.z_index,
                 );
             }
+            // RFC-R-012-v2: Gradient pipeline
+            SceneNode::GradientRect(node) => {
+                self.add_gradient_rect(node.rect, node.radius, &node.gradient, node.z_index);
+            }
         }
     }
 
@@ -1878,6 +2006,8 @@ impl Batcher {
         let mut image_index_offset: u32 = 0;
         let mut shadow_vertex_offset: u32 = 0;
         let mut shadow_index_offset: u32 = 0;
+        let mut gradient_vertex_offset: u32 = 0;
+        let mut gradient_index_offset: u32 = 0;
 
         for prim in &self.primitives {
             // Check if we can extend the current batch
@@ -1898,6 +2028,7 @@ impl Batcher {
                 let (v_start, i_start) = match prim.key.pipeline {
                     PipelineId::Image => (image_vertex_offset, image_index_offset),
                     PipelineId::Shadow => (shadow_vertex_offset, shadow_index_offset),
+                    PipelineId::Gradient => (gradient_vertex_offset, gradient_index_offset),
                     _ => (rect_vertex_offset, rect_index_offset),
                 };
                 current_batch = Some(BatchBuilder::new(
@@ -1921,6 +2052,10 @@ impl Batcher {
                     PipelineId::Shadow => {
                         shadow_vertex_offset += v_count;
                         shadow_index_offset += i_count;
+                    }
+                    PipelineId::Gradient => {
+                        gradient_vertex_offset += v_count;
+                        gradient_index_offset += i_count;
                     }
                     _ => {
                         rect_vertex_offset += v_count;
@@ -2094,6 +2229,7 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
         PrimitiveData::Line { .. } => (0, 0),   // TODO: Line geometry in Stage 2+
         PrimitiveData::Polyline { .. } => (0, 0), // TODO: Polyline geometry in Stage 2+
         PrimitiveData::Shadow { .. } => (4, 6), // One quad per shadow
+        PrimitiveData::GradientRect { .. } => (4, 6), // One quad per gradient rect
     }
 }
 

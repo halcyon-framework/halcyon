@@ -167,6 +167,8 @@ pub struct SurfaceCompiledData {
     pub(crate) rounded_clip_offsets: HashMap<u64, u32>,
     /// RFC-R-013-v2: Shadow params dynamic uniform offsets, keyed by ShadowParamsData batch_hash
     pub(crate) shadow_params_offsets: HashMap<u64, u32>,
+    /// RFC-R-012-v2: Gradient params dynamic uniform offsets
+    pub(crate) gradient_params_offsets: HashMap<u64, u32>,
 }
 
 /// RFC-HAL-081B: Multi-target compile phase output.

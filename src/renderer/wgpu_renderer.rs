@@ -22,7 +22,7 @@ use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::FrameEpoch;
 use crate::renderer::batcher::{FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
-use crate::renderer::draw_plan::{RectVertex, ShadowVertex};
+use crate::renderer::draw_plan::{GradientVertex, RectVertex, ShadowVertex};
 use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind};
 use crate::renderer::mesh_cache::MeshCache;
@@ -60,6 +60,9 @@ const PATH_CLIPS_SLAB_ALIGNMENT: u64 = 256;
 
 /// RFC-R-013-v2: Shadow shader source.
 const SHADOW_SHADER_SRC: &str = include_str!("shaders/shadow.wgsl");
+
+/// RFC-R-012-v2: Gradient shader source.
+const GRADIENT_SHADER_SRC: &str = include_str!("shaders/gradient.wgsl");
 
 /// RFC-R-013-v2: Maximum number of unique shadow param sets per frame.
 /// Each takes one aligned slot (256 bytes) in the shadow params buffer.
@@ -292,6 +295,46 @@ struct ShadowParamsUniform {
     spread: f32,
 }
 
+/// RFC-R-012-v2: Gradient stop for GPU uniform.
+/// Must match WGSL: struct GradientStop
+/// 32 bytes per stop (vec4 color + f32 offset + 3x padding)
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct GradientStopUniform {
+    color: [f32; 4], // linear-space, premultiplied RGBA
+    offset: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
+}
+
+/// RFC-R-012-v2: Gradient pipeline per-batch uniform.
+/// Must match WGSL: struct GradientParams
+/// Total size: 32 (header) + 256 (8 stops × 32) = 288 bytes
+/// Padded to 512 bytes per slot for dynamic offset binding (next power of 2 above 288,
+/// aligned to 256-byte min_uniform_buffer_offset_alignment).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+struct GradientParamsUniform {
+    rect_origin: [f32; 2],
+    rect_size: [f32; 2],
+    p0: [f32; 2],
+    p1: [f32; 2],
+    corner_radius: f32,
+    kind: u32,
+    stop_count: u32,
+    _pad: u32,
+    stops: [GradientStopUniform; 8],
+}
+
+/// RFC-R-012-v2: Maximum number of unique gradient param sets per frame.
+const MAX_GRADIENT_PARAMS_PER_FRAME: usize = 64;
+
+/// RFC-R-012-v2: Alignment for gradient params uniform buffer.
+/// GradientParamsUniform is 288 bytes. Next aligned boundary at 512 bytes
+/// (must be multiple of min_uniform_buffer_offset_alignment = 256).
+const GRADIENT_PARAMS_UNIFORM_ALIGNMENT: u64 = 512;
+
 // ============================================================================
 // RFC-HAL-029: Text Vertex imported from pipelines::text_pipeline
 // ============================================================================
@@ -369,6 +412,14 @@ pub struct WgpuRenderer {
     shadow_index_buffer: Option<wgpu::Buffer>,
     shadow_vertex_capacity: u32,
     shadow_index_capacity: u32,
+    // RFC-R-012-v2: Gradient pipeline
+    gradient_pipeline: wgpu::RenderPipeline,
+    gradient_params_buffer: wgpu::Buffer,
+    gradient_params_bind_group: wgpu::BindGroup,
+    gradient_vertex_buffer: Option<wgpu::Buffer>,
+    gradient_index_buffer: Option<wgpu::Buffer>,
+    gradient_vertex_capacity: u32,
+    gradient_index_capacity: u32,
     #[cfg(target_os = "macos")]
     text_engine: BackendTextEngine<CoreTextBackend>,
     #[cfg(target_os = "windows")]
@@ -901,6 +952,35 @@ impl WgpuRenderer {
             }],
         });
 
+        // RFC-R-012-v2: Gradient pipeline
+        let (gradient_pipeline, gradient_params_layout) =
+            Self::create_gradient_pipeline(&device, surface_format, &rect_globals_layout);
+
+        let gradient_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Gradient Params Buffer"),
+            size: MAX_GRADIENT_PARAMS_PER_FRAME as u64 * GRADIENT_PARAMS_UNIFORM_ALIGNMENT,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let gradient_params_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Gradient Params Bind Group"),
+            layout: &gradient_params_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &gradient_params_buffer,
+                    offset: 0,
+                    size: Some(
+                        std::num::NonZeroU64::new(
+                            std::mem::size_of::<GradientParamsUniform>() as u64
+                        )
+                        .unwrap(),
+                    ),
+                }),
+            }],
+        });
+
         Self {
             instance,
             device,
@@ -922,6 +1002,13 @@ impl WgpuRenderer {
             shadow_index_buffer: None,
             shadow_vertex_capacity: 0,
             shadow_index_capacity: 0,
+            gradient_pipeline,
+            gradient_params_buffer,
+            gradient_params_bind_group,
+            gradient_vertex_buffer: None,
+            gradient_index_buffer: None,
+            gradient_vertex_capacity: 0,
+            gradient_index_capacity: 0,
             text_engine,
             vertex_buffer: None,
             index_buffer: None,
@@ -1265,6 +1352,82 @@ impl WgpuRenderer {
         });
 
         (pipeline, shadow_params_layout)
+    }
+
+    /// RFC-R-012-v2: Create gradient pipeline.
+    ///
+    /// Bind group layout:
+    ///   group(0) = Globals (shared)
+    ///   group(1) = GradientParams uniform with dynamic offset (per-batch)
+    ///
+    /// Vertex layout: GradientVertex (position only)
+    fn create_gradient_pipeline(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        globals_layout: &wgpu::BindGroupLayout,
+    ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+        let gradient_params_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Gradient Params Bind Group Layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Gradient Shader"),
+            source: wgpu::ShaderSource::Wgsl(GRADIENT_SHADER_SRC.into()),
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Gradient Pipeline Layout"),
+            bind_group_layouts: &[globals_layout, &gradient_params_layout],
+            push_constant_ranges: &[],
+        });
+
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Gradient Pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[GradientVertex::desc()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent::OVER,
+                        alpha: wgpu::BlendComponent::OVER,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        (pipeline, gradient_params_layout)
     }
 
     /// RFC-HAL-263: Create a bind group for a specific image texture.
@@ -2435,6 +2598,157 @@ impl WgpuRenderer {
         offsets
     }
 
+    /// RFC-R-012-v2: Build gradient vertex/index buffers AND collect unique gradient params.
+    fn build_gradient_buffers_from_surface_primitives(
+        primitives: &[crate::renderer::batcher::FlatPrimitive],
+    ) -> (
+        Vec<GradientVertex>,
+        Vec<u16>,
+        Vec<(u64, GradientParamsUniform)>,
+    ) {
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        let mut unique_params: std::collections::HashMap<u64, GradientParamsUniform> =
+            std::collections::HashMap::new();
+
+        for prim in primitives.iter() {
+            if let PrimitiveData::GradientRect { rect, params, .. } = &prim.data {
+                // Collect unique params
+                let hash = params.batch_hash();
+                unique_params.entry(hash).or_insert_with(|| {
+                    let mut stops = [GradientStopUniform {
+                        color: [0.0; 4],
+                        offset: 0.0,
+                        _pad0: 0.0,
+                        _pad1: 0.0,
+                        _pad2: 0.0,
+                    }; 8];
+                    for (i, stop) in params.stops.iter().take(8).enumerate() {
+                        stops[i] = GradientStopUniform {
+                            color: stop.color,
+                            offset: stop.offset,
+                            _pad0: 0.0,
+                            _pad1: 0.0,
+                            _pad2: 0.0,
+                        };
+                    }
+                    GradientParamsUniform {
+                        rect_origin: [params.rect_origin.0, params.rect_origin.1],
+                        rect_size: [params.rect_size.0, params.rect_size.1],
+                        p0: [params.p0.0, params.p0.1],
+                        p1: [params.p1.0, params.p1.1],
+                        corner_radius: params.corner_radius,
+                        kind: params.kind,
+                        stop_count: params.stops.len().min(8) as u32,
+                        _pad: 0,
+                        stops,
+                    }
+                });
+
+                // Build quad vertices
+                let base = vertices.len() as u16;
+                vertices.push(GradientVertex::new([rect.x, rect.y]));
+                vertices.push(GradientVertex::new([rect.x + rect.width, rect.y]));
+                vertices.push(GradientVertex::new([
+                    rect.x + rect.width,
+                    rect.y + rect.height,
+                ]));
+                vertices.push(GradientVertex::new([rect.x, rect.y + rect.height]));
+
+                indices.push(base);
+                indices.push(base + 1);
+                indices.push(base + 2);
+                indices.push(base + 2);
+                indices.push(base + 3);
+                indices.push(base);
+            }
+        }
+
+        let params_vec: Vec<(u64, GradientParamsUniform)> = unique_params.into_iter().collect();
+        (vertices, indices, params_vec)
+    }
+
+    /// RFC-R-012-v2: Upload gradient vertex/index data to dedicated GPU buffers.
+    fn update_gradient_gpu_buffers(&mut self, vertices: &[GradientVertex], indices: &[u16]) {
+        let vertex_count = vertices.len() as u32;
+        let index_count = indices.len() as u32;
+
+        if vertex_count == 0 || index_count == 0 {
+            return;
+        }
+
+        let need_realloc = self.gradient_vertex_buffer.is_none()
+            || vertex_count > self.gradient_vertex_capacity
+            || index_count > self.gradient_index_capacity;
+
+        if need_realloc {
+            let new_vertex_capacity = (vertex_count * 3 / 2).max(64);
+            let new_index_capacity = (index_count * 3 / 2).max(128);
+
+            self.gradient_vertex_buffer =
+                Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Gradient Vertex Buffer"),
+                    size: (new_vertex_capacity as usize * std::mem::size_of::<GradientVertex>())
+                        as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+
+            self.gradient_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Gradient Index Buffer"),
+                size: (new_index_capacity as usize * std::mem::size_of::<u16>()) as u64,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+
+            self.gradient_vertex_capacity = new_vertex_capacity;
+            self.gradient_index_capacity = new_index_capacity;
+        }
+
+        if let Some(ref vb) = self.gradient_vertex_buffer {
+            self.queue
+                .write_buffer(vb, 0, bytemuck::cast_slice(vertices));
+        }
+        if let Some(ref ib) = self.gradient_index_buffer {
+            self.queue
+                .write_buffer(ib, 0, bytemuck::cast_slice(indices));
+        }
+    }
+
+    /// RFC-R-012-v2: Upload unique gradient params to uniform buffer.
+    fn upload_gradient_params(
+        &self,
+        unique_params: &[(u64, GradientParamsUniform)],
+    ) -> std::collections::HashMap<u64, u32> {
+        use std::collections::HashMap;
+
+        let mut offsets: HashMap<u64, u32> = HashMap::new();
+        let mut buffer_data: Vec<u8> = Vec::new();
+
+        for (idx, (hash, uniform)) in unique_params.iter().enumerate() {
+            if idx >= MAX_GRADIENT_PARAMS_PER_FRAME {
+                break;
+            }
+
+            let offset = (idx as u64 * GRADIENT_PARAMS_UNIFORM_ALIGNMENT) as u32;
+            offsets.insert(*hash, offset);
+
+            let uniform_bytes = bytemuck::bytes_of(uniform);
+            buffer_data.extend_from_slice(uniform_bytes);
+            let aligned = ((buffer_data.len() as u64 + GRADIENT_PARAMS_UNIFORM_ALIGNMENT - 1)
+                / GRADIENT_PARAMS_UNIFORM_ALIGNMENT
+                * GRADIENT_PARAMS_UNIFORM_ALIGNMENT) as usize;
+            buffer_data.resize(aligned, 0);
+        }
+
+        if !buffer_data.is_empty() {
+            self.queue
+                .write_buffer(&self.gradient_params_buffer, 0, &buffer_data);
+        }
+
+        offsets
+    }
+
     /// Convert text quad to NDC using physical coordinates.
     ///
     /// For text rendering, we need pixel-perfect alignment between atlas bitmaps
@@ -3260,6 +3574,9 @@ impl WgpuRenderer {
         // RFC-R-013-v2: Separate shadow vertex/index accumulation
         let mut all_shadow_vertices: Vec<ShadowVertex> = Vec::new();
         let mut all_shadow_indices: Vec<u16> = Vec::new();
+        // RFC-R-012-v2: Separate gradient vertex/index accumulation
+        let mut all_gradient_vertices: Vec<GradientVertex> = Vec::new();
+        let mut all_gradient_indices: Vec<u16> = Vec::new();
 
         for surface_desc in draw_plan.surface_stack.iter() {
             let surface_id = surface_desc.id;
@@ -3539,6 +3856,13 @@ impl WgpuRenderer {
                 all_shadow_vertices.extend(surf_shadow_verts);
                 all_shadow_indices.extend(surf_shadow_idxs);
 
+                // RFC-R-012-v2: Build and accumulate gradient vertices for this surface
+                let (surf_gradient_verts, surf_gradient_idxs, surf_gradient_params) =
+                    Self::build_gradient_buffers_from_surface_primitives(&scene.primitives);
+                let gradient_params_offsets = self.upload_gradient_params(&surf_gradient_params);
+                all_gradient_vertices.extend(surf_gradient_verts);
+                all_gradient_indices.extend(surf_gradient_idxs);
+
                 // Update global offsets for next surface
                 global_vertex_offset += scene.total_vertices;
                 global_index_offset += scene.total_indices;
@@ -3554,6 +3878,7 @@ impl WgpuRenderer {
                         clear_color,
                         rounded_clip_offsets,
                         shadow_params_offsets,
+                        gradient_params_offsets,
                     },
                 );
             } else {
@@ -3576,6 +3901,7 @@ impl WgpuRenderer {
                         clear_color: wgpu::Color::BLACK,
                         rounded_clip_offsets: HashMap::new(),
                         shadow_params_offsets: HashMap::new(),
+                        gradient_params_offsets: HashMap::new(),
                     },
                 );
             }
@@ -3653,6 +3979,9 @@ impl WgpuRenderer {
 
         // RFC-R-013-v2: Upload shadow geometry to dedicated GPU buffers
         self.update_shadow_gpu_buffers(&all_shadow_vertices, &all_shadow_indices);
+
+        // RFC-R-012-v2: Upload gradient geometry to dedicated GPU buffers
+        self.update_gradient_gpu_buffers(&all_gradient_vertices, &all_gradient_indices);
 
         // INV-SIZE-001: Use first target's dimensions for text rendering
         let (text_scale_factor, text_physical_w, text_physical_h) =
@@ -3752,6 +4081,7 @@ impl WgpuRenderer {
                 PrimitiveData::Line { .. } => {}
                 PrimitiveData::Polyline { .. } => {}
                 PrimitiveData::Shadow { .. } => {} // RFC-R-013-v2: separate shadow buffers
+                PrimitiveData::GradientRect { .. } => {} // RFC-R-012-v2: separate gradient buffers
             }
         }
 
@@ -4024,6 +4354,7 @@ impl WgpuRenderer {
                 &surface_compiled.text_quads,
                 &surface_compiled.rounded_clip_offsets,
                 &surface_compiled.shadow_params_offsets,
+                &surface_compiled.gradient_params_offsets,
                 surface_compiled.clear_color,
                 globals_offset,
                 path_clips_offset,
@@ -4079,6 +4410,7 @@ impl WgpuRenderer {
         text_quads: &[crate::core::scene::TextQuad],
         rounded_clip_offsets: &std::collections::HashMap<u64, u32>,
         shadow_params_offsets: &std::collections::HashMap<u64, u32>,
+        gradient_params_offsets: &std::collections::HashMap<u64, u32>,
         clear_color: wgpu::Color,
         globals_offset: u32,
         path_clips_offset: u32,
@@ -4365,6 +4697,51 @@ impl WgpuRenderer {
                 }
             }
 
+            // RFC-R-012-v2: Render gradient batches in bg prepass
+            if let (Some(vb), Some(ib)) =
+                (&self.gradient_vertex_buffer, &self.gradient_index_buffer)
+            {
+                bg_pass.set_pipeline(&self.gradient_pipeline);
+                bg_pass.set_vertex_buffer(0, vb.slice(..));
+                bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches.iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Gradient {
+                        continue;
+                    }
+
+                    let params_hash = batch.key.texture_id.unwrap_or(0);
+                    let params_offset = gradient_params_offsets
+                        .get(&params_hash)
+                        .copied()
+                        .unwrap_or(0);
+                    bg_pass.set_bind_group(1, &self.gradient_params_bind_group, &[params_offset]);
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    bg_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
             // Render path draws for this target
             #[cfg(debug_assertions)]
             debug_assert!(
@@ -4580,6 +4957,51 @@ impl WgpuRenderer {
                     main_pass.set_bind_group(1, &self.shadow_params_bind_group, &[params_offset]);
 
                     // Scissor clipping
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    main_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // RFC-R-012-v2: Render gradient batches (underlay)
+            if let (Some(vb), Some(ib)) =
+                (&self.gradient_vertex_buffer, &self.gradient_index_buffer)
+            {
+                main_pass.set_pipeline(&self.gradient_pipeline);
+                main_pass.set_vertex_buffer(0, vb.slice(..));
+                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches[..overlay_start].iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Gradient {
+                        continue;
+                    }
+
+                    let params_hash = batch.key.texture_id.unwrap_or(0);
+                    let params_offset = gradient_params_offsets
+                        .get(&params_hash)
+                        .copied()
+                        .unwrap_or(0);
+                    main_pass.set_bind_group(1, &self.gradient_params_bind_group, &[params_offset]);
+
                     let clip_ref = if batch.clip_state.is_none() {
                         None
                     } else {
@@ -4956,6 +5378,55 @@ impl WgpuRenderer {
                     overlay_pass.set_bind_group(
                         1,
                         &self.shadow_params_bind_group,
+                        &[params_offset],
+                    );
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    overlay_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // RFC-R-012-v2: Render overlay gradient batches
+            if let (Some(vb), Some(ib)) =
+                (&self.gradient_vertex_buffer, &self.gradient_index_buffer)
+            {
+                overlay_pass.set_pipeline(&self.gradient_pipeline);
+                overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                overlay_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches[overlay_start..].iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Gradient {
+                        continue;
+                    }
+
+                    let params_hash = batch.key.texture_id.unwrap_or(0);
+                    let params_offset = gradient_params_offsets
+                        .get(&params_hash)
+                        .copied()
+                        .unwrap_or(0);
+                    overlay_pass.set_bind_group(
+                        1,
+                        &self.gradient_params_bind_group,
                         &[params_offset],
                     );
 

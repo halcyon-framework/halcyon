@@ -167,6 +167,16 @@ impl PaintSink for VoidPaintSink {
     ) {
     }
 
+    fn push_gradient_rect(
+        &mut self,
+        _rect: RectF,
+        _radius: f32,
+        _gradient: &crate::core::paint::GradientDef,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
     fn push_text_with_backgrounds(
         &mut self,
         _run: &GlyphRun,
