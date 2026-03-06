@@ -106,5 +106,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 
     // Apply shadow color (premultiplied alpha)
     let c = input.color;
-    return vec4<f32>(c.rgb * alpha, c.a * alpha);
+
+    // Anti-banding dither: add ±0.5/255 noise to break quantization steps
+    let dither_noise = fract(sin(dot(input.world_pos, vec2(12.9898, 78.233))) * 43758.5453);
+    let dither = (dither_noise - 0.5) / 255.0;
+
+    return vec4<f32>(c.rgb * alpha + vec3(dither * alpha), c.a * alpha);
 }

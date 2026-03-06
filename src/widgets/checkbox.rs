@@ -382,11 +382,11 @@ impl Widget for Checkbox {
                 border_color,
                 geom.radius,
             ))
-            .with_focus(FocusStyle::fill_expanded(
-                theme.styles.focus_checkbox.expansion,
-                theme.colors.borders.focus,
-                geom.radius + geom.focus_ring_thickness,
-                theme.styles.focus_checkbox.z,
+            .with_focus(FocusStyle::shadow_ring(
+                1.0,
+                0.8,
+                theme.colors.borders.focus.with_alpha(0.35),
+                geom.radius,
             ));
 
         // Build runtime state

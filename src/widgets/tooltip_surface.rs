@@ -112,6 +112,19 @@ impl Widget for TooltipSurface {
             height: tooltip_height,
         };
 
+        // RFC-R-013-v2: Subtle drop shadow for tooltip elevation
+        cx.scene.push_shadow(
+            tooltip_rect,
+            0.0, // sharp corners
+            crate::core::paint::ShadowMode::Drop,
+            (0.0, 1.0), // minimal offset
+            0.0,
+            3.0, // tight blur
+            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, 0.10),
+            LAYER_OVERLAY, // same layer, will be behind border due to order
+            None,
+        );
+
         // Border (push_border_rect is safe at LAYER_OVERLAY — only push_rect occludes text)
         cx.scene.push_border_rect(
             tooltip_rect,

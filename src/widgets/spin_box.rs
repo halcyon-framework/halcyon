@@ -390,27 +390,18 @@ impl Widget for SpinBox {
         ));
 
         let focused_and_enabled = self.state.focused && !self.state.disabled;
-        if focused_and_enabled {
-            let focus_stack = stack.with_focus(FocusStyle::fill_expanded(
-                theme.styles.focus_checkbox.expansion,
-                theme.colors.borders.focus,
-                radius + 2.0,
-                theme.styles.focus_checkbox.z,
-            ));
-            let deco_state = DecorationState {
-                focused: true,
-                hover_t: 0.0,
-                draw_hover: false,
-            };
-            focus_stack.paint(cx.scene, control_rect, deco_state, 2);
-        } else {
-            let deco_state = DecorationState {
-                focused: false,
-                hover_t: 0.0,
-                draw_hover: false,
-            };
-            stack.paint(cx.scene, control_rect, deco_state, 2);
-        }
+        let stack = stack.with_focus(FocusStyle::shadow_ring(
+            1.0,
+            0.8,
+            theme.colors.borders.focus.with_alpha(0.35),
+            radius,
+        ));
+        let deco_state = DecorationState {
+            focused: focused_and_enabled,
+            hover_t: 0.0,
+            draw_hover: false,
+        };
+        stack.paint(cx.scene, control_rect, deco_state, 2);
 
         // All sub-primitives use push_rounded_rect (non-zero radius) to route through
         // the path pipeline. push_rect uses the rect pipeline which renders BEFORE the

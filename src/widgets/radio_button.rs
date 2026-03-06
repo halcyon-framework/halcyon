@@ -5,7 +5,7 @@
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::RoundedCorners;
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -117,21 +117,24 @@ impl RadioButton {
 
         // Circular radius = half the size
         let outer_radius = circle_size * geom.checkmark_leg_ratio;
-        let focused_and_enabled = state.focused && !state.disabled;
-        // Thicker border when focused for visibility
-        let border_thickness = if focused_and_enabled {
-            geom.border_thickness * 1.5
-        } else {
-            geom.border_thickness
-        };
+        let border_thickness = geom.border_thickness;
 
-        // Build decoration stack with border (no expanded focus ring — border color signals focus)
-        let stack = DecorationStack::background(bg_color, outer_radius).with_border(
-            BorderStyle::new(border_thickness, border_color, outer_radius),
-        );
+        // Build decoration stack with border and focus ring
+        let stack = DecorationStack::background(bg_color, outer_radius)
+            .with_border(BorderStyle::new(
+                border_thickness,
+                border_color,
+                outer_radius,
+            ))
+            .with_focus(FocusStyle::shadow_ring(
+                1.0,
+                0.8,
+                theme.colors.borders.focus.with_alpha(0.35),
+                outer_radius,
+            ));
 
         let deco_state = DecorationState {
-            focused: false,
+            focused: state.focused && !state.disabled,
             hover_t: 0.0,
             draw_hover: false,
         };

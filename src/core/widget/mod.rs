@@ -775,6 +775,103 @@ impl<'a> PaintContext<'a> {
             None,
         );
     }
+
+    /// RFC-R-013-v2: Emit a multi-layered elevation shadow.
+    ///
+    /// Stacks 2-3 shadow layers for natural-looking elevation:
+    /// - Near layer: sharp, higher alpha, small offset (edge definition)
+    /// - Far layer: soft, lower alpha, larger offset (ambient depth)
+    ///
+    /// `level` controls intensity (0-4 scale matching shadow catalog):
+    /// - 0: no shadow
+    /// - 1: toolbar (barely visible)
+    /// - 2: dropdown / popup
+    /// - 3: dialog / modal
+    /// - 4: floating panel (maximum)
+    pub fn paint_elevation_shadow(&mut self, shape_rect: RectF, shape_radius: f32, level: u32) {
+        use crate::core::paint::ShadowMode;
+
+        if level == 0 {
+            return;
+        }
+
+        // Near layer: sharp edge definition
+        // Far layer: soft ambient depth
+        let (near_blur, near_offset_y, near_alpha, far_blur, far_offset_y, far_alpha) = match level
+        {
+            1 => (1.0, 0.5, 0.06, 2.0, 1.0, 0.04),
+            2 => (2.0, 1.0, 0.08, 6.0, 2.0, 0.06),
+            3 => (3.0, 1.5, 0.10, 12.0, 4.0, 0.10),
+            _ => (4.0, 2.0, 0.12, 20.0, 6.0, 0.14),
+        };
+
+        // Near layer (z=0, behind everything)
+        self.scene.push_shadow(
+            shape_rect,
+            shape_radius,
+            ShadowMode::Drop,
+            (0.0, near_offset_y),
+            0.0,
+            near_blur,
+            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, near_alpha),
+            0,
+            None,
+        );
+
+        // Far layer (z=0, same layer — blends additively via premultiplied alpha)
+        self.scene.push_shadow(
+            shape_rect,
+            shape_radius,
+            ShadowMode::Drop,
+            (0.0, far_offset_y),
+            0.0,
+            far_blur,
+            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, far_alpha),
+            0,
+            None,
+        );
+    }
+
+    /// RFC-R-013-v2: Emit a shadow color-matched to the surface it falls on.
+    ///
+    /// Instead of pure black shadows, derives a darker, more saturated version
+    /// of the background color. This makes shadows look integrated into the
+    /// surface rather than painted on top.
+    ///
+    /// `bg_color`: the color of the surface the shadow falls ON (not the casting shape)
+    /// `alpha`: shadow opacity (0.0 to 1.0)
+    pub fn paint_surface_shadow(
+        &mut self,
+        shape_rect: RectF,
+        shape_radius: f32,
+        offset: (f32, f32),
+        blur_radius: f32,
+        bg_color: crate::core::paint::Color,
+        alpha: f32,
+    ) {
+        use crate::core::paint::ShadowMode;
+
+        // Darken the background color by 60% and increase saturation slightly
+        // This produces a shadow that "belongs" to the surface
+        let shadow_color = crate::core::paint::Color::from_linear(
+            bg_color.r * 0.4,
+            bg_color.g * 0.4,
+            bg_color.b * 0.4,
+            alpha,
+        );
+
+        self.scene.push_shadow(
+            shape_rect,
+            shape_radius,
+            ShadowMode::Drop,
+            offset,
+            0.0,
+            blur_radius,
+            shadow_color,
+            1,
+            None,
+        );
+    }
 }
 
 /// Context provided during event handling (RFC-HAL-009)

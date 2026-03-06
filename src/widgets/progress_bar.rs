@@ -166,19 +166,36 @@ impl Widget for ProgressBar {
         let fill_width = track_length * self.value;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(rect.x, track_y, fill_width, track_thickness);
-            let fill_color = if self.disabled {
-                theme.colors.borders.default
+            if self.disabled {
+                let fill_color = theme.colors.borders.default;
+                // Path pipeline (radius > 0) for correct z-ordering with rounded background
+                cx.scene.push_rounded_rect(
+                    fill_rect,
+                    fill_color,
+                    RoundedCorners::uniform(track_radius),
+                    3,
+                    None,
+                );
             } else {
-                theme.colors.accents.primary
-            };
-            // Path pipeline (radius > 0) for correct z-ordering with rounded background
-            cx.scene.push_rounded_rect(
-                fill_rect,
-                fill_color,
-                RoundedCorners::uniform(track_radius),
-                3,
-                None,
-            );
+                // RFC-R-012-v2: Gradient fill for richer appearance
+                cx.paint_linear_gradient(
+                    fill_rect,
+                    track_radius,
+                    (0.0, 0.0),
+                    (1.0, 0.0),
+                    &[
+                        crate::core::paint::ColorStop {
+                            offset: 0.0,
+                            color: theme.colors.accents.primary,
+                        },
+                        crate::core::paint::ColorStop {
+                            offset: 1.0,
+                            color: theme.colors.accents.hover,
+                        },
+                    ],
+                    3,
+                );
+            }
         }
 
         // RFC-HAL-208: Paint label text after track

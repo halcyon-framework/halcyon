@@ -151,6 +151,20 @@ impl MenuSurfaceOverlay {
             widget_id: tree_widget_id,
         });
 
+        // RFC-R-013-v2: Drop shadow for popup elevation
+        // Use LAYER_OVERLAY so shadow renders in overlay pass, behind popup background
+        cx.scene.push_shadow(
+            popup_rect,
+            0.0, // sharp corners (menu has no radius)
+            crate::core::paint::ShadowMode::Drop,
+            (0.0, 2.0),
+            0.0,
+            6.0,
+            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, 0.18),
+            LAYER_OVERLAY,
+            None,
+        );
+
         // Popup border (push_border_rect, not push_rect — overlay rects at z >= LAYER_OVERLAY
         // are rendered AFTER text in the overlay pass and would occlude popup text).
         cx.scene.push_border_rect(

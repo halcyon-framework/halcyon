@@ -395,27 +395,18 @@ impl Widget for Slider {
         );
 
         let focused_and_enabled = self.state.focused && !self.state.disabled;
-        if focused_and_enabled {
-            let focus_stack = stack.with_focus(FocusStyle::fill_expanded(
-                theme.styles.focus_checkbox.expansion,
-                theme.colors.borders.focus,
-                track_radius + 2.0,
-                theme.styles.focus_checkbox.z,
-            ));
-            let deco_state = DecorationState {
-                focused: true,
-                hover_t: 0.0,
-                draw_hover: false,
-            };
-            focus_stack.paint(cx.scene, track_rect, deco_state, 2);
-        } else {
-            let deco_state = DecorationState {
-                focused: false,
-                hover_t: 0.0,
-                draw_hover: false,
-            };
-            stack.paint(cx.scene, track_rect, deco_state, 2);
-        }
+        let stack = stack.with_focus(FocusStyle::shadow_ring(
+            1.0,
+            0.8,
+            theme.colors.borders.focus.with_alpha(0.35),
+            track_radius,
+        ));
+        let deco_state = DecorationState {
+            focused: focused_and_enabled,
+            hover_t: 0.0,
+            draw_hover: false,
+        };
+        stack.paint(cx.scene, track_rect, deco_state, 2);
 
         // Filled portion of track (from left to thumb center)
         let t = self.domain.normalize(self.state.value);

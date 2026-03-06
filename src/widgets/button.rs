@@ -257,16 +257,17 @@ impl Widget for Button {
                 );
 
                 // RFC-HAL-038: Draw focus ring AFTER background
-                // Clean white outline - visible against dark button, doesn't interfere with states
-                //
                 // INV-PAINT-LAYERS-FOCUS: Focus ring uses LAYER_FOCUS to ensure it renders
                 // above widget content but below scrollbars and system overlays.
                 if self.focused {
-                    cx.scene.push_border_rounded_rect(
+                    cx.scene.push_shadow(
                         rect,
-                        cx.theme.colors.borders.focus,
-                        1.5,
-                        RoundedCorners::uniform(radius),
+                        radius,
+                        crate::core::paint::ShadowMode::Ring,
+                        (0.0, 0.0),
+                        1.0,
+                        0.8,
+                        cx.theme.colors.borders.focus.with_alpha(0.35),
                         LAYER_FOCUS,
                         None,
                     );

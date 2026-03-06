@@ -10,8 +10,8 @@ use crate::core::math::RectF;
 use crate::core::paint::{Color, LAYER_FOCUS, PaintSink, RoundedCorners, ShadowMode};
 
 /// RFC-R-015-v2: Default focus ring parameters for ShadowRing variant.
-pub const FOCUS_RING_SPREAD: f32 = 2.0;
-pub const FOCUS_RING_SOFTNESS: f32 = 1.5;
+pub const FOCUS_RING_SPREAD: f32 = 1.0;
+pub const FOCUS_RING_SOFTNESS: f32 = 0.8;
 pub const FOCUS_RING_DEFAULT_Z: u32 = 1;
 
 // ============================================================================

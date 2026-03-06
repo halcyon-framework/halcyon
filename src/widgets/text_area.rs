@@ -1657,6 +1657,15 @@ impl Widget for TextArea {
         );
         emit_rect_count += 1; // Background
 
+        // RFC-R-013-v2: Subtle inner shadow for recessed text area appearance
+        cx.paint_inner_shadow(
+            rect,
+            geom.radius,
+            2.0,
+            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, 0.05),
+            2, // z above background (1), below text content
+        );
+
         let font_size = t.typography.font_size;
         // RFC-HAL-141 FIX: Compute text viewport from paint rect (absolute coords),
         // not from layout_rect (local coords). Event handlers use layout_rect (local),

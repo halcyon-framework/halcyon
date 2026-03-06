@@ -727,6 +727,15 @@ impl Widget for TextField {
 
             // Paint decorations: base_z=0 → border at z=0, background at z=1 (preserves original)
             stack.paint(cx.scene, rect, deco_state, 0);
+
+            // RFC-R-013-v2: Subtle inner shadow for recessed input appearance
+            cx.paint_inner_shadow(
+                rect,
+                geom.radius,
+                1.5,
+                crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, 0.04),
+                2, // z above background (1), below text content
+            );
         }
 
         let padding_x = geom.padding_x;
