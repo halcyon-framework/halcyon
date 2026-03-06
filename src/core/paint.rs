@@ -188,6 +188,16 @@ impl RoundedCorners {
             br: (self.br - inset).max(0.0),
         }
     }
+
+    /// Maximum radius among all corners.
+    pub fn max_radius(&self) -> f32 {
+        self.tl.max(self.tr).max(self.bl).max(self.br)
+    }
+
+    /// Convert to array [tl, tr, br, bl] for shader upload.
+    pub fn to_array(&self) -> [f32; 4] {
+        [self.tl, self.tr, self.br, self.bl]
+    }
 }
 
 impl Default for RoundedCorners {
@@ -198,6 +208,58 @@ impl Default for RoundedCorners {
             bl: 0.0,
             br: 0.0,
         }
+    }
+}
+
+// ============================================================================
+// BORDER WIDTHS (per-side border thickness)
+// ============================================================================
+
+/// RFC-R-015-v2: Per-side border widths.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BorderWidths {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl BorderWidths {
+    /// All sides equal.
+    pub fn uniform(w: f32) -> Self {
+        Self {
+            top: w,
+            right: w,
+            bottom: w,
+            left: w,
+        }
+    }
+
+    /// All sides zero.
+    pub fn zero() -> Self {
+        Self {
+            top: 0.0,
+            right: 0.0,
+            bottom: 0.0,
+            left: 0.0,
+        }
+    }
+
+    /// True if all sides are equal (within epsilon).
+    pub fn is_uniform(&self) -> bool {
+        (self.top - self.right).abs() < 0.001
+            && (self.right - self.bottom).abs() < 0.001
+            && (self.bottom - self.left).abs() < 0.001
+    }
+
+    /// Total horizontal border (left + right).
+    pub fn horizontal(&self) -> f32 {
+        self.left + self.right
+    }
+
+    /// Total vertical border (top + bottom).
+    pub fn vertical(&self) -> f32 {
+        self.top + self.bottom
     }
 }
 

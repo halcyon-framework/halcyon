@@ -7,7 +7,12 @@
 // - DecorationStack: ordered application of style primitives
 
 use crate::core::math::RectF;
-use crate::core::paint::{Color, LAYER_FOCUS, PaintSink, RoundedCorners};
+use crate::core::paint::{Color, LAYER_FOCUS, PaintSink, RoundedCorners, ShadowMode};
+
+/// RFC-R-015-v2: Default focus ring parameters for ShadowRing variant.
+pub const FOCUS_RING_SPREAD: f32 = 2.0;
+pub const FOCUS_RING_SOFTNESS: f32 = 1.5;
+pub const FOCUS_RING_DEFAULT_Z: u32 = 1;
 
 // ============================================================================
 // BorderStyle: 2-rect inset border technique
@@ -98,6 +103,20 @@ pub enum FocusStyle {
         radius: f32,
         z: u32,
     },
+    /// RFC-R-015-v2: Gaussian-soft ring via shadow pipeline (ShadowMode::Ring).
+    /// Renders as a smooth glow band around the shape boundary.
+    ShadowRing {
+        /// Distance from shape boundary to ring center (logical pixels)
+        spread: f32,
+        /// Gaussian sigma controlling ring softness (logical pixels)
+        softness: f32,
+        /// Ring color (typically accent color, semi-transparent)
+        color: Color,
+        /// Corner radius of the shape being ringed
+        radius: f32,
+        /// Z-index for the ring
+        z: u32,
+    },
 }
 
 impl FocusStyle {
@@ -115,6 +134,28 @@ impl FocusStyle {
     pub fn fill_expanded(expansion: f32, color: Color, radius: f32, z: u32) -> Self {
         Self::FillExpandedRect {
             expansion,
+            color,
+            radius,
+            z,
+        }
+    }
+
+    /// Create a shadow-ring focus style (smooth Gaussian glow).
+    pub fn shadow_ring(spread: f32, softness: f32, color: Color, radius: f32) -> Self {
+        Self::ShadowRing {
+            spread,
+            softness,
+            color,
+            radius,
+            z: 1, // below widget content
+        }
+    }
+
+    /// Create a shadow-ring with explicit z-index.
+    pub fn shadow_ring_z(spread: f32, softness: f32, color: Color, radius: f32, z: u32) -> Self {
+        Self::ShadowRing {
+            spread,
+            softness,
             color,
             radius,
             z,
@@ -159,6 +200,25 @@ impl FocusStyle {
                     expanded,
                     *color,
                     RoundedCorners::uniform(*radius),
+                    *z,
+                    None,
+                );
+            }
+            Self::ShadowRing {
+                spread,
+                softness,
+                color,
+                radius,
+                z,
+            } => {
+                sink.push_shadow(
+                    rect,
+                    *radius,
+                    ShadowMode::Ring,
+                    (0.0, 0.0),
+                    *spread,
+                    *softness,
+                    *color,
                     *z,
                     None,
                 );
