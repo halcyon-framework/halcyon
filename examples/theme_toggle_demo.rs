@@ -1,18 +1,19 @@
 // Theme Toggle Demo
-// Demonstrates runtime dark/light theme switching.
+// Demonstrates runtime dark/light theme switching via FormBinder.
 // Press F5 to toggle theme. Press Escape to exit.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::Widget;
+use halcyon::model::form_binder::FormBinder;
 use halcyon::prelude::*;
 use halcyon::replace_widget;
 use halcyon::widgets::button::Button;
 use halcyon::widgets::checkbox::Checkbox;
 use halcyon::widgets::progress_bar::ProgressBar;
-use halcyon::widgets::radio_button::RadioButton;
 use halcyon::widgets::radio_group::RadioId;
+use halcyon::widgets::radio_group_widget::{RadioGroup, RadioGroupId};
 use halcyon::widgets::slider::Slider;
 use halcyon::widgets::switch::Switch;
 use halcyon::widgets::text_field::TextField;
@@ -35,10 +36,15 @@ fn main() {
     app.run(ThemeToggleScreen::new());
 }
 
+struct DemoModel {
+    is_dark: bool,
+}
+
 struct ThemeToggleScreen {
     needs_rebuild: bool,
     placeholder: Label,
-    is_dark: bool,
+    model: DemoModel,
+    binder: FormBinder,
 }
 
 impl ThemeToggleScreen {
@@ -46,13 +52,19 @@ impl ThemeToggleScreen {
         Self {
             needs_rebuild: true,
             placeholder: Label::new(""),
-            is_dark: true,
+            model: DemoModel { is_dark: true },
+            binder: FormBinder::new(),
         }
     }
 }
 
 impl Screen for ThemeToggleScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        // Model syncs from system truth — handles external theme changes (F5, OS, other screens)
+        self.model.is_dark = cx.app.theme.is_dark();
+
+        let writer = self.binder.writer();
+
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(12.0)));
 
         // Top padding
@@ -60,7 +72,7 @@ impl Screen for ThemeToggleScreen {
             .add_child(root, Box::new(FixedSpacer::vertical(20.0)), None, 0);
 
         // Title
-        let theme_name = if self.is_dark {
+        let theme_name = if self.model.is_dark {
             "Dark Theme"
         } else {
             "Light Theme"
@@ -76,7 +88,7 @@ impl Screen for ThemeToggleScreen {
         cx.tree.add_child(
             root,
             Box::new(Label::new(
-                "Press F5 to toggle theme | Tab to navigate | Escape to exit",
+                "Toggle switch or press F5 to switch theme | Tab to navigate | Escape to exit",
             )),
             None,
             2,
@@ -117,30 +129,21 @@ impl Screen for ThemeToggleScreen {
             2,
         );
 
-        // Radio buttons
-        let radio_col =
-            cx.tree
-                .add_child(content, Box::new(Flex::column().with_spacing(4.0)), None, 3);
-        cx.tree.add_child(
-            radio_col,
-            Box::new(RadioButton::with_label(RadioId(0), "Option A")),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            radio_col,
-            Box::new(RadioButton::with_label(RadioId(1), "Option B")),
-            None,
-            1,
-        );
-
-        // Switch
+        // Radio group
         cx.tree.add_child(
             content,
-            Box::new(Switch::on(true).with_label("Notifications")),
+            Box::new(RadioGroup::with_labeled_options(
+                RadioGroupId(0),
+                &[(RadioId(0), "Option A"), (RadioId(1), "Option B")],
+            )),
             None,
-            4,
+            3,
         );
+
+        // Switch bound to "dark_mode" key
+        let mut dark_switch = Switch::on(self.model.is_dark).with_label("Dark mode");
+        dark_switch.set_binding("dark_mode", writer.clone());
+        cx.tree.add_child(content, Box::new(dark_switch), None, 4);
 
         // Text field
         cx.tree
@@ -189,15 +192,39 @@ impl Screen for ThemeToggleScreen {
                     true
                 }
                 KeyCode::F5 => {
-                    cx.toggle_theme();
-                    self.is_dark = !self.is_dark;
-                    self.needs_rebuild = true;
+                    // Direct system state change — model syncs from system in build()
+                    let density = cx.app.theme.density;
+                    if self.model.is_dark {
+                        cx.set_theme(Theme::light_with_density(density));
+                    } else {
+                        cx.set_theme(Theme::dark_with_density(density));
+                    }
                     cx.invalidate();
                     true
                 }
                 _ => false,
             },
             _ => false,
+        }
+    }
+
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        let old_dark = self.model.is_dark;
+        let mut new_dark = self.model.is_dark;
+
+        self.binder.bind(cx, |b| {
+            b.bool("dark_mode").sync(&mut new_dark);
+        });
+
+        if new_dark != old_dark {
+            self.model.is_dark = new_dark;
+            let density = cx.app.theme.density;
+            if new_dark {
+                cx.set_theme(Theme::dark_with_density(density));
+            } else {
+                cx.set_theme(Theme::light_with_density(density));
+            }
+            cx.invalidate();
         }
     }
 

@@ -3002,6 +3002,8 @@ pub struct AppContext {
     exit_requested: bool,
     /// Theme changed flag - when true, engine syncs theme and marks tree dirty.
     theme_changed: bool,
+    /// Screen invalidation requested during handle_input/flush (deferred because entry is popped).
+    screen_invalidate_requested: bool,
 }
 
 impl AppContext {
@@ -3012,6 +3014,7 @@ impl AppContext {
             registry: ActionRegistry::new(),
             exit_requested: false,
             theme_changed: false,
+            screen_invalidate_requested: false,
         }
     }
 
@@ -3024,6 +3027,16 @@ impl AppContext {
     /// Check and clear the theme-changed flag.
     pub fn take_theme_changed(&mut self) -> bool {
         std::mem::take(&mut self.theme_changed)
+    }
+
+    /// Request screen rebuild. Works even when screen entry is popped.
+    pub fn request_invalidate(&mut self) {
+        self.screen_invalidate_requested = true;
+    }
+
+    /// Check and clear the invalidate flag.
+    pub fn take_invalidate_requested(&mut self) -> bool {
+        std::mem::take(&mut self.screen_invalidate_requested)
     }
 
     /// RFC-HAL-018 Stage 9: Queue a navigation command for processing.
@@ -3131,6 +3144,7 @@ impl<'a> ScreenContext<'a> {
     /// Call this from handle_input when screen state changes require a rebuild.
     /// The rebuild will happen on the next frame in rebuild_active_view.
     pub fn request_screen_rebuild(&mut self) {
+        self.app.request_invalidate();
         self.screens.mark_top_rebuild();
     }
 
@@ -4283,6 +4297,11 @@ impl AppRoot {
             // Put it back
             self.modals.open_entry(entry);
 
+            // Apply deferred invalidate (entry is now back on stack)
+            if self.context.take_invalidate_requested() {
+                self.screens.mark_top_rebuild();
+            }
+
             if handled {
                 return true;
             }
@@ -4302,6 +4321,11 @@ impl AppRoot {
             };
             // Put it back
             self.screens.push_entry(entry);
+
+            // Apply deferred invalidate (entry is now back on stack)
+            if self.context.take_invalidate_requested() {
+                self.screens.mark_top_rebuild();
+            }
 
             if handled {
                 return true;
@@ -4411,6 +4435,11 @@ impl AppRoot {
                 entry.screen.flush_pending_actions(&mut cx);
             }
             self.modals.open_entry(entry);
+
+            // Apply deferred invalidate (entry is now back on stack)
+            if self.context.take_invalidate_requested() {
+                self.screens.mark_top_rebuild();
+            }
         }
 
         // 2. Base screen flush (if any)
@@ -4425,6 +4454,11 @@ impl AppRoot {
                 entry.screen.flush_pending_actions(&mut cx);
             }
             self.screens.push_entry(entry);
+
+            // Apply deferred invalidate (entry is now back on stack)
+            if self.context.take_invalidate_requested() {
+                self.screens.mark_top_rebuild();
+            }
         }
     }
 
