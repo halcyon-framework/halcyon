@@ -18,6 +18,7 @@ use crate::core::scroll_container::ScrollContainer;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget_tree::{OverlayHitRegion, WidgetTree};
+use crate::model::signal_store::{SignalHandle, SignalStore};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::any::Any;
 
@@ -55,6 +56,8 @@ pub struct LayoutContext<'a> {
     pub theme: &'a Theme,
     /// RFC-HAL-190: Current node being laid out, for authority lookup.
     current_node: Option<crate::core::widget_tree::NodeId>,
+    /// RFC-HAL-031: Signal store for reactive subscriptions.
+    signals: Option<&'a mut SignalStore>,
 }
 
 impl<'a> LayoutContext<'a> {
@@ -68,6 +71,22 @@ impl<'a> LayoutContext<'a> {
             text_engine,
             theme,
             current_node: None,
+            signals: None,
+        }
+    }
+
+    pub fn new_with_signals(
+        tree: &'a mut WidgetTree,
+        text_engine: &'a mut dyn TextEngine,
+        theme: &'a Theme,
+        signals: &'a mut SignalStore,
+    ) -> Self {
+        Self {
+            tree,
+            text_engine,
+            theme,
+            current_node: None,
+            signals: Some(signals),
         }
     }
 
@@ -84,6 +103,19 @@ impl<'a> LayoutContext<'a> {
     /// Used by TreeViewBody for checkbox child reconciliation during layout.
     pub(crate) fn current_node(&self) -> Option<crate::core::widget_tree::NodeId> {
         self.current_node
+    }
+
+    /// RFC-HAL-031: Subscribe to a signal and get its current value.
+    /// The current widget node is automatically subscribed to receive
+    /// targeted invalidation when the signal value changes.
+    pub fn watch<T: 'static + Clone>(&mut self, signal: SignalHandle<T>) -> T {
+        let node_id = self
+            .current_node
+            .expect("watch() called outside layout traversal (no current node)");
+        self.signals
+            .as_mut()
+            .expect("watch() called without SignalStore wired into LayoutContext")
+            .watch(signal, node_id)
     }
 
     /// RFC-HAL-190: Look up authority from the nearest ancestor.

@@ -55,7 +55,14 @@ fn test_flex_wrap_reports_full_content_size() {
     let constraints = Constraints::new(0.0, 200.0, 0.0, 100.0);
     {
         let _guard = LayoutAuthorityGuard::enter();
-        layout_tree(&mut tree, flex_node, constraints, &theme, &mut text_engine);
+        layout_tree(
+            &mut tree,
+            flex_node,
+            constraints,
+            &theme,
+            &mut text_engine,
+            None,
+        );
     }
 
     // Verify: children are positioned correctly
@@ -113,7 +120,14 @@ fn test_flex_no_wrap_unchanged() {
     let constraints = Constraints::new(0.0, 500.0, 0.0, 100.0);
     {
         let _guard = LayoutAuthorityGuard::enter();
-        layout_tree(&mut tree, flex_node, constraints, &theme, &mut text_engine);
+        layout_tree(
+            &mut tree,
+            flex_node,
+            constraints,
+            &theme,
+            &mut text_engine,
+            None,
+        );
     }
 
     // Verify: all children on same row (y=0)

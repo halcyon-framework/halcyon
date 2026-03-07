@@ -29,6 +29,7 @@ use crate::core::theme::Theme;
 use crate::core::transition::TransitionLayer;
 use crate::core::widget::{LayoutContext, PaintContext};
 use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
+use crate::model::signal_store::SignalStore;
 use crate::prelude::ScrollArea;
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
@@ -1434,6 +1435,7 @@ pub fn build_scene(
     active_layout_transitions: &mut ActiveLayoutTransitions,
     pending_focus_reveal: Option<TreeWidgetId>,
     scale_factor: f32,
+    signals: Option<&mut SignalStore>,
 ) -> SceneGraph {
     // =========================================================================
     // RFC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
@@ -1493,7 +1495,7 @@ pub fn build_scene(
 
     // 1. Layout (with profiling)
     let layout_start = std::time::Instant::now();
-    layout_tree(widget_tree, root, constraints, theme, text_engine);
+    layout_tree(widget_tree, root, constraints, theme, text_engine, signals);
     resize_profiler::add_layout_time_us(layout_start.elapsed().as_micros() as u64);
 
     // HAL_DUMP_LAYOUT / HAL_ASSERT_CONTAINMENT: Post-layout analysis
@@ -1684,6 +1686,7 @@ pub fn run_single_frame(
             &mut active_layout_transitions,
             None, // No focus reveal in single-frame render
             1.0,  // Default DPR for single-frame render
+            None, // No signals in single-frame render
         )
     };
 
@@ -1864,6 +1867,7 @@ pub fn layout_tree(
     constraints: Constraints,
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
+    signals: Option<&mut SignalStore>,
 ) -> Size {
     // SINGLE-LAYOUT-PER-FRAME INVARIANT: Count and assert
     let call_count = layout_tree_call_enter();
@@ -1888,7 +1892,7 @@ pub fn layout_tree(
     #[cfg(debug_assertions)]
     increment_layout_epoch();
 
-    let size = layout_node(tree, root, constraints, theme, text_engine);
+    let size = layout_node(tree, root, constraints, theme, text_engine, signals);
 
     // RFC-HAL-024 Stage 2: absolute_xy (layout-only, no scroll)
     compute_absolute_positions(tree, root, Point::zero());
@@ -1910,6 +1914,7 @@ fn layout_node(
     constraints: Constraints,
     theme: &Theme,
     text_engine: &mut dyn TextEngine,
+    signals: Option<&mut SignalStore>,
 ) -> Size {
     // RFC-HAL-026: Check if we can skip layout (clean widget with same constraints)
     // RFC-HAL-141: Access geometry through WidgetTree getter (private field).
@@ -1960,7 +1965,10 @@ fn layout_node(
     };
 
     // Create context with mutable tree reference
-    let mut cx = LayoutContext::new(tree, text_engine, theme);
+    let mut cx = match signals {
+        Some(s) => LayoutContext::new_with_signals(tree, text_engine, theme, s),
+        None => LayoutContext::new(tree, text_engine, theme),
+    };
 
     // RFC-HAL-134: Engine-controlled pre-layout hook.
     // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
@@ -2834,6 +2842,14 @@ pub fn run_ui_loop<F>(
             event_router
                 .on_widgets_destroyed(&removed_widget_ids, interaction_domains.primary_state_mut());
         }
+        // RFC-HAL-031: Clean up signal subscriptions for removed nodes
+        let removed_node_ids = widget_tree.drain_pending_node_removals();
+        if !removed_node_ids.is_empty() {
+            app_root
+                .context
+                .signals
+                .remove_subscribers(&removed_node_ids);
+        }
 
         // 8.5 RFC-HAL-038 Stage 3: Sync focus scopes with modal state
         //     After rebuild, modals have their mounted_nodes set.
@@ -2862,6 +2878,12 @@ pub fn run_ui_loop<F>(
         if app_root.context.take_theme_changed() {
             theme = app_root.context.theme.clone();
             widget_tree.mark_subtree_dirty(root);
+        }
+
+        // 9.2 RFC-HAL-031: Apply signal-driven dirty marks before layout
+        let dirty_nodes = app_root.context.signals.take_pending_dirty();
+        for node_id in dirty_nodes {
+            widget_tree.mark_layout_dirty(node_id);
         }
 
         // 9.5 RFC-HAL-133: Process linked scroll intents
@@ -2895,6 +2917,7 @@ pub fn run_ui_loop<F>(
             &mut active_layout_transitions,
             pending_focus_reveal,
             scale_factor,
+            Some(&mut app_root.context.signals),
         );
 
         // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
@@ -2998,6 +3021,8 @@ pub struct AppContext {
     nav_queue: Vec<NavCommand>,
     /// RFC-HAL-020 Stage 1: Action registry (placeholder, not yet used in event routing).
     pub registry: ActionRegistry,
+    /// RFC-HAL-031: Reactive signals for targeted widget invalidation.
+    pub signals: SignalStore,
     /// Exit request flag - when true, App::run will exit the event loop.
     exit_requested: bool,
     /// Theme changed flag - when true, engine syncs theme and marks tree dirty.
@@ -3012,6 +3037,7 @@ impl AppContext {
             theme,
             nav_queue: Vec::new(),
             registry: ActionRegistry::new(),
+            signals: SignalStore::new(),
             exit_requested: false,
             theme_changed: false,
             screen_invalidate_requested: false,
@@ -5192,6 +5218,11 @@ impl App {
                                     event_router
                                         .on_widgets_destroyed(&removed_widget_ids, interaction_domains.primary_state_mut());
                                 }
+                                // RFC-HAL-031: Clean up signal subscriptions for removed nodes
+                                let removed_node_ids = widget_tree.drain_pending_node_removals();
+                                if !removed_node_ids.is_empty() {
+                                    app_root.context.signals.remove_subscribers(&removed_node_ids);
+                                }
 
                                 // Sync focus scopes with modal state
                                 //
@@ -5214,6 +5245,12 @@ impl App {
                                 if app_root.context.take_theme_changed() {
                                     theme = app_root.context.theme.clone();
                                     widget_tree.mark_subtree_dirty(active_root);
+                                }
+
+                                // RFC-HAL-031: Apply signal-driven dirty marks before layout
+                                let dirty_nodes = app_root.context.signals.take_pending_dirty();
+                                for node_id in dirty_nodes {
+                                    widget_tree.mark_layout_dirty(node_id);
                                 }
 
                                 // RFC-HAL-190: Deferred Mutation Phase
@@ -5247,6 +5284,7 @@ impl App {
                                     &mut active_layout_transitions,
                                     pending_focus_reveal,
                                     scale_factor,
+                                    Some(&mut app_root.context.signals),
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
 

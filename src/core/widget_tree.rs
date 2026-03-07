@@ -211,6 +211,9 @@ pub struct WidgetTree {
     /// RFC-HAL-128 Stage 5 INV-WL1: Pending widget removals for EventRouter notification.
     /// Widgets removed via remove_node are collected here for later cleanup.
     pending_widget_removals: Vec<TreeWidgetId>,
+    /// RFC-HAL-031: Pending node removals for signal subscription cleanup.
+    /// Populated alongside pending_widget_removals during remove_node.
+    pending_node_removals: Vec<NodeId>,
     /// RFC-HAL-131A Stage 14: Typed index of ScrollArea nodes for post-layout anchor resolution.
     /// Populated during node insertion by concrete type check (downcast to ScrollArea).
     /// Used by post_layout_resolve_scroll_anchors() to iterate only ScrollArea nodes.
@@ -245,6 +248,7 @@ impl WidgetTree {
             overlay_hit_regions: Vec::new(),
             root_creation_count: 0,
             pending_widget_removals: Vec::new(),
+            pending_node_removals: Vec::new(),
             scroll_anchor_nodes: Vec::new(),
             input_projections: HashMap::new(),
             layout_transition_store: LayoutTransitionStore::new(),
@@ -444,6 +448,8 @@ impl WidgetTree {
 
                 // RFC-HAL-128 Stage 5 INV-WL1: Track removed widget for EventRouter cleanup
                 self.pending_widget_removals.push(node.id);
+                // RFC-HAL-031: Track removed NodeId for signal subscription cleanup
+                self.pending_node_removals.push(current_id);
 
                 let mut child_id = node.first_child;
                 while let Some(cid) = child_id {
@@ -587,6 +593,11 @@ impl WidgetTree {
     /// to clean up gesture/capture state for destroyed widgets.
     pub fn drain_pending_removals(&mut self) -> Vec<TreeWidgetId> {
         std::mem::take(&mut self.pending_widget_removals)
+    }
+
+    /// RFC-HAL-031: Drain pending node removals for signal subscription cleanup.
+    pub fn drain_pending_node_removals(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.pending_node_removals)
     }
 
     // ========================================================================

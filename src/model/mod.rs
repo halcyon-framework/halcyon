@@ -21,3 +21,5 @@ pub mod tree_row_provider;
 pub mod tree_substrate;
 pub mod tree_types;
 pub mod tutorial;
+
+pub mod signal_store;

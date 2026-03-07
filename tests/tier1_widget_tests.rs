@@ -41,7 +41,7 @@ fn test_flex_row_spacing() {
     let constraints = Constraints::new(0.0, 1000.0, 0.0, 100.0);
 
     // Use layout_tree helper to avoid borrow issues
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     // Verify children count
     assert_eq!(tree.children(root).len(), 3);
@@ -98,7 +98,7 @@ fn test_flex_column_alignment() {
     let constraints = Constraints::new(0.0, 1000.0, 0.0, 1000.0);
 
     // Use layout_tree helper
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     // Verify children count
     assert_eq!(tree.children(root).len(), 2);
@@ -135,7 +135,7 @@ fn test_fixed_spacer_size() {
     let constraints = Constraints::new(0.0, 500.0, 0.0, 500.0);
 
     // Use layout_tree helper
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     // Verify spacer height is exactly 100
     let spacer_rect = tree.get_rect(spacer).unwrap();
@@ -177,7 +177,7 @@ fn test_flex_spacer_absorbs_space() {
     let constraints = Constraints::tight(Size::new(500.0, 50.0));
 
     // Use layout_tree helper
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     let rect1 = tree.get_rect(label1).unwrap();
     let spacer_rect = tree.get_rect(spacer).unwrap();
@@ -356,7 +356,7 @@ fn test_flex_row_vertical_alignment() {
     let constraints = Constraints::tight(Size::new(500.0, 100.0));
 
     // Use layout_tree helper
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     // Verify children count
     assert_eq!(tree.children(root).len(), 2);
@@ -401,7 +401,7 @@ fn test_fixed_spacer_horizontal() {
     let constraints = Constraints::new(0.0, 500.0, 0.0, 50.0);
 
     // Use layout_tree helper
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     // Verify spacer width is exactly 50
     let spacer_rect = tree.get_rect(spacer).unwrap();
@@ -443,7 +443,7 @@ fn test_alignment_start_row() {
     let child = tree.add_child(root, Box::new(Label::new("Test")), None, 0);
 
     let constraints = Constraints::tight(Size::new(200.0, 100.0));
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     let rect = tree.get_rect(child).unwrap();
     // Start alignment: y = 0
@@ -469,7 +469,7 @@ fn test_alignment_center_row() {
     let child = tree.add_child(root, Box::new(Label::new("Test")), None, 0);
 
     let constraints = Constraints::tight(Size::new(200.0, 100.0));
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     let rect = tree.get_rect(child).unwrap();
     // Center alignment: y = (container - child) / 2
@@ -497,7 +497,7 @@ fn test_alignment_end_row() {
     let child = tree.add_child(root, Box::new(Label::new("Test")), None, 0);
 
     let constraints = Constraints::tight(Size::new(200.0, 100.0));
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     let rect = tree.get_rect(child).unwrap();
     // End alignment: y + height = container height
@@ -524,7 +524,7 @@ fn test_alignment_stretch_row() {
     let child = tree.add_child(root, Box::new(Label::new("Test")), None, 0);
 
     let constraints = Constraints::tight(Size::new(200.0, 100.0));
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     let rect = tree.get_rect(child).unwrap();
     // Stretch alignment positions child at y=0, but child keeps natural height
@@ -566,7 +566,7 @@ fn test_grow_proportional_distribution() {
     tree.set_flex(child3, FlexParams::new(3.0, 1.0, 0.0)); // grow=3
 
     let constraints = Constraints::tight(Size::new(600.0, 50.0));
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     let rect1 = tree.get_rect(child1).unwrap();
     let rect2 = tree.get_rect(child2).unwrap();
@@ -612,7 +612,7 @@ fn test_shrink_proportional_distribution() {
 
     // Total basis = 300, container = 200, deficit = 100
     let constraints = Constraints::tight(Size::new(200.0, 50.0));
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     let rect1 = tree.get_rect(child1).unwrap();
     let rect2 = tree.get_rect(child2).unwrap();
@@ -659,7 +659,7 @@ fn test_spacer_in_row_with_fixed_height() {
     let label2 = tree.add_child(root, Box::new(Label::new("Right")), None, 0);
 
     let constraints = Constraints::tight(Size::new(500.0, 50.0));
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     let rect1 = tree.get_rect(label1).unwrap();
     let spacer_rect = tree.get_rect(spacer).unwrap();
@@ -699,7 +699,7 @@ fn test_fixed_spacer_does_not_collapse() {
 
     // Even with min-height constraint, spacer should maintain its height
     let constraints = Constraints::new(0.0, 200.0, 0.0, 200.0);
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     let spacer_rect = tree.get_rect(spacer).unwrap();
     assert!(
@@ -728,7 +728,14 @@ fn test_nested_flex_no_cross_pollution() {
     let label2 = tree.add_child(inner, Box::new(Label::new("Row2")), None, 0);
 
     let constraints = Constraints::tight(Size::new(300.0, 200.0));
-    layout_tree(&mut tree, outer, constraints, &theme, &mut text_engine);
+    layout_tree(
+        &mut tree,
+        outer,
+        constraints,
+        &theme,
+        &mut text_engine,
+        None,
+    );
 
     // Inner column's children should be vertically stacked
     let rect1 = tree.get_rect(label1).unwrap();
@@ -772,7 +779,14 @@ fn test_nested_flex_preserves_natural_height() {
     let label = tree.add_child(inner, Box::new(Label::new("InnerLabel")), None, 0);
 
     let constraints = Constraints::tight(Size::new(400.0, 300.0));
-    layout_tree(&mut tree, outer, constraints, &theme, &mut text_engine);
+    layout_tree(
+        &mut tree,
+        outer,
+        constraints,
+        &theme,
+        &mut text_engine,
+        None,
+    );
 
     let label_rect = tree.get_rect(label).unwrap();
     let inner_rect = tree.get_rect(inner).unwrap();
@@ -820,7 +834,7 @@ fn test_wrap_basic_line_break() {
     }
 
     let constraints = Constraints::tight(Size::new(250.0, 300.0));
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     let rect0 = tree.get_rect(children[0]).unwrap();
     let rect1 = tree.get_rect(children[1]).unwrap();
@@ -878,7 +892,7 @@ fn test_wrap_items_grow_to_fill_line() {
     tree.set_flex(child3, FlexParams::new(1.0, 1.0, 100.0));
 
     let constraints = Constraints::tight(Size::new(250.0, 200.0));
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine);
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     let rect1 = tree.get_rect(child1).unwrap();
     let rect2 = tree.get_rect(child2).unwrap();
