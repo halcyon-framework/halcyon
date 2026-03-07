@@ -1,6 +1,6 @@
 // Theme Toggle Demo
 // Demonstrates runtime dark/light theme switching.
-// Press T to toggle theme. Press Escape to exit.
+// Press F5 to toggle theme. Press Escape to exit.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
@@ -23,7 +23,7 @@ fn main() {
         .init();
 
     println!("=== Theme Toggle Demo ===");
-    println!("Press T to toggle between light and dark theme");
+    println!("Press F5 to toggle between light and dark theme");
     println!("Press Escape to exit");
     println!("=========================\n");
 
@@ -76,7 +76,7 @@ impl Screen for ThemeToggleScreen {
         cx.tree.add_child(
             root,
             Box::new(Label::new(
-                "Press T to toggle theme | Tab to navigate | Escape to exit",
+                "Press F5 to toggle theme | Tab to navigate | Escape to exit",
             )),
             None,
             2,
@@ -137,7 +137,7 @@ impl Screen for ThemeToggleScreen {
         // Switch
         cx.tree.add_child(
             content,
-            Box::new(Switch::on(true).with_label("Dark mode")),
+            Box::new(Switch::on(true).with_label("Notifications")),
             None,
             4,
         );
@@ -188,7 +188,7 @@ impl Screen for ThemeToggleScreen {
                     cx.request_exit();
                     true
                 }
-                KeyCode::Character('t') | KeyCode::Character('T') => {
+                KeyCode::F5 => {
                     cx.toggle_theme();
                     self.is_dark = !self.is_dark;
                     self.needs_rebuild = true;
