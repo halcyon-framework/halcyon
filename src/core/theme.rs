@@ -1261,6 +1261,120 @@ impl Default for InteractionSpec {
 }
 
 // ============================================================================
+// ShadowSpec + FocusRingSpec: Theme-owned shadow and focus ring constants
+// ============================================================================
+
+/// RFC-R-013-v2: Shadow elevation parameters.
+/// Each elevation level defines near (sharp) and far (soft) layer params.
+#[derive(Debug, Clone, Copy)]
+pub struct ElevationLevel {
+    pub near_blur: f32,
+    pub near_offset_y: f32,
+    pub near_alpha: f32,
+    pub far_blur: f32,
+    pub far_offset_y: f32,
+    pub far_alpha: f32,
+}
+
+/// RFC-R-013-v2: Shadow configuration.
+#[derive(Debug, Clone, Copy)]
+pub struct ShadowSpec {
+    /// Elevation levels 0-4 (0 = no shadow)
+    pub elevation: [ElevationLevel; 5],
+    /// Inner shadow for text input fields
+    pub input_inner_blur: f32,
+    pub input_inner_alpha: f32,
+    /// Inner shadow for text areas
+    pub textarea_inner_blur: f32,
+    pub textarea_inner_alpha: f32,
+    /// Popup shadow (menu, dropdown, context menu)
+    pub popup_blur: f32,
+    pub popup_offset_y: f32,
+    pub popup_alpha: f32,
+    /// Tooltip shadow
+    pub tooltip_blur: f32,
+    pub tooltip_offset_y: f32,
+    pub tooltip_alpha: f32,
+}
+
+impl Default for ShadowSpec {
+    fn default() -> Self {
+        Self {
+            elevation: [
+                ElevationLevel {
+                    near_blur: 0.0,
+                    near_offset_y: 0.0,
+                    near_alpha: 0.0,
+                    far_blur: 0.0,
+                    far_offset_y: 0.0,
+                    far_alpha: 0.0,
+                },
+                ElevationLevel {
+                    near_blur: 0.5,
+                    near_offset_y: 0.5,
+                    near_alpha: 0.04,
+                    far_blur: 1.5,
+                    far_offset_y: 1.0,
+                    far_alpha: 0.03,
+                },
+                ElevationLevel {
+                    near_blur: 1.0,
+                    near_offset_y: 0.5,
+                    near_alpha: 0.06,
+                    far_blur: 4.0,
+                    far_offset_y: 1.5,
+                    far_alpha: 0.04,
+                },
+                ElevationLevel {
+                    near_blur: 1.5,
+                    near_offset_y: 1.0,
+                    near_alpha: 0.08,
+                    far_blur: 8.0,
+                    far_offset_y: 3.0,
+                    far_alpha: 0.06,
+                },
+                ElevationLevel {
+                    near_blur: 2.0,
+                    near_offset_y: 1.5,
+                    near_alpha: 0.10,
+                    far_blur: 12.0,
+                    far_offset_y: 4.0,
+                    far_alpha: 0.08,
+                },
+            ],
+            input_inner_blur: 1.5,
+            input_inner_alpha: 0.04,
+            textarea_inner_blur: 2.0,
+            textarea_inner_alpha: 0.05,
+            popup_blur: 4.0,
+            popup_offset_y: 2.0,
+            popup_alpha: 0.12,
+            tooltip_blur: 2.0,
+            tooltip_offset_y: 1.0,
+            tooltip_alpha: 0.08,
+        }
+    }
+}
+
+/// RFC-R-015-v2: Focus ring configuration.
+#[derive(Debug, Clone, Copy)]
+pub struct FocusRingSpec {
+    pub spread: f32,
+    pub softness: f32,
+    pub alpha: f32,
+}
+
+impl Default for FocusRingSpec {
+    fn default() -> Self {
+        Self {
+            spread: 1.0,
+            softness: 0.8,
+            alpha: 0.35,
+        }
+    }
+}
+
+// ============================================================================
 // Theme: The single authoritative theme struct
 // ============================================================================
 
@@ -1292,6 +1406,10 @@ pub struct Theme {
     pub scrollbar_geom: ScrollbarGeometrySpec,
     /// RFC-HAL-094: List item geometry tokens
     pub list_geom: ListGeometrySpec,
+    /// RFC-R-013-v2: Shadow parameters
+    pub shadows: ShadowSpec,
+    /// RFC-R-015-v2: Focus ring parameters
+    pub focus_ring: FocusRingSpec,
     /// Track whether this is a dark theme (for toggle logic)
     is_dark: bool,
 }
@@ -1318,6 +1436,8 @@ impl Theme {
             radii: RadiusSpec::default(),
             scrollbar_geom: ScrollbarGeometrySpec::default(),
             list_geom: ListGeometrySpec::for_density(density),
+            shadows: ShadowSpec::default(),
+            focus_ring: FocusRingSpec::default(),
             is_dark: true,
         }
     }
@@ -1343,6 +1463,8 @@ impl Theme {
             radii: RadiusSpec::default(),
             scrollbar_geom: ScrollbarGeometrySpec::default(),
             list_geom: ListGeometrySpec::for_density(density),
+            shadows: ShadowSpec::default(),
+            focus_ring: FocusRingSpec::default(),
             is_dark: false,
         }
     }

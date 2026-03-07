@@ -1658,11 +1658,12 @@ impl Widget for TextArea {
         emit_rect_count += 1; // Background
 
         // RFC-R-013-v2: Subtle inner shadow for recessed text area appearance
+        let s = &cx.theme.shadows;
         cx.paint_inner_shadow(
             rect,
             geom.radius,
-            2.0,
-            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, 0.05),
+            s.textarea_inner_blur,
+            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, s.textarea_inner_alpha),
             2, // z above background (1), below text content
         );
 

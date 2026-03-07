@@ -33,8 +33,7 @@ impl Panel {
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             padding: Padding::all(8.0),
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
-            // TODO: Borders struct stores color directly; should be Option<Color> resolved at paint
-            border: Borders::new(1.0, Color::from_hex(0x505050)),
+            border: Borders::new(1.0, Color::TRANSPARENT),
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             radius: CornerRadius::all(6.0),
             background: None, // Default: use theme.colors.surfaces.content
@@ -161,7 +160,7 @@ impl Widget for Panel {
         let stack = if border_width > 0.0 {
             DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(
                 border_width,
-                self.border.color,
+                cx.theme.colors.borders.default,
                 radius,
             ))
         } else {

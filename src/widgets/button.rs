@@ -260,14 +260,15 @@ impl Widget for Button {
                 // INV-PAINT-LAYERS-FOCUS: Focus ring uses LAYER_FOCUS to ensure it renders
                 // above widget content but below scrollbars and system overlays.
                 if self.focused {
+                    let fr = &cx.theme.focus_ring;
                     cx.scene.push_shadow(
                         rect,
                         radius,
                         crate::core::paint::ShadowMode::Ring,
                         (0.0, 0.0),
-                        1.0,
-                        0.8,
-                        cx.theme.colors.borders.focus.with_alpha(0.35),
+                        fr.spread,
+                        fr.softness,
+                        cx.theme.colors.borders.focus.with_alpha(fr.alpha),
                         LAYER_FOCUS,
                         None,
                     );

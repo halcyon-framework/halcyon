@@ -153,14 +153,15 @@ impl MenuSurfaceOverlay {
 
         // RFC-R-013-v2: Drop shadow for popup elevation
         // Use LAYER_OVERLAY so shadow renders in overlay pass, behind popup background
+        let s = &cx.theme.shadows;
         cx.scene.push_shadow(
             popup_rect,
             0.0, // sharp corners (menu has no radius)
             crate::core::paint::ShadowMode::Drop,
-            (0.0, 2.0),
+            (0.0, s.popup_offset_y),
             0.0,
-            6.0,
-            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, 0.18),
+            s.popup_blur,
+            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, s.popup_alpha),
             LAYER_OVERLAY,
             None,
         );

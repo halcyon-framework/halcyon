@@ -2558,7 +2558,7 @@ pub fn run_ui_loop<F>(
     // Build widget tree inside the UI thread - widgets don't need to be Send
     let (mut widget_tree, root) = builder();
 
-    let theme = config.theme.clone();
+    let mut theme = config.theme.clone();
 
     // RFC-HAL-018 Stage 3: AppRoot now owns the active render root.
     let mut app_root = AppRoot::new(AppContext::new(theme.clone()), root);
@@ -2858,6 +2858,12 @@ pub fn run_ui_loop<F>(
             continue;
         }
 
+        // 9.1 Runtime theme switch: sync local theme from AppContext if changed
+        if app_root.context.take_theme_changed() {
+            theme = app_root.context.theme.clone();
+            widget_tree.mark_subtree_dirty(root);
+        }
+
         // 9.5 RFC-HAL-133: Process linked scroll intents
         //     INV-LINK-ORDER-1: Occurs before layout_tree()
         //     INV-LINK-ORDER-2: Pure scroll-state mutation only
@@ -2994,6 +3000,8 @@ pub struct AppContext {
     pub registry: ActionRegistry,
     /// Exit request flag - when true, App::run will exit the event loop.
     exit_requested: bool,
+    /// Theme changed flag - when true, engine syncs theme and marks tree dirty.
+    theme_changed: bool,
 }
 
 impl AppContext {
@@ -3003,7 +3011,19 @@ impl AppContext {
             nav_queue: Vec::new(),
             registry: ActionRegistry::new(),
             exit_requested: false,
+            theme_changed: false,
         }
+    }
+
+    /// Set a new theme at runtime. Triggers full tree rebuild next frame.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+        self.theme_changed = true;
+    }
+
+    /// Check and clear the theme-changed flag.
+    pub fn take_theme_changed(&mut self) -> bool {
+        std::mem::take(&mut self.theme_changed)
     }
 
     /// RFC-HAL-018 Stage 9: Queue a navigation command for processing.
@@ -3136,6 +3156,21 @@ impl<'a> ScreenContext<'a> {
     /// The exit will happen at the end of the current frame.
     pub fn request_exit(&mut self) {
         self.app.request_exit();
+    }
+
+    /// Switch to a different theme at runtime.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.app.set_theme(theme);
+    }
+
+    /// Toggle between light and dark theme, preserving density.
+    pub fn toggle_theme(&mut self) {
+        let new_theme = if self.app.theme.is_dark() {
+            Theme::light_with_density(self.app.theme.density)
+        } else {
+            Theme::dark_with_density(self.app.theme.density)
+        };
+        self.app.set_theme(new_theme);
     }
 }
 
@@ -4571,7 +4606,7 @@ impl App {
         let mut draw_plan_builder: DrawPlanBuilder<crate::compositor::MultiSurfaceContract> =
             DrawPlanBuilder::new();
 
-        let theme = self.config.theme.clone();
+        let mut theme = self.config.theme.clone();
 
         // Create widget tree with ScreenHost as root
         let mut widget_tree = WidgetTree::new();
@@ -5139,6 +5174,12 @@ impl App {
                                 // Check throttling
                                 if ticker.should_throttle(frame_time.now) {
                                     return;
+                                }
+
+                                // Runtime theme switch: sync local theme from AppContext if changed
+                                if app_root.context.take_theme_changed() {
+                                    theme = app_root.context.theme.clone();
+                                    widget_tree.mark_subtree_dirty(active_root);
                                 }
 
                                 // RFC-HAL-190: Deferred Mutation Phase

@@ -391,9 +391,13 @@ impl Widget for SpinBox {
 
         let focused_and_enabled = self.state.focused && !self.state.disabled;
         let stack = stack.with_focus(FocusStyle::shadow_ring(
-            1.0,
-            0.8,
-            theme.colors.borders.focus.with_alpha(0.35),
+            theme.focus_ring.spread,
+            theme.focus_ring.softness,
+            theme
+                .colors
+                .borders
+                .focus
+                .with_alpha(theme.focus_ring.alpha),
             radius,
         ));
         let deco_state = DecorationState {

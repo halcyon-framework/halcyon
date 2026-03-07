@@ -791,29 +791,21 @@ impl<'a> PaintContext<'a> {
     pub fn paint_elevation_shadow(&mut self, shape_rect: RectF, shape_radius: f32, level: u32) {
         use crate::core::paint::ShadowMode;
 
-        if level == 0 {
+        if level == 0 || level > 4 {
             return;
         }
 
-        // Near layer: sharp edge definition
-        // Far layer: soft ambient depth
-        let (near_blur, near_offset_y, near_alpha, far_blur, far_offset_y, far_alpha) = match level
-        {
-            1 => (1.0, 0.5, 0.06, 2.0, 1.0, 0.04),
-            2 => (2.0, 1.0, 0.08, 6.0, 2.0, 0.06),
-            3 => (3.0, 1.5, 0.10, 12.0, 4.0, 0.10),
-            _ => (4.0, 2.0, 0.12, 20.0, 6.0, 0.14),
-        };
+        let elev = self.theme.shadows.elevation[level as usize];
 
         // Near layer (z=0, behind everything)
         self.scene.push_shadow(
             shape_rect,
             shape_radius,
             ShadowMode::Drop,
-            (0.0, near_offset_y),
+            (0.0, elev.near_offset_y),
             0.0,
-            near_blur,
-            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, near_alpha),
+            elev.near_blur,
+            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, elev.near_alpha),
             0,
             None,
         );
@@ -823,10 +815,10 @@ impl<'a> PaintContext<'a> {
             shape_rect,
             shape_radius,
             ShadowMode::Drop,
-            (0.0, far_offset_y),
+            (0.0, elev.far_offset_y),
             0.0,
-            far_blur,
-            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, far_alpha),
+            elev.far_blur,
+            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, elev.far_alpha),
             0,
             None,
         );

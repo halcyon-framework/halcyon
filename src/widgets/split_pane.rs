@@ -474,10 +474,11 @@ impl Widget for SplitPane {
         // Build decoration stack
         let mut stack = DecorationStack::background(color, 0.0);
         if self.focused {
+            let fr = &cx.theme.focus_ring;
             stack = stack.with_focus(FocusStyle::shadow_ring(
-                1.0,
-                0.8,
-                cx.theme.colors.borders.focus.with_alpha(0.35),
+                fr.spread,
+                fr.softness,
+                cx.theme.colors.borders.focus.with_alpha(fr.alpha),
                 0.0,
             ));
         }
