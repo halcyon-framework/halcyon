@@ -16,11 +16,13 @@
 //   - PostProcess phase activation
 // ============================================================================
 
+use crate::core::drag_drop::DragSession;
 use crate::core::event::{
     CancellationReason, CursorIcon, Event, EventPhase, FusedInputEvent, GestureArbiter,
     InputPipelinePhase, InteractionDomainState, KeyCode, KeyEvent, Modifiers, PointerButton,
     PointerEvent, PointerEventKind, PointerId, PointerType,
 };
+use crate::core::math::Point;
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
 use std::cell::Cell;
@@ -2860,6 +2862,22 @@ impl EventRouter {
 // ============================================================================
 
 impl EventRouter {
+    /// RFC-HAL-241: Walk up from a hit widget to find the first ancestor that accepts a drop.
+    fn find_eligible_drop_target(
+        tree: &WidgetTree,
+        start: TreeWidgetId,
+        payload_type: std::any::TypeId,
+    ) -> Option<TreeWidgetId> {
+        let mut current_node = tree.find_node_by_widget_id(start);
+        while let Some(node_id) = current_node {
+            if tree.query_accepts_drop(node_id, payload_type) {
+                return tree.widget_id_for_node(node_id);
+            }
+            current_node = tree.parent(node_id);
+        }
+        None
+    }
+
     /// Route a fused input event through the widget tree
     /// RFC-HAL-033: Converts FusedInputEvent to existing Event types for widget dispatch
     /// RFC-HAL-038 Stage 2: Added optional root parameter for Tab navigation
@@ -3407,6 +3425,17 @@ impl EventRouter {
                         text_engine_ptr,
                         domain_state,
                     );
+
+                    // RFC-HAL-241: Check if captured widget wants to initiate drag-and-drop
+                    if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
+                        if let Some(payload) = tree.query_drag_payload(node_id) {
+                            domain_state.drag_drop.start(DragSession::new(
+                                captured_id,
+                                payload,
+                                Point::new(origin.x, origin.y),
+                            ));
+                        }
+                    }
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -3465,6 +3494,42 @@ impl EventRouter {
                         text_engine_ptr,
                         domain_state,
                     );
+                }
+
+                // RFC-HAL-241: Track drop target enter/leave during active drag session
+                if domain_state.drag_drop.active() {
+                    let payload_type = domain_state.drag_drop.session().unwrap().payload_type;
+                    let old_target = domain_state.drag_drop.session().unwrap().current_target;
+
+                    // Hit test at current position to find widget under cursor
+                    let new_target = tree.hit_test(current.x, current.y).and_then(|hit| {
+                        // Walk up from hit widget to find first eligible drop target
+                        Self::find_eligible_drop_target(tree, hit.widget_id, payload_type)
+                    });
+
+                    if new_target != old_target {
+                        // Leave old target
+                        if let Some(old_id) = old_target {
+                            if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
+                                if let Some(node) = tree.node_mut(node_id) {
+                                    node.widget.on_drag_leave();
+                                }
+                            }
+                        }
+                        // Enter new target
+                        if let Some(new_id) = new_target {
+                            if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
+                                if let Some(node) = tree.node_mut(node_id) {
+                                    node.widget.on_drag_enter();
+                                }
+                            }
+                        }
+                        let session = domain_state.drag_drop.session_mut().unwrap();
+                        session.current_target = new_target;
+                    }
+                    // Update current position
+                    let session = domain_state.drag_drop.session_mut().unwrap();
+                    session.current_pos = Point::new(current.x, current.y);
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -3532,6 +3597,30 @@ impl EventRouter {
                     }
                 }
                 // Note: For cancelled drags, we skip the Up event but still release capture below
+
+                // RFC-HAL-241: End drag-and-drop session
+                if domain_state.drag_drop.active() {
+                    if cancelled {
+                        // Cancel: clear highlight on current target, discard payload
+                        if let Some(target_id) = domain_state.drag_drop.cancel() {
+                            if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
+                                if let Some(node) = tree.node_mut(node_id) {
+                                    node.widget.on_drag_leave();
+                                }
+                            }
+                        }
+                    } else if let Some(session) = domain_state.drag_drop.end() {
+                        // Deliver drop to target (if any)
+                        if let Some(target_id) = session.current_target {
+                            if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
+                                if let Some(node) = tree.node_mut(node_id) {
+                                    node.widget.on_drop(session.payload);
+                                    node.widget.on_drag_leave();
+                                }
+                            }
+                        }
+                    }
+                }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 

@@ -942,6 +942,24 @@ impl WidgetTree {
         self.id_to_node.get(&widget_id).copied()
     }
 
+    /// RFC-HAL-241: Query drag payload from a widget (read-only).
+    pub fn query_drag_payload(&self, node_id: NodeId) -> Option<Box<dyn std::any::Any>> {
+        self.nodes[node_id.0].as_ref()?.widget.drag_payload()
+    }
+
+    /// RFC-HAL-241: Check if widget accepts a drop of the given payload type.
+    pub fn query_accepts_drop(&self, node_id: NodeId, payload_type: std::any::TypeId) -> bool {
+        self.nodes[node_id.0]
+            .as_ref()
+            .map(|n| n.widget.accepts_drop(payload_type))
+            .unwrap_or(false)
+    }
+
+    /// RFC-HAL-241: Get TreeWidgetId for a node.
+    pub fn widget_id_for_node(&self, node_id: NodeId) -> Option<TreeWidgetId> {
+        self.nodes[node_id.0].as_ref().map(|n| n.id)
+    }
+
     // ========================================================================
     // RFC-HAL-087 Stage 2: Identity Verification Guards
     // ========================================================================

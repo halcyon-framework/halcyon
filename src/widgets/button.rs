@@ -15,6 +15,7 @@ use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_
 use crate::core::widget::WidgetDowncast;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
+use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +56,8 @@ pub struct Button {
     pub pressed_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
+    /// RFC-HAL-207: Binding for click emission via ChangeWriter.
+    binding: Option<(BindingKey, ChangeWriter)>,
 }
 
 impl Button {
@@ -74,6 +77,7 @@ impl Button {
             pressed_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
+            binding: None,
         }
     }
 
@@ -87,6 +91,19 @@ impl Button {
         F: FnMut() + 'static,
     {
         self.on_click = Some(Box::new(callback));
+        self
+    }
+
+    /// RFC-HAL-207: Configure binding for click emission.
+    /// On each click, emits `true` via ChangeWriter::set_bool.
+    pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) -> &mut Self {
+        let binding_key = writer.intern(key);
+        self.binding = Some((binding_key, writer));
+        self
+    }
+
+    pub fn with_binding(mut self, key: &str, writer: ChangeWriter) -> Self {
+        self.set_binding(key, writer);
         self
     }
 }
@@ -485,6 +502,10 @@ impl Widget for Button {
                         if let Some(callback) = &mut self.on_click {
                             callback();
                         }
+                        // RFC-HAL-207: Emit via FormBinder binding
+                        if let Some((key, writer)) = &self.binding {
+                            writer.set_bool(*key, true);
+                        }
                     } else {
                         tracing::info!(
                             "Button {:?}: Click cancelled (released outside)",
@@ -592,6 +613,10 @@ impl Widget for Button {
         self.state = ButtonState::Pressed;
         if let Some(callback) = &mut self.on_click {
             callback();
+        }
+        // RFC-HAL-207: Emit via FormBinder binding
+        if let Some((key, writer)) = &self.binding {
+            writer.set_bool(*key, true);
         }
     }
 

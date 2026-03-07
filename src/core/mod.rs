@@ -5,6 +5,7 @@ pub mod animation;
 pub mod app;
 pub mod authority;
 pub mod deferred_wiring;
+pub mod drag_drop;
 pub mod editing;
 pub mod editing_history;
 pub mod event;

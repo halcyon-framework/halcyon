@@ -10,6 +10,7 @@ use halcyon::core::math::{RectF, Size};
 use halcyon::core::paint::Color;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
+use halcyon::model::form_binder::FormBinder;
 use halcyon::model::signal_store::SignalHandle;
 use halcyon::prelude::*;
 use halcyon::replace_widget;
@@ -135,6 +136,7 @@ struct SignalsDemoScreen {
     needs_rebuild: bool,
     placeholder: Label,
     model: Option<DemoModel>,
+    binder: FormBinder,
 }
 
 impl SignalsDemoScreen {
@@ -143,6 +145,7 @@ impl SignalsDemoScreen {
             needs_rebuild: true,
             placeholder: Label::new(""),
             model: None,
+            binder: FormBinder::new(),
         }
     }
 
@@ -236,6 +239,7 @@ impl Screen for SignalsDemoScreen {
             .add_child(root, Box::new(Flex::row().with_spacing(8.0)), None, 8);
 
         // Decrement button
+        let writer = self.binder.writer();
         let dec_placeholder =
             cx.tree
                 .add_child(btn_row, Box::new(Label::new("placeholder")), None, 0);
@@ -245,7 +249,9 @@ impl Screen for SignalsDemoScreen {
         replace_widget!(
             cx.tree,
             dec_placeholder,
-            Button::new(dec_label).with_padding(8.0)
+            Button::new(dec_label)
+                .with_padding(8.0)
+                .with_binding("decrement", writer.clone())
         );
 
         // Increment button
@@ -258,7 +264,9 @@ impl Screen for SignalsDemoScreen {
         replace_widget!(
             cx.tree,
             inc_placeholder,
-            Button::new(inc_label).with_padding(8.0)
+            Button::new(inc_label)
+                .with_padding(8.0)
+                .with_binding("increment", writer)
         );
 
         // Bottom padding
@@ -292,6 +300,28 @@ impl Screen for SignalsDemoScreen {
                 _ => false,
             },
             _ => false,
+        }
+    }
+
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        let mut inc = false;
+        let mut dec = false;
+
+        self.binder.bind(cx, |b| {
+            inc = b.bool("increment").take().is_some();
+            dec = b.bool("decrement").take().is_some();
+        });
+
+        if let Some(model) = &mut self.model {
+            if inc {
+                model.count += 1;
+            }
+            if dec {
+                model.count -= 1;
+            }
+            if inc || dec {
+                self.update_signals(cx);
+            }
         }
     }
 

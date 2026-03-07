@@ -1,6 +1,7 @@
 mod forbidden;
 mod guard;
 
+use crate::core::drag_drop::DragDropState;
 use crate::core::math::{Point, RectF};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
@@ -2342,6 +2343,8 @@ pub struct InteractionDomainState {
     pub gesture_registry: GestureRegistry,
     /// Currently hovered widget in this domain
     pub hovered_widget: Option<TreeWidgetId>,
+    /// RFC-HAL-241: Drag and drop state for this domain
+    pub drag_drop: DragDropState,
     /// RFC-HAL-038: Scroll capture owner (NOT pointer capture)
     pub scroll_capture_owner: Option<TreeWidgetId>,
     /// RFC-HAL-176: Current keyboard authority mode for this domain.
@@ -2357,6 +2360,7 @@ impl InteractionDomainState {
             pointer_capture_manager: PointerCaptureManager::new(),
             gesture_registry: GestureRegistry::new(),
             hovered_widget: None,
+            drag_drop: DragDropState::new(),
             scroll_capture_owner: None,
             keyboard_mode: KeyboardAuthorityMode::default(),
         }

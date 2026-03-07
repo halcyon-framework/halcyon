@@ -1989,6 +1989,33 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     fn as_authority_owner(&mut self) -> Option<&mut dyn AuthorityOwner> {
         None
     }
+
+    // ========================================================================
+    // RFC-HAL-241: Drag and Drop
+    // ========================================================================
+
+    /// Return drag payload if this widget supports being dragged.
+    /// Called on DragStart when this widget has pointer capture.
+    fn drag_payload(&self) -> Option<Box<dyn std::any::Any>> {
+        None
+    }
+
+    /// Check if this widget accepts a drop of the given payload type.
+    /// Called during DragUpdate to filter eligible targets.
+    fn accepts_drop(&self, _payload_type: std::any::TypeId) -> bool {
+        false
+    }
+
+    /// Called when a drag enters this widget's bounds (eligible target only).
+    fn on_drag_enter(&mut self) {}
+
+    /// Called when a drag leaves this widget's bounds.
+    fn on_drag_leave(&mut self) {}
+
+    /// Called when a drop occurs on this widget. Return true if consumed.
+    fn on_drop(&mut self, _payload: Box<dyn std::any::Any>) -> bool {
+        false
+    }
 }
 
 // ============================================================================
