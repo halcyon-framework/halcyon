@@ -3,6 +3,9 @@
 // Scalar value emitter with continuous drag and keyboard adjustment.
 // Binding choice: f32 via ChangeWriter::set_f32.
 
+use std::cell::Cell;
+
+use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
@@ -166,6 +169,10 @@ pub struct Slider {
     /// Cached geometry from layout for use in handle_event.
     cached_track_length: f32,
     cached_thumb_diameter: f32,
+    hover_t: Cell<f32>,
+    hover_anim: Cell<Option<TransitionHandle>>,
+    focus_t: Cell<f32>,
+    focus_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl Slider {
@@ -195,6 +202,10 @@ impl Slider {
             layout_bounds: Size::zero(),
             cached_track_length: 0.0,
             cached_thumb_diameter: 0.0,
+            hover_t: Cell::new(0.0),
+            hover_anim: Cell::new(None),
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         }
     }
 
@@ -373,6 +384,25 @@ impl Widget for Slider {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Consume hover and focus animations
+        {
+            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            if let Some(handle) = self.hover_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.hover_t.set(value);
+                } else {
+                    self.hover_anim.set(None);
+                }
+            }
+            if let Some(handle) = self.focus_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.focus_t.set(value);
+                } else {
+                    self.focus_anim.set(None);
+                }
+            }
+        }
+
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
 
@@ -406,7 +436,12 @@ impl Widget for Slider {
             track_radius,
         ));
         let deco_state = DecorationState {
-            focused: focused_and_enabled,
+            focused: false,
+            focus_t: if focused_and_enabled {
+                self.focus_t.get()
+            } else {
+                0.0
+            },
             hover_t: 0.0,
             draw_hover: false,
         };
@@ -422,7 +457,11 @@ impl Widget for Slider {
             let fill_color = if self.state.disabled {
                 theme.colors.borders.default
             } else {
-                theme.colors.accents.primary
+                theme
+                    .colors
+                    .accents
+                    .primary
+                    .lerp(theme.colors.accents.hover, self.hover_t.get())
             };
             cx.scene.push_rounded_rect(
                 fill_rect,
@@ -442,9 +481,17 @@ impl Widget for Slider {
         let thumb_color = if self.state.disabled {
             theme.colors.typography.muted
         } else if self.state.active {
-            theme.colors.accents.primary
+            theme
+                .colors
+                .accents
+                .primary
+                .lerp(theme.colors.accents.hover, self.hover_t.get())
         } else {
-            theme.colors.borders.focus
+            theme
+                .colors
+                .borders
+                .focus
+                .lerp(theme.colors.accents.hover, self.hover_t.get())
         };
 
         // Path pipeline (radius > 0) for correct z-ordering
@@ -637,15 +684,79 @@ impl Widget for Slider {
         !self.state.disabled
     }
 
-    fn on_focus(&mut self, _cx: &mut EventContext) {
+    fn on_focus(&mut self, cx: &mut EventContext) {
         self.on_semantic_event(SliderEvent::FocusGain);
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(1.0);
+            self.focus_anim.set(None);
+        }
     }
 
-    fn on_blur(&mut self, _cx: &mut EventContext) {
+    fn on_blur(&mut self, cx: &mut EventContext) {
         self.on_semantic_event(SliderEvent::FocusLoss);
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(0.0);
+            self.focus_anim.set(None);
+        }
     }
 
     fn accepts_keyboard_activation(&self) -> bool {
         false
+    }
+
+    fn on_hover_enter(&mut self, cx: &mut EventContext) {
+        if self.state.disabled {
+            return;
+        }
+        let anim = Animation {
+            from: self.hover_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.hover_anim.set(Some(handle));
+        } else {
+            self.hover_t.set(1.0);
+            self.hover_anim.set(None);
+        }
+    }
+
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        let anim = Animation {
+            from: self.hover_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.hover_anim.set(Some(handle));
+        } else {
+            self.hover_t.set(0.0);
+            self.hover_anim.set(None);
+        }
+    }
+
+    fn on_mount(&mut self) {
+        self.hover_t.set(0.0);
+        self.hover_anim.set(None);
+        self.focus_t.set(0.0);
+        self.focus_anim.set(None);
     }
 }

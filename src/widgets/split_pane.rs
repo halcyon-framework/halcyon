@@ -1,5 +1,8 @@
 // RFC-HAL-267: SplitPane Container and Resize Invariants
 
+use std::cell::Cell;
+
+use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{
     CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
 };
@@ -52,6 +55,8 @@ pub struct SplitPane {
     layout_bounds: Size,
     /// Callback fired when split_ratio changes. Advisory — SplitPane owns the ratio.
     pub on_ratio_changed: Option<Box<dyn FnMut(f32)>>,
+    focus_t: Cell<f32>,
+    focus_anim: Cell<Option<TransitionHandle>>,
 }
 
 struct DragState {
@@ -79,6 +84,8 @@ impl SplitPane {
             handle_hovered: false,
             layout_bounds: Size::new(0.0, 0.0),
             on_ratio_changed: None,
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         }
     }
 
@@ -97,6 +104,8 @@ impl SplitPane {
             handle_hovered: false,
             layout_bounds: Size::new(0.0, 0.0),
             on_ratio_changed: None,
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         }
     }
 
@@ -471,9 +480,22 @@ impl Widget for SplitPane {
             cx.theme.colors.borders.default
         };
 
+        // Consume focus animation
+        {
+            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            if let Some(handle) = self.focus_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.focus_t.set(value);
+                } else {
+                    self.focus_anim.set(None);
+                }
+            }
+        }
+
         // Build decoration stack
         let mut stack = DecorationStack::background(color, 0.0);
-        if self.focused {
+        let focus_val = self.focus_t.get();
+        if focus_val > 0.001 {
             let fr = &cx.theme.focus_ring;
             stack = stack.with_focus(FocusStyle::shadow_ring(
                 fr.spread,
@@ -484,7 +506,8 @@ impl Widget for SplitPane {
         }
 
         let state = DecorationState {
-            focused: self.focused,
+            focused: false,
+            focus_t: focus_val,
             hover_t: 0.0,
             draw_hover: false,
         };
@@ -530,11 +553,40 @@ impl Widget for SplitPane {
         false
     }
 
-    fn on_focus(&mut self, _cx: &mut EventContext) {
+    fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(1.0);
+            self.focus_anim.set(None);
+        }
     }
 
-    fn on_blur(&mut self, _cx: &mut EventContext) {
+    fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(0.0);
+            self.focus_anim.set(None);
+        }
+    }
+
+    fn on_mount(&mut self) {
+        self.focus_t.set(0.0);
+        self.focus_anim.set(None);
     }
 }

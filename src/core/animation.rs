@@ -297,7 +297,7 @@ impl ActiveAnimation {
         } else if self.type_id == TypeId::of::<Color>() {
             let from = self.from.downcast_ref::<Color>().unwrap();
             let to = self.to.downcast_ref::<Color>().unwrap();
-            let value = Color::lerp(from, to, eased);
+            let value = Color::lerp(*from, *to, eased);
             *self.current.downcast_mut::<Color>().unwrap() = value;
         }
         // Unknown types are silently ignored (their current value stays at from)

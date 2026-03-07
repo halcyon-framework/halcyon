@@ -2,12 +2,15 @@
 // RFC-HAL-208: Integrated label support — label is owned, not a child widget.
 // Pure stateless view over RadioGroupState. No behavior, no input, no reducer logic.
 
+use std::cell::Cell;
+
+use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::RoundedCorners;
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
 use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::radio_group::{RadioGroupState, RadioId};
@@ -43,6 +46,10 @@ pub struct RadioButton {
     id: RadioId,
     /// RFC-HAL-208 INV-A1: Owned label text. None = indicator-only.
     label: Option<String>,
+    hover_t: Cell<f32>,
+    hover_anim: Cell<Option<TransitionHandle>>,
+    focus_t: Cell<f32>,
+    focus_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl RadioButton {
@@ -52,6 +59,10 @@ impl RadioButton {
             internal_id: WidgetInternalId::new(),
             id,
             label: None,
+            hover_t: Cell::new(0.0),
+            hover_anim: Cell::new(None),
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         }
     }
 
@@ -61,6 +72,10 @@ impl RadioButton {
             internal_id: WidgetInternalId::new(),
             id,
             label: Some(label.into()),
+            hover_t: Cell::new(0.0),
+            hover_anim: Cell::new(None),
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         }
     }
 
@@ -112,7 +127,12 @@ impl RadioButton {
         } else if state.active || (state.focused && !state.disabled) {
             (theme.colors.surfaces.content, theme.colors.borders.focus)
         } else {
-            (theme.colors.surfaces.content, theme.colors.borders.default)
+            let hover_border = theme
+                .colors
+                .borders
+                .default
+                .lerp(theme.colors.borders.focus, self.hover_t.get());
+            (theme.colors.surfaces.content, hover_border)
         };
 
         // Circular radius = half the size
@@ -137,8 +157,10 @@ impl RadioButton {
                 outer_radius,
             ));
 
+        let focus_t_val = self.focus_t.get();
         let deco_state = DecorationState {
-            focused: state.focused && !state.disabled,
+            focused: state.focused && !state.disabled && focus_t_val < 0.001,
+            focus_t: focus_t_val,
             hover_t: 0.0,
             draw_hover: false,
         };
@@ -231,6 +253,25 @@ impl Widget for RadioButton {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Consume hover and focus animations
+        {
+            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            if let Some(handle) = self.hover_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.hover_t.set(value);
+                } else {
+                    self.hover_anim.set(None);
+                }
+            }
+            if let Some(handle) = self.focus_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.focus_t.set(value);
+                } else {
+                    self.focus_anim.set(None);
+                }
+            }
+        }
+
         // Default paint without group state — paint as unchecked, unfocused, inactive, enabled
         let default_state = RadioButtonState {
             checked: false,
@@ -247,5 +288,42 @@ impl Widget for RadioButton {
 
     fn hit_testable(&self) -> bool {
         true
+    }
+
+    fn on_hover_enter(&mut self, cx: &mut EventContext) {
+        let anim = Animation {
+            from: self.hover_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.hover_anim.set(Some(handle));
+        } else {
+            self.hover_t.set(1.0);
+            self.hover_anim.set(None);
+        }
+    }
+
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        let anim = Animation {
+            from: self.hover_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.hover_anim.set(Some(handle));
+        } else {
+            self.hover_t.set(0.0);
+            self.hover_anim.set(None);
+        }
+    }
+
+    fn on_mount(&mut self) {
+        self.hover_t.set(0.0);
+        self.hover_anim.set(None);
+        self.focus_t.set(0.0);
+        self.focus_anim.set(None);
     }
 }

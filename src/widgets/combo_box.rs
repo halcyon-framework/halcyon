@@ -747,6 +747,7 @@ impl Widget for ComboBox {
         ));
         let deco_state = DecorationState {
             focused: false,
+            focus_t: 0.0,
             hover_t: 0.0,
             draw_hover: false,
         };

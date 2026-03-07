@@ -122,6 +122,17 @@ impl Color {
             a: self.a,
         }
     }
+
+    /// Linear interpolation between two colors in linear space.
+    #[inline]
+    pub fn lerp(self, other: Self, t: f32) -> Self {
+        Self {
+            r: self.r + (other.r - self.r) * t,
+            g: self.g + (other.g - self.g) * t,
+            b: self.b + (other.b - self.b) * t,
+            a: self.a + (other.a - self.a) * t,
+        }
+    }
 }
 
 impl Default for Color {

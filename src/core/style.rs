@@ -162,11 +162,12 @@ impl FocusStyle {
         }
     }
 
-    /// Render focus ring.
+    /// Render focus ring with alpha modulation.
     ///
+    /// `alpha_mul` scales the focus ring color's alpha (1.0 = full, 0.0 = invisible).
     /// StrokeRect: uses `push_border_rounded_rect` at `layer` with rounding.
     /// FillExpandedRect: expands rect by `expansion`, uses `push_rounded_rect` at `z`.
-    pub fn paint(&self, sink: &mut dyn PaintSink, rect: RectF) {
+    pub fn paint(&self, sink: &mut dyn PaintSink, rect: RectF, alpha_mul: f32) {
         match self {
             Self::StrokeRect {
                 thickness,
@@ -174,10 +175,10 @@ impl FocusStyle {
                 radius,
                 layer,
             } => {
-                // Use push_border_rounded_rect for proper rounded focus ring
+                let modulated = color.with_alpha(color.a * alpha_mul);
                 sink.push_border_rounded_rect(
                     rect,
-                    *color,
+                    modulated,
                     *thickness,
                     RoundedCorners::uniform(*radius),
                     *layer,
@@ -196,9 +197,10 @@ impl FocusStyle {
                     rect.width + expansion + expansion,
                     rect.height + expansion + expansion,
                 );
+                let modulated = color.with_alpha(color.a * alpha_mul);
                 sink.push_rounded_rect(
                     expanded,
-                    *color,
+                    modulated,
                     RoundedCorners::uniform(*radius),
                     *z,
                     None,
@@ -211,6 +213,7 @@ impl FocusStyle {
                 radius,
                 z,
             } => {
+                let modulated = color.with_alpha(color.a * alpha_mul);
                 sink.push_shadow(
                     rect,
                     *radius,
@@ -218,7 +221,7 @@ impl FocusStyle {
                     (0.0, 0.0),
                     *spread,
                     *softness,
-                    *color,
+                    modulated,
                     *z,
                     None,
                 );
@@ -303,8 +306,10 @@ pub struct DecorationStack {
 /// Runtime state flags for decoration painting
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DecorationState {
-    /// Whether widget has keyboard focus
+    /// Whether widget has keyboard focus (legacy boolean, use focus_t for animated)
     pub focused: bool,
+    /// Focus animation value [0.0, 1.0] — modulates focus ring alpha
+    pub focus_t: f32,
     /// Hover animation value [0.0, 1.0]
     pub hover_t: f32,
     /// Whether hover overlay should be drawn (false when pressed)
@@ -380,9 +385,17 @@ impl DecorationStack {
         }
 
         // 3. Focus ring (z/layer determined by FocusStyle variant)
-        if state.focused {
+        // Use focus_t for animated fade; fall back to boolean focused for non-animated widgets
+        let effective_focus_t = if state.focus_t > 0.001 {
+            state.focus_t
+        } else if state.focused {
+            1.0
+        } else {
+            0.0
+        };
+        if effective_focus_t > 0.001 {
             if let Some(focus) = &self.focus {
-                focus.paint(sink, rect);
+                focus.paint(sink, rect, effective_focus_t);
             }
         }
     }

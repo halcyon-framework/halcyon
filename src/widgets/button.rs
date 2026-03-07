@@ -53,6 +53,8 @@ pub struct Button {
     /// RFC-HAL-021-A: Handle to active pressed animation (if any)
     /// Exposed for testing.
     pub pressed_anim: Cell<Option<TransitionHandle>>,
+    focus_t: Cell<f32>,
+    focus_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl Button {
@@ -70,6 +72,8 @@ impl Button {
             hover_anim: Cell::new(None),
             pressed_t: Cell::new(0.0),
             pressed_anim: Cell::new(None),
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         }
     }
 
@@ -197,6 +201,15 @@ impl Widget for Button {
                         self.pressed_anim.set(None);
                     }
                 }
+
+                // Consume focus animation
+                if let Some(handle) = self.focus_anim.get() {
+                    if let Some(value) = cx.get_animation::<f32>(handle) {
+                        self.focus_t.set(value);
+                    } else {
+                        self.focus_anim.set(None);
+                    }
+                }
             }
 
             // RFC-HAL-011 Section 3.6: Draw background based on state
@@ -256,11 +269,11 @@ impl Widget for Button {
                     None,
                 );
 
-                // RFC-HAL-038: Draw focus ring AFTER background
-                // INV-PAINT-LAYERS-FOCUS: Focus ring uses LAYER_FOCUS to ensure it renders
-                // above widget content but below scrollbars and system overlays.
-                if self.focused {
+                // RFC-HAL-038: Draw focus ring AFTER background — animated via focus_t
+                let focus_alpha = self.focus_t.get();
+                if focus_alpha > 0.001 {
                     let fr = &cx.theme.focus_ring;
+                    let ring_alpha = fr.alpha * focus_alpha;
                     cx.scene.push_shadow(
                         rect,
                         radius,
@@ -268,7 +281,7 @@ impl Widget for Button {
                         (0.0, 0.0),
                         fr.spread,
                         fr.softness,
-                        cx.theme.colors.borders.focus.with_alpha(fr.alpha),
+                        cx.theme.colors.borders.focus.with_alpha(ring_alpha),
                         LAYER_FOCUS,
                         None,
                     );
@@ -529,14 +542,38 @@ impl Widget for Button {
         true
     }
 
-    fn on_focus(&mut self, _cx: &mut EventContext) {
+    fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
         tracing::debug!("Button {:?}: gained focus", self.id.0);
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(1.0);
+            self.focus_anim.set(None);
+        }
     }
 
-    fn on_blur(&mut self, _cx: &mut EventContext) {
+    fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
         tracing::debug!("Button {:?}: lost focus", self.id.0);
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(0.0);
+            self.focus_anim.set(None);
+        }
     }
 
     // ========================================================================
@@ -630,6 +667,8 @@ impl Widget for Button {
         self.hover_anim.set(None);
         self.pressed_t.set(0.0);
         self.pressed_anim.set(None);
+        self.focus_t.set(0.0);
+        self.focus_anim.set(None);
     }
 
     fn debug_type_name(&self) -> &'static str {

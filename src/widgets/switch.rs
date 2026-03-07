@@ -2,6 +2,9 @@
 // RFC-HAL-208: Integrated label support — label is owned, not a child widget.
 // Semantic sibling of Checkbox. Binary state, continuous visual affordance (track + thumb).
 
+use std::cell::Cell;
+
+use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
@@ -101,6 +104,12 @@ pub struct Switch {
     binding: Option<(BindingKey, ChangeWriter)>,
     /// Layout-computed bounds for hit-testing.
     layout_bounds: Size,
+    hover_t: Cell<f32>,
+    hover_anim: Cell<Option<TransitionHandle>>,
+    toggle_t: Cell<f32>,
+    toggle_anim: Cell<Option<TransitionHandle>>,
+    focus_t: Cell<f32>,
+    focus_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl Switch {
@@ -113,6 +122,12 @@ impl Switch {
             on_toggle_changed: None,
             binding: None,
             layout_bounds: Size::zero(),
+            hover_t: Cell::new(0.0),
+            hover_anim: Cell::new(None),
+            toggle_t: Cell::new(0.0),
+            toggle_anim: Cell::new(None),
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         }
     }
 
@@ -128,6 +143,12 @@ impl Switch {
             on_toggle_changed: None,
             binding: None,
             layout_bounds: Size::zero(),
+            hover_t: Cell::new(0.0),
+            hover_anim: Cell::new(None),
+            toggle_t: Cell::new(if on { 1.0 } else { 0.0 }),
+            toggle_anim: Cell::new(None),
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         }
     }
 
@@ -251,6 +272,32 @@ impl Widget for Switch {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Consume hover and toggle animations
+        {
+            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            if let Some(handle) = self.hover_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.hover_t.set(value);
+                } else {
+                    self.hover_anim.set(None);
+                }
+            }
+            if let Some(handle) = self.toggle_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.toggle_t.set(value);
+                } else {
+                    self.toggle_anim.set(None);
+                }
+            }
+            if let Some(handle) = self.focus_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.focus_t.set(value);
+                } else {
+                    self.focus_anim.set(None);
+                }
+            }
+        }
+
         let theme = cx.theme;
         let geom = &theme.geometry.switch;
 
@@ -274,7 +321,12 @@ impl Widget for Switch {
         } else if self.state.active {
             (theme.colors.surfaces.level3, theme.colors.borders.focus)
         } else {
-            (theme.colors.surfaces.content, theme.colors.borders.default)
+            let hover_border = theme
+                .colors
+                .borders
+                .default
+                .lerp(theme.colors.borders.focus, self.hover_t.get());
+            (theme.colors.surfaces.content, hover_border)
         };
 
         // Build track decoration
@@ -295,21 +347,23 @@ impl Widget for Switch {
             track_radius,
         ));
         let deco_state = DecorationState {
-            focused: focused_and_enabled,
+            focused: false,
+            focus_t: if focused_and_enabled {
+                self.focus_t.get()
+            } else {
+                0.0
+            },
             hover_t: 0.0,
             draw_hover: false,
         };
         stack.paint(cx.scene, track_rect, deco_state, 2);
 
-        // Thumb
+        // Thumb — position interpolated via toggle_t
         let thumb_diameter = geom.thumb_diameter;
         let thumb_inset = geom.thumb_inset;
         let thumb_travel = track_width - thumb_diameter - thumb_inset * 2.0;
-        let thumb_x = if self.state.on {
-            track_rect.x + thumb_inset + thumb_travel
-        } else {
-            track_rect.x + thumb_inset
-        };
+        let t = self.toggle_t.get();
+        let thumb_x = track_rect.x + thumb_inset + thumb_travel * t;
         let thumb_y = track_rect.y + (track_height - thumb_diameter) * 0.5;
         let thumb_rect = RectF::new(thumb_x, thumb_y, thumb_diameter, thumb_diameter);
         let thumb_radius = thumb_diameter * 0.5;
@@ -407,7 +461,22 @@ impl Widget for Switch {
                             return false;
                         }
                         if self.state.active && inside {
-                            self.on_semantic_event(SwitchEvent::Activate);
+                            let result = self.on_semantic_event(SwitchEvent::Activate);
+                            if let Some(new_on) = result {
+                                let target = if new_on { 1.0 } else { 0.0 };
+                                let anim = Animation {
+                                    from: self.toggle_t.get(),
+                                    to: target,
+                                    duration: 0.10,
+                                    easing: Easing::EaseOut,
+                                };
+                                if let Some(handle) = cx.start_animation(anim) {
+                                    self.toggle_anim.set(Some(handle));
+                                } else {
+                                    self.toggle_t.set(target);
+                                    self.toggle_anim.set(None);
+                                }
+                            }
                             true
                         } else if self.state.active {
                             self.on_semantic_event(SwitchEvent::Cancel);
@@ -423,7 +492,22 @@ impl Widget for Switch {
             Event::Key(ke) if ke.is_down => match ke.key_code {
                 KeyCode::Space | KeyCode::Enter => {
                     if self.state.focused {
-                        self.on_semantic_event(SwitchEvent::Activate);
+                        let result = self.on_semantic_event(SwitchEvent::Activate);
+                        if let Some(new_on) = result {
+                            let target = if new_on { 1.0 } else { 0.0 };
+                            let anim = Animation {
+                                from: self.toggle_t.get(),
+                                to: target,
+                                duration: 0.10,
+                                easing: Easing::EaseOut,
+                            };
+                            if let Some(handle) = cx.start_animation(anim) {
+                                self.toggle_anim.set(Some(handle));
+                            } else {
+                                self.toggle_t.set(target);
+                                self.toggle_anim.set(None);
+                            }
+                        }
                         true
                     } else {
                         false
@@ -447,19 +531,100 @@ impl Widget for Switch {
         !self.state.disabled
     }
 
-    fn on_focus(&mut self, _cx: &mut EventContext) {
+    fn on_focus(&mut self, cx: &mut EventContext) {
         self.on_semantic_event(SwitchEvent::FocusGain);
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(1.0);
+            self.focus_anim.set(None);
+        }
     }
 
-    fn on_blur(&mut self, _cx: &mut EventContext) {
+    fn on_blur(&mut self, cx: &mut EventContext) {
         self.on_semantic_event(SwitchEvent::FocusLoss);
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(0.0);
+            self.focus_anim.set(None);
+        }
     }
 
     fn accepts_keyboard_activation(&self) -> bool {
         !self.state.disabled
     }
 
-    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
-        self.on_semantic_event(SwitchEvent::Activate);
+    fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
+        let result = self.on_semantic_event(SwitchEvent::Activate);
+        if let Some(new_on) = result {
+            let target = if new_on { 1.0 } else { 0.0 };
+            let anim = Animation {
+                from: self.toggle_t.get(),
+                to: target,
+                duration: 0.10,
+                easing: Easing::EaseOut,
+            };
+            if let Some(handle) = cx.start_animation(anim) {
+                self.toggle_anim.set(Some(handle));
+            } else {
+                self.toggle_t.set(target);
+                self.toggle_anim.set(None);
+            }
+        }
+    }
+
+    fn on_hover_enter(&mut self, cx: &mut EventContext) {
+        if self.state.disabled {
+            return;
+        }
+        let anim = Animation {
+            from: self.hover_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.hover_anim.set(Some(handle));
+        } else {
+            self.hover_t.set(1.0);
+            self.hover_anim.set(None);
+        }
+    }
+
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        let anim = Animation {
+            from: self.hover_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.hover_anim.set(Some(handle));
+        } else {
+            self.hover_t.set(0.0);
+            self.hover_anim.set(None);
+        }
+    }
+
+    fn on_mount(&mut self) {
+        self.hover_t.set(0.0);
+        self.hover_anim.set(None);
+        self.toggle_t.set(if self.state.on { 1.0 } else { 0.0 });
+        self.toggle_anim.set(None);
+        self.focus_t.set(0.0);
+        self.focus_anim.set(None);
     }
 }

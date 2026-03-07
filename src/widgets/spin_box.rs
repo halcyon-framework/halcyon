@@ -25,6 +25,9 @@
 // INV-H2: No per-frame allocation.
 // INV-H3: Invariant supremacy.
 
+use std::cell::Cell;
+
+use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
@@ -175,6 +178,10 @@ pub struct SpinBox {
     cached_control_width: f32,
     /// Currently pressed region (for press/release semantics). INV-D3.
     pressed_region: Option<HitRegion>,
+    hover_t: Cell<f32>,
+    hover_anim: Cell<Option<TransitionHandle>>,
+    focus_t: Cell<f32>,
+    focus_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl SpinBox {
@@ -200,6 +207,10 @@ impl SpinBox {
             cached_button_width: 0.0,
             cached_control_width: 0.0,
             pressed_region: None,
+            hover_t: Cell::new(0.0),
+            hover_anim: Cell::new(None),
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         };
         s.update_value_text();
         s
@@ -369,6 +380,25 @@ impl Widget for SpinBox {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Consume hover and focus animations
+        {
+            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            if let Some(handle) = self.hover_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.hover_t.set(value);
+                } else {
+                    self.hover_anim.set(None);
+                }
+            }
+            if let Some(handle) = self.focus_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.focus_t.set(value);
+                } else {
+                    self.focus_anim.set(None);
+                }
+            }
+        }
+
         let theme = cx.theme;
         let geom = &theme.geometry.spin_box;
 
@@ -380,8 +410,12 @@ impl Widget for SpinBox {
         // Control rect (dec + value + inc)
         let control_rect = RectF::new(rect.x, rect.y, control_width, rect.height);
 
-        // Background + border via DecorationStack
-        let bg = theme.colors.surfaces.content;
+        // Background + border via DecorationStack — blend with hover color
+        let bg = theme
+            .colors
+            .controls
+            .background
+            .lerp(theme.colors.controls.background_hover, self.hover_t.get());
         let border_color = theme.colors.borders.default;
         let stack = DecorationStack::background(bg, radius).with_border(BorderStyle::new(
             geom.border_thickness,
@@ -401,7 +435,12 @@ impl Widget for SpinBox {
             radius,
         ));
         let deco_state = DecorationState {
-            focused: focused_and_enabled,
+            focused: false,
+            focus_t: if focused_and_enabled {
+                self.focus_t.get()
+            } else {
+                0.0
+            },
             hover_t: 0.0,
             draw_hover: false,
         };
@@ -661,16 +700,80 @@ impl Widget for SpinBox {
         !self.state.disabled
     }
 
-    fn on_focus(&mut self, _cx: &mut EventContext) {
+    fn on_focus(&mut self, cx: &mut EventContext) {
         self.on_semantic_event(SpinBoxEvent::FocusGain);
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(1.0);
+            self.focus_anim.set(None);
+        }
     }
 
-    fn on_blur(&mut self, _cx: &mut EventContext) {
+    fn on_blur(&mut self, cx: &mut EventContext) {
         self.pressed_region = None;
         self.on_semantic_event(SpinBoxEvent::FocusLoss);
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(0.0);
+            self.focus_anim.set(None);
+        }
     }
 
     fn accepts_keyboard_activation(&self) -> bool {
         false
+    }
+
+    fn on_hover_enter(&mut self, cx: &mut EventContext) {
+        if self.state.disabled {
+            return;
+        }
+        let anim = Animation {
+            from: self.hover_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.hover_anim.set(Some(handle));
+        } else {
+            self.hover_t.set(1.0);
+            self.hover_anim.set(None);
+        }
+    }
+
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        let anim = Animation {
+            from: self.hover_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.hover_anim.set(Some(handle));
+        } else {
+            self.hover_t.set(0.0);
+            self.hover_anim.set(None);
+        }
+    }
+
+    fn on_mount(&mut self) {
+        self.hover_t.set(0.0);
+        self.hover_anim.set(None);
+        self.focus_t.set(0.0);
+        self.focus_anim.set(None);
     }
 }
