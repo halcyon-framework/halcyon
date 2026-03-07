@@ -2000,6 +2000,15 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
+    /// Paint a drag proxy ghost for this widget during an active drag.
+    /// Called each frame while this widget is the drag source.
+    ///
+    /// `rect` is positioned at the cursor (offset by a small amount) with
+    /// the widget's original layout size from when the drag started.
+    ///
+    /// Default: does nothing (no ghost). Override to provide visual feedback.
+    fn paint_drag_proxy(&self, _cx: &mut PaintContext, _rect: RectF, _alpha: f32) {}
+
     /// Check if this widget accepts a drop of the given payload type.
     /// Called during DragUpdate to filter eligible targets.
     fn accepts_drop(&self, _payload_type: std::any::TypeId) -> bool {

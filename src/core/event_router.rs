@@ -3429,10 +3429,15 @@ impl EventRouter {
                     // RFC-HAL-241: Check if captured widget wants to initiate drag-and-drop
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         if let Some(payload) = tree.query_drag_payload(node_id) {
+                            let source_size = tree
+                                .get_rect(node_id)
+                                .map(|r| crate::core::math::Size::new(r.width, r.height))
+                                .unwrap_or(crate::core::math::Size::new(100.0, 30.0));
                             domain_state.drag_drop.start(DragSession::new(
                                 captured_id,
                                 payload,
                                 Point::new(origin.x, origin.y),
+                                source_size,
                             ));
                         }
                     }
@@ -3600,21 +3605,25 @@ impl EventRouter {
 
                 // RFC-HAL-241: End drag-and-drop session
                 if domain_state.drag_drop.active() {
-                    if cancelled {
-                        // Cancel: clear highlight on current target, discard payload
-                        if let Some(target_id) = domain_state.drag_drop.cancel() {
-                            if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
-                                if let Some(node) = tree.node_mut(node_id) {
-                                    node.widget.on_drag_leave();
+                    // Deliver drop payload via begin_fade_out (keeps session alive for ghost)
+                    let had_target = domain_state
+                        .drag_drop
+                        .session()
+                        .and_then(|s| s.current_target);
+                    if let Some(payload) = domain_state.drag_drop.begin_fade_out() {
+                        if !cancelled {
+                            if let Some(target_id) = had_target {
+                                if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
+                                    if let Some(node) = tree.node_mut(node_id) {
+                                        node.widget.on_drop(payload);
+                                        node.widget.on_drag_leave();
+                                    }
                                 }
                             }
-                        }
-                    } else if let Some(session) = domain_state.drag_drop.end() {
-                        // Deliver drop to target (if any)
-                        if let Some(target_id) = session.current_target {
+                        } else if let Some(target_id) = had_target {
+                            // Cancel: clear highlight on current target
                             if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
                                 if let Some(node) = tree.node_mut(node_id) {
-                                    node.widget.on_drop(session.payload);
                                     node.widget.on_drag_leave();
                                 }
                             }

@@ -1436,6 +1436,7 @@ pub fn build_scene(
     pending_focus_reveal: Option<TreeWidgetId>,
     scale_factor: f32,
     signals: Option<&mut SignalStore>,
+    active_drag: Option<&crate::core::drag_drop::DragSession>,
 ) -> SceneGraph {
     // =========================================================================
     // RFC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
@@ -1617,6 +1618,7 @@ pub fn build_scene(
             transition_layer.timeline(),
             &interpolated_rects,
             scale_factor,
+            active_drag,
         )
     };
 
@@ -1687,6 +1689,7 @@ pub fn run_single_frame(
             None, // No focus reveal in single-frame render
             1.0,  // Default DPR for single-frame render
             None, // No signals in single-frame render
+            None, // No active drag in single-frame render
         )
     };
 
@@ -2124,6 +2127,7 @@ pub fn paint_tree(
     timeline: &crate::core::animation::Timeline,
     interpolated_rects: &InterpolatedVisualRects,
     scale_factor: f32,
+    active_drag: Option<&crate::core::drag_drop::DragSession>,
 ) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
     let mut scene_builder = SceneBuilder::with_scale_factor(scale_factor);
 
@@ -2133,21 +2137,41 @@ pub fn paint_tree(
     // Collect overlay hit regions during paint (scrollbars, etc.)
     let mut overlay_hit_regions = Vec::new();
 
-    let mut cx = PaintContext::new(
-        tree,
-        &mut scene_builder,
-        theme,
-        text_engine,
-        icon_registry,
-        frame_time_ms,
-        timeline,
-        interpolated_rects,
-        &mut overlay_hit_regions,
-    );
+    {
+        let mut cx = PaintContext::new(
+            tree,
+            &mut scene_builder,
+            theme,
+            text_engine,
+            icon_registry,
+            frame_time_ms,
+            timeline,
+            interpolated_rects,
+            &mut overlay_hit_regions,
+        );
 
-    // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
-    // RFC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
-    paint_node(root, &mut cx, false);
+        // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
+        // RFC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
+        paint_node(root, &mut cx, false);
+
+        // RFC-HAL-241: Paint drag proxy ghost after all widgets
+        if let Some(drag) = active_drag {
+            if drag.ghost_alpha > 0.001 {
+                if let Some(node_id) = cx.tree.find_node_by_widget_id(drag.source_widget) {
+                    let ghost_rect = RectF::new(
+                        drag.display_pos.x + 8.0,
+                        drag.display_pos.y + 8.0,
+                        drag.source_size.width,
+                        drag.source_size.height,
+                    );
+                    if let Some(node) = cx.tree.node(node_id) {
+                        node.widget
+                            .paint_drag_proxy(&mut cx, ghost_rect, drag.ghost_alpha);
+                    }
+                }
+            }
+        }
+    }
 
     (scene_builder.build(), overlay_hit_regions)
 }
@@ -2717,6 +2741,20 @@ pub fn run_ui_loop<F>(
             ticker.notify_reason(FrameReason::Animation);
         }
 
+        // RFC-HAL-241: Update drag ghost smoothing
+        if let Some(session) = interaction_domains
+            .primary_state_mut()
+            .drag_drop
+            .session_mut()
+        {
+            session.update(dt_secs);
+            ticker.notify_reason(FrameReason::Animation);
+        }
+        interaction_domains
+            .primary_state_mut()
+            .drag_drop
+            .cleanup_if_faded();
+
         // 5. Process input fusion (flush coalesced events)
         input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
 
@@ -2904,6 +2942,7 @@ pub fn run_ui_loop<F>(
         let frame_dt = frame_time.dt.as_secs_f32();
         // Take pending focus reveal for post-layout scroll adjustment
         let pending_focus_reveal = event_router.take_pending_focus_reveal();
+        let active_drag = interaction_domains.primary_state().drag_drop.session();
         let scene = build_scene(
             &mut widget_tree,
             active_root,
@@ -2918,6 +2957,7 @@ pub fn run_ui_loop<F>(
             pending_focus_reveal,
             scale_factor,
             Some(&mut app_root.context.signals),
+            active_drag,
         );
 
         // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
@@ -5053,6 +5093,13 @@ impl App {
                                     ticker.notify_reason(FrameReason::Animation);
                                 }
 
+                                // RFC-HAL-241: Update drag ghost smoothing
+                                if let Some(session) = interaction_domains.primary_state_mut().drag_drop.session_mut() {
+                                    session.update(dt_secs);
+                                    ticker.notify_reason(FrameReason::Animation);
+                                }
+                                interaction_domains.primary_state_mut().drag_drop.cleanup_if_faded();
+
                                 // Process input fusion
                                 input_fusion.process_frame(
                                     &frame_time,
@@ -5271,6 +5318,7 @@ impl App {
                                 // Take pending focus reveal for post-layout scroll adjustment
                                 let pending_focus_reveal = event_router.take_pending_focus_reveal();
                                 let build_scene_start = Instant::now();
+                                let active_drag = interaction_domains.primary_state().drag_drop.session();
                                 let scene = build_scene(
                                     &mut widget_tree,
                                     active_root,
@@ -5285,6 +5333,7 @@ impl App {
                                     pending_focus_reveal,
                                     scale_factor,
                                     Some(&mut app_root.context.signals),
+                                    active_drag,
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
 

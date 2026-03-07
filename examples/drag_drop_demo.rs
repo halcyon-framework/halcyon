@@ -139,6 +139,47 @@ impl Widget for DraggableItem {
         Some(Box::new(self.index))
     }
 
+    fn paint_drag_proxy(&self, cx: &mut PaintContext, rect: RectF, alpha: f32) {
+        use halcyon::core::paint::{self, LAYER_OVERLAY};
+
+        // Semi-transparent background
+        let bg = cx.theme.colors.surfaces.level3.with_alpha(0.85 * alpha);
+        cx.scene.push_rounded_rect(
+            rect,
+            bg,
+            paint::RoundedCorners::uniform(4.0),
+            LAYER_OVERLAY + 10,
+            None,
+        );
+
+        // Drop shadow
+        cx.scene.push_shadow(
+            rect,
+            4.0,
+            paint::ShadowMode::Drop,
+            (0.0, 2.0),
+            0.0,
+            6.0,
+            paint::Color::from_srgb(0.0, 0.0, 0.0, 0.15 * alpha),
+            LAYER_OVERLAY + 9,
+            None,
+        );
+
+        // Label text
+        let font_size = cx.theme.typography.font_size;
+        let run = cx.text_engine.shape(&self.label, font_size);
+        let metrics = cx.text_engine.font_metrics(font_size);
+        let text_y = rect.y + (rect.height - metrics.ascent - metrics.descent) * 0.5;
+        let text_x = rect.x + 12.0;
+        cx.text_engine.draw(
+            &run,
+            text_x,
+            text_y,
+            cx.theme.colors.typography.primary.with_alpha(0.9 * alpha),
+            cx.scene,
+        );
+    }
+
     // RFC-HAL-241: Accept drops of usize (item index)
     fn accepts_drop(&self, payload_type: std::any::TypeId) -> bool {
         payload_type == std::any::TypeId::of::<usize>()
