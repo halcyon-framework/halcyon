@@ -172,6 +172,8 @@ pub struct Slider {
     hover_t: Cell<f32>,
     hover_anim: Cell<Option<TransitionHandle>>,
     drag_anim: Cell<Option<TransitionHandle>>,
+    thumb_render_t: Cell<f32>,
+    thumb_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
 }
@@ -206,6 +208,8 @@ impl Slider {
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
             drag_anim: Cell::new(None),
+            thumb_render_t: Cell::new(0.0),
+            thumb_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
         }
@@ -403,6 +407,18 @@ impl Widget for Slider {
                     self.focus_anim.set(None);
                 }
             }
+            if let Some(handle) = self.thumb_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.thumb_render_t.set(value);
+                } else {
+                    self.thumb_anim.set(None);
+                    self.thumb_render_t
+                        .set(self.domain.normalize(self.state.value));
+                }
+            } else {
+                self.thumb_render_t
+                    .set(self.domain.normalize(self.state.value));
+            }
         }
 
         let theme = cx.theme;
@@ -450,7 +466,7 @@ impl Widget for Slider {
         stack.paint(cx.scene, track_rect, deco_state, 2);
 
         // Filled portion of track (from left to thumb center)
-        let t = self.domain.normalize(self.state.value);
+        let t = self.thumb_render_t.get();
         let usable = track_length - thumb_diameter;
         let thumb_center_x = rect.x + thumb_diameter * 0.5 + t * usable;
         let fill_width = thumb_center_x - rect.x;
@@ -615,6 +631,7 @@ impl Widget for Slider {
                     // RFC-HAL-210 INV-B2: Drag is continuous intent
                     PointerEventKind::Move => {
                         if self.state.active {
+                            self.thumb_anim.set(None);
                             let raw = self.x_to_value(local_x);
                             self.on_semantic_event(SliderEvent::SetValue(raw));
                             true
@@ -629,6 +646,7 @@ impl Widget for Slider {
                         if self.state.active {
                             self.state.active = false;
                             self.drag_anim.set(None);
+                            self.thumb_anim.set(None);
                             true
                         } else {
                             false
@@ -641,7 +659,20 @@ impl Widget for Slider {
             Event::Key(ke) if ke.is_down => match ke.key_code {
                 KeyCode::Right => {
                     if self.state.focused {
+                        let old_t = self.thumb_render_t.get();
                         self.on_semantic_event(SliderEvent::Adjust(self.domain.small_delta()));
+                        let new_t = self.domain.normalize(self.state.value);
+                        if (new_t - old_t).abs() > 0.001 {
+                            let anim = Animation {
+                                from: old_t,
+                                to: new_t,
+                                duration: 0.08,
+                                easing: Easing::EaseOut,
+                            };
+                            if let Some(handle) = cx.start_animation(anim) {
+                                self.thumb_anim.set(Some(handle));
+                            }
+                        }
                         true
                     } else {
                         false
@@ -649,7 +680,20 @@ impl Widget for Slider {
                 }
                 KeyCode::Left => {
                     if self.state.focused {
+                        let old_t = self.thumb_render_t.get();
                         self.on_semantic_event(SliderEvent::Adjust(-self.domain.small_delta()));
+                        let new_t = self.domain.normalize(self.state.value);
+                        if (new_t - old_t).abs() > 0.001 {
+                            let anim = Animation {
+                                from: old_t,
+                                to: new_t,
+                                duration: 0.08,
+                                easing: Easing::EaseOut,
+                            };
+                            if let Some(handle) = cx.start_animation(anim) {
+                                self.thumb_anim.set(Some(handle));
+                            }
+                        }
                         true
                     } else {
                         false
@@ -657,7 +701,20 @@ impl Widget for Slider {
                 }
                 KeyCode::PageUp => {
                     if self.state.focused {
+                        let old_t = self.thumb_render_t.get();
                         self.on_semantic_event(SliderEvent::Adjust(self.domain.large_delta()));
+                        let new_t = self.domain.normalize(self.state.value);
+                        if (new_t - old_t).abs() > 0.001 {
+                            let anim = Animation {
+                                from: old_t,
+                                to: new_t,
+                                duration: 0.08,
+                                easing: Easing::EaseOut,
+                            };
+                            if let Some(handle) = cx.start_animation(anim) {
+                                self.thumb_anim.set(Some(handle));
+                            }
+                        }
                         true
                     } else {
                         false
@@ -665,7 +722,20 @@ impl Widget for Slider {
                 }
                 KeyCode::PageDown => {
                     if self.state.focused {
+                        let old_t = self.thumb_render_t.get();
                         self.on_semantic_event(SliderEvent::Adjust(-self.domain.large_delta()));
+                        let new_t = self.domain.normalize(self.state.value);
+                        if (new_t - old_t).abs() > 0.001 {
+                            let anim = Animation {
+                                from: old_t,
+                                to: new_t,
+                                duration: 0.08,
+                                easing: Easing::EaseOut,
+                            };
+                            if let Some(handle) = cx.start_animation(anim) {
+                                self.thumb_anim.set(Some(handle));
+                            }
+                        }
                         true
                     } else {
                         false
