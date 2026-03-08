@@ -171,6 +171,7 @@ pub struct Slider {
     cached_thumb_diameter: f32,
     hover_t: Cell<f32>,
     hover_anim: Cell<Option<TransitionHandle>>,
+    drag_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
 }
@@ -204,6 +205,7 @@ impl Slider {
             cached_thumb_diameter: 0.0,
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
+            drag_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
         }
@@ -595,6 +597,16 @@ impl Widget for Slider {
                             let raw = self.x_to_value(local_x);
                             self.on_semantic_event(SliderEvent::SetValue(raw));
                             cx.capture_pointer(PointerButton::Primary);
+                            // Keep frame loop alive during drag for smooth thumb movement
+                            let keep_alive = Animation {
+                                from: 0.0,
+                                to: 1.0,
+                                duration: 3600.0,
+                                easing: Easing::Linear,
+                            };
+                            if let Some(handle) = cx.start_animation(keep_alive) {
+                                self.drag_anim.set(Some(handle));
+                            }
                             true
                         } else {
                             false
@@ -616,6 +628,7 @@ impl Widget for Slider {
                         }
                         if self.state.active {
                             self.state.active = false;
+                            self.drag_anim.set(None);
                             true
                         } else {
                             false
