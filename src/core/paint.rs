@@ -133,6 +133,30 @@ impl Color {
             a: self.a + (other.a - self.a) * t,
         }
     }
+
+    /// Lighten by blending toward white. `amount` in [0.0, 1.0].
+    /// Preserves alpha.
+    #[inline]
+    pub fn lighten(self, amount: f32) -> Self {
+        Self {
+            r: self.r + (1.0 - self.r) * amount,
+            g: self.g + (1.0 - self.g) * amount,
+            b: self.b + (1.0 - self.b) * amount,
+            a: self.a,
+        }
+    }
+
+    /// Darken by blending toward black. `amount` in [0.0, 1.0].
+    /// Preserves alpha.
+    #[inline]
+    pub fn darken(self, amount: f32) -> Self {
+        Self {
+            r: self.r * (1.0 - amount),
+            g: self.g * (1.0 - amount),
+            b: self.b * (1.0 - amount),
+            a: self.a,
+        }
+    }
 }
 
 impl Default for Color {

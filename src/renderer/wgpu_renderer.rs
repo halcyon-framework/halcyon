@@ -328,7 +328,7 @@ struct GradientParamsUniform {
 }
 
 /// RFC-R-012-v2: Maximum number of unique gradient param sets per frame.
-const MAX_GRADIENT_PARAMS_PER_FRAME: usize = 64;
+const MAX_GRADIENT_PARAMS_PER_FRAME: usize = 512;
 
 /// RFC-R-012-v2: Alignment for gradient params uniform buffer.
 /// GradientParamsUniform is 288 bytes. Next aligned boundary at 512 bytes
@@ -2664,7 +2664,8 @@ impl WgpuRenderer {
             }
         }
 
-        let params_vec: Vec<(u64, GradientParamsUniform)> = unique_params.into_iter().collect();
+        let mut params_vec: Vec<(u64, GradientParamsUniform)> = unique_params.into_iter().collect();
+        params_vec.sort_by_key(|(hash, _)| *hash);
         (vertices, indices, params_vec)
     }
 

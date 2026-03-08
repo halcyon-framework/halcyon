@@ -262,13 +262,26 @@ impl Widget for Button {
                 // RFC-HAL-083: Only the primary primitive gets the scene key.
                 // Sub-primitives (border, overlays) use None to avoid duplicate keys.
                 let radius = cx.theme.geometry.button.radius;
-                cx.scene.push_rounded_rect(
-                    rect,
-                    bg_color,
-                    RoundedCorners::uniform(radius),
-                    2,
-                    cx.scene_key,
-                );
+                // Subtle vertical gradient: lighter top, darker bottom
+                // Pressed state inverts for inward-press simulation
+                let (grad_top, grad_bottom) = if self.state == ButtonState::Pressed {
+                    (bg_color.darken(0.02), bg_color.lighten(0.01))
+                } else {
+                    (bg_color.lighten(0.18), bg_color.lighten(0.06))
+                };
+                cx.paint_vertical_gradient(rect, radius, grad_top, grad_bottom, 2);
+
+                // Top highlight: 1px semi-transparent white for bevel effect
+                if self.state != ButtonState::Pressed {
+                    let highlight_rect =
+                        RectF::new(rect.x + 1.0, rect.y + 1.0, rect.width - 2.0, 1.0);
+                    cx.scene.push_rect(
+                        highlight_rect,
+                        Color::from_linear(1.0, 1.0, 1.0, 0.10),
+                        3,
+                        None,
+                    );
+                }
 
                 // Draw 1px border for edge definition (structural affordance)
                 // Border color varies by state for subtle feedback
