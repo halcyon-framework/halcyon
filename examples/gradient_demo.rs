@@ -143,7 +143,7 @@ impl Widget for GradientCard {
                 cx.paint_radial_gradient(rect, self.radius, *center, *edge, stops, 2);
             }
             GradientType::Vertical { top, bottom } => {
-                cx.paint_vertical_gradient(rect, self.radius, *top, *bottom, 2);
+                cx.paint_vertical_gradient(rect, self.radius, *top, *bottom, 2, None);
             }
         }
 

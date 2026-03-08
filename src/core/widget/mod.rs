@@ -758,6 +758,7 @@ impl<'a> PaintContext<'a> {
         top: crate::core::paint::Color,
         bottom: crate::core::paint::Color,
         z_index: crate::core::paint::ZIndex,
+        scene_key: Option<crate::core::scene_identity::SceneNodeKey>,
     ) {
         use crate::core::paint::{ColorStop, GradientDef, GradientKind};
         self.scene.push_gradient_rect(
@@ -779,7 +780,7 @@ impl<'a> PaintContext<'a> {
                 p1: (0.0, 1.0),
             },
             z_index,
-            None,
+            scene_key,
         );
     }
 

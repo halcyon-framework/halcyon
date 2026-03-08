@@ -283,7 +283,7 @@ impl GeometrySpec {
             // This is NOT a touch mode. This is NOT web-comfort spacing.
             // =================================================================
             DensityMode::Compact => {
-                let padding_y = 2.0;
+                let padding_y = 4.0;
                 let control_height = (line_height + 2.0 * padding_y).ceil();
                 Self {
                     text_field: TextFieldGeometry {
@@ -295,7 +295,7 @@ impl GeometrySpec {
                         min_hit_size: control_height,
                     },
                     button: ButtonGeometry {
-                        height: control_height, // 24px — LOCKED (do not override)
+                        height: control_height, // 28px — LOCKED (do not override)
                         padding_x: 6.0,         // RFC-HAL-094: P-S
                         padding_y,
                         radius: 2.0, // RFC-HAL-093: R-XS (tight)

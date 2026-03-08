@@ -262,34 +262,40 @@ impl Widget for Button {
                 // RFC-HAL-083: Only the primary primitive gets the scene key.
                 // Sub-primitives (border, overlays) use None to avoid duplicate keys.
                 let radius = cx.theme.geometry.button.radius;
-                // Subtle vertical gradient: lighter top, darker bottom
-                // Pressed state inverts for inward-press simulation
-                let (grad_top, grad_bottom) = if self.state == ButtonState::Pressed {
-                    (bg_color.darken(0.02), bg_color.lighten(0.01))
-                } else {
-                    (bg_color.lighten(0.18), bg_color.lighten(0.06))
+                let (grad_top, grad_bottom) = match self.state {
+                    ButtonState::Pressed => (bg_color.darken(0.02), bg_color.lighten(0.02)),
+                    ButtonState::Hovered => (bg_color.lighten(0.06), bg_color.darken(0.02)),
+                    _ => (bg_color.lighten(0.04), bg_color.darken(0.02)),
                 };
-                cx.paint_vertical_gradient(rect, radius, grad_top, grad_bottom, 2);
+                cx.paint_vertical_gradient(rect, radius, grad_top, grad_bottom, 2, cx.scene_key);
 
-                // Top highlight: 1px semi-transparent white for bevel effect
+                // Top highlight line
                 if self.state != ButtonState::Pressed {
-                    let highlight_rect =
-                        RectF::new(rect.x + 1.0, rect.y + 1.0, rect.width - 2.0, 1.0);
-                    cx.scene.push_rect(
-                        highlight_rect,
-                        Color::from_linear(1.0, 1.0, 1.0, 0.10),
-                        3,
-                        None,
+                    let highlight = RectF::new(
+                        rect.x + radius,
+                        rect.y + 0.5,
+                        rect.width - radius * 2.0,
+                        1.0,
                     );
+                    cx.scene
+                        .push_rect(highlight, Color::from_linear(1.0, 1.0, 1.0, 0.35), 3, None);
                 }
 
-                // Draw 1px border for edge definition (structural affordance)
-                // Border color varies by state for subtle feedback
+                // Bottom shadow line
+                let shadow = RectF::new(
+                    rect.x + radius,
+                    rect.y + rect.height - 1.5,
+                    rect.width - radius * 2.0,
+                    1.0,
+                );
+                cx.scene
+                    .push_rect(shadow, Color::from_linear(0.0, 0.0, 0.0, 0.18), 3, None);
+
+                // Outer structural border
                 let border_color = match self.state {
                     ButtonState::Hovered => cx.theme.colors.controls.border_hover,
                     _ => cx.theme.colors.controls.border,
                 };
-                // PaintSink.push_border_rounded_rect: border with matching corner radius
                 cx.scene.push_border_rounded_rect(
                     rect,
                     border_color,
