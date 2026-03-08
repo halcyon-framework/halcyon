@@ -834,11 +834,11 @@ impl ColorSpec {
         };
         // Control surfaces: clearly visible against base0/level1, neutral (no accent)
         let controls = ControlColors {
-            background: Color::from_hex(0x32383F), // Lifted from background, clearly visible
-            background_hover: Color::from_hex(0x3C4248), // Subtle lift
-            background_pressed: Color::from_hex(0x282C32), // Subtle press (darken)
-            border: Color::from_hex(0x3E444B),     // Subdued edge (50% delta from background)
-            border_hover: Color::from_hex(0x464C53), // Subtle lift on hover
+            background: Color::from_hex(0x48505A), // Lifted ~20pts — reads as raised control
+            background_hover: Color::from_hex(0x525A64), // Subtle lighten on hover
+            background_pressed: Color::from_hex(0x434B54), // Minimal sink on press
+            border: Color::from_hex(0x5A6370),     // Proportional edge definition
+            border_hover: Color::from_hex(0x636B78), // Subtle lighten on hover
             text: Color::from_hex(0xE8EAED),       // High-contrast (same as typography.primary)
         };
         // List colors: blue-tinted selection for clear distinction from zebra stripes
@@ -926,11 +926,11 @@ impl ColorSpec {
         };
         // Control surfaces: clearly visible against base0/level1, neutral (no accent)
         let controls = ControlColors {
-            background: Color::from_hex(0xD0D2D5), // Darker than base0, clearly visible
-            background_hover: Color::from_hex(0xC8CACD), // Subtle darken on hover
-            background_pressed: Color::from_hex(0xD8DADD), // Subtle lift on press
-            border: Color::from_hex(0xBCC0C6),     // Subdued edge (50% delta from background)
-            border_hover: Color::from_hex(0xB4B9BF), // Subtle darken on hover
+            background: Color::from_hex(0xE4E6E9), // Light neutral — clearly a button surface
+            background_hover: Color::from_hex(0xDBDDE0), // Subtle darken on hover
+            background_pressed: Color::from_hex(0xDCDEE1), // Pressed: minimal sink, stays near base
+            border: Color::from_hex(0xC4C8CE),     // Proportional edge definition
+            border_hover: Color::from_hex(0xBCC0C6), // Keep existing hover border
             text: Color::from_hex(0x1C1E22), // High-contrast dark (same as typography.primary)
         };
         // List colors: blue-tinted selection for clear distinction from zebra stripes
