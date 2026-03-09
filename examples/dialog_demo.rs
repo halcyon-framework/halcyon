@@ -1,7 +1,7 @@
 // Dialog Demo: demonstrates Dialog modal with three configurations.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::Justification;
 use halcyon::model::dialog::DialogHandle;
 use halcyon::model::form_binder::FormBinder;
@@ -116,17 +116,8 @@ impl Screen for DialogDemoScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        match event {
-            FusedInputEvent::KeyDown { key_code, .. } => match key_code {
-                KeyCode::Escape => {
-                    cx.request_exit();
-                    true
-                }
-                _ => false,
-            },
-            _ => false,
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        false
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
