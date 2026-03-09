@@ -1,25 +1,24 @@
 // Dialog modal screen.
 //
-// A blocking modal overlay presenting a title, body content, and action buttons.
+// Self-rendering overlay widget: all draw calls emitted at LAYER_OVERLAY+,
+// bypassing standard child widget paint. Identical model to menu_surface.rs.
 // Opened via `cx.nav_open_modal()`, closed via button press or DismissPolicy.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::core::app::{Screen, ScreenContext, ScreenFrameContext};
-use crate::core::event::{Event, EventPhase, FusedInputEvent, KeyCode};
-use crate::core::layout::{Constraints, Justification, LayoutResult};
+use crate::core::event::{
+    Event, EventPhase, FusedInputEvent, KeyCode, PointerButton, PointerEventKind,
+};
+use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::DismissPolicy;
-use crate::core::paint::Color;
+use crate::core::paint::{Color, LAYER_OVERLAY, ShadowMode, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
+use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::dialog::DialogHandle;
-use crate::model::form_binder::FormBinder;
-use crate::utils::id::WidgetInternalId;
-use crate::widgets::button::Button;
-use crate::widgets::fixed_spacer::FixedSpacer;
-use crate::widgets::flex::Flex;
+use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::label::Label;
 
 // ============================================================================
@@ -42,26 +41,55 @@ pub struct DialogButton {
 }
 
 // ============================================================================
-// DialogRoot: internal centering + scrim + shadow widget
+// Layer + geometry constants
 // ============================================================================
 
-struct DialogRoot {
+const DIALOG_BG_LAYER: u32 = LAYER_OVERLAY + 1;
+const DIALOG_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
+
+const PANEL_WIDTH: f32 = 360.0;
+const PANEL_PADDING: f32 = 16.0;
+const PANEL_RADIUS: f32 = 6.0;
+const TITLE_SPACING: f32 = 8.0;
+const BUTTON_SPACING: f32 = 16.0;
+const BUTTON_GAP: f32 = 8.0;
+const BUTTON_HEIGHT: f32 = 28.0;
+const BUTTON_PADDING_X: f32 = 12.0;
+
+// ============================================================================
+// DialogWidget: self-rendering overlay widget
+// ============================================================================
+
+struct DialogWidget {
     id: WidgetInternalId,
+    config: Rc<DialogConfig>,
+    pressed_index: Rc<Cell<Option<usize>>>,
     panel_rect_shared: Rc<Cell<RectF>>,
-    panel_radius: f32,
+    // Geometry cached in layout, consumed in paint and handle_event
+    panel_rect: Cell<RectF>,
+    button_rects: RefCell<Vec<RectF>>,
+    body_lines: RefCell<Vec<String>>,
 }
 
-impl DialogRoot {
-    fn new(panel_rect_shared: Rc<Cell<RectF>>) -> Self {
+impl DialogWidget {
+    fn new(
+        config: Rc<DialogConfig>,
+        pressed_index: Rc<Cell<Option<usize>>>,
+        panel_rect_shared: Rc<Cell<RectF>>,
+    ) -> Self {
         Self {
             id: WidgetInternalId::new(),
+            config,
+            pressed_index,
             panel_rect_shared,
-            panel_radius: 6.0,
+            panel_rect: Cell::new(RectF::zero()),
+            button_rects: RefCell::new(Vec::new()),
+            body_lines: RefCell::new(Vec::new()),
         }
     }
 }
 
-impl WidgetDowncast for DialogRoot {
+impl WidgetDowncast for DialogWidget {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -70,47 +98,294 @@ impl WidgetDowncast for DialogRoot {
     }
 }
 
-impl Widget for DialogRoot {
+impl Widget for DialogWidget {
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
         constraints: Constraints,
-        children: &[NodeId],
+        _children: &[NodeId],
     ) -> LayoutResult {
-        let size = Size::new(constraints.max_width, constraints.max_height);
+        let screen_size = Size::new(constraints.max_width, constraints.max_height);
+        let font_size = cx.theme.typography.font_size;
+        let title_font_size = font_size + 2.0;
+        let content_width = PANEL_WIDTH - PANEL_PADDING * 2.0;
 
-        if let Some(&panel_id) = children.first() {
-            // Panel gets fixed 360px width, unconstrained height
-            let panel_constraints = Constraints::new(0.0, 360.0, 0.0, constraints.max_height);
-            let panel_size = cx.layout_child(panel_id, panel_constraints);
+        // Measure title
+        let (_, title_height) = cx.text_engine.measure(&self.config.title, title_font_size);
 
-            // Center panel in available space
-            let x = (size.width - panel_size.width) / 2.0;
-            let y = (size.height - panel_size.height) / 2.0;
-            let panel_rect = RectF::new(x, y, panel_size.width, panel_size.height);
-            cx.set_child_rect(panel_id, panel_rect);
-
-            // Share panel rect for covers_point hit-testing
-            self.panel_rect_shared.set(panel_rect);
+        // Word-wrap body text
+        let mut body_lines = Vec::new();
+        for paragraph in self.config.body.split('\n') {
+            if paragraph.trim().is_empty() {
+                body_lines.push(String::new());
+                continue;
+            }
+            let words: Vec<&str> = paragraph.split_whitespace().collect();
+            if words.is_empty() {
+                body_lines.push(String::new());
+                continue;
+            }
+            let mut current_line = String::new();
+            for word in &words {
+                if current_line.is_empty() {
+                    current_line = word.to_string();
+                    continue;
+                }
+                let test = format!("{} {}", current_line, word);
+                let (w, _) = cx.text_engine.measure(&test, font_size);
+                if w > content_width {
+                    body_lines.push(std::mem::take(&mut current_line));
+                    current_line = word.to_string();
+                } else {
+                    current_line = test;
+                }
+            }
+            if !current_line.is_empty() {
+                body_lines.push(current_line);
+            }
+        }
+        if body_lines.is_empty() {
+            body_lines.push(String::new());
         }
 
-        LayoutResult::fit(size)
+        // Body height
+        let (_, line_height) = cx.text_engine.measure("Ag", font_size);
+        let body_height = body_lines.len() as f32 * line_height;
+
+        // Button widths
+        let mut button_widths = Vec::new();
+        for btn in &self.config.buttons {
+            let (w, _) = cx.text_engine.measure(&btn.label, font_size);
+            button_widths.push(w + BUTTON_PADDING_X * 2.0);
+        }
+
+        // Panel height
+        let panel_height = PANEL_PADDING
+            + title_height
+            + TITLE_SPACING
+            + body_height
+            + BUTTON_SPACING
+            + BUTTON_HEIGHT
+            + PANEL_PADDING;
+
+        // Center panel
+        let panel_x = (screen_size.width - PANEL_WIDTH) / 2.0;
+        let panel_y = (screen_size.height - panel_height) / 2.0;
+        let panel_rect = RectF::new(panel_x, panel_y, PANEL_WIDTH, panel_height);
+        self.panel_rect.set(panel_rect);
+        self.panel_rect_shared.set(panel_rect);
+
+        // Button rects: right-aligned within panel content area
+        let button_row_y = panel_y + panel_height - PANEL_PADDING - BUTTON_HEIGHT;
+        let mut btn_x = panel_x + PANEL_WIDTH - PANEL_PADDING;
+        let mut rects = Vec::new();
+        for i in (0..button_widths.len()).rev() {
+            btn_x -= button_widths[i];
+            rects.push(RectF::new(
+                btn_x,
+                button_row_y,
+                button_widths[i],
+                BUTTON_HEIGHT,
+            ));
+            btn_x -= BUTTON_GAP;
+        }
+        rects.reverse();
+        *self.button_rects.borrow_mut() = rects;
+        *self.body_lines.borrow_mut() = body_lines;
+
+        LayoutResult::fit(screen_size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Backdrop scrim: full-screen semi-transparent overlay
-        cx.scene
-            .push_rect(rect, Color::from_linear(0.0, 0.0, 0.0, 0.4), 0, None);
+        let panel_rect = self.panel_rect.get();
+        if panel_rect.width <= 0.0 {
+            return;
+        }
 
-        // Elevation shadow behind the panel
-        let panel_rect = self.panel_rect_shared.get();
-        if panel_rect.width > 0.0 {
-            cx.paint_elevation_shadow(panel_rect, self.panel_radius, 3);
+        let font_size = cx.theme.typography.font_size;
+        let title_font_size = font_size + 2.0;
+
+        // 1. Scrim — full screen via TextBackgroundSpan (text pipeline, correct z-ordering).
+        // push_rect at LAYER_OVERLAY renders in the overlay pass AFTER all text, occluding
+        // dialog text. TextBackgroundSpan renders within the text pipeline where z-ordering
+        // correctly layers scrim between base content (z<1000) and dialog content (z>1000).
+        let scrim_run = cx.text_engine.shape(" ", font_size);
+        cx.scene.push_text_with_backgrounds(
+            &scrim_run,
+            0.0,
+            0.0,
+            Color::from_srgb(0.0, 0.0, 0.0, 0.0),
+            vec![TextBackgroundSpan {
+                x_offset: 0.0,
+                y_offset: 0.0,
+                width: rect.width,
+                height: rect.height,
+                color: Color::from_srgb(0.0, 0.0, 0.0, 0.55),
+            }],
+            LAYER_OVERLAY,
+            None,
+        );
+
+        // 2. Elevation shadow at LAYER_OVERLAY (shadow pipeline renders in overlay pass)
+        let elev = cx.theme.shadows.elevation[3];
+        cx.scene.push_shadow(
+            panel_rect,
+            PANEL_RADIUS,
+            ShadowMode::Drop,
+            (0.0, elev.near_offset_y),
+            0.0,
+            elev.near_blur,
+            Color::from_srgb(0.0, 0.0, 0.0, elev.near_alpha),
+            LAYER_OVERLAY,
+            None,
+        );
+        cx.scene.push_shadow(
+            panel_rect,
+            PANEL_RADIUS,
+            ShadowMode::Drop,
+            (0.0, elev.far_offset_y),
+            0.0,
+            elev.far_blur,
+            Color::from_srgb(0.0, 0.0, 0.0, elev.far_alpha),
+            LAYER_OVERLAY,
+            None,
+        );
+
+        // 3. Panel background — TextBackgroundSpan (text pipeline, correct z-ordering).
+        // push_rounded_rect routes through the path pipeline which renders before text
+        // in the main pass, causing base screen text to paint over the panel background.
+        // TextBackgroundSpan renders within the text pipeline where z-ordering correctly
+        // occludes base content. Sharp corners match menu_surface/tooltip_surface pattern.
+        let panel_bg = cx.theme.colors.surfaces.level3;
+        let bg_run = cx.text_engine.shape(" ", font_size);
+        cx.scene.push_text_with_backgrounds(
+            &bg_run,
+            panel_rect.x,
+            panel_rect.y,
+            panel_bg,
+            vec![TextBackgroundSpan {
+                x_offset: 0.0,
+                y_offset: 0.0,
+                width: panel_rect.width,
+                height: panel_rect.height,
+                color: panel_bg,
+            }],
+            DIALOG_BG_LAYER,
+            None,
+        );
+
+        // Panel border (push_border_rect is safe at overlay z — outline only, doesn't fill)
+        cx.scene.push_border_rect(
+            panel_rect,
+            cx.theme.colors.borders.default,
+            1.0,
+            LAYER_OVERLAY,
+            None,
+        );
+
+        // 4. Title text
+        let title_run = cx.text_engine.shape(&self.config.title, title_font_size);
+        let title_y = panel_rect.y + PANEL_PADDING;
+        cx.scene.push_text_with_backgrounds(
+            &title_run,
+            panel_rect.x + PANEL_PADDING,
+            title_y,
+            cx.theme.colors.typography.primary,
+            vec![],
+            DIALOG_TEXT_LAYER,
+            None,
+        );
+
+        // 5. Body text (word-wrapped lines)
+        let body_lines = self.body_lines.borrow();
+        let (_, line_height) = cx.text_engine.measure("Ag", font_size);
+        let body_y_start = title_y + title_run.height + TITLE_SPACING;
+        for (i, line) in body_lines.iter().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let run = cx.text_engine.shape(line, font_size);
+            cx.scene.push_text_with_backgrounds(
+                &run,
+                panel_rect.x + PANEL_PADDING,
+                body_y_start + i as f32 * line_height,
+                cx.theme.colors.typography.secondary,
+                vec![],
+                DIALOG_TEXT_LAYER,
+                None,
+            );
+        }
+
+        // 6. Button backgrounds and labels
+        // TextBackgroundSpan for button fill, emitted before glyphs at same z.
+        let button_rects = self.button_rects.borrow();
+        for (i, btn) in self.config.buttons.iter().enumerate() {
+            let btn_rect = button_rects[i];
+
+            let (bg_color, text_color) = if btn.is_default {
+                (
+                    cx.theme.colors.accents.primary,
+                    cx.theme.colors.typography.inverse,
+                )
+            } else {
+                (
+                    cx.theme.colors.controls.background,
+                    cx.theme.colors.controls.text,
+                )
+            };
+
+            let run = cx.text_engine.shape(&btn.label, font_size);
+            let tx = btn_rect.x + (btn_rect.width - run.width) / 2.0;
+            let ty = btn_rect.y + (btn_rect.height - run.height) / 2.0;
+            cx.scene.push_text_with_backgrounds(
+                &run,
+                tx,
+                ty,
+                text_color,
+                vec![TextBackgroundSpan {
+                    x_offset: -(tx - btn_rect.x),
+                    y_offset: -(ty - btn_rect.y),
+                    width: btn_rect.width,
+                    height: btn_rect.height,
+                    color: bg_color,
+                }],
+                DIALOG_TEXT_LAYER,
+                None,
+            );
         }
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
-        false
+    fn paint_overlay(&self, cx: &mut PaintContext, _rect: RectF, tree_widget_id: TreeWidgetId) {
+        let panel_rect = self.panel_rect.get();
+
+        // Full-screen overlay hit region: captures all pointer events for the dialog
+        cx.register_overlay_hit_region(OverlayHitRegion {
+            abs_rect: RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
+            owner_abs_rect: panel_rect,
+            widget_id: tree_widget_id,
+        });
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, _phase: EventPhase) -> bool {
+        match event {
+            Event::Pointer(pe) => {
+                if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary) {
+                    let (px, py) = pe.local_pos;
+                    for (i, rect) in self.button_rects.borrow().iter().enumerate() {
+                        if px >= rect.x
+                            && px < rect.x + rect.width
+                            && py >= rect.y
+                            && py < rect.y + rect.height
+                        {
+                            self.pressed_index.set(Some(i));
+                            break;
+                        }
+                    }
+                }
+                true // consume all pointer events — modal blocks everything
+            }
+            _ => false,
+        }
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -123,22 +398,22 @@ impl Widget for DialogRoot {
 // ============================================================================
 
 pub struct Dialog {
-    config: DialogConfig,
-    binder: FormBinder,
+    config: Rc<DialogConfig>,
     handle: DialogHandle,
     needs_rebuild: bool,
     placeholder: Label,
+    pressed_index: Rc<Cell<Option<usize>>>,
     panel_rect: Rc<Cell<RectF>>,
 }
 
 impl Dialog {
     pub fn new(config: DialogConfig, handle: DialogHandle) -> Self {
         Self {
-            config,
-            binder: FormBinder::new(),
+            config: Rc::new(config),
             handle,
             needs_rebuild: true,
             placeholder: Label::new(""),
+            pressed_index: Rc::new(Cell::new(None)),
             panel_rect: Rc::new(Cell::new(RectF::zero())),
         }
     }
@@ -152,91 +427,12 @@ impl Drop for Dialog {
 
 impl Screen for Dialog {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let writer = self.binder.writer();
-
-        // Theme values for visual styling
-        let title_font_size = cx.app.theme.typography.font_size + 2.0;
-        let secondary_color = cx.app.theme.colors.typography.secondary;
-        let panel_bg = cx.app.theme.colors.surfaces.level3;
-        let panel_radius = 6.0;
-
-        // Root: centering container with scrim + shadow
-        let root = cx.mount_child(Box::new(DialogRoot::new(self.panel_rect.clone())));
-
-        // Panel container: fixed 360px width, background, rounded corners
-        // Step 1: Add placeholder at panel position
-        let container_id = cx.tree.add_child(root, Box::new(Label::new("")), None, 0);
-
-        // Step 2: Build content column inside container
-        let column = cx.tree.add_child(
-            container_id,
-            Box::new(Flex::column().with_spacing(0.0)),
-            None,
-            0,
+        let widget = DialogWidget::new(
+            self.config.clone(),
+            self.pressed_index.clone(),
+            self.panel_rect.clone(),
         );
-
-        // Title
-        cx.tree.add_child(
-            column,
-            Box::new(Label::new(&self.config.title).with_size(title_font_size)),
-            None,
-            0,
-        );
-
-        // Spacer after title
-        cx.tree
-            .add_child(column, Box::new(FixedSpacer::vertical(8.0)), None, 1);
-
-        // Body text
-        cx.tree.add_child(
-            column,
-            Box::new(Label::new(&self.config.body).with_color(secondary_color)),
-            None,
-            2,
-        );
-
-        // Spacer before buttons
-        cx.tree
-            .add_child(column, Box::new(FixedSpacer::vertical(16.0)), None, 3);
-
-        // Button row: right-aligned
-        let button_row = cx.tree.add_child(
-            column,
-            Box::new(
-                Flex::row()
-                    .with_spacing(8.0)
-                    .with_justify_content(Justification::End),
-            ),
-            None,
-            4,
-        );
-
-        // Buttons
-        for (i, btn_config) in self.config.buttons.iter().enumerate() {
-            // Placeholder for Button (needs child NodeId first)
-            let btn_id = cx
-                .tree
-                .add_child(button_row, Box::new(Label::new("")), None, i as i16);
-            let label_id =
-                cx.tree
-                    .add_child(btn_id, Box::new(Label::new(&btn_config.label)), None, 0);
-            cx.tree.replace_widget_only(
-                btn_id,
-                Box::new(Button::new(label_id).with_binding(&btn_config.key, writer.clone())),
-            );
-        }
-
-        // Step 3: Replace container placeholder with actual Container
-        cx.tree.replace_widget_only(
-            container_id,
-            Box::new(
-                crate::widgets::container::Container::new(column, 16.0)
-                    .with_background(panel_bg)
-                    .with_radius(panel_radius)
-                    .with_width(360.0),
-            ),
-        );
-
+        let _root = cx.mount_child(Box::new(widget));
         &mut self.placeholder
     }
 
@@ -248,21 +444,15 @@ impl Screen for Dialog {
         match event {
             FusedInputEvent::KeyDown { key_code, .. } => match key_code {
                 KeyCode::Enter => {
-                    // Activate default button
-                    if let Some(btn) = self.config.buttons.iter().find(|b| b.is_default) {
-                        let writer = self.binder.writer();
-                        let key = writer.intern(&btn.key);
-                        writer.set_bool(key, true);
+                    if let Some(idx) = self.config.buttons.iter().position(|b| b.is_default) {
+                        self.pressed_index.set(Some(idx));
                     }
                     true
                 }
                 KeyCode::Escape => {
                     if !self.config.dismiss_on_escape {
-                        // Custom cancel: activate cancel button
-                        if let Some(btn) = self.config.buttons.iter().find(|b| b.is_cancel) {
-                            let writer = self.binder.writer();
-                            let key = writer.intern(&btn.key);
-                            writer.set_bool(key, true);
+                        if let Some(idx) = self.config.buttons.iter().position(|b| b.is_cancel) {
+                            self.pressed_index.set(Some(idx));
                         }
                         return true;
                     }
@@ -292,25 +482,11 @@ impl Screen for Dialog {
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
-        let mut pressed_key: Option<String> = None;
-
-        for btn in &self.config.buttons {
-            let key_str = btn.key.clone();
-            let mut was_pressed = false;
-            self.binder.bind(cx, |b| {
-                if b.bool(&key_str).take().is_some() {
-                    was_pressed = true;
-                }
-            });
-            if was_pressed {
-                pressed_key = Some(btn.key.clone());
-                break;
+        if let Some(idx) = self.pressed_index.take() {
+            if let Some(btn) = self.config.buttons.get(idx) {
+                self.handle.set_pressed(btn.key.clone());
+                cx.nav_close_modal();
             }
-        }
-
-        if let Some(key) = pressed_key {
-            self.handle.set_pressed(key);
-            cx.nav_close_modal();
         }
     }
 
