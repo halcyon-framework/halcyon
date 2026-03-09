@@ -21,7 +21,6 @@ use crate::widgets::button::Button;
 use crate::widgets::fixed_spacer::FixedSpacer;
 use crate::widgets::flex::Flex;
 use crate::widgets::label::Label;
-use crate::widgets::text_block::TextBlock;
 
 // ============================================================================
 // Config types
@@ -101,7 +100,7 @@ impl Widget for DialogRoot {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Backdrop scrim: full-screen semi-transparent overlay
         cx.scene
-            .push_rect(rect, Color::from_srgb(0.0, 0.0, 0.0, 0.67), 0, None);
+            .push_rect(rect, Color::from_linear(0.0, 0.0, 0.0, 0.4), 0, None);
 
         // Elevation shadow behind the panel
         let panel_rect = self.panel_rect_shared.get();
@@ -191,11 +190,7 @@ impl Screen for Dialog {
         // Body text
         cx.tree.add_child(
             column,
-            Box::new(
-                TextBlock::new(&self.config.body)
-                    .with_size(cx.app.theme.typography.font_size)
-                    .with_color(secondary_color),
-            ),
+            Box::new(Label::new(&self.config.body).with_color(secondary_color)),
             None,
             2,
         );
