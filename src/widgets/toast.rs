@@ -519,7 +519,7 @@ impl Widget for ToastWidget {
             };
 
             // bg is always fully opaque — depth cue comes from scale/position, not transparency
-            let bg_opacity: f32 = (230.0 / 255.0) * anim_opacity; // only entry/exit anim affects bg alpha
+            let bg_opacity: f32 = anim_opacity;
             let fg_opacity: f32 = visual_opacity; // text, border, shadow use full stack opacity
 
             // Shadow
@@ -856,6 +856,7 @@ impl Widget for ToastWidget {
     }
 
     fn hit_testable(&self) -> bool {
-        true
+        let r = self.stack_rect.get();
+        r.width > 0.0 && r.height > 0.0
     }
 }
