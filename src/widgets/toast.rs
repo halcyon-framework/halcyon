@@ -518,23 +518,31 @@ impl Widget for ToastWidget {
                 ),
             };
 
+            let is_peek = position > 0
+                && matches!(
+                    self.stack_state.get(),
+                    StackState::Collapsed | StackState::Collapsing
+                );
+
             // bg is always fully opaque — depth cue comes from scale/position, not transparency
             let bg_opacity: f32 = anim_opacity;
             let fg_opacity: f32 = visual_opacity; // text, border, shadow use full stack opacity
 
-            // Shadow
-            let shadow_alpha = 0.3 * fg_opacity;
-            cx.scene.push_shadow(
-                draw_rect,
-                TOAST_RADIUS,
-                ShadowMode::Drop,
-                (0.0, 2.0),
-                0.0,
-                8.0,
-                Color::from_srgb(0.0, 0.0, 0.0, shadow_alpha),
-                shadow_layer,
-                None,
-            );
+            // Shadow — suppress for peek positions
+            if !is_peek {
+                let shadow_alpha = 0.3 * fg_opacity;
+                cx.scene.push_shadow(
+                    draw_rect,
+                    TOAST_RADIUS,
+                    ShadowMode::Drop,
+                    (0.0, 2.0),
+                    0.0,
+                    8.0,
+                    Color::from_srgb(0.0, 0.0, 0.0, shadow_alpha),
+                    shadow_layer,
+                    None,
+                );
+            }
 
             // Background fill via TextBackgroundSpan (INV-BG-FILL)
             let bg_color = Color::from_srgb(30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, bg_opacity);
@@ -555,15 +563,17 @@ impl Widget for ToastWidget {
                 None,
             );
 
-            // Border
-            let border_alpha = (25.0 / 255.0) * fg_opacity;
-            cx.scene.push_border_rect(
-                draw_rect,
-                Color::from_srgb(1.0, 1.0, 1.0, border_alpha),
-                1.0,
-                bg_layer,
-                None,
-            );
+            // Border — suppress for peek positions
+            if !is_peek {
+                let border_alpha = (25.0 / 255.0) * fg_opacity;
+                cx.scene.push_border_rect(
+                    draw_rect,
+                    Color::from_srgb(1.0, 1.0, 1.0, border_alpha),
+                    1.0,
+                    bg_layer,
+                    None,
+                );
+            }
 
             // Message text
             let msg_run = cx.text_engine.shape(&entry.message, font_size);
