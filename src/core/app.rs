@@ -30,12 +30,15 @@ use crate::core::transition::TransitionLayer;
 use crate::core::widget::{LayoutContext, PaintContext};
 use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
 use crate::model::signal_store::SignalStore;
+use crate::model::toast::{ToastAction, ToastHandle, ToastManager};
 use crate::prelude::ScrollArea;
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::screen_host::ScreenHost;
-use std::cell::Cell;
+use crate::widgets::toast::ToastWidget;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -3063,6 +3066,8 @@ pub struct AppContext {
     pub registry: ActionRegistry,
     /// RFC-HAL-031: Reactive signals for targeted widget invalidation.
     pub signals: SignalStore,
+    /// RFC-HAL-269: Shared toast manager for non-modal notifications.
+    pub toast_manager: Rc<RefCell<ToastManager>>,
     /// Exit request flag - when true, App::run will exit the event loop.
     exit_requested: bool,
     /// Theme changed flag - when true, engine syncs theme and marks tree dirty.
@@ -3078,6 +3083,7 @@ impl AppContext {
             nav_queue: Vec::new(),
             registry: ActionRegistry::new(),
             signals: SignalStore::new(),
+            toast_manager: Rc::new(RefCell::new(ToastManager::new())),
             exit_requested: false,
             theme_changed: false,
             screen_invalidate_requested: false,
@@ -3132,6 +3138,18 @@ impl AppContext {
     /// Check if exit has been requested.
     pub fn exit_requested(&self) -> bool {
         self.exit_requested
+    }
+
+    /// RFC-HAL-269: Push a toast notification.
+    pub fn push_toast(
+        &mut self,
+        message: impl Into<String>,
+        duration_ms: u64,
+        action: Option<ToastAction>,
+    ) -> ToastHandle {
+        self.toast_manager
+            .borrow_mut()
+            .push(message, duration_ms, action)
     }
 }
 
@@ -3251,6 +3269,16 @@ impl<'a> ScreenContext<'a> {
             Theme::dark_with_density(self.app.theme.density)
         };
         self.app.set_theme(new_theme);
+    }
+
+    /// RFC-HAL-269: Push a toast notification.
+    pub fn push_toast(
+        &mut self,
+        message: impl Into<String>,
+        duration_ms: u64,
+        action: Option<ToastAction>,
+    ) -> ToastHandle {
+        self.app.push_toast(message, duration_ms, action)
     }
 }
 
@@ -3787,6 +3815,8 @@ pub struct AppRoot {
     /// On rebuild_active_view:
     ///   - For each pending teardown: remove widget from tree (unmount)
     pending_widget_teardowns: Vec<NodeId>,
+    /// RFC-HAL-269: Mounted toast widget node (non-modal overlay).
+    toast_widget_node: Option<NodeId>,
 }
 
 impl AppRoot {
@@ -3806,6 +3836,7 @@ impl AppRoot {
             root_node,
             base_screen_node: None,
             pending_widget_teardowns: Vec::new(),
+            toast_widget_node: None,
         }
     }
 
@@ -4243,6 +4274,20 @@ impl AppRoot {
             // Push all entries back in order (bottom-to-top)
             for entry in temp_entries {
                 self.modals.open_entry(entry);
+            }
+        }
+
+        // RFC-HAL-269: Mount/unmount ToastWidget based on queue state
+        let has_active_toasts = self.context.toast_manager.borrow().has_active();
+        if has_active_toasts && self.toast_widget_node.is_none() {
+            let widget = ToastWidget::new(Rc::clone(&self.context.toast_manager));
+            let node = tree.add_child(self.root_node, Box::new(widget), None, 200);
+            self.toast_widget_node = Some(node);
+            tree.mark_layout_dirty(self.root_node);
+        } else if !has_active_toasts {
+            if let Some(node) = self.toast_widget_node.take() {
+                tree.remove_node(node);
+                tree.mark_layout_dirty(self.root_node);
             }
         }
     }
@@ -5203,6 +5248,9 @@ impl App {
                                 // actions (e.g., column auto-size) without affecting continuous
                                 // smoothing paths like drag-resize.
                                 app_root.flush_pending_actions_all(&mut widget_tree);
+
+                                // RFC-HAL-269: Flush dismissed toasts in Phase 2
+                                app_root.context.toast_manager.borrow_mut().flush_dismissed();
 
                                 // Stage 42I: Immediate redraw after event routing when continuous frames needed.
                                 // INV-42I-SMOOTH-1: During resize drag, request_redraw() immediately after

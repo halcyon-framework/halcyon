@@ -59,6 +59,7 @@ pub mod text_edit;
 pub mod text_field;
 pub mod text_layout_cache;
 pub mod text_widget_test_harness;
+pub mod toast;
 pub mod tooltip_surface;
 pub mod tree_view;
 pub mod trigger_chrome;

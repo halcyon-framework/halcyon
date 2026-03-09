@@ -24,3 +24,5 @@ pub mod tree_types;
 pub mod tutorial;
 
 pub mod signal_store;
+pub mod toast;
+pub use toast::{DismissState, ToastAction, ToastHandle, ToastId, ToastManager};
