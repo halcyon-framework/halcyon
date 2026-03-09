@@ -220,7 +220,7 @@ impl Widget for DialogWidget {
                 y_offset: 0.0,
                 width: rect.width,
                 height: rect.height,
-                color: Color::from_srgb(0.0, 0.0, 0.0, 0.55),
+                color: Color::from_srgb(0.0, 0.0, 0.0, 0.65),
             }],
             LAYER_OVERLAY,
             None,
@@ -256,7 +256,7 @@ impl Widget for DialogWidget {
         // in the main pass, causing base screen text to paint over the panel background.
         // TextBackgroundSpan renders within the text pipeline where z-ordering correctly
         // occludes base content. Sharp corners match menu_surface/tooltip_surface pattern.
-        let panel_bg = cx.theme.colors.surfaces.level3;
+        let panel_bg = cx.theme.colors.surfaces.content;
         let bg_run = cx.text_engine.shape(" ", font_size);
         cx.scene.push_text_with_backgrounds(
             &bg_run,
@@ -277,7 +277,7 @@ impl Widget for DialogWidget {
         // Panel border (push_border_rect is safe at overlay z — outline only, doesn't fill)
         cx.scene.push_border_rect(
             panel_rect,
-            cx.theme.colors.borders.default,
+            cx.theme.colors.borders.strong,
             1.0,
             LAYER_OVERLAY,
             None,
