@@ -22,6 +22,7 @@ pub mod checkbox;
 pub mod combo_box;
 pub mod container;
 pub mod context_menu;
+pub mod dialog;
 pub mod disclosure_indicator;
 pub mod divider;
 pub mod dropdown_menu;

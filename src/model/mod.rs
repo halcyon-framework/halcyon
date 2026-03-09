@@ -6,6 +6,7 @@ pub mod breadcrumbs;
 pub mod collapsible_section;
 pub mod context_menu;
 pub mod default_selection_resolver;
+pub mod dialog;
 pub mod dropdown_menu;
 pub mod form_binder;
 pub mod menu_item;

@@ -4216,6 +4216,16 @@ impl AppRoot {
                     let children = tree.children(self.root_node);
                     entry.mounted_node = children.last().copied();
 
+                    // Modal subtrees must be hit-tested BEFORE the base screen.
+                    // hit_test_node sorts children by z_order descending, so a higher
+                    // z_order ensures the modal is checked first. Use idx so stacked
+                    // modals have ascending z_order (topmost = highest).
+                    if let Some(modal_node_id) = entry.mounted_node {
+                        if let Some(node) = tree.node_mut(modal_node_id) {
+                            node.z_order = (100 + idx) as i16;
+                        }
+                    }
+
                     // Mark root dirty so layout re-runs for new children
                     tree.mark_layout_dirty(self.root_node);
 
