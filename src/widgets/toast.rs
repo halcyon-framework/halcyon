@@ -780,8 +780,10 @@ impl Widget for ToastWidget {
                         self.transition_start_ms.set(Some(cx.frame_time_ms()));
                     }
                     (false, _, StackState::Expanded | StackState::Expanding) => {
-                        self.stack_state.set(StackState::Collapsing);
-                        self.transition_start_ms.set(Some(cx.frame_time_ms()));
+                        if self.gap_close.borrow().is_empty() {
+                            self.stack_state.set(StackState::Collapsing);
+                            self.transition_start_ms.set(Some(cx.frame_time_ms()));
+                        }
                     }
                     _ => {}
                 }
