@@ -11,34 +11,18 @@
 | 5. Drag and Drop (RFC-241) | Complete |
 | 6. Accessibility | Postponed indefinitely — keyboard integration is sufficient |
 | Visual Polish | Complete |
-| Toast / Notification (RFC-HAL-269 / 269A / 270) | Substantially complete — see below |
+| Toast / Notification (RFC-HAL-269 / 269A / 270) | Complete |
 
 **Test count: 1221**
 
 ---
 
-## Toast / Notification — Remaining Work
-
-Model and widget complete. Three items pending before this track closes:
-
-| Item | Status |
-|---|---|
-| Hover-pause timer (`task-toast-hover-pause-timer.md`) | Task written, not applied |
-| RFC-HAL-270 document | Not written — model is implemented, RFC not filed |
-| `NotificationLogWidget` | Not implemented — embeddable log panel |
-
-Close-out order: hover-pause timer → RFC-HAL-270 → NotificationLogWidget.
-
----
-
 ## Deferred Visual Polish Items
-
-Two items carried from prior session, not yet applied:
 
 | Item | Notes |
 |---|---|
-| Dark theme button base color — lift `controls.background` from `0x32383F` to ~`0x48505A` | One-liner in theme.rs ColorSpec::dark() |
-| Drag smoothing phase order — `session.update(dt)` runs before input processing | `task-track5-fix-smoothing-phase-order.md` |
+| Dark theme button base color — lift `controls.background` from `0x32383F` to ~`0x48505A` | One-liner in `ColorSpec::dark()` in `src/core/theme.rs` |
+| Drag smoothing phase order — `session.update(dt)` runs before input processing | No task file. Needs investigation before a task can be written. |
 
 Apply before moving to new widgets.
 
@@ -88,12 +72,11 @@ After missing widgets and TextArea audit are complete, return to R-series RFCs f
 ## Order
 
 ```
-1. Toast/Notification close-out (hover-pause timer → RFC-HAL-270 → NotificationLogWidget)
-2. Deferred visual polish (button base color + smoothing phase order)
-3. ContextMenu audit
-4. Dialog / Modal
-5. TextArea audit
-6. DatePicker / ColorPicker / PropertyEditor (reassess priority and order)
-7. MenuBar / Toolbar (decision required first)
-8. R-series RFC review
+1. Deferred visual polish (button base color + drag smoothing phase order investigation)
+2. ContextMenu audit
+3. Dialog / Modal
+4. TextArea audit
+5. DatePicker / ColorPicker / PropertyEditor (reassess priority and order)
+6. MenuBar / Toolbar (decision required first)
+7. R-series RFC review
 ```
