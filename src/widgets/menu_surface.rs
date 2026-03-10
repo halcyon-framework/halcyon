@@ -21,6 +21,9 @@ use crate::utils::id::TreeWidgetId;
 
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
+/// RFC-HAL-271: Duration of menu item hover fade-in, in milliseconds.
+const HOVER_ANIM_MS: f32 = 80.0;
+
 /// Height of a separator item in the menu surface.
 const SEPARATOR_HEIGHT: f32 = 7.0;
 
@@ -36,6 +39,10 @@ pub struct MenuSurfaceOverlay {
     cached_padding_x: Cell<f32>,
     cached_popup_offset_x: Cell<f32>,
     cached_popup_offset_y: Cell<f32>,
+    /// RFC-HAL-271: Index currently animating in.
+    hover_anim_index: Cell<Option<usize>>,
+    /// RFC-HAL-271: Frame timestamp (ms) when current hover animation started.
+    hover_anim_start_ms: Cell<u64>,
 }
 
 impl MenuSurfaceOverlay {
@@ -47,6 +54,8 @@ impl MenuSurfaceOverlay {
             cached_padding_x: Cell::new(6.0),
             cached_popup_offset_x: Cell::new(0.0),
             cached_popup_offset_y: Cell::new(0.0),
+            hover_anim_index: Cell::new(None),
+            hover_anim_start_ms: Cell::new(0),
         }
     }
 
@@ -101,6 +110,21 @@ impl MenuSurfaceOverlay {
             return;
         }
         let highlighted_index = surface.highlighted_index();
+        let now_ms = cx.frame_time_ms();
+
+        // RFC-HAL-271 INV-HAL271-CHANGE-DETECT: detect index change, reset animation.
+        if highlighted_index != self.hover_anim_index.get() {
+            self.hover_anim_index.set(highlighted_index);
+            self.hover_anim_start_ms.set(now_ms);
+        }
+
+        // RFC-HAL-271: compute hover_t for fade-in. Snap to 0 when nothing highlighted.
+        let hover_t = if highlighted_index.is_some() {
+            let elapsed = now_ms.saturating_sub(self.hover_anim_start_ms.get()) as f32;
+            (elapsed / HOVER_ANIM_MS).min(1.0)
+        } else {
+            0.0
+        };
 
         let font_size = cx.theme.typography.font_size;
         let list_colors = &cx.theme.colors.list;
@@ -204,7 +228,9 @@ impl MenuSurfaceOverlay {
                     let text_y = cursor_y + (row_height - run.height) / 2.0;
 
                     let bg_color = if highlighted_index == Some(i) {
-                        list_colors.row_hover
+                        list_colors
+                            .row_background
+                            .lerp(list_colors.row_hover, hover_t)
                     } else {
                         list_colors.row_background
                     };
