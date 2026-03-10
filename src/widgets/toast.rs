@@ -600,30 +600,44 @@ impl Widget for ToastWidget {
                 None,
             );
 
-            // Gradient background: dark slate top → slightly darker bottom
-            use crate::core::paint::{ColorStop, GradientDef, GradientKind};
-            let grad_top = Color::from_srgb(
+            // Background fill — INV-BG-FILL: must use TextBackgroundSpan to register text region.
+            let bg_color = Color::from_srgb(
                 0x2C as f32 / 255.0,
                 0x30 as f32 / 255.0,
                 0x38 as f32 / 255.0,
                 bg_opacity,
             );
-            let grad_bottom = Color::from_srgb(
-                0x22 as f32 / 255.0,
-                0x25 as f32 / 255.0,
-                0x2A as f32 / 255.0,
-                bg_opacity,
+            let bg_run = cx.text_engine.shape(" ", font_size);
+            cx.scene.push_text_with_backgrounds(
+                &bg_run,
+                draw_rect.x,
+                draw_rect.y,
+                bg_color,
+                vec![TextBackgroundSpan {
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    width: draw_rect.width,
+                    height: draw_rect.height,
+                    color: bg_color,
+                }],
+                bg_layer,
+                None,
             );
+
+            // Subtle gradient overlay on top of flat fill: darken bottom edge slightly.
+            use crate::core::paint::{ColorStop, GradientDef, GradientKind};
+            let overlay_top = Color::from_srgb(1.0, 1.0, 1.0, 0.04 * bg_opacity);
+            let overlay_bottom = Color::from_srgb(0.0, 0.0, 0.0, 0.08 * bg_opacity);
             let grad = GradientDef {
                 kind: GradientKind::Linear,
                 stops: vec![
                     ColorStop {
                         offset: 0.0,
-                        color: grad_top,
+                        color: overlay_top,
                     },
                     ColorStop {
                         offset: 1.0,
-                        color: grad_bottom,
+                        color: overlay_bottom,
                     },
                 ],
                 p0: (0.0, 0.0),
@@ -673,8 +687,14 @@ impl Widget for ToastWidget {
                     fg_opacity,
                 )
             };
-            let stripe_rect =
-                RectF::new(draw_rect.x, draw_rect.y, ACCENT_STRIPE_W, draw_rect.height);
+            // Inset top/bottom by 4px so the stripe floats as an accent bar, not a full bleed.
+            let stripe_inset = 4.0;
+            let stripe_rect = RectF::new(
+                draw_rect.x + 1.0,
+                draw_rect.y + stripe_inset,
+                ACCENT_STRIPE_W,
+                (draw_rect.height - stripe_inset * 2.0).max(0.0),
+            );
             cx.scene
                 .push_rect(stripe_rect, accent_color_base, text_layer, None);
 
