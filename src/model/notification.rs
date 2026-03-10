@@ -12,7 +12,7 @@ use crate::core::series::Series;
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct NotificationId(u64);
+pub struct NotificationId(pub u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationLevel {
