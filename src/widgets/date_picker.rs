@@ -271,6 +271,25 @@ fn dow_labels(first_dow: u8) -> [&'static str; 7] {
 }
 
 // ============================================================================
+// Date Marks
+// ============================================================================
+
+/// Visual annotation for a specific date cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DateMarkKind {
+    /// Small dot below the day number (default accent color).
+    Dot,
+    /// Subtle background tint (uses accent at low alpha).
+    Tint,
+}
+
+#[derive(Debug, Clone)]
+pub struct DateMark {
+    pub date: DateValue,
+    pub kind: DateMarkKind,
+}
+
+// ============================================================================
 // DatePickerWidget
 // ============================================================================
 
@@ -296,6 +315,7 @@ pub struct DatePickerWidget {
     hover_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
+    marked_dates: Vec<DateMark>,
 }
 
 impl DatePickerWidget {
@@ -326,6 +346,7 @@ impl DatePickerWidget {
             hover_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
+            marked_dates: Vec::new(),
         }
     }
 
@@ -342,6 +363,11 @@ impl DatePickerWidget {
 
     pub fn with_binding(mut self, key: &str, writer: ChangeWriter) -> Self {
         self.set_binding(key, writer);
+        self
+    }
+
+    pub fn with_marks(mut self, marks: Vec<DateMark>) -> Self {
+        self.marked_dates = marks;
         self
     }
 
@@ -406,6 +432,18 @@ impl DatePickerWidget {
             }
         }
         None
+    }
+
+    fn clamp_cursor_to_view(&mut self) {
+        if let Some(cursor) = self.state.kbd_cursor {
+            let max_day = crate::model::date_value::days_in_month(
+                self.state.view_year,
+                self.state.view_month,
+            );
+            let clamped = cursor.day.min(max_day);
+            self.state.kbd_cursor =
+                DateValue::new(self.state.view_year, self.state.view_month, clamped);
+        }
     }
 }
 
@@ -624,6 +662,17 @@ impl Widget for DatePickerWidget {
                     );
 
                     let is_in_month = day_num >= 1 && day_num <= max_days as i32;
+                    let cell_date = if is_in_month {
+                        DateValue::new(self.state.view_year, self.state.view_month, day_num as u8)
+                    } else {
+                        None
+                    };
+                    // Check for tint mark (paint behind fill, only for in-month non-selected)
+                    let has_tint = cell_date.map_or(false, |d| {
+                        self.marked_dates
+                            .iter()
+                            .any(|m| m.date == d && m.kind == DateMarkKind::Tint)
+                    });
 
                     if !is_in_month {
                         // Out-of-month: show adjacent month day at muted alpha
@@ -682,6 +731,17 @@ impl Widget for DatePickerWidget {
                         cell_rect.width - inset * 2.0,
                         cell_rect.height - inset * 2.0,
                     );
+
+                    // Tint mark: behind fills, only if not selected
+                    if has_tint && !is_selected {
+                        cx.scene.push_rounded_rect(
+                            fill_rect,
+                            theme.colors.accents.primary.with_alpha(0.12),
+                            RoundedCorners::uniform(CELL_RADIUS),
+                            3,
+                            None,
+                        );
+                    }
 
                     if is_selected {
                         // Selected: accent primary fill
@@ -746,12 +806,38 @@ impl Widget for DatePickerWidget {
                         );
                     let ty = cell_baseline - metrics.ascent;
                     cx.text_engine.draw(&run, tx, ty, text_color, cx.scene);
+
+                    // Dot mark: small dot below day number
+                    if let Some(d) = cell_date {
+                        let has_dot = self
+                            .marked_dates
+                            .iter()
+                            .any(|m| m.date == d && m.kind == DateMarkKind::Dot);
+                        if has_dot {
+                            let dot_size = 3.0;
+                            let dot_x = cell_rect.x + (CELL_W - dot_size) * 0.5;
+                            let dot_y = cell_rect.y + cell_rect.height - 3.0 - dot_size;
+                            let dot_rect = RectF::new(dot_x, dot_y, dot_size, dot_size);
+                            let dot_color = if is_selected {
+                                theme.colors.typography.inverse
+                            } else {
+                                theme.colors.accents.primary
+                            };
+                            cx.scene.push_rounded_rect(
+                                dot_rect,
+                                dot_color,
+                                RoundedCorners::uniform(1.5),
+                                5,
+                                None,
+                            );
+                        }
+                    }
                 }
             }
         });
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
         }
@@ -777,6 +863,8 @@ impl Widget for DatePickerWidget {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+
+                        cx.request_focus();
 
                         // Check arrow buttons first
                         if let Some(arrow) = self.hit_test_arrow(lx, ly) {
@@ -811,6 +899,28 @@ impl Widget for DatePickerWidget {
                     return false;
                 }
                 match ke.key_code {
+                    // Alt+Arrow / Alt+hjkl: month navigation (must be before bare arrows/hjkl)
+                    KeyCode::Left if ke.modifiers.alt || ke.modifiers.meta => {
+                        self.state.prev_month();
+                        self.clamp_cursor_to_view();
+                        true
+                    }
+                    KeyCode::Right if ke.modifiers.alt || ke.modifiers.meta => {
+                        self.state.next_month();
+                        self.clamp_cursor_to_view();
+                        true
+                    }
+                    KeyCode::Character('h') if ke.modifiers.alt || ke.modifiers.meta => {
+                        self.state.prev_month();
+                        self.clamp_cursor_to_view();
+                        true
+                    }
+                    KeyCode::Character('l') if ke.modifiers.alt || ke.modifiers.meta => {
+                        self.state.next_month();
+                        self.clamp_cursor_to_view();
+                        true
+                    }
+                    // Arrow keys: cursor movement
                     KeyCode::Left => {
                         self.state.move_kbd_cursor(-1);
                         true
@@ -827,49 +937,48 @@ impl Widget for DatePickerWidget {
                         self.state.move_kbd_cursor(7);
                         true
                     }
+                    // hjkl: vim-style cursor movement
+                    KeyCode::Character('h') => {
+                        self.state.move_kbd_cursor(-1);
+                        true
+                    }
+                    KeyCode::Character('l') => {
+                        self.state.move_kbd_cursor(1);
+                        true
+                    }
+                    KeyCode::Character('k') => {
+                        self.state.move_kbd_cursor(-7);
+                        true
+                    }
+                    KeyCode::Character('j') => {
+                        self.state.move_kbd_cursor(7);
+                        true
+                    }
                     KeyCode::PageUp => {
                         self.state.prev_month();
-                        // Clamp cursor day to new month's day count
-                        if let Some(cursor) = self.state.kbd_cursor {
-                            let max_day = date_value::days_in_month(
-                                self.state.view_year,
-                                self.state.view_month,
-                            );
-                            let clamped_day = cursor.day.min(max_day);
-                            self.state.kbd_cursor = DateValue::new(
-                                self.state.view_year,
-                                self.state.view_month,
-                                clamped_day,
-                            );
-                        }
+                        self.clamp_cursor_to_view();
                         true
                     }
                     KeyCode::PageDown => {
                         self.state.next_month();
-                        if let Some(cursor) = self.state.kbd_cursor {
-                            let max_day = date_value::days_in_month(
-                                self.state.view_year,
-                                self.state.view_month,
-                            );
-                            let clamped_day = cursor.day.min(max_day);
-                            self.state.kbd_cursor = DateValue::new(
-                                self.state.view_year,
-                                self.state.view_month,
-                                clamped_day,
-                            );
-                        }
+                        self.clamp_cursor_to_view();
                         true
                     }
                     KeyCode::Enter | KeyCode::Space => {
-                        self.state.commit_kbd_cursor();
-                        if self.state.dirty {
-                            self.emit_binding();
+                        if let Some(cursor) = self.state.kbd_cursor {
+                            if self.state.is_enabled(cursor) {
+                                if self.state.selected == Some(cursor) {
+                                    // Toggle off
+                                    self.state.selected = None;
+                                    self.state.dirty = true;
+                                } else {
+                                    self.state.commit_kbd_cursor();
+                                }
+                                if self.state.dirty {
+                                    self.emit_binding();
+                                }
+                            }
                         }
-                        true
-                    }
-                    KeyCode::Escape => {
-                        // Inline mode: just consume Escape, framework handles blur
-                        self.focused = false;
                         true
                     }
                     _ => false,
@@ -884,6 +993,10 @@ impl Widget for DatePickerWidget {
     }
 
     fn focusable(&self) -> bool {
+        true
+    }
+
+    fn capture_eligible(&self) -> bool {
         true
     }
 

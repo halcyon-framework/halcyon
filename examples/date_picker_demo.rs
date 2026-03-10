@@ -6,7 +6,7 @@ use halcyon::core::layout::EdgeInsets;
 use halcyon::model::date_value::DateValue;
 use halcyon::model::form_binder::FormBinder;
 use halcyon::prelude::*;
-use halcyon::widgets::date_picker::DatePickerWidget;
+use halcyon::widgets::date_picker::{DateMark, DateMarkKind, DatePickerWidget};
 
 fn main() {
     tracing_subscriber::fmt()
@@ -21,8 +21,8 @@ struct DatePickerDemoScreen {
     binder: FormBinder,
     needs_rebuild: bool,
     placeholder: Label,
-    selected_1: String,
-    selected_2: String,
+    sel1: Option<DateValue>,
+    sel2: Option<DateValue>,
 }
 
 impl DatePickerDemoScreen {
@@ -31,8 +31,8 @@ impl DatePickerDemoScreen {
             binder: FormBinder::new(),
             needs_rebuild: true,
             placeholder: Label::new(""),
-            selected_1: String::from("(none)"),
-            selected_2: String::from("(none)"),
+            sel1: None,
+            sel2: None,
         }
     }
 }
@@ -82,12 +82,30 @@ impl Screen for DatePickerDemoScreen {
         );
 
         let today = DateValue::new(2026, 3, 10).unwrap();
-        let picker1 = DatePickerWidget::new(None, None, None, 0)
+        let demo_marks = vec![
+            DateMark {
+                date: DateValue::new(2026, 3, 15).unwrap(),
+                kind: DateMarkKind::Dot,
+            },
+            DateMark {
+                date: DateValue::new(2026, 3, 20).unwrap(),
+                kind: DateMarkKind::Dot,
+            },
+            DateMark {
+                date: DateValue::new(2026, 3, 25).unwrap(),
+                kind: DateMarkKind::Tint,
+            },
+        ];
+        let picker1 = DatePickerWidget::new(self.sel1, None, None, 0)
             .with_today(today)
+            .with_marks(demo_marks)
             .with_binding("picker_1", writer.clone());
         cx.tree.add_child(left_col, Box::new(picker1), None, 1);
 
-        let label_text_1 = format!("Selected: {}", self.selected_1);
+        let label_text_1 = match self.sel1 {
+            Some(d) => d.to_iso8601(),
+            None => "(none)".to_string(),
+        };
         cx.tree
             .add_child(left_col, Box::new(Label::new(&label_text_1)), None, 2);
 
@@ -116,12 +134,15 @@ impl Screen for DatePickerDemoScreen {
             }
         }
 
-        let picker2 = DatePickerWidget::new(None, Some(today), Some(max_date), 1)
+        let picker2 = DatePickerWidget::new(self.sel2, Some(today), Some(max_date), 1)
             .with_today(today)
             .with_binding("picker_2", writer.clone());
         cx.tree.add_child(right_col, Box::new(picker2), None, 1);
 
-        let label_text_2 = format!("Selected: {}", self.selected_2);
+        let label_text_2 = match self.sel2 {
+            Some(d) => d.to_iso8601(),
+            None => "(none)".to_string(),
+        };
         cx.tree
             .add_child(right_col, Box::new(Label::new(&label_text_2)), None, 2);
 
@@ -142,19 +163,11 @@ impl Screen for DatePickerDemoScreen {
         });
 
         if let Some(val) = new_1 {
-            self.selected_1 = if val.is_empty() {
-                "(none)".to_string()
-            } else {
-                val
-            };
+            self.sel1 = DateValue::from_iso8601(&val);
             self.needs_rebuild = true;
         }
         if let Some(val) = new_2 {
-            self.selected_2 = if val.is_empty() {
-                "(none)".to_string()
-            } else {
-                val
-            };
+            self.sel2 = DateValue::from_iso8601(&val);
             self.needs_rebuild = true;
         }
     }
