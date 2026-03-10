@@ -12,6 +12,7 @@ pub mod form_binder;
 pub mod menu_item;
 pub mod menu_surface;
 pub mod navigation_host;
+pub mod notification;
 pub mod popup_menu;
 pub mod search_projection_harness;
 pub mod selection_resolver;

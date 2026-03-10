@@ -29,6 +29,9 @@ use crate::core::theme::Theme;
 use crate::core::transition::TransitionLayer;
 use crate::core::widget::{LayoutContext, PaintContext};
 use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
+use crate::model::notification::{
+    NotificationAction, NotificationHandle, NotificationLevel, NotificationManager,
+};
 use crate::model::signal_store::SignalStore;
 use crate::model::toast::{ToastAction, ToastHandle, ToastManager};
 use crate::prelude::ScrollArea;
@@ -3068,6 +3071,8 @@ pub struct AppContext {
     pub signals: SignalStore,
     /// RFC-HAL-269: Shared toast manager for non-modal notifications.
     pub toast_manager: Rc<RefCell<ToastManager>>,
+    /// RFC-HAL-270: Persistent notification log.
+    pub notification_manager: Rc<RefCell<NotificationManager>>,
     /// Exit request flag - when true, App::run will exit the event loop.
     exit_requested: bool,
     /// Theme changed flag - when true, engine syncs theme and marks tree dirty.
@@ -3084,6 +3089,7 @@ impl AppContext {
             registry: ActionRegistry::new(),
             signals: SignalStore::new(),
             toast_manager: Rc::new(RefCell::new(ToastManager::new())),
+            notification_manager: Rc::new(RefCell::new(NotificationManager::new())),
             exit_requested: false,
             theme_changed: false,
             screen_invalidate_requested: false,
@@ -3150,6 +3156,20 @@ impl AppContext {
         self.toast_manager
             .borrow_mut()
             .push(message, duration_ms, action)
+    }
+
+    /// RFC-HAL-270: Push a persistent notification to the log.
+    pub fn push_notification(
+        &mut self,
+        level: NotificationLevel,
+        message: impl Into<String>,
+        title: Option<impl Into<String>>,
+        action: Option<NotificationAction>,
+        timestamp_ms: u64,
+    ) -> NotificationHandle {
+        self.notification_manager
+            .borrow_mut()
+            .push(level, message, title, action, timestamp_ms)
     }
 }
 
@@ -3279,6 +3299,24 @@ impl<'a> ScreenContext<'a> {
         action: Option<ToastAction>,
     ) -> ToastHandle {
         self.app.push_toast(message, duration_ms, action)
+    }
+
+    /// RFC-HAL-270: Push a persistent notification to the log.
+    pub fn push_notification(
+        &mut self,
+        level: NotificationLevel,
+        message: impl Into<String>,
+        title: Option<impl Into<String>>,
+        action: Option<NotificationAction>,
+        timestamp_ms: u64,
+    ) -> NotificationHandle {
+        self.app
+            .push_notification(level, message, title, action, timestamp_ms)
+    }
+
+    /// RFC-HAL-270: Read access to the notification log.
+    pub fn notification_manager(&self) -> std::cell::Ref<'_, NotificationManager> {
+        self.app.notification_manager.borrow()
     }
 }
 
