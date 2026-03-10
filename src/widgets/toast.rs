@@ -82,6 +82,7 @@ enum StackState {
 /// Tracks how far a toast needs to slide down after a peer is dismissed.
 struct GapCloseEntry {
     id: ToastId,
+    start_canonical_y: f32,
     offset_px: f32,
     start_ms: u64,
 }
@@ -152,12 +153,14 @@ impl ToastWidget {
         let mut gc = self.gap_close.borrow_mut();
         // Entries at positions > pos are above the dismissed toast — they need to slide down
         for entry in rects.iter().skip(pos + 1) {
+            let canonical_y = entry.1.y;
             if let Some(existing) = gc.iter_mut().find(|g| g.id == entry.0) {
                 existing.offset_px += gap_offset;
                 existing.start_ms = now_ms;
             } else {
                 gc.push(GapCloseEntry {
                     id: entry.0,
+                    start_canonical_y: canonical_y,
                     offset_px: gap_offset,
                     start_ms: now_ms,
                 });
@@ -374,20 +377,22 @@ impl Widget for ToastWidget {
             }
         }
 
-        // Step 3 — Compute gap-close offsets
+        // Step 3 — Compute gap-close animated y overrides.
+        // gc_offsets: (ToastId, animated_y) — absolute y to use instead of toast_rect.y.
+        // Animation goes 0 → offset_px so the toast slides downward to its new slot.
         let mut gc_offsets: Vec<(ToastId, f32)> = Vec::new();
         {
             let mut gc = self.gap_close.borrow_mut();
             gc.retain(|g| {
                 let elapsed = (now_ms - g.start_ms) as f32;
-                let t = (elapsed / GAP_CLOSE_MS).min(1.0);
+                let t = elapsed / GAP_CLOSE_MS;
                 t < 1.0
             });
             for g in gc.iter() {
                 let elapsed = (now_ms - g.start_ms) as f32;
                 let t = (elapsed / GAP_CLOSE_MS).min(1.0);
-                let current_offset = g.offset_px * (1.0 - ease_out(t));
-                gc_offsets.push((g.id, current_offset));
+                let animated_y = g.start_canonical_y + g.offset_px * ease_out(t);
+                gc_offsets.push((g.id, animated_y));
             }
         }
 
@@ -434,12 +439,12 @@ impl Widget for ToastWidget {
                 _ => continue,
             };
 
-            // Gap-close offset for this entry
-            let gap_y = gc_offsets
+            // Gap-close override: use animated y when in progress, else canonical y.
+            let base_y = gc_offsets
                 .iter()
                 .find(|(gid, _)| *gid == *id)
-                .map(|(_, o)| *o)
-                .unwrap_or(0.0);
+                .map(|(_, y)| *y)
+                .unwrap_or(toast_rect.y);
 
             // Stack visual (collapsed vs expanded)
             let (visual_x, visual_y, visual_w, visual_h, visual_opacity) = match position {
@@ -447,13 +452,13 @@ impl Widget for ToastWidget {
                     // Primary: always at canonical position, full opacity
                     pos0_rect = RectF::new(
                         toast_rect.x,
-                        toast_rect.y + entry_y_offset + gap_y,
+                        base_y + entry_y_offset,
                         toast_rect.width,
                         toast_rect.height,
                     );
                     (
                         toast_rect.x,
-                        toast_rect.y + entry_y_offset + gap_y,
+                        base_y + entry_y_offset,
                         toast_rect.width,
                         toast_rect.height,
                         anim_opacity,
@@ -468,7 +473,7 @@ impl Widget for ToastWidget {
                     let collapsed_h = toast_rect.height * STACK_SCALE_1;
                     let collapsed_opacity = STACK_OPACITY_1;
 
-                    let exp_y = toast_rect.y + entry_y_offset + gap_y;
+                    let exp_y = base_y + entry_y_offset;
 
                     let y = lerp(collapsed_y, exp_y, t_transition);
                     let x = lerp(collapsed_x, toast_rect.x, t_transition);
@@ -485,7 +490,7 @@ impl Widget for ToastWidget {
                     let collapsed_h = toast_rect.height * STACK_SCALE_2;
                     let collapsed_opacity = STACK_OPACITY_2;
 
-                    let exp_y = toast_rect.y + entry_y_offset + gap_y;
+                    let exp_y = base_y + entry_y_offset;
 
                     let y = lerp(collapsed_y, exp_y, t_transition);
                     let x = lerp(collapsed_x, toast_rect.x, t_transition);
@@ -499,7 +504,7 @@ impl Widget for ToastWidget {
                     if t_transition == 0.0 {
                         continue;
                     }
-                    let exp_y = toast_rect.y + entry_y_offset + gap_y;
+                    let exp_y = base_y + entry_y_offset;
                     let start_y = pos0_rect.y + pos0_rect.height; // slide up from below
                     let y = lerp(start_y, exp_y, t_transition);
                     let alpha = t_transition * anim_opacity;
