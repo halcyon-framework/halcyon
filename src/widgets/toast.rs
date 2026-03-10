@@ -167,6 +167,19 @@ impl ToastWidget {
             }
         }
     }
+
+    /// Returns the animated y for a given toast during gap-close, or canonical_y
+    /// if no gap-close is active for this toast.
+    fn gc_animated_y(&self, id: ToastId, canonical_y: f32, now_ms: u64) -> f32 {
+        let gc = self.gap_close.borrow();
+        if let Some(g) = gc.iter().find(|g| g.id == id) {
+            let elapsed = (now_ms - g.start_ms) as f32;
+            let t = (elapsed / GAP_CLOSE_MS).min(1.0);
+            g.start_canonical_y + g.offset_px * ease_out(t)
+        } else {
+            canonical_y
+        }
+    }
 }
 
 impl WidgetDowncast for ToastWidget {
@@ -735,7 +748,8 @@ impl Widget for ToastWidget {
                 }
             }
             StackState::Expanded | StackState::Expanding => {
-                // Register hit region for each Visible entry's canonical rect
+                // Register hit region for each Visible entry's animated rect
+                let now_ms = cx.frame_time_ms();
                 for (id, toast_rect, _, _, _) in rects.iter() {
                     let entry = match mgr.entry_by_id(*id) {
                         Some(e) => e,
@@ -745,9 +759,16 @@ impl Widget for ToastWidget {
                     if entry.dismiss_state.get() != DismissState::Visible {
                         continue;
                     }
+                    let animated_y = self.gc_animated_y(*id, toast_rect.y, now_ms);
+                    let animated_rect = RectF::new(
+                        toast_rect.x,
+                        animated_y,
+                        toast_rect.width,
+                        toast_rect.height,
+                    );
                     cx.register_overlay_hit_region(OverlayHitRegion {
-                        abs_rect: *toast_rect,
-                        owner_abs_rect: *toast_rect,
+                        abs_rect: animated_rect,
+                        owner_abs_rect: animated_rect,
                         widget_id: tree_widget_id,
                     });
                 }
@@ -851,8 +872,11 @@ impl Widget for ToastWidget {
 
                     // Dismiss button (×): expanded only
                     if matches!(state, StackState::Expanded | StackState::Expanding) {
+                        let dy = self.gc_animated_y(*id, toast_rect.y, now_ms) - toast_rect.y;
                         let b = *dismiss_btn_rect;
-                        if px >= b.x && px < b.x + b.width && py >= b.y && py < b.y + b.height {
+                        let bx = b.x;
+                        let by = b.y + dy;
+                        if px >= bx && px < bx + b.width && py >= by && py < by + b.height {
                             self.start_gap_close(*id, *toast_h, &rects, now_ms);
                             entry.dismiss_state.set(DismissState::Exiting);
                             return true;
@@ -861,10 +885,11 @@ impl Widget for ToastWidget {
 
                     // Action
                     if let Some(act_rect) = action_rect {
+                        let dy = self.gc_animated_y(*id, toast_rect.y, now_ms) - toast_rect.y;
                         if px >= act_rect.x
                             && px < act_rect.x + act_rect.width
-                            && py >= act_rect.y
-                            && py < act_rect.y + act_rect.height
+                            && py >= act_rect.y + dy
+                            && py < act_rect.y + dy + act_rect.height
                         {
                             entry.dismiss_state.set(DismissState::Exiting);
                             return true;
@@ -872,10 +897,13 @@ impl Widget for ToastWidget {
                     }
 
                     // Body click
-                    if px >= hit_rect.x
-                        && px < hit_rect.x + hit_rect.width
-                        && py >= hit_rect.y
-                        && py < hit_rect.y + hit_rect.height
+                    let dy = self.gc_animated_y(*id, toast_rect.y, now_ms) - toast_rect.y;
+                    let animated_hit_rect =
+                        RectF::new(hit_rect.x, hit_rect.y + dy, hit_rect.width, hit_rect.height);
+                    if px >= animated_hit_rect.x
+                        && px < animated_hit_rect.x + animated_hit_rect.width
+                        && py >= animated_hit_rect.y
+                        && py < animated_hit_rect.y + animated_hit_rect.height
                     {
                         self.start_gap_close(*id, *toast_h, &rects, now_ms);
                         entry.dismiss_state.set(DismissState::Exiting);
