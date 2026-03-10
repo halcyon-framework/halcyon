@@ -53,7 +53,8 @@ const TOAST_ITEM_GAP: f32 = 8.0;
 const ACTION_GAP: f32 = 16.0;
 const ANIM_ENTRY_MS: f32 = 220.0;
 const ANIM_EXIT_MS: f32 = 180.0;
-const TOAST_RADIUS: f32 = 6.0;
+const TOAST_RADIUS: f32 = 8.0;
+const ACCENT_STRIPE_W: f32 = 3.0;
 const STACK_PEEK_OFFSET: f32 = 8.0;
 const STACK_SCALE_1: f32 = 0.95;
 const STACK_SCALE_2: f32 = 0.90;
@@ -586,53 +587,102 @@ impl Widget for ToastWidget {
             let fg_opacity: f32 = visual_opacity; // text, border, shadow use full stack opacity
 
             // Shadow
-            let shadow_alpha = 0.3 * fg_opacity;
+            let shadow_alpha = 0.35 * fg_opacity;
             cx.scene.push_shadow(
                 draw_rect,
                 TOAST_RADIUS,
                 ShadowMode::Drop,
-                (0.0, 2.0),
+                (0.0, 3.0),
                 0.0,
-                8.0,
+                12.0,
                 Color::from_srgb(0.0, 0.0, 0.0, shadow_alpha),
                 shadow_layer,
                 None,
             );
 
-            // Background fill via TextBackgroundSpan (INV-BG-FILL)
-            let bg_color = Color::from_srgb(30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0, bg_opacity);
-            let bg_run = cx.text_engine.shape(" ", font_size);
-            cx.scene.push_text_with_backgrounds(
-                &bg_run,
-                draw_rect.x,
-                draw_rect.y,
-                bg_color,
-                vec![TextBackgroundSpan {
-                    x_offset: 0.0,
-                    y_offset: 0.0,
-                    width: draw_rect.width,
-                    height: draw_rect.height,
-                    color: bg_color,
-                }],
+            // Gradient background: dark slate top → slightly darker bottom
+            use crate::core::paint::{ColorStop, GradientDef, GradientKind};
+            let grad_top = Color::from_srgb(
+                0x2C as f32 / 255.0,
+                0x30 as f32 / 255.0,
+                0x38 as f32 / 255.0,
+                bg_opacity,
+            );
+            let grad_bottom = Color::from_srgb(
+                0x22 as f32 / 255.0,
+                0x25 as f32 / 255.0,
+                0x2A as f32 / 255.0,
+                bg_opacity,
+            );
+            let grad = GradientDef {
+                kind: GradientKind::Linear,
+                stops: vec![
+                    ColorStop {
+                        offset: 0.0,
+                        color: grad_top,
+                    },
+                    ColorStop {
+                        offset: 1.0,
+                        color: grad_bottom,
+                    },
+                ],
+                p0: (0.0, 0.0),
+                p1: (0.0, 1.0),
+            };
+            cx.scene
+                .push_gradient_rect(draw_rect, TOAST_RADIUS, &grad, bg_layer, None);
+
+            // Top edge highlight
+            let highlight = RectF::new(
+                draw_rect.x + TOAST_RADIUS,
+                draw_rect.y + 0.5,
+                draw_rect.width - TOAST_RADIUS * 2.0,
+                1.0,
+            );
+            cx.scene.push_rect(
+                highlight,
+                Color::from_srgb(1.0, 1.0, 1.0, 0.12 * fg_opacity),
                 bg_layer,
                 None,
             );
 
             // Border
-            let border_alpha = (25.0 / 255.0) * fg_opacity;
             cx.scene.push_border_rect(
                 draw_rect,
-                Color::from_srgb(1.0, 1.0, 1.0, border_alpha),
+                Color::from_srgb(1.0, 1.0, 1.0, 0.08 * fg_opacity),
                 1.0,
                 bg_layer,
                 None,
             );
 
+            // Left accent stripe
+            let accent_color_base = if entry.action.is_some() {
+                // Action toast: success green
+                Color::from_srgb(
+                    0x5A as f32 / 255.0,
+                    0x9E as f32 / 255.0,
+                    0x6F as f32 / 255.0,
+                    fg_opacity,
+                )
+            } else {
+                // Plain toast: slate blue
+                Color::from_srgb(
+                    0x5A as f32 / 255.0,
+                    0x78 as f32 / 255.0,
+                    0x96 as f32 / 255.0,
+                    fg_opacity,
+                )
+            };
+            let stripe_rect =
+                RectF::new(draw_rect.x, draw_rect.y, ACCENT_STRIPE_W, draw_rect.height);
+            cx.scene
+                .push_rect(stripe_rect, accent_color_base, text_layer, None);
+
             // Message text
             let msg_run = cx.text_engine.shape(&entry.message, font_size);
-            let text_x = draw_rect.x + TOAST_PADDING_H;
+            let text_x = draw_rect.x + ACCENT_STRIPE_W + TOAST_PADDING_H;
             let text_y = draw_rect.y + TOAST_PADDING_V;
-            let text_color = Color::from_srgb(1.0, 1.0, 1.0, fg_opacity);
+            let text_color = Color::from_srgb(0.92, 0.93, 0.94, fg_opacity);
             cx.scene.push_text_with_backgrounds(
                 &msg_run,
                 text_x,
