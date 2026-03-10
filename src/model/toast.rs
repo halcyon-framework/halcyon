@@ -34,6 +34,7 @@ pub struct ToastEntry {
     pub show_at_ms: Cell<Option<u64>>,
     pub dismiss_state: Cell<DismissState>,
     pub exit_start_ms: Cell<Option<u64>>,
+    pub paused_ms: Cell<u64>,
 }
 
 // ============================================================================
@@ -119,6 +120,7 @@ impl ToastManager {
             show_at_ms: Cell::new(None),
             dismiss_state: Cell::new(DismissState::Pending),
             exit_start_ms: Cell::new(None),
+            paused_ms: Cell::new(0),
         });
 
         let handle = ToastHandle {

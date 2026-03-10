@@ -335,11 +335,25 @@ impl Widget for ToastWidget {
             let current_state = entry.dismiss_state.get();
 
             // Check timer expiry
-            if current_state == DismissState::Visible
-                && entry.duration_ms > 0
-                && now_ms.saturating_sub(show_at) >= entry.duration_ms
-            {
-                entry.dismiss_state.set(DismissState::Exiting);
+            if current_state == DismissState::Visible && entry.duration_ms > 0 {
+                let is_paused = matches!(
+                    self.stack_state.get(),
+                    StackState::Expanded | StackState::Expanding
+                );
+
+                if is_paused {
+                    entry
+                        .paused_ms
+                        .set(entry.paused_ms.get().saturating_add(16));
+                }
+
+                let effective_elapsed = now_ms
+                    .saturating_sub(show_at)
+                    .saturating_sub(entry.paused_ms.get());
+
+                if effective_elapsed >= entry.duration_ms {
+                    entry.dismiss_state.set(DismissState::Exiting);
+                }
             }
 
             let current_state = entry.dismiss_state.get();
