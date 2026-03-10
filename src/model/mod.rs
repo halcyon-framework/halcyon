@@ -5,6 +5,7 @@ pub mod tabular;
 pub mod breadcrumbs;
 pub mod collapsible_section;
 pub mod context_menu;
+pub mod date_value;
 pub mod default_selection_resolver;
 pub mod dialog;
 pub mod dropdown_menu;

@@ -30,6 +30,9 @@ pub mod prelude {
     pub use crate::platform::window::*;
     pub use crate::renderer::wgpu_renderer::*;
     pub use crate::utils::id::*;
+    // RFC-HAL-238: DatePicker
+    pub use crate::model::date_value::*;
+    pub use crate::widgets::date_picker::*;
     // RFC-HAL-011 v2.0: Tier-1 Widgets
     pub use crate::widgets::button::*;
     pub use crate::widgets::container::*;
