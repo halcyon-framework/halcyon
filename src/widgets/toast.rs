@@ -382,11 +382,26 @@ impl Widget for ToastWidget {
         // Animation goes 0 → offset_px so the toast slides downward to its new slot.
         let mut gc_offsets: Vec<(ToastId, f32)> = Vec::new();
         {
+            let rects_slice: &[(ToastId, RectF, Option<RectF>, RectF, f32)] = &rects;
             let mut gc = self.gap_close.borrow_mut();
             gc.retain(|g| {
                 let elapsed = (now_ms - g.start_ms) as f32;
                 let t = elapsed / GAP_CLOSE_MS;
-                t < 1.0
+                if t < 1.0 {
+                    return true; // animation still running
+                }
+                // t >= 1.0: only remove once layout has settled at the expected new position.
+                // While layout still shows the old y (dismissed entry still Exiting in this
+                // frame's layout pass), keep the gc entry alive so base_y stays at
+                // start_canonical_y + offset_px instead of snapping to the stale toast_rect.y.
+                let expected_new_y = g.start_canonical_y + g.offset_px;
+                let current_layout_y = rects_slice
+                    .iter()
+                    .find(|(id, _, _, _, _)| *id == g.id)
+                    .map(|(_, r, _, _, _)| r.y)
+                    .unwrap_or(expected_new_y); // toast gone from layout = settled
+                // Keep alive while layout y hasn't moved to expected position yet.
+                (current_layout_y - expected_new_y).abs() > 0.5
             });
             for g in gc.iter() {
                 let elapsed = (now_ms - g.start_ms) as f32;
