@@ -1,119 +1,547 @@
-# RFC-HAL-238: Date and Time Picker Primitive Invariants
+# RFC-HAL-238: **DatePicker — Structural Contract and Invariants**
 
-**Status:** Draft
+### *Full Rewrite — March 10, 2026*
+
+**Author:** Daedalus
+**Status:** Binding
+**Supersedes:** RFC-HAL-238 (Date and Time Picker Primitive Invariants — Draft)
 **Layer:** Widget Primitives / Value Controls
-**Scope:** Calendar Date Picker, Clock/Time Selector, Inline/Popup Value Selection
-**Owner:** Input & Value UX Team
-**Applies To:** Forms, Scheduling, Time Controls, Range Selectors
+**Scope:** DatePicker only. TimePicker and DateTimePicker are deferred to separate RFCs.
+
+**Depends on:**
+- RFC-HAL-002 (Constitution & Architectural Invariants) — §3.11 No Interpretive Intent Resolution; §4.11 Explicit Commit Authority
+- RFC-HAL-001 (Core Architecture)
+- RFC-HAL-199 (Popup, ComboBox, and Anchored Selection Controls) — Popup overlay infrastructure
+- RFC-HAL-207 (Application-Layer Value Binding & UI Boundary Law)
+- RFC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
+- RFC-HAL-093A (Interactive Element States & Micro-Feedback)
+- RFC-HAL-096B (Geometry Tokenization and Theme Authority)
+- RFC-HAL-236 (Overlay Layer Composition and Hit-Test Authority)
 
 ---
 
-## 0. Purpose
+# 1. Purpose
 
-This RFC defines the primitive semantics, structure, and resolution model for all date and time selection controls in Halcyon. These are not formatting widgets or text fields — they are structured selectors with interaction models and resolution authority.
+This RFC defines the **full structural contract** for the DatePicker widget in Halcyon.
 
----
+It specifies:
 
-## 1. Invariants
+- The canonical date model — `DateValue`, validation rules, ordering
+- The widget state machine — calendar view state, selection state, keyboard cursor
+- The interaction model — pointer, keyboard, constraint enforcement
+- The commit model — what constitutes a selection commit, and what does not
+- Inline and popup rendering modes — layer authority, anchor model, dismissal
+- Phase compliance — which state is mutated in which phase
+- Value binding — FormBinder integration, emission timing
+- Visual state contract — per RFC-HAL-093A cell state definitions
+- All invariants in enumerated, enforceable form
 
-### INV-238.1: Composed Not Typed
-
-Date/time pickers must not rely on typed input. They are composed interactive controls with structured resolution.
-
-- Optional typing only when explicitly embedded in composition.
-- Main interaction via UI elements: calendar, clock face, segmented selectors.
-
-### INV-238.2: Popup or Inline by Context
-
-Pickers must be embeddable either inline or via popup surface, based on parent control intent.
-
-- Popup mode must use NavigationHost for surface resolution.
-- Inline mode participates in parent layout.
-
-### INV-238.3: Authority Over Value Resolution
-
-Picker owns the canonical value resolution, including partial states (e.g., only date selected).
-
-- Cannot resolve prematurely
-- No formatting ambiguity allowed
-- Intermediate state must be representable
-
-### INV-238.4: Scroll and Keyboard Navigation
-
-All calendar and time views must be fully navigable via scroll and keyboard.
-
-- Month scroll
-- Arrow key traversal
-- Enter to commit
-- Esc to cancel
-
-### INV-238.5: Locale-Neutral Internal Model
-
-Internal state must be UTC-neutral and locale-independent.
-
-- UI renders via format adapters
-- Data model uses normalized date/time structs
-
-### INV-238.6: Controlled via Value Binding
-
-Pickers bind to parent state via ValueBinding (HAL-207). They do not own their value.
-
-- Full two-way binding
-- Partial bindings (date-only, time-only) allowed
+**TimePicker and DateTimePicker are explicitly out of scope.**
 
 ---
 
-## 2. Structure
+# 2. Scope Boundaries
 
-### Date Picker
+## 2.1 In Scope
 
-- Month grid (6x7 cells)
-- Year/month switcher
-- Day-of-week headers (locale-aware)
-- Min/max constraint projection (e.g. disable past dates)
+- Gregorian calendar date selection (year, month, day)
+- Inline mode: calendar embedded directly in parent layout
+- Popup mode: calendar as an overlay anchored to a trigger widget, using the RFC-HAL-199 Popup primitive
+- Min/max date constraints (disabled days)
+- Month and year navigation within the calendar view
+- Full keyboard navigation within the calendar grid
+- FormBinder value binding via text emission
 
-### Time Picker
+## 2.2 Explicitly Out of Scope
 
-- Hour/minute selector (12h or 24h mode)
-- Optional seconds
-- AM/PM toggle if applicable
-- Scrollable or segmented
-
-### Composite Picker
-
-- Combined date+time layout
-- Shared commit button
-- Single resolution interface
-
----
-
-## 3. Projection and Surface Rules
-
-- Must be instantiable as a popup surface using NavigationHost
-- Must expose semantic focus target
-- May auto-dismiss on commit or loss-of-focus
-- Must support constrained navigation (e.g., min: today, max: +1 month)
+- Time selection (hours, minutes, seconds) — separate RFC
+- Combined date+time picker — separate RFC
+- Date range selection — separate RFC
+- Week picker, fiscal calendars, non-Gregorian systems
+- Time zone display or conversion
+- Locale-aware day/month formatting — the widget uses raw ordinals; format display is a caller responsibility
+- Natural language parsing
 
 ---
 
-## 4. Examples
+# 3. Model Layer
 
-- Inline DatePicker in form
-- Popup DatePicker from button
-- TimePicker inside modal dialog
-- Combined DateTimePicker in event scheduler
+## 3.1 `DateValue`
+
+`DateValue` is the canonical, timezone-neutral date representation.
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DateValue {
+    pub year: i32,   // Full year, e.g. 2026
+    pub month: u8,   // 1–12
+    pub day: u8,     // 1–N where N is the valid day count for that month/year
+}
+```
+
+### INV-238-DV-1: Validity at Construction
+
+A `DateValue` must represent a valid Gregorian calendar date. Invalid states (month 0, month 13, day 0, day 32, February 30, etc.) must not be constructible through the public API. The constructor validates and returns `Option<DateValue>` or `Result`.
+
+### INV-238-DV-2: Immutability
+
+`DateValue` is a value type. All operations on it return new values. No field-level mutation is exposed.
+
+### INV-238-DV-3: Chronological Ordering
+
+`DateValue` derives `Ord`. `a < b` means `a` is chronologically earlier than `b`. This ordering governs all constraint evaluation.
+
+### INV-238-DV-4: Leap Year Correctness
+
+Day counts per month must account for leap years. Construction validation must use the correct Gregorian leap year rule (divisible by 4, except centuries not divisible by 400).
+
+## 3.2 `DatePickerState`
+
+Owns all mutable runtime state for a DatePicker instance. Lives inside the widget, not in `AppState`.
+
+```rust
+pub struct DatePickerState {
+    /// The committed selected date. None until a selection is made.
+    selected: Option<DateValue>,
+    /// The calendar view position. Independent of selected.
+    view_year: i32,
+    view_month: u8,
+    /// Keyboard navigation cursor. Distinct from selected.
+    /// Moves freely during keyboard navigation. None when widget is not keyboard-focused.
+    kbd_cursor: Option<DateValue>,
+    /// Min selectable date. Days before this are disabled.
+    min_date: Option<DateValue>,
+    /// Max selectable date. Days after this are disabled.
+    max_date: Option<DateValue>,
+    /// Dirty flag: true when selected changed since last take_changed().
+    dirty: bool,
+    /// Popup mode open/close state. Always false in inline mode.
+    popup_open: bool,
+}
+```
+
+### INV-238-STATE-1: View/Selection Independence
+
+`view_year`/`view_month` and `selected` are independent. Navigating months does not alter `selected`. Committing a selection does not alter the view unless the caller explicitly synchronizes them.
+
+### INV-238-STATE-2: Cursor/Selection Independence
+
+`kbd_cursor` is a navigation position — it is not `selected`. Moving the keyboard cursor does not set the dirty flag. The dirty flag is set only when `selected` changes value via an explicit commit.
+
+### INV-238-STATE-3: Widget Ownership
+
+`DatePickerState` is owned exclusively by the widget struct. It is not shared, not wrapped in `Rc`, not accessible from outside the widget implementation.
+
+### INV-238-STATE-4: Partial State Validity
+
+`selected = None` is a fully valid state. The calendar renders with no day highlighted. The dirty flag is false when no selection has ever been committed.
+
+## 3.3 Operations
+
+```rust
+impl DatePickerState {
+    pub fn new(initial: Option<DateValue>, min: Option<DateValue>, max: Option<DateValue>) -> Self;
+
+    // View navigation — does not affect selected or dirty
+    pub fn prev_month(&mut self);
+    pub fn next_month(&mut self);
+    pub fn prev_year(&mut self);
+    pub fn next_year(&mut self);
+
+    // Keyboard cursor — does not affect selected or dirty
+    pub fn move_kbd_cursor(&mut self, delta_days: i32);
+
+    // Commit — sets selected, sets dirty
+    pub fn commit_kbd_cursor(&mut self);   // commits kbd_cursor if Some and enabled
+    pub fn commit_day(&mut self, day: u8); // commits pointer-selected day in view month
+
+    // Constraint query
+    pub fn is_enabled(&self, date: DateValue) -> bool;
+    pub fn is_dirty(&self) -> bool;
+    pub fn take_changed(&mut self) -> Option<Option<DateValue>>;
+
+    // Accessors
+    pub fn selected(&self) -> Option<DateValue>;
+    pub fn view_year(&self) -> i32;
+    pub fn view_month(&self) -> u8;
+    pub fn kbd_cursor(&self) -> Option<DateValue>;
+}
+```
+
+### INV-238-STATE-5: Dirty Flag Semantics
+
+`dirty` is set to `true` only when `commit_day()` or `commit_kbd_cursor()` changes the value of `selected`. Navigation, cursor movement, and popup open/close do not set dirty. `take_changed()` clears dirty and returns the current `selected`. Subsequent calls in the same frame return `None`.
+
+### INV-238-STATE-6: Commit of Disabled Date
+
+`commit_day()` and `commit_kbd_cursor()` are no-ops if the target date fails `is_enabled()`. The dirty flag is not set. No error is emitted.
 
 ---
 
-## 5. Out of Scope
+# 4. Calendar Grid Structure
 
-- Time zone selection or display
-- Duration or interval pickers
-- Repeating rule editors (e.g., cron, RRULE)
-- Natural language parsing (e.g., "next Tuesday")
+## 4.1 Fixed Grid
+
+The calendar grid is always 7 columns × 6 rows:
+
+- **Row 0:** Day-of-week headers (column labels — e.g. "Su", "Mo", …)
+- **Rows 1–6:** Day cells. Fixed 42 cells per view.
+
+Day cells that fall outside the current month are rendered in an out-of-month visual state. They are never selectable.
+
+### INV-238-GRID-1: Fixed Dimensions
+
+The calendar grid is always 7 × 6. Month length does not alter the grid shape. Short months pad with out-of-month cells.
+
+### INV-238-GRID-2: First-Day-of-Week
+
+First-day-of-week (Sunday-first or Monday-first) is configured at construction and is immutable for the lifetime of the widget instance. It is never derived from locale automatically.
+
+### INV-238-GRID-3: Geometry Authority
+
+The widget owns all calendar geometry: cell size, cell padding, header height, navigation arrow positions, total preferred size. No external geometry authority exists for these values. All sizing uses RFC-HAL-096B geometry tokens.
+
+### INV-238-GRID-4: Preferred Size Stability
+
+The widget's preferred size is constant for a given theme and font size. It does not vary by month, by selected date, or by constraint configuration.
 
 ---
 
-## 6. Status
+# 5. Interaction Model
 
-Accepted as draft pending integration with NavigationHost popup projection.
+## 5.1 Pointer Interaction
+
+- **Click on enabled day cell** → `commit_day(day)` → dirty flag set → FormBinder emission on next `flush_pending_actions`
+- **Click on prev/next month arrow** → `prev_month()` / `next_month()` → no dirty, no emission
+- **Click on prev/next year arrow** → `prev_year()` / `next_year()` → no dirty, no emission
+- **Click on disabled day cell** → no-op
+- **Click on out-of-month cell** → no-op
+- **Click outside calendar (popup mode only)** → popup dismisses, `selected` unchanged, dirty unchanged
+
+### INV-238-INT-1: No AppState Writes in Callbacks
+
+Widget callbacks — pointer handlers, keyboard handlers — mutate `DatePickerState` only. They never mutate `AppState` directly. Value transfer to application state occurs via FormBinder in `flush_pending_actions`.
+
+### INV-238-INT-2: Navigation Is Not Commit
+
+Month/year navigation via arrow click or Page Up/Down does not constitute a commit and does not set the dirty flag.
+
+## 5.2 Keyboard Navigation
+
+### INV-238-KBD-1: Keyboard Scope
+
+Keyboard navigation is fully scoped to the DatePicker widget. Arrow keys do not propagate to parent focus handlers while the DatePicker holds focus.
+
+### INV-238-KBD-2: Cursor Independence
+
+Arrow key navigation moves `kbd_cursor` only. It does not move `selected`. This is the Transactional Selection pattern per RFC-HAL-136 §B Principle 1: "Selection can be a working set, not an action."
+
+### INV-238-KBD-3: Commit Is Explicit
+
+Selection commits only on Enter or Space. Per RFC-HAL-002 §4.11 and RFC-HAL-136 §F, commits must be explicit and user-driven. No implicit commit occurs on focus loss, blur, or popup dismissal.
+
+| Key | Action |
+|---|---|
+| Arrow Left | `kbd_cursor` −1 day |
+| Arrow Right | `kbd_cursor` +1 day |
+| Arrow Up | `kbd_cursor` −7 days |
+| Arrow Down | `kbd_cursor` +7 days |
+| Page Up | `prev_month()` — cursor clamps to last valid day if needed |
+| Page Down | `next_month()` — cursor clamps to last valid day if needed |
+| Enter / Space | `commit_kbd_cursor()` if cursor is on an enabled date |
+| Escape | Popup mode: dismiss without commit. Inline mode: release focus. |
+
+### INV-238-KBD-4: Cursor Clamping on Navigation
+
+When Page Up/Down moves the view month and the cursor's day would be invalid in the new month (e.g. cursor on day 31, new month has 30 days), the cursor clamps to the last valid day of the new month.
+
+### INV-238-KBD-5: Constraint-Aware Cursor
+
+The keyboard cursor never lands on a disabled date. If an arrow key move would place it on a disabled date, the move snaps to the nearest enabled date in the movement direction. If no enabled date exists in that direction within the view, the move is a no-op.
+
+## 5.3 Constraint Enforcement
+
+### INV-238-CON-1: Disabled Day Unselectable
+
+Days outside the `[min_date, max_date]` range are rendered disabled and are not selectable by pointer or keyboard.
+
+### INV-238-CON-2: Constraints Do Not Clamp View
+
+Min/max constraints restrict which days are selectable, not which months are navigable. The user may freely navigate to months where all days are disabled. The calendar renders them all as disabled.
+
+### INV-238-CON-3: No Interpretive Defaults
+
+The widget must not silently select the nearest valid date when the user interacts with a disabled day. The interaction is a no-op. Per RFC-HAL-002 §3.11, the widget must not infer intent.
+
+---
+
+# 6. Commit Model
+
+The DatePicker commit model is governed by RFC-HAL-002 §4.11 (Explicit Commit Authority) and RFC-HAL-136 (Transactional Selection).
+
+### INV-238-COMMIT-1: Two Explicit Commit Sources
+
+Exactly two events constitute a date selection commit:
+
+1. **Pointer activation on an enabled day cell** — click (pointer down + up on same cell)
+2. **Keyboard activation on an enabled cursor date** — Enter or Space while `kbd_cursor` is Some and enabled
+
+No other event constitutes a commit.
+
+### INV-238-COMMIT-2: No Implicit Commit
+
+The following events must never constitute a commit:
+
+- Focus gain or loss
+- Popup open or close
+- Month/year navigation
+- Keyboard cursor movement (arrow keys)
+- Blur or escape (popup dismissal)
+- Programmatic view changes
+
+### INV-238-COMMIT-3: Commit Is Atomic
+
+A commit atomically updates `selected` and sets `dirty`. There is no intermediate state where `dirty` is true but `selected` has not yet been updated.
+
+### INV-238-COMMIT-4: Commit Idempotency
+
+If the user commits the same date that is already `selected`, `dirty` is not set. The value has not changed.
+
+---
+
+# 7. Rendering
+
+## 7.1 Inline Mode
+
+The calendar widget is a standard retained-mode widget placed in the widget tree by the parent screen. It participates in normal layout flow.
+
+### INV-238-INLINE-1: Fixed Preferred Size
+
+Inline DatePicker reports a fixed preferred size from `layout()`. It does not fill or stretch. A parent may constrain it, but the widget clips rather than reflows its internal grid.
+
+### INV-238-INLINE-2: No Layout Mutation
+
+The calendar does not shift or reflow surrounding layout. It is a leaf-sized widget occupying a fixed rect.
+
+## 7.2 Popup Mode
+
+Popup mode uses the **RFC-HAL-199 Popup primitive** (§4 — Popup/Overlay Infrastructure). The calendar is rendered as a transient overlay anchored to a trigger widget.
+
+### INV-238-POPUP-1: RFC-199 Popup Primitive
+
+The popup calendar is instantiated via the RFC-HAL-199 Popup system. It inherits all RFC-HAL-199 popup invariants: anchor-derived position (INV-POPUP-ANCHOR-1), always renders above anchor (INV-POPUP-ZORDER-1), dismissible (INV-POPUP-DISMISS-1), and captures focus while open (INV-POPUP-FOCUS-1).
+
+### INV-238-POPUP-2: Anchor Sources
+
+The popup anchor is the trigger widget's layout rect. Default placement is below the trigger. If screen overflow exists below, placement flips to above. Auto placement is viewport-aware per RFC-HAL-199 §4.3.
+
+### INV-238-POPUP-3: Dismissal Without Commit
+
+Outside-click dismissal and Escape dismissal close the popup without modifying `selected` or setting `dirty`. Per INV-238-COMMIT-2, popup close is not a commit.
+
+### INV-238-POPUP-4: Not a Modal Screen
+
+Popup mode does not use `nav_open_modal` or any navigation stack push. The calendar popup is an overlay widget, not a screen. Screen-level modality is a separate mechanism (RFC-HAL-137B).
+
+### INV-238-POPUP-5: Focus Return
+
+When the popup closes by any means, focus returns to the trigger widget. Per RFC-HAL-199 INV-POPUP-FOCUS-1.
+
+### INV-238-POPUP-6: Popup Open State Is Widget-Internal
+
+`popup_open` lives in `DatePickerState`. It is not observable from `AppState`. The calling screen does not poll or own popup visibility. The screen observes only committed values via FormBinder.
+
+## 7.3 Paint Pipeline Compliance
+
+### INV-238-PAINT-1: Background Fill via TextBackgroundSpan
+
+All filled regions — calendar background, day cell highlights, header area, selected day fill — use `push_text_with_backgrounds` + `TextBackgroundSpan`. Direct `push_rect` at overlay z-levels occludes underlying text. This is required by INV-BG-FILL.
+
+### INV-238-PAINT-2: Paint Purity
+
+`paint()` and `paint_overlay()` are pure. No `DatePickerState` mutation occurs in these methods. Animation `Cell` updates are permitted per RFC-HAL-146.
+
+### INV-238-PAINT-3: Theme Compliance
+
+No hardcoded color literals. All colors sourced from `cx.theme.colors.*` semantic tokens per RFC-HAL-096B.
+
+| Element | Token |
+|---|---|
+| Calendar background | `surfaces.level2` |
+| Day cell (normal) | `surfaces.level2` bg, `typography.primary` text |
+| Day cell (hovered) | `list.row_hover` bg |
+| Day cell (selected) | `accents.primary` bg, `typography.inverse` text |
+| Day cell (today, unselected) | Normal bg + `borders.focus` outline ring |
+| Day cell (today, selected) | Selected treatment only |
+| Day cell (disabled) | `typography.muted` text; no hover response |
+| Day cell (out-of-month) | `typography.muted` at reduced opacity; transparent bg |
+| Keyboard cursor (not selected) | `accents.secondary` bg or `borders.focus` outline |
+| Navigation arrows (idle) | `typography.secondary` |
+| Navigation arrows (hovered) | `typography.primary` |
+| Month/year header text | `typography.primary`, label weight |
+
+### INV-238-PAINT-4: Gradient on Calendar Background
+
+The outer calendar background uses the gradient pipeline (`paint_vertical_gradient`) for visual depth. Flat solid fills are not used on the outer surface. Individual day cell backgrounds use flat fills.
+
+### INV-238-PAINT-5: Geometry Computed in Layout, Read in Paint
+
+Grid cell rects are computed in `layout()` and cached into a fixed-size array on the widget. `paint()` reads these cached rects. No geometry recomputation occurs in `paint()`.
+
+## 7.4 Cell Visual State Priority
+
+When multiple states apply to a single cell, priority order is (highest first):
+
+1. Selected
+2. Keyboard cursor (if not selected)
+3. Hovered (if not cursor or selected)
+4. Today ring (overlay drawn on top of any of the above)
+5. Disabled (suppresses hover, blocks interaction)
+6. Out-of-month (transparent, non-interactive; never overlaps valid days)
+
+---
+
+# 8. Phase Compliance
+
+| Phase | DatePicker behavior |
+|---|---|
+| Phase 2 — Deferred Mutations | FormBinder value transfer; popup open/close commands applied |
+| Phase 3 — Rebuild | Widget rebuilt from model state snapshot |
+| Phase 4 — Layout | Grid cell rects computed, cached. Preferred size returned. |
+| Phase 5 — Scene Build | Calendar painted from cached rects; no state mutation |
+| Phase 6 — GPU Render | No tree access |
+
+### INV-238-PHASE-1: No Mutation in Layout or Paint
+
+`commit_day()`, `prev_month()`, `next_month()`, `move_kbd_cursor()` — all state-mutating operations — are called only from `handle_event()`. They are never called from `layout()` or `paint()`.
+
+### INV-238-PHASE-2: Popup Open/Close in Phase 2
+
+Popup open and close are deferred mutations. A pointer click on the trigger widget enqueues an open command. The popup opens at the Phase 2 boundary. Immediate mid-event popup manipulation is forbidden.
+
+---
+
+# 9. Value Binding Contract
+
+## 9.1 FormBinder Integration
+
+DatePicker emits its committed value via a `ChangeWriter` text binding in ISO 8601 format: `"YYYY-MM-DD"`. A cleared selection emits `""` (empty string).
+
+The calling screen consumes the value in `flush_pending_actions`:
+
+```rust
+fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+    self.form.bind(cx, |b| {
+        b.text("appointment_date").sync(&mut self.model.date_str);
+    });
+    // Caller parses model.date_str if non-empty.
+}
+```
+
+### INV-238-BIND-1: Emit Exactly Once Per Commit
+
+The widget emits a value change exactly once per selection commit. It does not emit on navigation, cursor movement, or popup open/close.
+
+### INV-238-BIND-2: External Consumption
+
+The calling screen owns value extraction. The widget does not write into `AppState` or any screen model field directly.
+
+### INV-238-BIND-3: Unidirectional Binding
+
+FormBinder binding is widget → application. The application may initialize `selected` via `DatePickerState::new(Some(date), ...)` at widget construction. After construction, the application does not push values back into the widget via FormBinder. This follows RFC-HAL-207 §3 (Widgets Emit Values, Not Effects).
+
+### INV-238-BIND-4: FormBinder Not Required
+
+FormBinder is the canonical pattern, but not mandatory. A calling screen may poll `state.take_changed()` directly in `flush_pending_actions` if it manages widget state explicitly. Both paths are legal.
+
+---
+
+# 10. Invariant Index
+
+| ID | Statement |
+|---|---|
+| INV-238-DV-1 | DateValue is valid at construction or not constructible |
+| INV-238-DV-2 | DateValue is a value type; no in-place mutation |
+| INV-238-DV-3 | DateValue ordering is chronological |
+| INV-238-DV-4 | Leap year computation is Gregorian-correct |
+| INV-238-STATE-1 | View navigation and selection are independent state |
+| INV-238-STATE-2 | Keyboard cursor and selection are independent state |
+| INV-238-STATE-3 | DatePickerState is widget-owned exclusively |
+| INV-238-STATE-4 | selected=None is valid and complete |
+| INV-238-STATE-5 | Dirty flag set only by commit; cleared only by take_changed() |
+| INV-238-STATE-6 | Commit of disabled date is a no-op |
+| INV-238-GRID-1 | Calendar grid is always 7 × 6 |
+| INV-238-GRID-2 | First-day-of-week is set at construction, immutable |
+| INV-238-GRID-3 | Widget owns all calendar geometry |
+| INV-238-GRID-4 | Preferred size is constant for a given theme/font |
+| INV-238-INT-1 | Callbacks mutate DatePickerState only; never AppState directly |
+| INV-238-INT-2 | Navigation is not a commit |
+| INV-238-KBD-1 | Keyboard navigation is scoped to the widget |
+| INV-238-KBD-2 | Arrow key movement moves kbd_cursor, not selected |
+| INV-238-KBD-3 | Commit requires Enter or Space |
+| INV-238-KBD-4 | Cursor clamps to valid day on month navigation |
+| INV-238-KBD-5 | Cursor never lands on a disabled date |
+| INV-238-CON-1 | Disabled days are unselectable by pointer and keyboard |
+| INV-238-CON-2 | Constraints restrict selectability, not view navigation |
+| INV-238-CON-3 | No silent nearest-valid substitution on disabled interaction |
+| INV-238-COMMIT-1 | Exactly two explicit commit sources exist |
+| INV-238-COMMIT-2 | Focus loss, popup close, navigation, cursor move are not commits |
+| INV-238-COMMIT-3 | Commit atomically updates selected and dirty |
+| INV-238-COMMIT-4 | Committing the already-selected date does not set dirty |
+| INV-238-INLINE-1 | Inline mode has fixed preferred size |
+| INV-238-INLINE-2 | Inline mode does not shift surrounding layout |
+| INV-238-POPUP-1 | Popup mode uses the RFC-HAL-199 Popup primitive |
+| INV-238-POPUP-2 | Popup anchors to trigger widget rect; flips on screen overflow |
+| INV-238-POPUP-3 | Outside-click and Escape dismiss without commit |
+| INV-238-POPUP-4 | Popup mode is not a nav_open_modal screen |
+| INV-238-POPUP-5 | Focus returns to trigger widget on popup close |
+| INV-238-POPUP-6 | Popup open state is widget-internal; not in AppState |
+| INV-238-PAINT-1 | All fills use TextBackgroundSpan (INV-BG-FILL compliance) |
+| INV-238-PAINT-2 | paint() and paint_overlay() are pure |
+| INV-238-PAINT-3 | No hardcoded colors; all from theme tokens |
+| INV-238-PAINT-4 | Calendar background uses gradient pipeline |
+| INV-238-PAINT-5 | Cell rects computed in layout(), read in paint() |
+| INV-238-PHASE-1 | No state mutation in layout() or paint() |
+| INV-238-PHASE-2 | Popup open/close is a deferred mutation (Phase 2) |
+| INV-238-BIND-1 | Value emitted exactly once per commit |
+| INV-238-BIND-2 | Application consumes value in flush_pending_actions |
+| INV-238-BIND-3 | Binding is widget → application only |
+| INV-238-BIND-4 | FormBinder is canonical but not required |
+
+---
+
+# 11. Explicit Prohibitions
+
+The following are permanently forbidden. No RFC-238 amendment may lift these without a constitutional amendment to RFC-HAL-002.
+
+- Widget-side date normalization or "nearest valid date" substitution on commit (RFC-HAL-002 §3.11)
+- Implicit commit on blur, focus loss, popup dismiss, or navigation (RFC-HAL-002 §4.11)
+- Direct write to `AppState` from widget event handlers (RFC-HAL-002 §3.7)
+- Locale-automatic formatting inside the widget rendering layer
+- Hardcoded color values in `paint()` (INV-238-PAINT-3)
+- Geometry recomputation inside `paint()` (INV-238-PAINT-5)
+- Popup open/close mutating `selected` (INV-238-POPUP-3)
+- OS-level modal popup behavior (INV-238-POPUP-4)
+- Sharing `DatePickerState` across widget instances (INV-238-STATE-3)
+
+---
+
+# 12. Files
+
+| File | Role |
+|---|---|
+| `src/model/date_value.rs` | `DateValue` — value type, validation, ordering |
+| `src/widgets/date_picker.rs` | `DatePickerWidget` (inline) + `DatePickerState` |
+| `src/widgets/date_picker_popup.rs` | Popup mode wrapper — RFC-HAL-199 Popup integration |
+| `src/widgets/mod.rs` | `pub mod date_picker` |
+| `examples/date_picker_demo.rs` | Reference demo — inline and popup modes |
+
+---
+
+# 13. Out of Scope (Deferred)
+
+- **TimePicker** — separate RFC
+- **DateTimePicker** — separate RFC
+- **Date range selection** — separate RFC
+- **Week picker** — separate RFC
+- **Locale-aware day/month name formatting** — caller responsibility; format adapter system to be defined separately if needed

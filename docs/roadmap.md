@@ -34,7 +34,6 @@ Apply before moving to new widgets.
 - **ContextMenu** — exists in `src/widgets/context_menu.rs`. Audit: theme compliance, animation, FormBinder integration.
 
 ### Not implemented
-- **Dialog / Modal** — blocking overlay, focus trap, confirm/cancel, escape to dismiss
 - **DatePicker** — calendar popup, keyboard navigation, locale-aware
 - **ColorPicker** — hue/saturation/value, hex input, alpha channel
 - **PropertyEditor** — key-value grid, type-aware editors. After TextArea/ListView/TreeView refinement.
