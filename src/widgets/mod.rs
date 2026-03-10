@@ -35,6 +35,7 @@ pub mod legend;
 pub mod list;
 pub mod list_view;
 pub mod menu_surface;
+pub mod notification_log;
 pub mod panel;
 pub mod popup_menu;
 pub mod progress_bar;

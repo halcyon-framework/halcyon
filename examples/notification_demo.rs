@@ -4,9 +4,10 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::Justification;
 use halcyon::model::form_binder::FormBinder;
-use halcyon::model::notification::{NotificationId, NotificationLevel};
+use halcyon::model::notification::NotificationLevel;
 use halcyon::model::toast::ToastAction;
 use halcyon::prelude::*;
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() {
@@ -32,7 +33,7 @@ struct NotificationDemoScreen {
     undo_counter: u32,
     notification_counter: u32,
     spam_counter: u32,
-    dismiss_ids: Vec<u64>,
+    notification_log: Option<NotificationLogWidget>,
 }
 
 impl NotificationDemoScreen {
@@ -44,7 +45,7 @@ impl NotificationDemoScreen {
             undo_counter: 0,
             notification_counter: 0,
             spam_counter: 0,
-            dismiss_ids: Vec::new(),
+            notification_log: None,
         }
     }
 }
@@ -53,11 +54,11 @@ impl Screen for NotificationDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let writer = self.binder.writer();
 
-        // Snapshot notification log and collect dismiss ids.
-        let mgr = cx.app.notification_manager.borrow();
-        let entries: Vec<_> = mgr.iter().cloned().collect();
-        drop(mgr);
-        self.dismiss_ids = entries.iter().map(|e| e.id.0).collect();
+        if self.notification_log.is_none() {
+            self.notification_log = Some(NotificationLogWidget::new(Rc::clone(
+                &cx.app.notification_manager,
+            )));
+        }
 
         let root = cx.mount_child(Box::new(
             Flex::column()
@@ -136,13 +137,13 @@ impl Screen for NotificationDemoScreen {
             Box::new(Button::new(lbl).with_binding("show_action_toast", writer.clone())),
         );
 
-        // [Spam (×5)]
+        // [Spam (x5)]
         let btn = cx
             .tree
             .add_child(toast_row, Box::new(Label::new("")), None, 2);
         let lbl = cx
             .tree
-            .add_child(btn, Box::new(Label::new("Spam (×5)")), None, 0);
+            .add_child(btn, Box::new(Label::new("Spam (\u{00d7}5)")), None, 0);
         cx.tree.replace_widget_only(
             btn,
             Box::new(Button::new(lbl).with_binding("spam", writer.clone())),
@@ -238,7 +239,7 @@ impl Screen for NotificationDemoScreen {
         );
 
         // =====================================================================
-        // Right column: notification log
+        // Right column: notification log via NotificationLogWidget
         // =====================================================================
         let right_col = cx.tree.add_child(
             main_row,
@@ -247,79 +248,19 @@ impl Screen for NotificationDemoScreen {
             1,
         );
 
-        let mut right_slot: i16 = 0;
-
         // Header
         cx.tree.add_child(
             right_col,
             Box::new(Label::new("Notifications").with_size(13.0)),
             None,
-            right_slot,
+            0,
         );
-        right_slot += 1;
 
-        if entries.is_empty() {
-            cx.tree.add_child(
-                right_col,
-                Box::new(Label::new("No notifications")),
-                None,
-                right_slot,
-            );
-        } else {
-            for entry in entries.iter() {
-                let entry_row = cx.tree.add_child(
-                    right_col,
-                    Box::new(
-                        Flex::row()
-                            .with_spacing(8.0)
-                            .with_padding(EdgeInsets::symmetric(8.0, 6.0)),
-                    ),
-                    None,
-                    right_slot,
-                );
-                right_slot += 1;
-
-                // Level indicator
-                let indicator = match entry.level {
-                    NotificationLevel::Error => "●",
-                    NotificationLevel::Warning => "△",
-                    NotificationLevel::Info => "○",
-                };
-                cx.tree
-                    .add_child(entry_row, Box::new(Label::new(indicator)), None, 0);
-
-                // Message
-                cx.tree
-                    .add_child(entry_row, Box::new(Label::new(&entry.message)), None, 1);
-
-                // Spacer (push dismiss button to right)
-                cx.tree
-                    .add_child(entry_row, Box::new(FlexSpacer::new()), None, 2);
-
-                // [×] dismiss button
-                let binding_name = format!("dismiss_{}", entry.id.0);
-                let btn = cx
-                    .tree
-                    .add_child(entry_row, Box::new(Label::new("")), None, 3);
-                let lbl = cx.tree.add_child(btn, Box::new(Label::new("×")), None, 0);
-                cx.tree.replace_widget_only(
-                    btn,
-                    Box::new(Button::new(lbl).with_binding(&binding_name, writer.clone())),
-                );
-            }
-
-            // [Clear All] button
-            let btn = cx
-                .tree
-                .add_child(right_col, Box::new(Label::new("")), None, right_slot);
-            let lbl = cx
-                .tree
-                .add_child(btn, Box::new(Label::new("Clear All")), None, 0);
-            cx.tree.replace_widget_only(
-                btn,
-                Box::new(Button::new(lbl).with_binding("clear_all_notifications", writer.clone())),
-            );
-        }
+        // Mount the notification log panel
+        self.notification_log
+            .as_mut()
+            .unwrap()
+            .build_into(right_col, cx, 1);
 
         &mut self.placeholder
     }
@@ -336,10 +277,6 @@ impl Screen for NotificationDemoScreen {
         let mut log_warning = false;
         let mut log_error = false;
         let mut log_and_toast = false;
-        let mut clear_all = false;
-        let mut dismiss_list: Vec<u64> = Vec::new();
-
-        let dismiss_ids = self.dismiss_ids.clone();
 
         self.binder.bind(cx, |b| {
             if b.bool("show_toast").take().is_some() {
@@ -362,15 +299,6 @@ impl Screen for NotificationDemoScreen {
             }
             if b.bool("log_and_toast").take().is_some() {
                 log_and_toast = true;
-            }
-            if b.bool("clear_all_notifications").take().is_some() {
-                clear_all = true;
-            }
-            for &id in &dismiss_ids {
-                let key = format!("dismiss_{}", id);
-                if b.bool(&key).take().is_some() {
-                    dismiss_list.push(id);
-                }
             }
         });
 
@@ -451,17 +379,11 @@ impl Screen for NotificationDemoScreen {
             self.needs_rebuild = true;
         }
 
-        if clear_all {
-            cx.app.notification_manager.borrow_mut().clear();
-            self.needs_rebuild = true;
-        }
-
-        for id in dismiss_list {
-            cx.app
-                .notification_manager
-                .borrow_mut()
-                .remove(NotificationId(id));
-            self.needs_rebuild = true;
+        // Delegate dismiss/clear to NotificationLogWidget
+        if let Some(ref mut log) = self.notification_log {
+            if log.flush_pending_actions(cx) {
+                self.needs_rebuild = true;
+            }
         }
     }
 
