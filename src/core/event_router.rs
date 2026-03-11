@@ -2579,7 +2579,17 @@ impl EventRouter {
 
         // Get current focused widget
         let Some(focused_id) = domain_state.focus_manager.focused() else {
-            // No focus, cannot navigate
+            // No focus — try to restore last user focus if still visible
+            if let Some(last_id) = domain_state.focus_manager.last_user_focused() {
+                let viewport = tree.get_absolute_paint_rect(root).unwrap_or_default();
+                if domain_state
+                    .focus_manager
+                    .is_widget_visible_in_viewport(tree, last_id, root, viewport)
+                {
+                    self.request_focus_for_widget(tree, last_id, domain_state);
+                    return true;
+                }
+            }
             return false;
         };
 
