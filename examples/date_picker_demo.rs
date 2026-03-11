@@ -3,17 +3,20 @@
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::EdgeInsets;
+use halcyon::core::paint::Color;
 use halcyon::model::date_value::DateValue;
 use halcyon::model::form_binder::FormBinder;
 use halcyon::prelude::*;
-use halcyon::widgets::date_picker::{DateMark, DateMarkKind, DatePickerWidget};
+use halcyon::widgets::date_picker::{
+    DateMark, DateMarkKind, DatePickerWidget, DatePolicy, PolicyHighlight,
+};
 
 fn main() {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    let app = App::new(AppConfig::new("DatePicker Demo").with_size(700.0, 400.0));
+    let app = App::new(AppConfig::new("DatePicker Demo").with_size(1060.0, 400.0));
     app.run(DatePickerDemoScreen::new());
 }
 
@@ -23,6 +26,7 @@ struct DatePickerDemoScreen {
     placeholder: Label,
     sel1: Option<DateValue>,
     sel2: Option<DateValue>,
+    sel3: Option<DateValue>,
 }
 
 impl DatePickerDemoScreen {
@@ -33,6 +37,7 @@ impl DatePickerDemoScreen {
             placeholder: Label::new(""),
             sel1: None,
             sel2: None,
+            sel3: None,
         }
     }
 }
@@ -146,6 +151,56 @@ impl Screen for DatePickerDemoScreen {
         cx.tree
             .add_child(right_col, Box::new(Label::new(&label_text_2)), None, 2);
 
+        // =====================================================================
+        // Policy picker: weekends tinted red, first-of-month dotted, day>25 disabled
+        // =====================================================================
+        let policy_col = cx.tree.add_child(
+            main_row,
+            Box::new(Flex::column().with_spacing(8.0)),
+            None,
+            2,
+        );
+
+        cx.tree.add_child(
+            policy_col,
+            Box::new(Label::new("Policy: weekends / dots / disabled")),
+            None,
+            0,
+        );
+
+        fn day_of_week(y: i32, m: u8, d: u8) -> u8 {
+            let t: [u8; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+            let y = if m < 3 { y - 1 } else { y };
+            ((y + y / 4 - y / 100 + y / 400 + t[(m as usize) - 1] as i32 + d as i32).rem_euclid(7))
+                as u8
+        }
+
+        let policy = DatePolicy::new()
+            .with_highlight(|date| {
+                let dow = day_of_week(date.year, date.month, date.day);
+                if dow == 0 || dow == 6 {
+                    return Some(PolicyHighlight::Custom(Color::from_hex(0xC0392B)));
+                }
+                if date.day == 1 {
+                    return Some(PolicyHighlight::Dot);
+                }
+                None
+            })
+            .with_disabled(|date| date.day > 25);
+
+        let picker3 = DatePickerWidget::new(self.sel3, None, None, 1)
+            .with_today(today)
+            .with_policy(policy)
+            .with_binding("picker_3", writer.clone());
+        cx.tree.add_child(policy_col, Box::new(picker3), None, 1);
+
+        let label_text_3 = match self.sel3 {
+            Some(d) => d.to_iso8601(),
+            None => "(none)".to_string(),
+        };
+        cx.tree
+            .add_child(policy_col, Box::new(Label::new(&label_text_3)), None, 2);
+
         &mut self.placeholder
     }
 
@@ -156,10 +211,12 @@ impl Screen for DatePickerDemoScreen {
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         let mut new_1: Option<String> = None;
         let mut new_2: Option<String> = None;
+        let mut new_3: Option<String> = None;
 
         self.binder.bind(cx, |b| {
             new_1 = b.text("picker_1").take();
             new_2 = b.text("picker_2").take();
+            new_3 = b.text("picker_3").take();
         });
 
         if let Some(val) = new_1 {
@@ -168,6 +225,10 @@ impl Screen for DatePickerDemoScreen {
         }
         if let Some(val) = new_2 {
             self.sel2 = DateValue::from_iso8601(&val);
+            self.needs_rebuild = true;
+        }
+        if let Some(val) = new_3 {
+            self.sel3 = DateValue::from_iso8601(&val);
             self.needs_rebuild = true;
         }
     }
