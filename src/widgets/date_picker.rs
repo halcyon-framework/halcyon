@@ -8,7 +8,7 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_FOCUS, RoundedCorners};
+use crate::core::paint::{Color, LAYER_FOCUS, RoundedCorners};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -326,6 +326,61 @@ pub struct DateMark {
 }
 
 // ============================================================================
+// DatePolicy — predicate-based date annotation and disable policy
+// ============================================================================
+
+/// Visual highlight produced by a DatePolicy rule.
+#[derive(Debug, Clone, Copy)]
+pub enum PolicyHighlight {
+    /// Small dot below the day number (same rendering as DateMarkKind::Dot).
+    Dot,
+    /// Subtle accent tint behind the cell fill (same as DateMarkKind::Tint).
+    Tint,
+    /// Caller-specified background tint color (replaces accent color for the tint fill).
+    Custom(Color),
+}
+
+/// Predicate-based date annotation and disable policy.
+///
+/// Both closures are evaluated per visible cell at paint time.
+/// Neither closure may mutate external state.
+///
+/// `marked_dates: Vec<DateMark>` remains fully functional and is evaluated
+/// first; policy results are merged additively.
+pub struct DatePolicy {
+    /// Returns a highlight annotation for the given date, or None.
+    pub highlight: Option<Box<dyn Fn(DateValue) -> Option<PolicyHighlight> + Send + Sync>>,
+    /// Returns true if the given date should be treated as disabled/unselectable.
+    /// OR'd with the existing min_date/max_date constraint from DatePickerState.
+    pub disabled: Option<Box<dyn Fn(DateValue) -> bool + Send + Sync>>,
+}
+
+impl DatePolicy {
+    pub fn new() -> Self {
+        Self {
+            highlight: None,
+            disabled: None,
+        }
+    }
+
+    pub fn with_highlight<F>(mut self, f: F) -> Self
+    where
+        F: Fn(DateValue) -> Option<PolicyHighlight> + Send + Sync + 'static,
+    {
+        self.highlight = Some(Box::new(f));
+        self
+    }
+
+    pub fn with_disabled<F>(mut self, f: F) -> Self
+    where
+        F: Fn(DateValue) -> bool + Send + Sync + 'static,
+    {
+        self.disabled = Some(Box::new(f));
+        self
+    }
+}
+
+// ============================================================================
 // DatePickerWidget
 // ============================================================================
 
@@ -355,6 +410,7 @@ pub struct DatePickerWidget {
     marked_dates: Vec<DateMark>,
     digit_buffer: Option<(u8, u64)>, // (first_digit: 0–9, typed_at_ms: frame_time_ms)
     year_jump_buffer: Option<String>,
+    policy: Option<DatePolicy>,
 }
 
 impl DatePickerWidget {
@@ -389,6 +445,7 @@ impl DatePickerWidget {
             marked_dates: Vec::new(),
             digit_buffer: None,
             year_jump_buffer: None,
+            policy: None,
         }
     }
 
@@ -413,6 +470,18 @@ impl DatePickerWidget {
         self
     }
 
+    pub fn with_policy(mut self, policy: DatePolicy) -> Self {
+        self.policy = Some(policy);
+        self
+    }
+
+    fn policy_allows(&self, date: DateValue) -> bool {
+        match self.policy.as_ref() {
+            Some(pol) => pol.disabled.as_ref().map_or(true, |f| !f(date)),
+            None => true,
+        }
+    }
+
     pub fn state(&self) -> &DatePickerState {
         &self.state
     }
@@ -425,6 +494,9 @@ impl DatePickerWidget {
     /// Commit the current kbd_cursor as the selection (toggle off if already selected).
     fn commit_cursor_selection(&mut self) {
         if let Some(cursor) = self.state.kbd_cursor {
+            if !self.policy_allows(cursor) {
+                return;
+            }
             if self.state.is_enabled(cursor) {
                 if self.state.selected == Some(cursor) {
                     self.state.selected = None;
@@ -785,12 +857,22 @@ impl Widget for DatePickerWidget {
                     } else {
                         None
                     };
+                    // Policy evaluation — per cell, closures called only for in-month dates
+                    let (policy_highlight, policy_disabled) =
+                        if let (Some(d), Some(pol)) = (cell_date, self.policy.as_ref()) {
+                            let hi = pol.highlight.as_ref().and_then(|f| f(d));
+                            let dis = pol.disabled.as_ref().map_or(false, |f| f(d));
+                            (hi, dis)
+                        } else {
+                            (None, false)
+                        };
+
                     // Check for tint mark (paint behind fill, only for in-month non-selected)
                     let has_tint = cell_date.map_or(false, |d| {
                         self.marked_dates
                             .iter()
                             .any(|m| m.date == d && m.kind == DateMarkKind::Tint)
-                    });
+                    }) || matches!(policy_highlight, Some(PolicyHighlight::Tint));
 
                     if !is_in_month {
                         // Out-of-month: show adjacent month day at muted alpha
@@ -839,7 +921,8 @@ impl Widget for DatePickerWidget {
                     let is_cursor = date.is_some() && self.state.kbd_cursor == date;
                     let is_hovered = self.hovered_cell == Some((row, col));
                     let is_today = date.is_some() && self.today == date;
-                    let is_disabled = date.map_or(true, |d| !self.state.is_enabled(d));
+                    let is_disabled =
+                        date.map_or(true, |d| !self.state.is_enabled(d)) || policy_disabled;
 
                     // Background fill based on priority: selected > cursor > hover
                     let inset = 2.0;
@@ -851,14 +934,30 @@ impl Widget for DatePickerWidget {
                     );
 
                     // Tint mark: behind fills, only if not selected
-                    if has_tint && !is_selected {
-                        cx.scene.push_rounded_rect(
-                            fill_rect,
-                            theme.colors.accents.primary.with_alpha(0.12),
-                            RoundedCorners::uniform(CELL_RADIUS),
-                            3,
-                            None,
-                        );
+                    if !is_selected {
+                        let custom_tint_color = match policy_highlight {
+                            Some(PolicyHighlight::Custom(c)) => Some(c.with_alpha(0.18)),
+                            _ => None,
+                        };
+                        if has_tint {
+                            let tint_color = custom_tint_color
+                                .unwrap_or_else(|| theme.colors.accents.primary.with_alpha(0.12));
+                            cx.scene.push_rounded_rect(
+                                fill_rect,
+                                tint_color,
+                                RoundedCorners::uniform(CELL_RADIUS),
+                                3,
+                                None,
+                            );
+                        } else if let Some(c) = custom_tint_color {
+                            cx.scene.push_rounded_rect(
+                                fill_rect,
+                                c,
+                                RoundedCorners::uniform(CELL_RADIUS),
+                                3,
+                                None,
+                            );
+                        }
                     }
 
                     if is_selected {
@@ -930,7 +1029,8 @@ impl Widget for DatePickerWidget {
                         let has_dot = self
                             .marked_dates
                             .iter()
-                            .any(|m| m.date == d && m.kind == DateMarkKind::Dot);
+                            .any(|m| m.date == d && m.kind == DateMarkKind::Dot)
+                            || matches!(policy_highlight, Some(PolicyHighlight::Dot));
                         if has_dot {
                             let dot_size = 3.0;
                             let dot_x = cell_rect.x + (CELL_W - dot_size) * 0.5;
@@ -999,6 +1099,13 @@ impl Widget for DatePickerWidget {
                         // Check day cells
                         if let Some((row, col)) = self.hit_test_cell(lx, ly) {
                             if let Some(day) = self.cell_day(row, col) {
+                                if let Some(date) =
+                                    DateValue::new(self.state.view_year, self.state.view_month, day)
+                                {
+                                    if !self.policy_allows(date) {
+                                        return true;
+                                    }
+                                }
                                 self.state.commit_day(day);
                                 if self.state.dirty {
                                     self.emit_binding();
