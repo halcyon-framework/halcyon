@@ -113,6 +113,13 @@ impl DatePickerState {
         self.view_year += 1;
     }
 
+    /// Jump view to the given date and place kbd cursor on it.
+    pub fn jump_to_date(&mut self, date: DateValue) {
+        self.view_year = date.year;
+        self.view_month = date.month;
+        self.kbd_cursor = Some(date);
+    }
+
     /// Returns true if the given date is within constraints.
     pub fn is_enabled(&self, date: DateValue) -> bool {
         if let Some(min) = self.min_date {
@@ -318,6 +325,7 @@ pub struct DatePickerWidget {
     focus_anim: Cell<Option<TransitionHandle>>,
     marked_dates: Vec<DateMark>,
     digit_buffer: Option<(u8, u64)>, // (first_digit: 0–9, typed_at_ms: frame_time_ms)
+    year_jump_buffer: Option<String>,
 }
 
 impl DatePickerWidget {
@@ -351,6 +359,7 @@ impl DatePickerWidget {
             focus_anim: Cell::new(None),
             marked_dates: Vec::new(),
             digit_buffer: None,
+            year_jump_buffer: None,
         }
     }
 
@@ -680,6 +689,23 @@ impl Widget for DatePickerWidget {
                 );
             }
 
+            // Year-jump ghost indicator (e.g. "g:20__")
+            if let Some(ref buf) = self.year_jump_buffer {
+                let padded: String = format!("g:{:_<4}", buf);
+                let run = cx.text_engine.shape(&padded, font_size * 0.85);
+                let ghost_x = rect.x + self.header_rect.x + self.header_rect.width
+                    - ARROW_W * 2.0
+                    - run.width
+                    - 4.0;
+                cx.text_engine.draw(
+                    &run,
+                    ghost_x,
+                    header_text_y,
+                    theme.colors.typography.muted,
+                    cx.scene,
+                );
+            }
+
             // ================================================================
             // Day-of-week labels
             // ================================================================
@@ -961,7 +987,35 @@ impl Widget for DatePickerWidget {
                 if !self.focused {
                     return false;
                 }
+                // Cancel year-jump mode on any non-character key event
+                if self.year_jump_buffer.is_some() {
+                    self.year_jump_buffer = None;
+                }
                 match ke.key_code {
+                    KeyCode::Left if ke.modifiers.ctrl => {
+                        self.flush_digit_buffer();
+                        self.state.prev_month();
+                        self.clamp_cursor_to_view();
+                        true
+                    }
+                    KeyCode::Right if ke.modifiers.ctrl => {
+                        self.flush_digit_buffer();
+                        self.state.next_month();
+                        self.clamp_cursor_to_view();
+                        true
+                    }
+                    KeyCode::Up if ke.modifiers.ctrl => {
+                        self.flush_digit_buffer();
+                        self.state.prev_year();
+                        self.clamp_cursor_to_view();
+                        true
+                    }
+                    KeyCode::Down if ke.modifiers.ctrl => {
+                        self.flush_digit_buffer();
+                        self.state.next_year();
+                        self.clamp_cursor_to_view();
+                        true
+                    }
                     KeyCode::Left if ke.modifiers.alt || ke.modifiers.meta => {
                         self.flush_digit_buffer();
                         self.state.prev_month();
@@ -1036,11 +1090,49 @@ impl Widget for DatePickerWidget {
                 if te.text.len() != 1 {
                     return false;
                 }
+                let ch = te.text.chars().next().unwrap();
+                // Ctrl+h/l: month navigation (before the modifier drop guard)
+                if te.modifiers.ctrl && !te.modifiers.alt && !te.modifiers.meta {
+                    match ch {
+                        'h' => {
+                            self.flush_digit_buffer();
+                            self.state.prev_month();
+                            self.clamp_cursor_to_view();
+                            return true;
+                        }
+                        'l' => {
+                            self.flush_digit_buffer();
+                            self.state.next_month();
+                            self.clamp_cursor_to_view();
+                            return true;
+                        }
+                        _ => return false,
+                    }
+                }
                 // Don't consume modified text input
-                if te.modifiers.alt || te.modifiers.meta || te.modifiers.ctrl {
+                if te.modifiers.alt || te.modifiers.meta {
                     return false;
                 }
-                let ch = te.text.chars().next().unwrap();
+
+                // Year-jump mode: digits go into year_jump_buffer
+                if let Some(ref mut buf) = self.year_jump_buffer {
+                    if ch.is_ascii_digit() {
+                        buf.push(ch);
+                        if buf.len() == 4 {
+                            if let Ok(year) = buf.parse::<i32>() {
+                                if year >= 1 && year <= 9999 {
+                                    self.state.view_year = year;
+                                    self.clamp_cursor_to_view();
+                                }
+                            }
+                            self.year_jump_buffer = None;
+                        }
+                        return true;
+                    } else {
+                        self.year_jump_buffer = None;
+                        // fall through to normal handling
+                    }
+                }
 
                 match ch {
                     'h' => {
@@ -1061,6 +1153,18 @@ impl Widget for DatePickerWidget {
                     'l' => {
                         self.flush_digit_buffer();
                         self.state.move_kbd_cursor(1);
+                        true
+                    }
+                    't' => {
+                        self.flush_digit_buffer();
+                        if let Some(today) = self.today {
+                            self.state.jump_to_date(today);
+                        }
+                        true
+                    }
+                    'g' => {
+                        self.flush_digit_buffer();
+                        self.year_jump_buffer = Some(String::new());
                         true
                     }
                     c if c.is_ascii_digit() => {
@@ -1163,6 +1267,7 @@ impl Widget for DatePickerWidget {
         self.focused = false;
         self.in_capture = false;
         self.digit_buffer = None;
+        self.year_jump_buffer = None;
         let anim = Animation {
             from: self.focus_t.get(),
             to: 0.0,
