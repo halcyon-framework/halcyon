@@ -568,34 +568,37 @@ impl Widget for DatePickerWidget {
             let grad_bottom = theme.colors.surfaces.level2;
             cx.paint_vertical_gradient(rect, CELL_RADIUS, grad_top, grad_bottom, 2, cx.scene_key);
 
-            // Outer border
+            // Outer border — color/width changes when focused
+            let (border_color, border_width) = if self.focused {
+                (theme.colors.borders.focus, 2.0)
+            } else {
+                (theme.colors.borders.default, 1.0)
+            };
             cx.scene.push_border_rounded_rect(
                 rect,
-                theme.colors.borders.default,
-                1.0,
+                border_color,
+                border_width,
                 RoundedCorners::uniform(CELL_RADIUS),
                 2,
                 None,
             );
 
-            // Focus ring — distinct treatment for Navigation vs Capture
+            // Focus ring — Capture mode only
             let focus_alpha = self.focus_t.get();
-            if focus_alpha > 0.001 {
+            if self.in_capture && focus_alpha > 0.001 {
                 let fr = &theme.focus_ring;
-                let base_alpha = if self.in_capture {
-                    fr.alpha // full opacity — keyboard active
-                } else {
-                    fr.alpha * 0.65 // muted — just focused
-                };
-                let ring_alpha = base_alpha * focus_alpha;
                 cx.scene.push_shadow(
                     rect,
                     CELL_RADIUS,
                     crate::core::paint::ShadowMode::Ring,
                     (0.0, 0.0),
-                    fr.spread,
+                    fr.spread + 1.0,
                     fr.softness,
-                    theme.colors.borders.focus.with_alpha(ring_alpha),
+                    theme
+                        .colors
+                        .borders
+                        .focus
+                        .with_alpha(fr.alpha * focus_alpha),
                     LAYER_FOCUS,
                     None,
                 );
