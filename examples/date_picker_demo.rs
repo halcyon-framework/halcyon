@@ -17,7 +17,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    let app = App::new(AppConfig::new("DatePicker Demo").with_size(1340.0, 400.0));
+    let app = App::new(AppConfig::new("DatePicker Demo").with_size(1060.0, 700.0));
     app.run(DatePickerDemoScreen::new());
 }
 
@@ -205,14 +205,12 @@ impl Screen for DatePickerDemoScreen {
             .add_child(policy_col, Box::new(Label::new(&label_text_3)), None, 2);
 
         // =====================================================================
-        // DatePickerField (popup)
+        // DatePickerField (popup) — separate row below inline pickers
         // =====================================================================
-        let field_col = cx.tree.add_child(
-            main_row,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            3,
-        );
+        let field_col =
+            cx.tree
+                .add_child(root, Box::new(Flex::column().with_spacing(8.0)), None, slot);
+        slot += 1;
 
         cx.tree.add_child(
             field_col,
