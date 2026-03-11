@@ -411,6 +411,7 @@ pub struct DatePickerWidget {
     digit_buffer: Option<(u8, u64)>, // (first_digit: 0–9, typed_at_ms: frame_time_ms)
     year_jump_buffer: Option<String>,
     policy: Option<DatePolicy>,
+    last_cursor: Option<DateValue>,
 }
 
 impl DatePickerWidget {
@@ -446,6 +447,7 @@ impl DatePickerWidget {
             digit_buffer: None,
             year_jump_buffer: None,
             policy: None,
+            last_cursor: None,
         }
     }
 
@@ -473,6 +475,22 @@ impl DatePickerWidget {
     pub fn with_policy(mut self, policy: DatePolicy) -> Self {
         self.policy = Some(policy);
         self
+    }
+
+    fn set_cursor(&mut self, date: DateValue) {
+        self.state.kbd_cursor = Some(date);
+        self.last_cursor = Some(date);
+    }
+
+    fn restore_cursor_if_needed(&mut self) {
+        if self.state.kbd_cursor.is_none() {
+            let fallback = self.state.selected.or(self.last_cursor);
+            if let Some(date) = fallback {
+                self.state.kbd_cursor = Some(date);
+                self.state.view_year = date.year;
+                self.state.view_month = date.month;
+            }
+        }
     }
 
     fn policy_allows(&self, date: DateValue) -> bool {
@@ -589,7 +607,7 @@ impl DatePickerWidget {
                     if let Some(date) =
                         DateValue::new(self.state.view_year, self.state.view_month, d)
                     {
-                        self.state.kbd_cursor = Some(date);
+                        self.set_cursor(date);
                         self.state.view_year = date.year;
                         self.state.view_month = date.month;
                     }
@@ -612,11 +630,11 @@ impl Widget for DatePickerWidget {
     fn layout(
         &mut self,
         _cx: &mut LayoutContext,
-        constraints: Constraints,
+        _constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        let w = DATEPICKER_W.min(constraints.max_width);
-        let h = DATEPICKER_H.min(constraints.max_height);
+        let w = DATEPICKER_W;
+        let h = DATEPICKER_H;
         self.layout_bounds = Size::new(w, h);
 
         // Header rect: full width, HEADER_H tall
@@ -1060,7 +1078,7 @@ impl Widget for DatePickerWidget {
             return false;
         }
 
-        match event {
+        let result = match event {
             Event::Pointer(pe) => {
                 let (lx, ly) = pe.local_pos;
                 match pe.kind {
@@ -1320,7 +1338,7 @@ impl Widget for DatePickerWidget {
                                         self.state.view_month,
                                         two_digit,
                                     ) {
-                                        self.state.kbd_cursor = Some(date);
+                                        self.set_cursor(date);
                                         self.state.view_year = date.year;
                                         self.state.view_month = date.month;
                                     }
@@ -1346,7 +1364,7 @@ impl Widget for DatePickerWidget {
                                     self.state.view_month,
                                     digit,
                                 ) {
-                                    self.state.kbd_cursor = Some(date);
+                                    self.set_cursor(date);
                                     self.state.view_year = date.year;
                                     self.state.view_month = date.month;
                                 }
@@ -1360,7 +1378,14 @@ impl Widget for DatePickerWidget {
                 }
             }
             _ => false,
+        };
+
+        // Sync last_cursor from any state-driven cursor change
+        if let Some(c) = self.state.kbd_cursor {
+            self.last_cursor = Some(c);
         }
+
+        result
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -1389,10 +1414,12 @@ impl Widget for DatePickerWidget {
             self.focus_t.set(1.0);
             self.focus_anim.set(None);
         }
+        self.restore_cursor_if_needed();
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         self.in_capture = true;
+        self.restore_cursor_if_needed();
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
