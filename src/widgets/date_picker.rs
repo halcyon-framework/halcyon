@@ -592,13 +592,9 @@ impl Widget for DatePickerWidget {
                     CELL_RADIUS,
                     crate::core::paint::ShadowMode::Ring,
                     (0.0, 0.0),
-                    fr.spread + 1.0,
-                    fr.softness,
-                    theme
-                        .colors
-                        .borders
-                        .focus
-                        .with_alpha(fr.alpha * focus_alpha),
+                    fr.spread + 0.5,
+                    0.4,
+                    fr.capture_color.with_alpha(0.85 * focus_alpha),
                     LAYER_FOCUS,
                     None,
                 );

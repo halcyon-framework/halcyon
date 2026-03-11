@@ -1362,6 +1362,7 @@ pub struct FocusRingSpec {
     pub spread: f32,
     pub softness: f32,
     pub alpha: f32,
+    pub capture_color: Color,
 }
 
 impl Default for FocusRingSpec {
@@ -1370,6 +1371,7 @@ impl Default for FocusRingSpec {
             spread: 1.0,
             softness: 0.8,
             alpha: 0.35,
+            capture_color: Color::from_hex(0xF08030),
         }
     }
 }
@@ -1464,7 +1466,10 @@ impl Theme {
             scrollbar_geom: ScrollbarGeometrySpec::default(),
             list_geom: ListGeometrySpec::for_density(density),
             shadows: ShadowSpec::default(),
-            focus_ring: FocusRingSpec::default(),
+            focus_ring: FocusRingSpec {
+                capture_color: Color::from_hex(0xE8700A),
+                ..FocusRingSpec::default()
+            },
             is_dark: false,
         }
     }
