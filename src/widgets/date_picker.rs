@@ -1144,8 +1144,28 @@ impl Widget for DatePickerWidget {
                 if !self.focused {
                     return false;
                 }
-                // Cancel year-jump mode on non-character key events (digits handled by Event::Text)
+                // Year-jump mode: Enter applies partial buffer, other non-character keys cancel
                 if self.year_jump_buffer.is_some() {
+                    if ke.key_code == KeyCode::Enter {
+                        let buf = self.year_jump_buffer.take().unwrap();
+                        if buf.len() >= 4 {
+                            if let Ok(year) = buf[..4].parse::<i32>() {
+                                if year >= 1 && year <= 9999 {
+                                    self.state.view_year = year;
+                                    if buf.len() >= 6 {
+                                        if let Ok(month) = buf[4..6].parse::<u8>() {
+                                            if month >= 1 && month <= 12 {
+                                                self.state.view_month = month;
+                                            }
+                                        }
+                                    }
+                                    self.state.clamp_view_to_constraints();
+                                    self.clamp_cursor_to_view();
+                                }
+                            }
+                        }
+                        return true;
+                    }
                     if !matches!(ke.key_code, KeyCode::Character(_)) {
                         self.year_jump_buffer = None;
                     }
