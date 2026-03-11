@@ -939,66 +939,6 @@ impl Widget for DatePickerWidget {
                     return false;
                 }
                 match ke.key_code {
-                    // Digit typeahead: must be first (before Character('h')/'j'/'k'/'l' arms)
-                    KeyCode::Character(c) if c.is_ascii_digit() => {
-                        let digit = c as u8 - b'0';
-                        let now = cx.frame_time_ms();
-
-                        if let Some((first, typed_at)) = self.digit_buffer {
-                            if now.saturating_sub(typed_at) < 600 {
-                                // Attempt two-digit combination
-                                let two_digit = first * 10 + digit;
-                                let max = crate::model::date_value::days_in_month(
-                                    self.state.view_year,
-                                    self.state.view_month,
-                                );
-                                if two_digit >= 1 && two_digit <= max {
-                                    if let Some(date) = DateValue::new(
-                                        self.state.view_year,
-                                        self.state.view_month,
-                                        two_digit,
-                                    ) {
-                                        self.state.kbd_cursor = Some(date);
-                                        self.state.view_year = date.year;
-                                        self.state.view_month = date.month;
-                                    }
-                                    self.digit_buffer = None;
-                                    return true;
-                                }
-                                // Two-digit invalid: commit first digit, start fresh with current digit
-                                self.flush_digit_buffer();
-                            } else {
-                                // Timeout expired: commit buffered digit, start fresh
-                                self.flush_digit_buffer();
-                            }
-                        }
-
-                        // Start new single-digit sequence
-                        if digit == 0 {
-                            // 0 alone is ambiguous (no day 0); hold it in buffer only
-                            self.digit_buffer = Some((0, now));
-                        } else {
-                            let max = crate::model::date_value::days_in_month(
-                                self.state.view_year,
-                                self.state.view_month,
-                            );
-                            if digit <= max {
-                                if let Some(date) = DateValue::new(
-                                    self.state.view_year,
-                                    self.state.view_month,
-                                    digit,
-                                ) {
-                                    self.state.kbd_cursor = Some(date);
-                                    self.state.view_year = date.year;
-                                    self.state.view_month = date.month;
-                                }
-                            }
-                            self.digit_buffer = Some((digit, now));
-                        }
-
-                        true
-                    }
-                    // Alt+Arrow / Alt+hjkl: month navigation (must be before bare arrows/hjkl)
                     KeyCode::Left if ke.modifiers.alt || ke.modifiers.meta => {
                         self.flush_digit_buffer();
                         self.state.prev_month();
@@ -1011,19 +951,6 @@ impl Widget for DatePickerWidget {
                         self.clamp_cursor_to_view();
                         true
                     }
-                    KeyCode::Character('h') if ke.modifiers.alt || ke.modifiers.meta => {
-                        self.flush_digit_buffer();
-                        self.state.prev_month();
-                        self.clamp_cursor_to_view();
-                        true
-                    }
-                    KeyCode::Character('l') if ke.modifiers.alt || ke.modifiers.meta => {
-                        self.flush_digit_buffer();
-                        self.state.next_month();
-                        self.clamp_cursor_to_view();
-                        true
-                    }
-                    // Arrow keys: cursor movement
                     KeyCode::Left => {
                         self.flush_digit_buffer();
                         self.state.move_kbd_cursor(-1);
@@ -1040,27 +967,6 @@ impl Widget for DatePickerWidget {
                         true
                     }
                     KeyCode::Down => {
-                        self.flush_digit_buffer();
-                        self.state.move_kbd_cursor(7);
-                        true
-                    }
-                    // hjkl: vim-style cursor movement
-                    KeyCode::Character('h') => {
-                        self.flush_digit_buffer();
-                        self.state.move_kbd_cursor(-1);
-                        true
-                    }
-                    KeyCode::Character('l') => {
-                        self.flush_digit_buffer();
-                        self.state.move_kbd_cursor(1);
-                        true
-                    }
-                    KeyCode::Character('k') => {
-                        self.flush_digit_buffer();
-                        self.state.move_kbd_cursor(-7);
-                        true
-                    }
-                    KeyCode::Character('j') => {
                         self.flush_digit_buffer();
                         self.state.move_kbd_cursor(7);
                         true
@@ -1093,6 +999,109 @@ impl Widget for DatePickerWidget {
                                 }
                             }
                         }
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            Event::Text(te) if self.focused => {
+                if te.text.len() != 1 {
+                    return false;
+                }
+                let ch = te.text.chars().next().unwrap();
+
+                // Alt/Meta + h/l: month navigation
+                if te.modifiers.alt || te.modifiers.meta {
+                    match ch {
+                        'h' => {
+                            self.flush_digit_buffer();
+                            self.state.prev_month();
+                            self.clamp_cursor_to_view();
+                            return true;
+                        }
+                        'l' => {
+                            self.flush_digit_buffer();
+                            self.state.next_month();
+                            self.clamp_cursor_to_view();
+                            return true;
+                        }
+                        _ => return false,
+                    }
+                }
+
+                // Bare character keys (no modifiers)
+                match ch {
+                    'h' => {
+                        self.flush_digit_buffer();
+                        self.state.move_kbd_cursor(-1);
+                        true
+                    }
+                    'j' => {
+                        self.flush_digit_buffer();
+                        self.state.move_kbd_cursor(7);
+                        true
+                    }
+                    'k' => {
+                        self.flush_digit_buffer();
+                        self.state.move_kbd_cursor(-7);
+                        true
+                    }
+                    'l' => {
+                        self.flush_digit_buffer();
+                        self.state.move_kbd_cursor(1);
+                        true
+                    }
+                    c if c.is_ascii_digit() => {
+                        let digit = c as u8 - b'0';
+                        let now = cx.frame_time_ms();
+
+                        if let Some((first, typed_at)) = self.digit_buffer {
+                            if now.saturating_sub(typed_at) < 600 {
+                                let two_digit = first * 10 + digit;
+                                let max = crate::model::date_value::days_in_month(
+                                    self.state.view_year,
+                                    self.state.view_month,
+                                );
+                                if two_digit >= 1 && two_digit <= max {
+                                    if let Some(date) = DateValue::new(
+                                        self.state.view_year,
+                                        self.state.view_month,
+                                        two_digit,
+                                    ) {
+                                        self.state.kbd_cursor = Some(date);
+                                        self.state.view_year = date.year;
+                                        self.state.view_month = date.month;
+                                    }
+                                    self.digit_buffer = None;
+                                    return true;
+                                }
+                                self.flush_digit_buffer();
+                            } else {
+                                self.flush_digit_buffer();
+                            }
+                        }
+
+                        if digit == 0 {
+                            self.digit_buffer = Some((0, now));
+                        } else {
+                            let max = crate::model::date_value::days_in_month(
+                                self.state.view_year,
+                                self.state.view_month,
+                            );
+                            if digit <= max {
+                                if let Some(date) = DateValue::new(
+                                    self.state.view_year,
+                                    self.state.view_month,
+                                    digit,
+                                ) {
+                                    self.state.kbd_cursor = Some(date);
+                                    self.state.view_year = date.year;
+                                    self.state.view_month = date.month;
+                                }
+                            }
+                            self.digit_buffer = Some((digit, now));
+                        }
+
                         true
                     }
                     _ => false,
