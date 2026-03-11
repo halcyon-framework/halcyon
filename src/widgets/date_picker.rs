@@ -91,6 +91,7 @@ impl DatePickerState {
         } else {
             self.view_month -= 1;
         }
+        self.clamp_view_to_constraints();
     }
 
     /// Navigate view to next month. No effect on selected or dirty.
@@ -101,16 +102,23 @@ impl DatePickerState {
         } else {
             self.view_month += 1;
         }
+        self.clamp_view_to_constraints();
     }
 
     /// Navigate view to previous year.
     pub fn prev_year(&mut self) {
-        self.view_year -= 1;
+        if self.view_year > 1 {
+            self.view_year -= 1;
+        }
+        self.clamp_view_to_constraints();
     }
 
     /// Navigate view to next year.
     pub fn next_year(&mut self) {
-        self.view_year += 1;
+        if self.view_year < 9999 {
+            self.view_year += 1;
+        }
+        self.clamp_view_to_constraints();
     }
 
     /// Jump view to the given date and place kbd cursor on it.
@@ -118,6 +126,27 @@ impl DatePickerState {
         self.view_year = date.year;
         self.view_month = date.month;
         self.kbd_cursor = Some(date);
+    }
+
+    /// Clamp view to min_date/max_date constraints so the user cannot navigate
+    /// to a month where every day is outside the allowed range.
+    pub fn clamp_view_to_constraints(&mut self) {
+        if let Some(min) = self.min_date {
+            if self.view_year < min.year
+                || (self.view_year == min.year && self.view_month < min.month)
+            {
+                self.view_year = min.year;
+                self.view_month = min.month;
+            }
+        }
+        if let Some(max) = self.max_date {
+            if self.view_year > max.year
+                || (self.view_year == max.year && self.view_month > max.month)
+            {
+                self.view_year = max.year;
+                self.view_month = max.month;
+            }
+        }
     }
 
     /// Returns true if the given date is within constraints.
