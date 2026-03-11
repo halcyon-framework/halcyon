@@ -808,18 +808,21 @@ impl Widget for DatePickerWidget {
                 );
             }
 
-            // Year-jump ghost indicator (e.g. "g:20__")
+            // Year-jump ghost indicator — centered tightly under header date text
             if let Some(ref buf) = self.year_jump_buffer {
-                let padded: String = format!("g:{:_<4}", buf);
-                let run = cx.text_engine.shape(&padded, font_size * 0.85);
-                let ghost_x = rect.x + self.header_rect.x + self.header_rect.width
-                    - ARROW_W * 2.0
-                    - run.width
-                    - 4.0;
+                let padded: String = format!("g:{:_<6}", buf);
+                let ghost_font = font_size * 0.75;
+                let run = cx.text_engine.shape(&padded, ghost_font);
+                let ghost_x = rect.x + (rect.width - run.width) * 0.5;
+                let ghost_metrics = cx.text_engine.font_metrics(ghost_font);
+                let ghost_line_h = ghost_metrics.ascent + ghost_metrics.descent;
+                let ghost_y = header_text_y + metrics.ascent + metrics.descent + 1.0
+                    - ghost_metrics.ascent
+                    + ghost_line_h * 0.5;
                 cx.text_engine.draw(
                     &run,
                     ghost_x,
-                    header_text_y,
+                    ghost_y,
                     theme.colors.typography.muted,
                     cx.scene,
                 );
@@ -1141,9 +1144,11 @@ impl Widget for DatePickerWidget {
                 if !self.focused {
                     return false;
                 }
-                // Cancel year-jump mode on any non-character key event
+                // Cancel year-jump mode on non-character key events (digits handled by Event::Text)
                 if self.year_jump_buffer.is_some() {
-                    self.year_jump_buffer = None;
+                    if !matches!(ke.key_code, KeyCode::Character(_)) {
+                        self.year_jump_buffer = None;
+                    }
                 }
                 match ke.key_code {
                     KeyCode::Left if ke.modifiers.ctrl => {
@@ -1272,14 +1277,27 @@ impl Widget for DatePickerWidget {
                 if let Some(ref mut buf) = self.year_jump_buffer {
                     if ch.is_ascii_digit() {
                         buf.push(ch);
-                        if buf.len() == 4 {
-                            if let Ok(year) = buf.parse::<i32>() {
-                                if year >= 1 && year <= 9999 {
+                        if buf.len() == 6 {
+                            // Full YYYYMM — parse and apply
+                            if let (Ok(year), Ok(month)) =
+                                (buf[..4].parse::<i32>(), buf[4..].parse::<u8>())
+                            {
+                                if year >= 1 && year <= 9999 && month >= 1 && month <= 12 {
                                     self.state.view_year = year;
+                                    self.state.view_month = month;
+                                    self.state.clamp_view_to_constraints();
                                     self.clamp_cursor_to_view();
                                 }
                             }
                             self.year_jump_buffer = None;
+                        } else if buf.len() == 4 {
+                            // Year complete — validate silently, keep accepting digits for month
+                            if let Ok(year) = buf.parse::<i32>() {
+                                if !(year >= 1 && year <= 9999) {
+                                    // Invalid year typed — abort
+                                    self.year_jump_buffer = None;
+                                }
+                            }
                         }
                         return true;
                     } else {
