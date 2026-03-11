@@ -384,6 +384,23 @@ impl DatePickerWidget {
     }
 
     /// Emit current selection via binding.
+    /// Commit the current kbd_cursor as the selection (toggle off if already selected).
+    fn commit_cursor_selection(&mut self) {
+        if let Some(cursor) = self.state.kbd_cursor {
+            if self.state.is_enabled(cursor) {
+                if self.state.selected == Some(cursor) {
+                    self.state.selected = None;
+                    self.state.dirty = true;
+                } else {
+                    self.state.commit_kbd_cursor();
+                }
+                if self.state.dirty {
+                    self.emit_binding();
+                }
+            }
+        }
+    }
+
     fn emit_binding(&self) {
         if let Some((key, writer)) = &self.binding {
             let text = self
@@ -568,7 +585,7 @@ impl Widget for DatePickerWidget {
                 let base_alpha = if self.in_capture {
                     fr.alpha // full opacity — keyboard active
                 } else {
-                    fr.alpha * 0.4 // muted — just focused
+                    fr.alpha * 0.65 // muted — just focused
                 };
                 let ring_alpha = base_alpha * focus_alpha;
                 cx.scene.push_shadow(
@@ -990,22 +1007,22 @@ impl Widget for DatePickerWidget {
                         self.clamp_cursor_to_view();
                         true
                     }
-                    KeyCode::Enter | KeyCode::Space => {
-                        self.flush_digit_buffer();
-                        if let Some(cursor) = self.state.kbd_cursor {
-                            if self.state.is_enabled(cursor) {
-                                if self.state.selected == Some(cursor) {
-                                    // Toggle off
-                                    self.state.selected = None;
-                                    self.state.dirty = true;
-                                } else {
-                                    self.state.commit_kbd_cursor();
-                                }
-                                if self.state.dirty {
-                                    self.emit_binding();
-                                }
-                            }
+                    KeyCode::Enter => {
+                        if !self.in_capture {
+                            // Navigation mode: Enter enters Capture (same as `i`)
+                            cx.request_keyboard_capture();
+                            true
+                        } else {
+                            // Capture mode: commit cursor date, release Capture (focus stays)
+                            self.flush_digit_buffer();
+                            self.commit_cursor_selection();
+                            cx.release_keyboard_capture();
+                            true
                         }
+                    }
+                    KeyCode::Space => {
+                        self.flush_digit_buffer();
+                        self.commit_cursor_selection();
                         true
                     }
                     KeyCode::Tab => {

@@ -909,6 +909,7 @@ pub struct EventContext<'a> {
     capture_mode_requested: crate::core::event::CaptureMode,
     focus_requested: bool,
     keyboard_capture_requested: bool,
+    keyboard_capture_release_requested: bool,
     release_capture: bool,
     /// RFC-HAL-026: Raw pointer to tree for layout invalidation from event handlers
     tree: *mut WidgetTree,
@@ -989,6 +990,7 @@ impl<'a> EventContext<'a> {
             capture_mode_requested: crate::core::event::CaptureMode::Hard,
             focus_requested: false,
             keyboard_capture_requested: false,
+            keyboard_capture_release_requested: false,
             release_capture: false,
             tree,
             _phantom: std::marker::PhantomData,
@@ -1040,6 +1042,7 @@ impl<'a> EventContext<'a> {
             capture_mode_requested: crate::core::event::CaptureMode::Hard,
             focus_requested: false,
             keyboard_capture_requested: false,
+            keyboard_capture_release_requested: false,
             release_capture: false,
             tree,
             _phantom: std::marker::PhantomData,
@@ -1110,6 +1113,16 @@ impl<'a> EventContext<'a> {
 
     pub fn is_keyboard_capture_requested(&self) -> bool {
         self.keyboard_capture_requested
+    }
+
+    /// Release keyboard Capture mode while retaining focus.
+    /// Widget stays focused in Navigation mode.
+    pub fn release_keyboard_capture(&mut self) {
+        self.keyboard_capture_release_requested = true;
+    }
+
+    pub fn is_keyboard_capture_release_requested(&self) -> bool {
+        self.keyboard_capture_release_requested
     }
 
     /// Check if capture was requested

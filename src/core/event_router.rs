@@ -1142,6 +1142,30 @@ impl EventRouter {
                     }
                 }
 
+                if cx.is_keyboard_capture_release_requested() {
+                    if domain_state.keyboard_mode
+                        == crate::core::event::KeyboardAuthorityMode::Capture
+                    {
+                        domain_state.keyboard_mode =
+                            crate::core::event::KeyboardAuthorityMode::Navigation;
+                        let tree_ptr2 = tree as *mut WidgetTree;
+                        let clipboard_ptr2 = self.clipboard_ptr();
+                        if let Some(node) = tree.node_mut(node_id) {
+                            let mut cx2 = EventContext::new(
+                                widget_id,
+                                tree_ptr2,
+                                self.frame_time_ms,
+                                clipboard_ptr2,
+                                None,
+                                None,
+                                false,
+                                false,
+                            );
+                            node.widget.on_capture_leave(&mut cx2);
+                        }
+                    }
+                }
+
                 // RFC-HAL-128 Stage 3 Fix: Queue commit requests for later resolution
                 // Commit requests are collected during dispatch and resolved once per pointer
                 // after all widgets have processed the event (priority-based arbitration).
@@ -3956,6 +3980,9 @@ impl EventRouter {
                 // If widget didn't handle the key, no fallback navigation.
                 // EXCEPTION: Tab always proceeds to focus navigation regardless of Capture mode.
                 // (Escape is handled by app.rs engine action dispatch before reaching here.)
+                let tab_from_capture = domain_state.keyboard_mode
+                    == crate::core::event::KeyboardAuthorityMode::Capture
+                    && key_code == KeyCode::Tab;
                 if domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture
                 {
                     if key_code == KeyCode::Tab {
@@ -4031,6 +4058,38 @@ impl EventRouter {
                     if let Some(root_id) = root {
                         let reverse = modifiers.shift;
                         self.handle_tab_navigation(tree, root_id, reverse, domain_state);
+
+                        // Auto-capture: if Tab came from Capture mode, enter Capture on the
+                        // new target if it is capture_eligible.
+                        if tab_from_capture {
+                            if let Some(new_id) = domain_state.focus_manager.focused() {
+                                if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
+                                    let eligible = tree
+                                        .node(node_id)
+                                        .map_or(false, |n| n.widget.capture_eligible());
+                                    if eligible {
+                                        domain_state.keyboard_mode =
+                                            crate::core::event::KeyboardAuthorityMode::Capture;
+                                        let tree_ptr = tree as *mut WidgetTree;
+                                        let clipboard_ptr = self.clipboard_ptr();
+                                        if let Some(node) = tree.node_mut(node_id) {
+                                            let mut cx = crate::core::widget::EventContext::new(
+                                                new_id,
+                                                tree_ptr,
+                                                self.frame_time_ms,
+                                                clipboard_ptr,
+                                                None,
+                                                None,
+                                                false,
+                                                false,
+                                            );
+                                            node.widget.on_capture_enter(&mut cx);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                         self.complete_remaining_phases(
                             InputPipelinePhase::Routing,

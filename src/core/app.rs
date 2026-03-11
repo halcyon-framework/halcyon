@@ -2884,8 +2884,31 @@ pub fn run_ui_loop<F>(
         );
         let removed_widget_ids = widget_tree.drain_pending_removals();
         if !removed_widget_ids.is_empty() {
-            event_router
-                .on_widgets_destroyed(&removed_widget_ids, interaction_domains.primary_state_mut());
+            let domain_state = interaction_domains.primary_state_mut();
+            event_router.on_widgets_destroyed(&removed_widget_ids, domain_state);
+
+            // Focus recovery: if the focused widget was destroyed by rebuild,
+            // remember its position in the focus chain, rebuild the chain on the
+            // new tree, and re-focus the widget at the same index.
+            if let Some(focused_id) = domain_state.focus_manager.focused() {
+                if removed_widget_ids.contains(&focused_id) {
+                    let old_index = domain_state.focus_manager.focus_chain_index(focused_id);
+                    event_router.clear_focus(&mut widget_tree, domain_state);
+                    domain_state
+                        .focus_manager
+                        .rebuild_focus_chain(&widget_tree, active_root);
+                    let target = old_index
+                        .and_then(|idx| domain_state.focus_manager.focus_chain_at(idx))
+                        .or_else(|| domain_state.focus_manager.focus_chain_at(0));
+                    if let Some(target_id) = target {
+                        event_router.request_focus_for_widget(
+                            &mut widget_tree,
+                            target_id,
+                            domain_state,
+                        );
+                    }
+                }
+            }
         }
         // RFC-HAL-031: Clean up signal subscriptions for removed nodes
         let removed_node_ids = widget_tree.drain_pending_node_removals();
@@ -5359,8 +5382,34 @@ impl App {
                                 );
                                 let removed_widget_ids = widget_tree.drain_pending_removals();
                                 if !removed_widget_ids.is_empty() {
-                                    event_router
-                                        .on_widgets_destroyed(&removed_widget_ids, interaction_domains.primary_state_mut());
+                                    let domain_state = interaction_domains.primary_state_mut();
+                                    event_router.on_widgets_destroyed(&removed_widget_ids, domain_state);
+
+                                    // Focus recovery: if the focused widget was destroyed by rebuild,
+                                    // remember its position in the focus chain, rebuild the chain on the
+                                    // new tree, and re-focus the widget at the same index.
+                                    if let Some(focused_id) = domain_state.focus_manager.focused() {
+                                        if removed_widget_ids.contains(&focused_id) {
+                                            let old_index =
+                                                domain_state.focus_manager.focus_chain_index(focused_id);
+                                            event_router.clear_focus(&mut widget_tree, domain_state);
+                                            domain_state
+                                                .focus_manager
+                                                .rebuild_focus_chain(&widget_tree, active_root);
+                                            let target = old_index
+                                                .and_then(|idx| {
+                                                    domain_state.focus_manager.focus_chain_at(idx)
+                                                })
+                                                .or_else(|| domain_state.focus_manager.focus_chain_at(0));
+                                            if let Some(target_id) = target {
+                                                event_router.request_focus_for_widget(
+                                                    &mut widget_tree,
+                                                    target_id,
+                                                    domain_state,
+                                                );
+                                            }
+                                        }
+                                    }
                                 }
                                 // RFC-HAL-031: Clean up signal subscriptions for removed nodes
                                 let removed_node_ids = widget_tree.drain_pending_node_removals();

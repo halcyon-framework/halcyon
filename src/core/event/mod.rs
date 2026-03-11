@@ -734,6 +734,16 @@ impl FocusManager {
         }
     }
 
+    /// Get the index of a widget in the current focus chain.
+    pub fn focus_chain_index(&self, widget_id: TreeWidgetId) -> Option<usize> {
+        self.focus_chain.iter().position(|&id| id == widget_id)
+    }
+
+    /// Get the widget at a given focus chain index (after rebuild).
+    pub fn focus_chain_at(&self, index: usize) -> Option<TreeWidgetId> {
+        self.focus_chain.get(index).copied()
+    }
+
     /// RFC-HAL-038 Stage 2: Get the current focus chain (for testing/debugging).
     pub fn focus_chain(&self) -> &[TreeWidgetId] {
         &self.focus_chain
