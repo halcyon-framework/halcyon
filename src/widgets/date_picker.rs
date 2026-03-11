@@ -904,7 +904,7 @@ impl Widget for DatePickerWidget {
                             return false;
                         }
 
-                        cx.request_focus();
+                        cx.request_keyboard_capture();
 
                         // Check arrow buttons first
                         if let Some(arrow) = self.hit_test_arrow(lx, ly) {
@@ -1008,28 +1008,12 @@ impl Widget for DatePickerWidget {
                 if te.text.len() != 1 {
                     return false;
                 }
+                // Don't consume modified text input
+                if te.modifiers.alt || te.modifiers.meta || te.modifiers.ctrl {
+                    return false;
+                }
                 let ch = te.text.chars().next().unwrap();
 
-                // Alt/Meta + h/l: month navigation
-                if te.modifiers.alt || te.modifiers.meta {
-                    match ch {
-                        'h' => {
-                            self.flush_digit_buffer();
-                            self.state.prev_month();
-                            self.clamp_cursor_to_view();
-                            return true;
-                        }
-                        'l' => {
-                            self.flush_digit_buffer();
-                            self.state.next_month();
-                            self.clamp_cursor_to_view();
-                            return true;
-                        }
-                        _ => return false,
-                    }
-                }
-
-                // Bare character keys (no modifiers)
                 match ch {
                     'h' => {
                         self.flush_digit_buffer();

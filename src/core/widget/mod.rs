@@ -908,6 +908,7 @@ pub struct EventContext<'a> {
     /// Defaults to Hard if not specified.
     capture_mode_requested: crate::core::event::CaptureMode,
     focus_requested: bool,
+    keyboard_capture_requested: bool,
     release_capture: bool,
     /// RFC-HAL-026: Raw pointer to tree for layout invalidation from event handlers
     tree: *mut WidgetTree,
@@ -987,6 +988,7 @@ impl<'a> EventContext<'a> {
             capture_requested: None,
             capture_mode_requested: crate::core::event::CaptureMode::Hard,
             focus_requested: false,
+            keyboard_capture_requested: false,
             release_capture: false,
             tree,
             _phantom: std::marker::PhantomData,
@@ -1037,6 +1039,7 @@ impl<'a> EventContext<'a> {
             capture_requested: None,
             capture_mode_requested: crate::core::event::CaptureMode::Hard,
             focus_requested: false,
+            keyboard_capture_requested: false,
             release_capture: false,
             tree,
             _phantom: std::marker::PhantomData,
@@ -1095,6 +1098,18 @@ impl<'a> EventContext<'a> {
     /// Request keyboard focus
     pub fn request_focus(&mut self) {
         self.focus_requested = true;
+    }
+
+    /// Request keyboard focus AND immediate Capture mode entry.
+    /// Use for widgets that become fully keyboard-operable on click
+    /// without requiring the user to press `i` (ENTER_WIDGET).
+    pub fn request_keyboard_capture(&mut self) {
+        self.focus_requested = true;
+        self.keyboard_capture_requested = true;
+    }
+
+    pub fn is_keyboard_capture_requested(&self) -> bool {
+        self.keyboard_capture_requested
     }
 
     /// Check if capture was requested

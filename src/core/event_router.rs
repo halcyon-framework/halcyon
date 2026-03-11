@@ -1110,6 +1110,20 @@ impl EventRouter {
                 if cx.is_focus_requested() {
                     domain_state.focus_manager.set_focus(Some(widget_id));
                 }
+                if cx.is_keyboard_capture_requested() {
+                    // Widget requested direct Capture entry on click.
+                    // Only honour if the widget is capture_eligible.
+                    if let Some(node) = tree.node(node_id) {
+                        if node.widget.capture_eligible() {
+                            domain_state.keyboard_mode =
+                                crate::core::event::KeyboardAuthorityMode::Capture;
+                            tracing::debug!(
+                                "RFC-HAL-176: Capture entered via request_keyboard_capture for widget {:?}",
+                                widget_id
+                            );
+                        }
+                    }
+                }
 
                 // RFC-HAL-128 Stage 3 Fix: Queue commit requests for later resolution
                 // Commit requests are collected during dispatch and resolved once per pointer
