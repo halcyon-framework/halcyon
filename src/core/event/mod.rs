@@ -472,6 +472,10 @@ pub struct FocusManager {
     focus_scope_stack: Vec<NodeId>,
     /// RFC-HAL-038 Stage 10: Remember focus before window deactivation for auto-restore
     last_focused_before_deactivate: Option<TreeWidgetId>,
+    /// Last widget explicitly focused by user action or programmatic focus request.
+    /// Survives clear_focus (ESC, window deactivation clear, etc.).
+    /// Used to restore focus position on TAB entry when no widget is currently focused.
+    last_user_focused: Option<TreeWidgetId>,
 }
 
 impl FocusManager {
@@ -481,6 +485,7 @@ impl FocusManager {
             focus_chain: Vec::new(),
             focus_scope_stack: Vec::new(),
             last_focused_before_deactivate: None,
+            last_user_focused: None,
         }
     }
 
@@ -515,6 +520,7 @@ impl FocusManager {
         } else {
             let old = self.focused;
             self.focused = Some(id);
+            self.last_user_focused = Some(id);
             (old, Some(id))
         }
     }
@@ -550,6 +556,31 @@ impl FocusManager {
     /// RFC-HAL-038 Stage 10: Check if there's a remembered focus to restore.
     pub fn has_remembered_focus(&self) -> bool {
         self.last_focused_before_deactivate.is_some()
+    }
+
+    // ========================================================================
+    // Last User Focus Memory
+    // ========================================================================
+
+    pub fn last_user_focused(&self) -> Option<TreeWidgetId> {
+        self.last_user_focused
+    }
+
+    /// Check whether a specific widget is currently visible within the viewport.
+    ///
+    /// Uses the same screen-space rect computation as `first_visible_focusable`.
+    /// Returns false if the widget is not in the tree, not focusable, or not
+    /// intersecting the viewport.
+    pub fn is_widget_visible_in_viewport(
+        &self,
+        tree: &crate::core::widget_tree::WidgetTree,
+        widget_id: TreeWidgetId,
+        search_root: NodeId,
+        viewport: RectF,
+    ) -> bool {
+        let mut visible: Vec<(TreeWidgetId, RectF, NodeId)> = Vec::new();
+        Self::collect_visible_focusables_screen_space(tree, search_root, viewport, &mut visible);
+        visible.iter().any(|(id, _, _)| *id == widget_id)
     }
 
     // ========================================================================

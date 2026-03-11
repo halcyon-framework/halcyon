@@ -2308,8 +2308,19 @@ impl EventRouter {
             // RFC-HAL-141: Use getter for private geometry field
             let viewport = tree.get_absolute_paint_rect(root).unwrap_or_default();
 
-            // Try viewport-aware selection first
-            // Search within effective_root but compare against window viewport
+            // If the user had a previous focus position and it is still visible,
+            // restore it rather than jumping to the first visible widget.
+            if let Some(last_id) = domain_state.focus_manager.last_user_focused() {
+                if domain_state
+                    .focus_manager
+                    .is_widget_visible_in_viewport(tree, last_id, root, viewport)
+                {
+                    self.request_focus_for_widget(tree, last_id, domain_state);
+                    return true;
+                }
+            }
+
+            // No remembered focus or it is no longer visible — use viewport-aware selection.
             if let Some(target_id) = domain_state.focus_manager.first_visible_focusable(
                 tree,
                 effective_root,
@@ -2320,7 +2331,7 @@ impl EventRouter {
                 return true;
             }
 
-            // Fallback: no visible focusables, use tree-order (existing behavior)
+            // Fallback: no visible focusables, use tree-order.
             domain_state.focus_manager.rebuild_focus_chain(tree, root);
             let target = if reverse {
                 domain_state.focus_manager.tab_prev()
