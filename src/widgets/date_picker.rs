@@ -311,6 +311,7 @@ pub struct DatePickerWidget {
     hovered_arrow: Option<u8>, // 0=prev_year, 1=prev_month, 2=next_month, 3=next_year
     layout_bounds: Size,
     focused: bool,
+    in_capture: bool,
     hover_t: Cell<f32>,
     hover_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
@@ -343,6 +344,7 @@ impl DatePickerWidget {
             hovered_arrow: None,
             layout_bounds: Size::zero(),
             focused: false,
+            in_capture: false,
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
@@ -559,11 +561,16 @@ impl Widget for DatePickerWidget {
                 None,
             );
 
-            // Focus ring
+            // Focus ring — distinct treatment for Navigation vs Capture
             let focus_alpha = self.focus_t.get();
             if focus_alpha > 0.001 {
                 let fr = &theme.focus_ring;
-                let ring_alpha = fr.alpha * focus_alpha;
+                let base_alpha = if self.in_capture {
+                    fr.alpha // full opacity — keyboard active
+                } else {
+                    fr.alpha * 0.4 // muted — just focused
+                };
+                let ring_alpha = base_alpha * focus_alpha;
                 cx.scene.push_shadow(
                     rect,
                     CELL_RADIUS,
@@ -1001,6 +1008,11 @@ impl Widget for DatePickerWidget {
                         }
                         true
                     }
+                    KeyCode::Tab => {
+                        self.in_capture = false;
+                        self.digit_buffer = None;
+                        false
+                    }
                     _ => false,
                 }
             }
@@ -1123,8 +1135,17 @@ impl Widget for DatePickerWidget {
         }
     }
 
+    fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        self.in_capture = true;
+    }
+
+    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        self.in_capture = false;
+    }
+
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
+        self.in_capture = false;
         self.digit_buffer = None;
         let anim = Animation {
             from: self.focus_t.get(),

@@ -1695,6 +1695,19 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Only called on widgets where focusable() returns true.
     fn on_blur(&mut self, _cx: &mut EventContext) {}
 
+    /// Called when the widget enters keyboard Capture mode, either because:
+    /// - User pressed the ENTER_WIDGET key (e.g. `i`)
+    /// - Widget called request_keyboard_capture() (e.g. on click)
+    /// Default is no-op.
+    fn on_capture_enter(&mut self, _cx: &mut EventContext) {}
+
+    /// Called when the widget loses keyboard Capture mode, either because:
+    /// - Focus moved to another widget
+    /// - Escape was pressed
+    /// - Window lost focus
+    /// Default is no-op.
+    fn on_capture_leave(&mut self, _cx: &mut EventContext) {}
+
     // ========================================================================
     // RFC-HAL-038 Stage 3: Focus Scopes
     // ========================================================================

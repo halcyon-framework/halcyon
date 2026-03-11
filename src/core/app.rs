@@ -2519,6 +2519,7 @@ fn dispatch_engine_action(
                 // INV-176-ESC-2: No rollback, no cancellation, no widget behavior.
                 if *key_code == crate::core::event::KeyCode::Escape {
                     domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
+                    event_router.notify_capture_leave(widget_tree, domain_state);
                     tracing::debug!("RFC-HAL-176: Escape released capture, returned to Navigation");
                     true
                 } else {

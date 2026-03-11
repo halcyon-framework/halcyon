@@ -1113,15 +1113,32 @@ impl EventRouter {
                 if cx.is_keyboard_capture_requested() {
                     // Widget requested direct Capture entry on click.
                     // Only honour if the widget is capture_eligible.
-                    if let Some(node) = tree.node(node_id) {
-                        if node.widget.capture_eligible() {
-                            domain_state.keyboard_mode =
-                                crate::core::event::KeyboardAuthorityMode::Capture;
-                            tracing::debug!(
-                                "RFC-HAL-176: Capture entered via request_keyboard_capture for widget {:?}",
-                                widget_id
+                    let eligible = tree
+                        .node(node_id)
+                        .map_or(false, |n| n.widget.capture_eligible());
+                    if eligible {
+                        domain_state.keyboard_mode =
+                            crate::core::event::KeyboardAuthorityMode::Capture;
+                        // Notify widget it entered Capture
+                        let tree_ptr2 = tree as *mut WidgetTree;
+                        let clipboard_ptr2 = self.clipboard_ptr();
+                        if let Some(node) = tree.node_mut(node_id) {
+                            let mut cx2 = EventContext::new(
+                                widget_id,
+                                tree_ptr2,
+                                self.frame_time_ms,
+                                clipboard_ptr2,
+                                None,
+                                None,
+                                false,
+                                false,
                             );
+                            node.widget.on_capture_enter(&mut cx2);
                         }
+                        tracing::debug!(
+                            "RFC-HAL-176: Capture entered via request_keyboard_capture for widget {:?}",
+                            widget_id
+                        );
                     }
                 }
 
@@ -1931,6 +1948,30 @@ impl EventRouter {
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
 
+        // Release Capture when focus moves away from a Capture-mode widget
+        if old_focus.is_some()
+            && domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture
+        {
+            domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
+            if let Some(old_id) = old_focus {
+                if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
+                    if let Some(node) = tree.node_mut(node_id) {
+                        let mut cx = EventContext::new(
+                            old_id,
+                            tree_ptr,
+                            self.frame_time_ms,
+                            clipboard_ptr,
+                            None,
+                            None,
+                            false,
+                            false,
+                        );
+                        node.widget.on_capture_leave(&mut cx);
+                    }
+                }
+            }
+        }
+
         // Call on_blur on old focused widget
         if let Some(old_id) = old_focus {
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
@@ -2021,6 +2062,27 @@ impl EventRouter {
         let clipboard_ptr = self.clipboard_ptr();
         if let Some(old_id) = domain_state.focus_manager.clear_focus() {
             let tree_ptr = tree as *mut WidgetTree;
+
+            // Release Capture mode when focus is cleared (e.g. window deactivation)
+            if domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
+                domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
+                if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
+                    if let Some(node) = tree.node_mut(node_id) {
+                        let mut cx = EventContext::new(
+                            old_id,
+                            tree_ptr,
+                            self.frame_time_ms,
+                            clipboard_ptr,
+                            None,
+                            None,
+                            false,
+                            false,
+                        );
+                        node.widget.on_capture_leave(&mut cx);
+                    }
+                }
+            }
+
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
                 if let Some(node) = tree.node_mut(node_id) {
                     let mut cx = EventContext::new(
@@ -2043,6 +2105,38 @@ impl EventRouter {
             // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY: Clear pending focus reveal when focus is cleared.
             // The reveal target is no longer valid since focus has been cleared.
             self.pending_focus_reveal = None;
+        }
+    }
+
+    /// Notify the focused widget that it has lost Capture mode.
+    /// Called when Escape releases Capture in app.rs.
+    pub fn notify_capture_leave(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+    ) {
+        use crate::core::widget::EventContext;
+
+        let Some(focused_id) = domain_state.focus_manager.focused() else {
+            return;
+        };
+        let Some(node_id) = tree.find_node_by_widget_id(focused_id) else {
+            return;
+        };
+        let tree_ptr = tree as *mut WidgetTree;
+        let clipboard_ptr = self.clipboard_ptr();
+        if let Some(node) = tree.node_mut(node_id) {
+            let mut cx = EventContext::new(
+                focused_id,
+                tree_ptr,
+                self.frame_time_ms,
+                clipboard_ptr,
+                None,
+                None,
+                false,
+                false,
+            );
+            node.widget.on_capture_leave(&mut cx);
         }
     }
 
@@ -2687,8 +2781,25 @@ impl EventRouter {
                 };
 
                 if is_capture {
+                    use crate::core::widget::EventContext;
                     // Enter capture mode
                     domain_state.keyboard_mode = KeyboardAuthorityMode::Capture;
+                    // Notify widget it entered Capture
+                    let tree_ptr = tree as *mut WidgetTree;
+                    let clipboard_ptr = self.clipboard_ptr();
+                    if let Some(node) = tree.node_mut(node_id) {
+                        let mut cx = EventContext::new(
+                            focused_id,
+                            tree_ptr,
+                            self.frame_time_ms,
+                            clipboard_ptr,
+                            None,
+                            None,
+                            false,
+                            false,
+                        );
+                        node.widget.on_capture_enter(&mut cx);
+                    }
                     tracing::debug!(
                         "RFC-HAL-176: Entered Capture mode for widget {:?}",
                         focused_id
@@ -3839,13 +3950,21 @@ impl EventRouter {
 
                 // RFC-HAL-176: In Capture mode, widget owns all keys.
                 // If widget didn't handle the key, no fallback navigation.
+                // EXCEPTION: Tab always proceeds to focus navigation regardless of Capture mode.
                 // (Escape is handled by app.rs engine action dispatch before reaching here.)
                 if domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture
                 {
-                    self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
-                    self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
-                    self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
-                    return;
+                    if key_code == KeyCode::Tab {
+                        // Release capture and fall through to Tab navigation
+                        domain_state.keyboard_mode =
+                            crate::core::event::KeyboardAuthorityMode::Navigation;
+                        self.notify_capture_leave(tree, domain_state);
+                    } else {
+                        self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+                        self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                        self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                        return;
+                    }
                 }
 
                 // Fallback logic: only reached if no focused widget or widget didn't handle key
