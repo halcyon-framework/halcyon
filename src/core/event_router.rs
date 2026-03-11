@@ -2196,14 +2196,17 @@ impl EventRouter {
     ) {
         // Check preconditions before consuming the memory
         let Some(last_focus) = domain_state.focus_manager.take_last_focus() else {
-            tracing::debug!("RFC-HAL-038 Stage 10: No focus to restore");
+            tracing::warn!(
+                "try_restore_focus: BAIL — no remembered focus (take_last_focus returned None)"
+            );
             return;
         };
 
         // Condition 1: No widget currently focused (don't overwrite user-triggered focus)
         if domain_state.focus_manager.focused().is_some() {
-            tracing::debug!(
-                "RFC-HAL-089 Stage 2: Restore skipped — user already focused another widget; dropping memory"
+            tracing::warn!(
+                "try_restore_focus: BAIL — another widget already focused; dropping memory for {:?}",
+                last_focus.0
             );
             // DO NOT re-store memory — user intent overrides memory
             return;
@@ -2211,8 +2214,9 @@ impl EventRouter {
 
         // Condition 2: No focus scope is active
         if domain_state.focus_manager.active_scope().is_some() {
-            tracing::debug!(
-                "RFC-HAL-089 Stage 3: Active focus scope blocks restore — dropping memory"
+            tracing::warn!(
+                "try_restore_focus: BAIL — active focus scope blocks restore for {:?}",
+                last_focus.0
             );
             // memory already consumed by take_last_focus(); do NOT restore it
             return;
@@ -2220,8 +2224,8 @@ impl EventRouter {
 
         // Condition 3: Widget must exist
         if !self.widget_exists(tree, last_focus) {
-            tracing::debug!(
-                "RFC-HAL-038 Stage 10: Restore failed - widget {:?} no longer exists",
+            tracing::warn!(
+                "try_restore_focus: BAIL — widget {:?} no longer exists in tree (tree rebuilt?)",
                 last_focus.0
             );
             return;
@@ -2229,8 +2233,8 @@ impl EventRouter {
 
         // Condition 4: Widget must be focusable
         if !self.is_widget_focusable(tree, last_focus) {
-            tracing::debug!(
-                "RFC-HAL-038 Stage 10: Restore failed - widget {:?} no longer focusable",
+            tracing::warn!(
+                "try_restore_focus: BAIL — widget {:?} exists but no longer focusable",
                 last_focus.0
             );
             return;
@@ -2238,8 +2242,8 @@ impl EventRouter {
 
         // All conditions passed - restore focus
         self.request_focus_for_widget(tree, last_focus, domain_state);
-        tracing::debug!(
-            "RFC-HAL-038 Stage 10: Restored focus to widget {:?}",
+        tracing::warn!(
+            "try_restore_focus: SUCCESS — restored focus to widget {:?}",
             last_focus.0
         );
     }

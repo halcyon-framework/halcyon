@@ -1016,7 +1016,7 @@ impl Widget for DatePickerWidget {
                     _ => false,
                 }
             }
-            Event::Text(te) if self.focused => {
+            Event::Text(te) if self.in_capture => {
                 if te.text.len() != 1 {
                     return false;
                 }
