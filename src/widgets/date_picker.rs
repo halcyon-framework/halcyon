@@ -21,8 +21,8 @@ use crate::utils::id::WidgetInternalId;
 // Geometry Constants
 // ============================================================================
 
-const DATEPICKER_W: f32 = 252.0;
-const DATEPICKER_H: f32 = 236.0;
+pub const DATEPICKER_W: f32 = 252.0;
+pub const DATEPICKER_H: f32 = 236.0;
 const HEADER_H: f32 = 32.0;
 const CELL_W: f32 = 36.0;
 const CELL_H: f32 = 30.0;

@@ -23,6 +23,7 @@ pub mod combo_box;
 pub mod container;
 pub mod context_menu;
 pub mod date_picker;
+pub mod date_picker_field;
 pub mod dialog;
 pub mod disclosure_indicator;
 pub mod divider;
@@ -86,3 +87,6 @@ pub use breadcrumbs::{Breadcrumbs, CrumbId};
 
 // RFC-HAL-226: TooltipSurface (Overlay-Only, Non-Action)
 pub use tooltip_surface::TooltipSurface;
+
+// RFC-HAL-238: DatePickerField (Trigger + Anchored Popup)
+pub use date_picker_field::DatePickerField;

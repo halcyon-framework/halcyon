@@ -10,13 +10,14 @@ use halcyon::prelude::*;
 use halcyon::widgets::date_picker::{
     DateMark, DateMarkKind, DatePickerWidget, DatePolicy, PolicyHighlight,
 };
+use halcyon::widgets::date_picker_field::DatePickerField;
 
 fn main() {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    let app = App::new(AppConfig::new("DatePicker Demo").with_size(1060.0, 400.0));
+    let app = App::new(AppConfig::new("DatePicker Demo").with_size(1340.0, 400.0));
     app.run(DatePickerDemoScreen::new());
 }
 
@@ -27,6 +28,7 @@ struct DatePickerDemoScreen {
     sel1: Option<DateValue>,
     sel2: Option<DateValue>,
     sel3: Option<DateValue>,
+    sel4: Option<DateValue>,
 }
 
 impl DatePickerDemoScreen {
@@ -38,6 +40,7 @@ impl DatePickerDemoScreen {
             sel1: None,
             sel2: None,
             sel3: None,
+            sel4: None,
         }
     }
 }
@@ -201,6 +204,52 @@ impl Screen for DatePickerDemoScreen {
         cx.tree
             .add_child(policy_col, Box::new(Label::new(&label_text_3)), None, 2);
 
+        // =====================================================================
+        // DatePickerField (popup)
+        // =====================================================================
+        let field_col = cx.tree.add_child(
+            main_row,
+            Box::new(Flex::column().with_spacing(8.0)),
+            None,
+            3,
+        );
+
+        cx.tree.add_child(
+            field_col,
+            Box::new(Label::new("DatePickerField (popup)")),
+            None,
+            0,
+        );
+
+        fn day_of_week_field(y: i32, m: u8, d: u8) -> u8 {
+            let t: [u8; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+            let y = if m < 3 { y - 1 } else { y };
+            ((y + y / 4 - y / 100 + y / 400 + t[(m as usize) - 1] as i32 + d as i32).rem_euclid(7))
+                as u8
+        }
+
+        let field_policy = DatePolicy::new().with_highlight(|date| {
+            let dow = day_of_week_field(date.year, date.month, date.day);
+            if dow == 0 || dow == 6 {
+                return Some(PolicyHighlight::Custom(Color::from_hex(0xC0392B)));
+            }
+            None
+        });
+
+        let field = DatePickerField::new()
+            .with_today(today)
+            .with_policy(field_policy)
+            .with_placeholder("Select a date...")
+            .with_binding("picker_4", writer.clone());
+        cx.tree.add_child(field_col, Box::new(field), None, 1);
+
+        let label_text_4 = match self.sel4 {
+            Some(d) => d.to_iso8601(),
+            None => "(none)".to_string(),
+        };
+        cx.tree
+            .add_child(field_col, Box::new(Label::new(&label_text_4)), None, 2);
+
         &mut self.placeholder
     }
 
@@ -212,11 +261,13 @@ impl Screen for DatePickerDemoScreen {
         let mut new_1: Option<String> = None;
         let mut new_2: Option<String> = None;
         let mut new_3: Option<String> = None;
+        let mut new_4: Option<String> = None;
 
         self.binder.bind(cx, |b| {
             new_1 = b.text("picker_1").take();
             new_2 = b.text("picker_2").take();
             new_3 = b.text("picker_3").take();
+            new_4 = b.text("picker_4").take();
         });
 
         if let Some(val) = new_1 {
@@ -229,6 +280,10 @@ impl Screen for DatePickerDemoScreen {
         }
         if let Some(val) = new_3 {
             self.sel3 = DateValue::from_iso8601(&val);
+            self.needs_rebuild = true;
+        }
+        if let Some(val) = new_4 {
+            self.sel4 = DateValue::from_iso8601(&val);
             self.needs_rebuild = true;
         }
     }
