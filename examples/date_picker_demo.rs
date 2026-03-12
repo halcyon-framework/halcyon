@@ -8,7 +8,7 @@ use halcyon::model::date_value::DateValue;
 use halcyon::model::form_binder::FormBinder;
 use halcyon::prelude::*;
 use halcyon::widgets::date_picker::{
-    DateMark, DateMarkKind, DatePickerWidget, DatePolicy, PolicyHighlight,
+    DateMark, DateMarkKind, DatePickerState, DatePickerWidget, DatePolicy, PolicyHighlight,
 };
 use halcyon::widgets::date_picker_field::DatePickerField;
 
@@ -234,8 +234,10 @@ impl Screen for DatePickerDemoScreen {
             None
         });
 
+        let field_initial_state = DatePickerState::new(self.sel4, None, None);
         let field = DatePickerField::new()
             .with_today(today)
+            .with_state(field_initial_state)
             .with_policy(field_policy)
             .with_placeholder("Select a date...")
             .with_binding("picker_4", writer.clone());

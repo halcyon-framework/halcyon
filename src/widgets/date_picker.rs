@@ -413,6 +413,7 @@ pub struct DatePickerWidget {
     policy: Option<DatePolicy>,
     last_cursor: Option<DateValue>,
     embedded: bool,
+    paint_text_layer: u32,
 }
 
 impl DatePickerWidget {
@@ -450,6 +451,7 @@ impl DatePickerWidget {
             policy: None,
             last_cursor: None,
             embedded: false,
+            paint_text_layer: 0,
         }
     }
 
@@ -481,6 +483,11 @@ impl DatePickerWidget {
 
     pub fn with_embedded(mut self, embedded: bool) -> Self {
         self.embedded = embedded;
+        self.paint_text_layer = if embedded {
+            crate::core::paint::LAYER_OVERLAY + 2
+        } else {
+            0
+        };
         self
     }
 
@@ -702,10 +709,19 @@ impl Widget for DatePickerWidget {
             let theme = cx.theme;
             let font_size = theme.typography.font_size;
 
-            // Background gradient
-            let grad_top = theme.colors.surfaces.level2.lighten(0.03);
-            let grad_bottom = theme.colors.surfaces.level2;
-            cx.paint_vertical_gradient(rect, CELL_RADIUS, grad_top, grad_bottom, 2, cx.scene_key);
+            // Background gradient — skip when embedded (paint_overlay provides the background blocker)
+            if !self.embedded {
+                let grad_top = theme.colors.surfaces.level2.lighten(0.03);
+                let grad_bottom = theme.colors.surfaces.level2;
+                cx.paint_vertical_gradient(
+                    rect,
+                    CELL_RADIUS,
+                    grad_top,
+                    grad_bottom,
+                    2,
+                    cx.scene_key,
+                );
+            }
 
             if !self.embedded {
                 // Outer border — color/width changes when focused
@@ -760,12 +776,14 @@ impl Widget for DatePickerWidget {
                     theme.typography.baseline_offset,
                 );
             let header_text_y = header_baseline_y - metrics.ascent;
-            cx.text_engine.draw(
+            cx.scene.push_text_with_backgrounds(
                 &header_run,
                 header_text_x,
                 header_text_y,
                 theme.colors.typography.primary,
-                cx.scene,
+                vec![],
+                self.paint_text_layer,
+                None,
             );
 
             // Prev year arrow "«"
@@ -780,29 +798,57 @@ impl Widget for DatePickerWidget {
             let py_run = cx.text_engine.shape("\u{00AB}", font_size);
             let py_x =
                 rect.x + self.prev_year_rect.x + (self.prev_year_rect.width - py_run.width) * 0.5;
-            cx.text_engine
-                .draw(&py_run, py_x, header_text_y, arrow_color(0), cx.scene);
+            cx.scene.push_text_with_backgrounds(
+                &py_run,
+                py_x,
+                header_text_y,
+                arrow_color(0),
+                vec![],
+                self.paint_text_layer,
+                None,
+            );
 
             // Prev month arrow "<"
             let pm_run = cx.text_engine.shape("\u{2039}", font_size);
             let pm_x =
                 rect.x + self.prev_month_rect.x + (self.prev_month_rect.width - pm_run.width) * 0.5;
-            cx.text_engine
-                .draw(&pm_run, pm_x, header_text_y, arrow_color(1), cx.scene);
+            cx.scene.push_text_with_backgrounds(
+                &pm_run,
+                pm_x,
+                header_text_y,
+                arrow_color(1),
+                vec![],
+                self.paint_text_layer,
+                None,
+            );
 
             // Next month arrow ">"
             let nm_run = cx.text_engine.shape("\u{203A}", font_size);
             let nm_x =
                 rect.x + self.next_month_rect.x + (self.next_month_rect.width - nm_run.width) * 0.5;
-            cx.text_engine
-                .draw(&nm_run, nm_x, header_text_y, arrow_color(2), cx.scene);
+            cx.scene.push_text_with_backgrounds(
+                &nm_run,
+                nm_x,
+                header_text_y,
+                arrow_color(2),
+                vec![],
+                self.paint_text_layer,
+                None,
+            );
 
             // Next year arrow "»"
             let ny_run = cx.text_engine.shape("\u{00BB}", font_size);
             let ny_x =
                 rect.x + self.next_year_rect.x + (self.next_year_rect.width - ny_run.width) * 0.5;
-            cx.text_engine
-                .draw(&ny_run, ny_x, header_text_y, arrow_color(3), cx.scene);
+            cx.scene.push_text_with_backgrounds(
+                &ny_run,
+                ny_x,
+                header_text_y,
+                arrow_color(3),
+                vec![],
+                self.paint_text_layer,
+                None,
+            );
 
             // Digit typeahead ghost indicator
             if let Some((d, _)) = self.digit_buffer {
@@ -812,12 +858,14 @@ impl Widget for DatePickerWidget {
                     - ARROW_W * 2.0
                     - run.width
                     - 4.0;
-                cx.text_engine.draw(
+                cx.scene.push_text_with_backgrounds(
                     &run,
                     ghost_x,
                     header_text_y,
                     theme.colors.typography.muted,
-                    cx.scene,
+                    vec![],
+                    self.paint_text_layer,
+                    None,
                 );
             }
 
@@ -832,12 +880,14 @@ impl Widget for DatePickerWidget {
                 let ghost_y = header_text_y + metrics.ascent + metrics.descent + 1.0
                     - ghost_metrics.ascent
                     + ghost_line_h * 0.5;
-                cx.text_engine.draw(
+                cx.scene.push_text_with_backgrounds(
                     &run,
                     ghost_x,
                     ghost_y,
                     theme.colors.typography.muted,
-                    cx.scene,
+                    vec![],
+                    self.paint_text_layer,
+                    None,
                 );
             }
 
@@ -857,12 +907,14 @@ impl Widget for DatePickerWidget {
             for (col, label) in labels.iter().enumerate() {
                 let run = cx.text_engine.shape(label, font_size);
                 let cx_pos = rect.x + col as f32 * CELL_W + (CELL_W - run.width) * 0.5;
-                cx.text_engine.draw(
+                cx.scene.push_text_with_backgrounds(
                     &run,
                     cx_pos,
                     dow_text_y,
                     theme.colors.typography.muted,
-                    cx.scene,
+                    vec![],
+                    self.paint_text_layer,
+                    None,
                 );
             }
 
@@ -939,12 +991,14 @@ impl Widget for DatePickerWidget {
                                 theme.typography.baseline_offset,
                             );
                         let ty = cell_baseline - metrics.ascent;
-                        cx.text_engine.draw(
+                        cx.scene.push_text_with_backgrounds(
                             &run,
                             tx,
                             ty,
                             theme.colors.typography.muted.with_alpha(0.4),
-                            cx.scene,
+                            vec![],
+                            self.paint_text_layer,
+                            None,
                         );
                         continue;
                     }
@@ -968,7 +1022,9 @@ impl Widget for DatePickerWidget {
                     );
 
                     // Tint mark: behind fills, only if not selected
-                    if !is_selected {
+                    // When embedded: deferred into TextBackgroundSpan below.
+                    // When standalone: render as geometry.
+                    if !self.embedded && !is_selected {
                         let custom_tint_color = match policy_highlight {
                             Some(PolicyHighlight::Custom(c)) => Some(c.with_alpha(0.18)),
                             _ => None,
@@ -994,46 +1050,57 @@ impl Widget for DatePickerWidget {
                         }
                     }
 
-                    if is_selected {
-                        // Selected: accent primary fill
-                        cx.scene.push_rounded_rect(
-                            fill_rect,
-                            theme.colors.accents.primary,
-                            RoundedCorners::uniform(CELL_RADIUS),
-                            3,
-                            None,
-                        );
-                    } else if is_cursor && !is_disabled {
-                        // Keyboard cursor: secondary accent at 40% alpha
-                        let cursor_color = theme.colors.borders.focus.with_alpha(0.4);
-                        cx.scene.push_rounded_rect(
-                            fill_rect,
-                            cursor_color,
-                            RoundedCorners::uniform(CELL_RADIUS),
-                            3,
-                            None,
-                        );
-                    } else if is_hovered && !is_disabled {
-                        // Hovered: list row_hover
-                        cx.scene.push_rounded_rect(
-                            fill_rect,
-                            theme.colors.list.row_hover,
-                            RoundedCorners::uniform(CELL_RADIUS),
-                            3,
-                            None,
-                        );
+                    if !self.embedded {
+                        if is_selected {
+                            cx.scene.push_rounded_rect(
+                                fill_rect,
+                                theme.colors.accents.primary,
+                                RoundedCorners::uniform(CELL_RADIUS),
+                                3,
+                                None,
+                            );
+                        } else if is_cursor && !is_disabled {
+                            let cursor_color = theme.colors.borders.focus.with_alpha(0.4);
+                            cx.scene.push_rounded_rect(
+                                fill_rect,
+                                cursor_color,
+                                RoundedCorners::uniform(CELL_RADIUS),
+                                3,
+                                None,
+                            );
+                        } else if is_hovered && !is_disabled {
+                            cx.scene.push_rounded_rect(
+                                fill_rect,
+                                theme.colors.list.row_hover,
+                                RoundedCorners::uniform(CELL_RADIUS),
+                                3,
+                                None,
+                            );
+                        }
                     }
 
-                    // Today ring: 1px border in focus color
+                    // Today ring
                     if is_today {
-                        cx.scene.push_border_rounded_rect(
-                            fill_rect,
-                            theme.colors.borders.focus,
-                            1.0,
-                            RoundedCorners::uniform(CELL_RADIUS),
-                            4,
-                            None,
-                        );
+                        if self.embedded {
+                            // Overlay geometry — renders after text pass, visible over blocker.
+                            cx.scene.push_border_rounded_rect(
+                                fill_rect,
+                                theme.colors.borders.focus,
+                                1.0,
+                                RoundedCorners::uniform(CELL_RADIUS),
+                                crate::core::paint::LAYER_OVERLAY + 1,
+                                None,
+                            );
+                        } else {
+                            cx.scene.push_border_rounded_rect(
+                                fill_rect,
+                                theme.colors.borders.focus,
+                                1.0,
+                                RoundedCorners::uniform(CELL_RADIUS),
+                                4,
+                                None,
+                            );
+                        }
                     }
 
                     // Text
@@ -1056,32 +1123,125 @@ impl Widget for DatePickerWidget {
                             theme.typography.baseline_offset,
                         );
                     let ty = cell_baseline - metrics.ascent;
-                    cx.text_engine.draw(&run, tx, ty, text_color, cx.scene);
 
-                    // Dot mark: small dot below day number
-                    if let Some(d) = cell_date {
-                        let has_dot = self
-                            .marked_dates
-                            .iter()
-                            .any(|m| m.date == d && m.kind == DateMarkKind::Dot)
-                            || matches!(policy_highlight, Some(PolicyHighlight::Dot));
-                        if has_dot {
-                            let dot_size = 3.0;
-                            let dot_x = cell_rect.x + (CELL_W - dot_size) * 0.5;
-                            let dot_y = cell_rect.y + cell_rect.height - 3.0 - dot_size;
-                            let dot_rect = RectF::new(dot_x, dot_y, dot_size, dot_size);
-                            let dot_color = if is_selected {
-                                theme.colors.typography.inverse
-                            } else {
-                                theme.colors.accents.primary
+                    // When embedded: attach fill as TextBackgroundSpan so it renders
+                    // in the text pass (after the background blocker at LAYER_OVERLAY+1,
+                    // but before glyphs at the same z level).
+                    let cell_backgrounds = if self.embedded {
+                        use crate::core::paint::TextBackgroundSpan;
+                        let mut spans: Vec<TextBackgroundSpan> = Vec::new();
+
+                        // Tint (lowest priority — behind fill)
+                        if !is_selected {
+                            let custom_tint_color = match policy_highlight {
+                                Some(PolicyHighlight::Custom(c)) => Some(c.with_alpha(0.18)),
+                                _ => None,
                             };
-                            cx.scene.push_rounded_rect(
-                                dot_rect,
-                                dot_color,
-                                RoundedCorners::uniform(1.5),
-                                5,
-                                None,
-                            );
+                            let tint_color = if has_tint {
+                                Some(custom_tint_color.unwrap_or_else(|| {
+                                    theme.colors.accents.primary.with_alpha(0.12)
+                                }))
+                            } else {
+                                custom_tint_color
+                            };
+                            if let Some(c) = tint_color {
+                                spans.push(TextBackgroundSpan {
+                                    x_offset: fill_rect.x - tx,
+                                    y_offset: fill_rect.y - ty,
+                                    width: fill_rect.width,
+                                    height: fill_rect.height,
+                                    color: c,
+                                });
+                            }
+                        }
+
+                        // Cell fill (selected / cursor / hover)
+                        let fill_color = if is_selected {
+                            Some(theme.colors.accents.primary)
+                        } else if is_cursor && !is_disabled {
+                            Some(theme.colors.borders.focus.with_alpha(0.4))
+                        } else if is_hovered && !is_disabled {
+                            Some(theme.colors.list.row_hover)
+                        } else {
+                            None
+                        };
+                        if let Some(c) = fill_color {
+                            spans.push(TextBackgroundSpan {
+                                x_offset: fill_rect.x - tx,
+                                y_offset: fill_rect.y - ty,
+                                width: fill_rect.width,
+                                height: fill_rect.height,
+                                color: c,
+                            });
+                        }
+
+                        // Dot mark as background span (bottom of cell)
+                        if let Some(d) = cell_date {
+                            let has_dot = self
+                                .marked_dates
+                                .iter()
+                                .any(|m| m.date == d && m.kind == DateMarkKind::Dot)
+                                || matches!(policy_highlight, Some(PolicyHighlight::Dot));
+                            if has_dot {
+                                let dot_size = 3.0;
+                                let dot_x = cell_rect.x + (CELL_W - dot_size) * 0.5;
+                                let dot_y = cell_rect.y + cell_rect.height - 3.0 - dot_size;
+                                let dot_color = if is_selected {
+                                    theme.colors.typography.inverse
+                                } else {
+                                    theme.colors.accents.primary
+                                };
+                                spans.push(TextBackgroundSpan {
+                                    x_offset: dot_x - tx,
+                                    y_offset: dot_y - ty,
+                                    width: dot_size,
+                                    height: dot_size,
+                                    color: dot_color,
+                                });
+                            }
+                        }
+
+                        spans
+                    } else {
+                        vec![]
+                    };
+
+                    cx.scene.push_text_with_backgrounds(
+                        &run,
+                        tx,
+                        ty,
+                        text_color,
+                        cell_backgrounds,
+                        self.paint_text_layer,
+                        None,
+                    );
+
+                    // Dot mark — standalone mode only (embedded handled in cell_backgrounds above)
+                    if !self.embedded {
+                        if let Some(d) = cell_date {
+                            let has_dot = self
+                                .marked_dates
+                                .iter()
+                                .any(|m| m.date == d && m.kind == DateMarkKind::Dot)
+                                || matches!(policy_highlight, Some(PolicyHighlight::Dot));
+                            if has_dot {
+                                let dot_size = 3.0;
+                                let dot_x = cell_rect.x + (CELL_W - dot_size) * 0.5;
+                                let dot_y = cell_rect.y + cell_rect.height - 3.0 - dot_size;
+                                let dot_rect = RectF::new(dot_x, dot_y, dot_size, dot_size);
+                                let dot_color = if is_selected {
+                                    theme.colors.typography.inverse
+                                } else {
+                                    theme.colors.accents.primary
+                                };
+                                cx.scene.push_rounded_rect(
+                                    dot_rect,
+                                    dot_color,
+                                    RoundedCorners::uniform(1.5),
+                                    5,
+                                    None,
+                                );
+                            }
                         }
                     }
                 }
