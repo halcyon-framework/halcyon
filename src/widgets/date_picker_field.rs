@@ -294,6 +294,18 @@ impl Widget for DatePickerField {
             widget_id: tree_widget_id,
         });
 
+        // Popup border (push_border_rect at LAYER_OVERLAY — same pattern as MenuSurface).
+        {
+            use crate::core::paint::LAYER_OVERLAY;
+            cx.scene.push_border_rect(
+                popup_rect,
+                cx.theme.colors.borders.default,
+                1.0,
+                LAYER_OVERLAY,
+                None,
+            );
+        }
+
         // Background blocker: covers z=0 text from siblings painted after paint_overlay.
         // TextBackgroundSpan at LAYER_OVERLAY + 1 renders in text pass after z=0 content
         // (occluding it) but before picker text at LAYER_OVERLAY + 2.
@@ -462,10 +474,18 @@ impl Widget for DatePickerField {
                 }
                 false
             }
-            Event::Text(_) if self.popup_open => {
+            Event::Text(te) if self.popup_open => {
                 let consumed = self.picker.handle_event(cx, event, EventPhase::Target);
                 self.picker.state_mut().take_changed(); // drain, do not close
                 consumed
+            }
+            Event::Text(te) if !self.popup_open => {
+                if te.text == "i" && !te.modifiers.ctrl && !te.modifiers.alt && !te.modifiers.meta {
+                    self.popup_open = true;
+                    cx.request_keyboard_capture();
+                    return true;
+                }
+                false
             }
             _ => false,
         }
@@ -494,6 +514,7 @@ impl Widget for DatePickerField {
     }
 
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
+        self.popup_open = true;
         self.picker.on_capture_enter(cx);
     }
 
