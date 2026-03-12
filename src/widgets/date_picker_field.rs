@@ -35,7 +35,7 @@ impl DatePickerField {
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
-            picker: DatePickerWidget::new(None, None, None, 0),
+            picker: DatePickerWidget::new(None, None, None, 0).with_embedded(true),
             popup_open: false,
             focused: false,
             hovered: false,
@@ -119,12 +119,15 @@ impl Widget for DatePickerField {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         self.cached_trigger_rect.set(rect);
 
-        let label = self
-            .picker
-            .state()
-            .selected()
-            .map(|d| d.to_iso8601())
-            .unwrap_or_else(|| self.placeholder.clone());
+        let label = if self.popup_open {
+            String::new()
+        } else {
+            self.picker
+                .state()
+                .selected()
+                .map(|d| d.to_iso8601())
+                .unwrap_or_else(|| self.placeholder.clone())
+        };
 
         paint_trigger_chrome(
             cx,
@@ -231,13 +234,11 @@ impl Widget for DatePickerField {
                                     &Event::Pointer(translated),
                                     EventPhase::Target,
                                 );
-                                // Check if picker committed a selection
-                                if self.picker.state_mut().take_changed().is_some() {
-                                    self.popup_open = false;
-                                }
+                                // Drain dirty flag but do NOT close popup on click
+                                self.picker.state_mut().take_changed();
                                 return consumed;
                             } else {
-                                // Outside popup — dismiss
+                                // Outside popup — dismiss (backdrop click)
                                 self.popup_open = false;
                                 return true;
                             }
@@ -262,20 +263,27 @@ impl Widget for DatePickerField {
                     _ => false,
                 }
             }
-            Event::Key(ke) if ke.is_down => {
-                if ke.key_code == KeyCode::Escape && self.popup_open {
+            Event::Key(ke) if ke.is_down && self.popup_open => {
+                if ke.key_code == KeyCode::Escape {
                     self.popup_open = false;
                     cx.release_keyboard_capture();
                     return true;
                 }
-                if self.popup_open {
+                if ke.key_code == KeyCode::Enter {
+                    // If year-jump buffer is active, forward to picker (partial commit).
+                    // Otherwise treat Enter as field commit — close popup.
                     let consumed = self.picker.handle_event(cx, event, EventPhase::Target);
-                    // Check if picker committed a selection
-                    if self.picker.state_mut().take_changed().is_some() {
+                    self.picker.state_mut().take_changed(); // drain
+                    if !self.picker.is_year_jump_active() {
                         self.popup_open = false;
+                        cx.release_keyboard_capture();
                     }
-                    return consumed;
+                    return consumed || true;
                 }
+                // All other keys: forward to picker
+                self.picker.handle_event(cx, event, EventPhase::Target)
+            }
+            Event::Key(ke) if ke.is_down => {
                 if ke.key_code == KeyCode::Enter || ke.key_code == KeyCode::Space {
                     self.popup_open = true;
                     cx.request_keyboard_capture();
@@ -285,9 +293,7 @@ impl Widget for DatePickerField {
             }
             Event::Text(_) if self.popup_open => {
                 let consumed = self.picker.handle_event(cx, event, EventPhase::Target);
-                if self.picker.state_mut().take_changed().is_some() {
-                    self.popup_open = false;
-                }
+                self.picker.state_mut().take_changed(); // drain, do not close
                 consumed
             }
             _ => false,
@@ -313,7 +319,6 @@ impl Widget for DatePickerField {
 
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
-        self.popup_open = false;
         self.picker.on_blur(cx);
     }
 
@@ -322,6 +327,7 @@ impl Widget for DatePickerField {
     }
 
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
+        self.popup_open = false;
         self.picker.on_capture_leave(cx);
     }
 

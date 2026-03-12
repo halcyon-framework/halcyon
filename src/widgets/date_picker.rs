@@ -412,6 +412,7 @@ pub struct DatePickerWidget {
     year_jump_buffer: Option<String>,
     policy: Option<DatePolicy>,
     last_cursor: Option<DateValue>,
+    embedded: bool,
 }
 
 impl DatePickerWidget {
@@ -448,6 +449,7 @@ impl DatePickerWidget {
             year_jump_buffer: None,
             policy: None,
             last_cursor: None,
+            embedded: false,
         }
     }
 
@@ -475,6 +477,15 @@ impl DatePickerWidget {
     pub fn with_policy(mut self, policy: DatePolicy) -> Self {
         self.policy = Some(policy);
         self
+    }
+
+    pub fn with_embedded(mut self, embedded: bool) -> Self {
+        self.embedded = embedded;
+        self
+    }
+
+    pub fn is_year_jump_active(&self) -> bool {
+        self.year_jump_buffer.is_some()
     }
 
     fn set_cursor(&mut self, date: DateValue) {
@@ -696,36 +707,38 @@ impl Widget for DatePickerWidget {
             let grad_bottom = theme.colors.surfaces.level2;
             cx.paint_vertical_gradient(rect, CELL_RADIUS, grad_top, grad_bottom, 2, cx.scene_key);
 
-            // Outer border — color/width changes when focused
-            let (border_color, border_width) = if self.focused {
-                (theme.colors.borders.focus, 2.0)
-            } else {
-                (theme.colors.borders.default, 1.0)
-            };
-            cx.scene.push_border_rounded_rect(
-                rect,
-                border_color,
-                border_width,
-                RoundedCorners::uniform(CELL_RADIUS),
-                2,
-                None,
-            );
-
-            // Focus ring — Capture mode only
-            let focus_alpha = self.focus_t.get();
-            if self.in_capture && focus_alpha > 0.001 {
-                let fr = &theme.focus_ring;
-                cx.scene.push_shadow(
+            if !self.embedded {
+                // Outer border — color/width changes when focused
+                let (border_color, border_width) = if self.focused {
+                    (theme.colors.borders.focus, 2.0)
+                } else {
+                    (theme.colors.borders.default, 1.0)
+                };
+                cx.scene.push_border_rounded_rect(
                     rect,
-                    CELL_RADIUS,
-                    crate::core::paint::ShadowMode::Ring,
-                    (0.0, 0.0),
-                    fr.spread + 0.5,
-                    0.4,
-                    fr.capture_color.with_alpha(0.85 * focus_alpha),
-                    LAYER_FOCUS,
+                    border_color,
+                    border_width,
+                    RoundedCorners::uniform(CELL_RADIUS),
+                    2,
                     None,
                 );
+
+                // Focus ring — Capture mode only
+                let focus_alpha = self.focus_t.get();
+                if self.in_capture && focus_alpha > 0.001 {
+                    let fr = &theme.focus_ring;
+                    cx.scene.push_shadow(
+                        rect,
+                        CELL_RADIUS,
+                        crate::core::paint::ShadowMode::Ring,
+                        (0.0, 0.0),
+                        fr.spread + 0.5,
+                        0.4,
+                        fr.capture_color.with_alpha(0.85 * focus_alpha),
+                        LAYER_FOCUS,
+                        None,
+                    );
+                }
             }
 
             // ================================================================
@@ -1103,7 +1116,9 @@ impl Widget for DatePickerWidget {
                             return false;
                         }
 
-                        cx.request_keyboard_capture();
+                        if !self.embedded {
+                            cx.request_keyboard_capture();
+                        }
 
                         // Check arrow buttons first
                         if let Some(arrow) = self.hit_test_arrow(lx, ly) {
