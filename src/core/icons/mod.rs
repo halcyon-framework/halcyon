@@ -195,11 +195,44 @@ fn def_folder_open() -> IconDefinition {
         )
 }
 
+fn def_calendar() -> IconDefinition {
+    use crate::core::icon::LayerRole;
+    // Calendar: rounded-rect body, top bar, two hang-tabs, three dot grid.
+    IconBuilder::new(24.0)
+        // Layer 0 (Shadow): calendar body outline/frame
+        .layer(LayerRole::Shadow)
+        .rounded_rect(3.0, 5.0, 18.0, 16.0, 1.5)
+        // Layer 1 (Base): body fill (inner area)
+        .layer(LayerRole::Base)
+        .rounded_rect(4.0, 6.0, 16.0, 14.0, 1.0)
+        // Layer 2 (Highlight): top header bar
+        .layer(LayerRole::Highlight)
+        .rect(4.0, 6.0, 16.0, 5.0)
+        // Layer 3 (Outline): hang tabs (two small rects straddling the top edge)
+        .layer(LayerRole::Outline)
+        .rect(8.0, 3.0, 2.0, 4.0)
+        .rect(14.0, 3.0, 2.0, 4.0)
+        // Layer 4 (Shadow): 6 dots in a 3x2 grid representing days
+        .layer(LayerRole::Shadow)
+        .rect(7.0, 13.0, 2.0, 2.0)
+        .rect(11.0, 13.0, 2.0, 2.0)
+        .rect(15.0, 13.0, 2.0, 2.0)
+        .rect(7.0, 17.0, 2.0, 2.0)
+        .rect(11.0, 17.0, 2.0, 2.0)
+        .rect(15.0, 17.0, 2.0, 2.0)
+        .build(
+            IconId::CALENDAR,
+            "calendar",
+            IconRole::Entity,
+            IconRenderMode::Fill,
+        )
+}
+
 // ============================================================================
 // Registry
 // ============================================================================
 
-/// Construct the built-in icon registry containing all 13 core icons.
+/// Construct the built-in icon registry containing all 14 core icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
     let defs: &'static [IconDefinition] = Box::leak(Box::new([
@@ -216,6 +249,7 @@ pub fn builtin_registry() -> IconRegistry {
         def_folder(),
         def_file(),
         def_folder_open(),
+        def_calendar(),
     ]));
     IconRegistry::new(defs)
 }

@@ -4,9 +4,11 @@
 use std::cell::Cell;
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
+use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::LAYER_CONTENT;
+use crate::core::paint::RoundedCorners;
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::date_value::DateValue;
@@ -14,9 +16,6 @@ use crate::model::form_binder::ChangeWriter;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::date_picker::{
     DATEPICKER_H, DATEPICKER_W, DateMark, DatePickerState, DatePickerWidget, DatePolicy,
-};
-use crate::widgets::trigger_chrome::{
-    TriggerChromeAdornments, TriggerChromeFlags, paint_trigger_chrome,
 };
 
 const TRIGGER_HEIGHT: f32 = 30.0;
@@ -160,7 +159,28 @@ impl Widget for DatePickerField {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         self.cached_trigger_rect.set(rect);
+        let t = cx.theme;
+        let radius = t.geometry.combo_box.radius;
 
+        // Border color: focus when popup open, default otherwise
+        let border_color = if self.focused {
+            t.colors.borders.focus
+        } else {
+            t.colors.borders.default
+        };
+
+        // Background + border — same DecorationStack pattern as ComboBox
+        let stack = DecorationStack::background(t.colors.surfaces.content, radius)
+            .with_border(BorderStyle::new(t.borders.b1, border_color, radius));
+        let deco_state = DecorationState {
+            focused: false,
+            focus_t: 0.0,
+            hover_t: 0.0,
+            draw_hover: false,
+        };
+        stack.paint(cx.scene, rect, deco_state, 0);
+
+        // Label
         let label = if self.popup_open {
             String::new()
         } else {
@@ -170,34 +190,55 @@ impl Widget for DatePickerField {
                 .map(|d| d.to_iso8601())
                 .unwrap_or_else(|| self.placeholder.clone())
         };
-
-        paint_trigger_chrome(
-            cx,
-            rect,
-            &label,
-            &TriggerChromeFlags {
-                enabled: true,
-                hovered: self.hovered,
-                pressed: false,
-                focused: self.focused,
-                open: self.popup_open,
-            },
-            &TriggerChromeAdornments { caret: true },
-        );
-
-        // Icon placeholder: small rounded rect on the right side of trigger
-        let icon_size = 12.0;
-        let icon_margin = 8.0;
-        let caret_space = 20.0; // leave room for caret
-        let icon_x = rect.x + rect.width - icon_margin - caret_space - icon_size;
-        let icon_y = rect.y + (rect.height - icon_size) * 0.5;
-        let icon_rect = RectF::new(icon_x, icon_y, icon_size, icon_size);
-        cx.scene.push_rect(
-            icon_rect,
-            cx.theme.colors.typography.muted,
-            LAYER_CONTENT + 1,
+        let font_size = t.typography.font_size;
+        let padding_x = t.list_geom.padding_x;
+        let label_run = cx.text_engine.shape(&label, font_size);
+        let label_x = rect.x + padding_x;
+        let label_y = rect.y + (rect.height - label_run.height) / 2.0;
+        let label_color = if self.picker.state().selected().is_some() && !self.popup_open {
+            t.colors.list.text
+        } else {
+            t.colors.typography.muted
+        };
+        cx.scene.push_text_with_backgrounds(
+            &label_run,
+            label_x,
+            label_y,
+            label_color,
+            vec![],
+            crate::core::paint::LAYER_CONTENT + 1,
             None,
         );
+
+        // Caret
+        let caret_run = cx.text_engine.shape("\u{25BE}", font_size);
+        let caret_x = rect.x + rect.width - padding_x - caret_run.width;
+        let caret_y = rect.y + (rect.height - caret_run.height) / 2.0;
+        cx.scene.push_text_with_backgrounds(
+            &caret_run,
+            caret_x,
+            caret_y,
+            t.colors.typography.secondary,
+            vec![],
+            crate::core::paint::LAYER_CONTENT + 1,
+            None,
+        );
+
+        // Calendar icon — left of caret
+        let icon_size = 14.0;
+        let icon_margin = 6.0;
+        let icon_x = caret_x - icon_margin - icon_size;
+        let icon_y = rect.y + (rect.height - icon_size) / 2.0;
+        if let Some(def) = cx.icon_registry.get(IconId::CALENDAR) {
+            cx.scene.push_icon(
+                def,
+                icon_x,
+                icon_y,
+                icon_size,
+                t.colors.typography.secondary,
+                crate::core::paint::LAYER_CONTENT + 1,
+            );
+        }
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
