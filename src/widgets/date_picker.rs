@@ -1156,12 +1156,13 @@ impl Widget for DatePickerWidget {
                         }
 
                         // Cell fill (selected / cursor / hover)
+                        // Hover uses focus tint — row_hover is too close to level2 blocker bg.
                         let fill_color = if is_selected {
                             Some(theme.colors.accents.primary)
                         } else if is_cursor && !is_disabled {
                             Some(theme.colors.borders.focus.with_alpha(0.4))
                         } else if is_hovered && !is_disabled {
-                            Some(theme.colors.list.row_hover)
+                            Some(theme.colors.borders.focus.with_alpha(0.15))
                         } else {
                             None
                         };
