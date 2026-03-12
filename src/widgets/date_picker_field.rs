@@ -210,24 +210,50 @@ impl Widget for DatePickerField {
             None,
         );
 
-        // Caret
-        let caret_run = cx.text_engine.shape("\u{25BE}", font_size);
-        let caret_x = rect.x + rect.width - padding_x - caret_run.width;
-        let caret_y = rect.y + (rect.height - caret_run.height) / 2.0;
-        cx.scene.push_text_with_backgrounds(
-            &caret_run,
-            caret_x,
-            caret_y,
-            t.colors.typography.secondary,
-            vec![],
-            crate::core::paint::LAYER_CONTENT + 1,
-            None,
-        );
+        // Affordance indicator — same bar pattern as ComboBox
+        let aw = t.geometry.combo_box.affordance_width;
+        let aff_rect = RectF::new(rect.x + rect.width - aw, rect.y, aw, rect.height);
+        let indicator_color = t.colors.typography.primary;
+        let bar_width = (aw * 0.45).round();
+        let bar_height = 1.5;
+        let bar_x = aff_rect.x + (aff_rect.width - bar_width) / 2.0;
+        let bar_radius = crate::core::paint::RoundedCorners::uniform(0.5);
 
-        // Calendar icon — left of caret
+        if self.popup_open {
+            // Open: single bar
+            let bar_y = aff_rect.y + (aff_rect.height - bar_height) / 2.0;
+            cx.scene.push_rounded_rect(
+                RectF::new(bar_x, bar_y, bar_width, bar_height),
+                indicator_color,
+                bar_radius,
+                crate::core::paint::LAYER_CONTENT,
+                None,
+            );
+        } else {
+            // Closed: two bars
+            let gap = 3.0;
+            let total_h = bar_height * 2.0 + gap;
+            let top_y = aff_rect.y + (aff_rect.height - total_h) / 2.0;
+            cx.scene.push_rounded_rect(
+                RectF::new(bar_x, top_y, bar_width, bar_height),
+                indicator_color,
+                bar_radius,
+                crate::core::paint::LAYER_CONTENT,
+                None,
+            );
+            cx.scene.push_rounded_rect(
+                RectF::new(bar_x, top_y + bar_height + gap, bar_width, bar_height),
+                indicator_color,
+                bar_radius,
+                crate::core::paint::LAYER_CONTENT,
+                None,
+            );
+        }
+
+        // Calendar icon — left of affordance zone
         let icon_size = 14.0;
         let icon_margin = 6.0;
-        let icon_x = caret_x - icon_margin - icon_size;
+        let icon_x = aff_rect.x - icon_margin - icon_size;
         let icon_y = rect.y + (rect.height - icon_size) / 2.0;
         if let Some(def) = cx.icon_registry.get(IconId::CALENDAR) {
             cx.scene.push_icon(
