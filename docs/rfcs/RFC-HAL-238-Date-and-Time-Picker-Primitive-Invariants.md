@@ -11,7 +11,7 @@
 **Depends on:**
 - RFC-HAL-002 (Constitution & Architectural Invariants) — §3.11 No Interpretive Intent Resolution; §4.11 Explicit Commit Authority
 - RFC-HAL-001 (Core Architecture)
-- RFC-HAL-199 (Popup, ComboBox, and Anchored Selection Controls) — Popup overlay infrastructure
+- RFC-HAL-199 (Popup, ComboBox, and Anchored Selection Controls) — ComboBox pattern reference
 - RFC-HAL-207 (Application-Layer Value Binding & UI Boundary Law)
 - RFC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
 - RFC-HAL-093A (Interactive Element States & Micro-Feedback)
@@ -46,11 +46,16 @@ It specifies:
 
 - Gregorian calendar date selection (year, month, day)
 - Inline mode: calendar embedded directly in parent layout
-- Popup mode: calendar as an overlay anchored to a trigger widget, using the RFC-HAL-199 Popup primitive
+- Popup mode: calendar as an overlay anchored to a trigger widget, using the RFC-HAL-236 overlay mechanism
 - Min/max date constraints (disabled days)
 - Month and year navigation within the calendar view
 - Full keyboard navigation within the calendar grid
 - FormBinder value binding via text emission
+- Predicate-based date annotation and disable policy (DatePolicy)
+- Static date marks with Dot and Tint visual kinds (DateMark)
+- Embedded mode for use inside popup field composite (DatePickerField)
+- YYYYMM keyboard jump navigation
+- Vim-style navigation keys in Capture mode
 
 ## 2.2 Explicitly Out of Scope
 
@@ -115,8 +120,6 @@ pub struct DatePickerState {
     max_date: Option<DateValue>,
     /// Dirty flag: true when selected changed since last take_changed().
     dirty: bool,
-    /// Popup mode open/close state. Always false in inline mode.
-    popup_open: bool,
 }
 ```
 
@@ -273,6 +276,85 @@ Min/max constraints restrict which days are selectable, not which months are nav
 
 The widget must not silently select the nearest valid date when the user interacts with a disabled day. The interaction is a no-op. Per RFC-HAL-002 §3.11, the widget must not infer intent.
 
+## 5.4 Date Policy
+
+`DatePolicy` is a predicate-based annotation and disable system. It supplements `min_date`/`max_date` with arbitrary rule logic.
+
+```rust
+pub struct DatePolicy {
+    /// Returns a visual highlight for the given date, or None.
+    pub highlight: Option<Box<dyn Fn(DateValue) -> Option<PolicyHighlight> + Send + Sync>>,
+    /// Returns true if the given date should be treated as disabled.
+    /// OR'd with min_date/max_date constraints.
+    pub disabled: Option<Box<dyn Fn(DateValue) -> bool + Send + Sync>>,
+}
+
+pub enum PolicyHighlight {
+    Dot,            // Small dot below day number
+    Tint,           // Subtle accent tint behind cell
+    Custom(Color),  // Caller-specified background tint
+}
+```
+
+### INV-238-POLICY-1: Policy Is Additive
+
+`DatePolicy.disabled` is OR'd with the existing `min_date`/`max_date` constraint. A date disabled by policy is as disabled as one outside the date range.
+
+### INV-238-POLICY-2: Policy Closures Are Pure
+
+Policy closures must not mutate external state. They are called per-cell during paint. They receive a `DateValue` and return a value type. They must not capture mutable references.
+
+### INV-238-POLICY-3: Policy Does Not Override Commit
+
+A date disabled by `DatePolicy.disabled` cannot be committed, consistent with INV-238-STATE-6.
+
+## 5.5 Date Marks
+
+`DateMark` is a static annotation for specific dates. Unlike `DatePolicy`, marks are a `Vec` provided at construction — suitable for known event dates (holidays, deadlines, etc.).
+
+```rust
+pub struct DateMark {
+    pub date: DateValue,
+    pub kind: DateMarkKind,
+}
+
+pub enum DateMarkKind {
+    Dot,   // Small dot below day number
+    Tint,  // Subtle background tint
+}
+```
+
+Marks from `DateMark` and highlights from `DatePolicy` are merged additively. A date may have both.
+
+## 5.6 Extended Keyboard Navigation (Capture Mode)
+
+In Capture mode (active after `i`, `Enter`, or pointer click when focused), the following additional keys apply:
+
+| Key / Text | Action |
+|---|---|
+| `i` | Open popup (field) or enter Capture mode (inline) |
+| `h` | `kbd_cursor` −1 day (vim left) |
+| `j` | `kbd_cursor` +7 days (vim down) |
+| `k` | `kbd_cursor` −7 days (vim up) |
+| `l` | `kbd_cursor` +1 day (vim right) |
+| `t` | Jump cursor to today |
+| `g` + 4–6 digits | YYYYMM jump — type `g` then 4-digit year (optional 2-digit month) to navigate view |
+| Ctrl+H / Ctrl+← | `prev_month()` |
+| Ctrl+L / Ctrl+→ | `next_month()` |
+| `0`–`9` (one or two digits, within 600ms) | Jump cursor to day number in current month |
+
+### INV-238-KBD-6: Vim Keys Are Text Events in Capture Mode
+
+Vim navigation keys (`h`, `j`, `k`, `l`, `t`, `g`) are processed as `Event::Text` events, not `Event::Key` events. They are only active in Capture mode. They do not conflict with arrow key navigation.
+
+### INV-238-KBD-7: YYYYMM Jump Is Progressive
+
+The `g` key initiates a year-jump buffer. Subsequent digit characters fill the buffer. After 4 digits the year is captured; after 6 digits (YYYYMM) the view jumps immediately. Enter commits a partial 4-digit buffer (year only). Any non-digit key cancels the buffer without navigating.
+
+### INV-238-KBD-8: Digit Navigation Uses Two-Digit Window
+
+Single-digit input sets the cursor to that day (if valid) and starts a 600ms window. A second digit within that window combines into a two-digit day number. If the combined number is valid, it is committed as the cursor position and the buffer is cleared.
+
 ---
 
 # 6. Commit Model
@@ -323,17 +405,25 @@ Inline DatePicker reports a fixed preferred size from `layout()`. It does not fi
 
 The calendar does not shift or reflow surrounding layout. It is a leaf-sized widget occupying a fixed rect.
 
-## 7.2 Popup Mode
+## 7.2 Popup Mode — DatePickerField
 
-Popup mode uses the **RFC-HAL-199 Popup primitive** (§4 — Popup/Overlay Infrastructure). The calendar is rendered as a transient overlay anchored to a trigger widget.
+Popup mode is implemented by `DatePickerField`, a composite widget that owns an embedded `DatePickerWidget` and manages a trigger surface + anchored popup overlay.
 
-### INV-238-POPUP-1: RFC-199 Popup Primitive
+The popup mechanism uses `paint_overlay` + `OverlayHitRegion` per RFC-HAL-236 (Overlay Layer Composition and Hit-Test Authority), not the RFC-HAL-199 Popup primitive.
 
-The popup calendar is instantiated via the RFC-HAL-199 Popup system. It inherits all RFC-HAL-199 popup invariants: anchor-derived position (INV-POPUP-ANCHOR-1), always renders above anchor (INV-POPUP-ZORDER-1), dismissible (INV-POPUP-DISMISS-1), and captures focus while open (INV-POPUP-FOCUS-1).
+### INV-238-POPUP-1: RFC-236 Overlay Mechanism
+
+`DatePickerField` registers two `OverlayHitRegion` entries in `paint_overlay`:
+1. A full-window backdrop (registered first, hit-tested last) — catches outside clicks for dismissal.
+2. The popup calendar rect (registered second, hit-tested first) — routes pointer and move events to the field.
 
 ### INV-238-POPUP-2: Anchor Sources
 
-The popup anchor is the trigger widget's layout rect. Default placement is below the trigger. If screen overflow exists below, placement flips to above. Auto placement is viewport-aware per RFC-HAL-199 §4.3.
+The popup anchor is the trigger widget's layout rect. Default placement is below the trigger. If screen overflow exists below and space exists above, placement flips to above. Auto placement is viewport-aware via the `PopupPlacement::Auto` variant, which requires `with_window_height()` to be set.
+
+```rust
+pub enum PopupPlacement { Below, Above, Auto }
+```
 
 ### INV-238-POPUP-3: Dismissal Without Commit
 
@@ -341,15 +431,22 @@ Outside-click dismissal and Escape dismissal close the popup without modifying `
 
 ### INV-238-POPUP-4: Not a Modal Screen
 
-Popup mode does not use `nav_open_modal` or any navigation stack push. The calendar popup is an overlay widget, not a screen. Screen-level modality is a separate mechanism (RFC-HAL-137B).
+Popup mode does not use `nav_open_modal` or any navigation stack push. The calendar popup is an overlay widget, not a screen.
 
-### INV-238-POPUP-5: Focus Return
+### INV-238-POPUP-5: Focus and Capture
 
-When the popup closes by any means, focus returns to the trigger widget. Per RFC-HAL-199 INV-POPUP-FOCUS-1.
+`DatePickerField` calls `cx.request_keyboard_capture()` when the popup opens. Keyboard events are forwarded to the embedded `DatePickerWidget` while the popup is open. `on_capture_leave` closes the popup.
 
 ### INV-238-POPUP-6: Popup Open State Is Widget-Internal
 
-`popup_open` lives in `DatePickerState`. It is not observable from `AppState`. The calling screen does not poll or own popup visibility. The screen observes only committed values via FormBinder.
+`popup_open` lives in `DatePickerField`. It is not in `DatePickerState` or `AppState`. The calling screen does not observe popup visibility. The screen observes only committed values via FormBinder.
+
+### INV-238-POPUP-7: Embedded Mode
+
+The owned `DatePickerWidget` instance is created with `.with_embedded(true)`. In embedded mode:
+- The calendar background gradient is suppressed (the field provides it via background blocker).
+- All cell fills and text renders use `TextBackgroundSpan` at `LAYER_OVERLAY + 2` (text pass), above the background blocker at `LAYER_OVERLAY + 1`.
+- The border and focus ring are suppressed; the popup border is rendered by `DatePickerField::paint_overlay`.
 
 ## 7.3 Paint Pipeline Compliance
 
@@ -405,7 +502,7 @@ When multiple states apply to a single cell, priority order is (highest first):
 
 | Phase | DatePicker behavior |
 |---|---|
-| Phase 2 — Deferred Mutations | FormBinder value transfer; popup open/close commands applied |
+| Phase 2 — Deferred Mutations | FormBinder value transfer applied |
 | Phase 3 — Rebuild | Widget rebuilt from model state snapshot |
 | Phase 4 — Layout | Grid cell rects computed, cached. Preferred size returned. |
 | Phase 5 — Scene Build | Calendar painted from cached rects; no state mutation |
@@ -415,9 +512,9 @@ When multiple states apply to a single cell, priority order is (highest first):
 
 `commit_day()`, `prev_month()`, `next_month()`, `move_kbd_cursor()` — all state-mutating operations — are called only from `handle_event()`. They are never called from `layout()` or `paint()`.
 
-### INV-238-PHASE-2: Popup Open/Close in Phase 2
+### INV-238-PHASE-2: Popup Open/Close Is Immediate
 
-Popup open and close are deferred mutations. A pointer click on the trigger widget enqueues an open command. The popup opens at the Phase 2 boundary. Immediate mid-event popup manipulation is forbidden.
+Popup open and close are immediate widget state mutations in `handle_event`. They are not deferred to Phase 2. `popup_open` is toggled directly in pointer and keyboard handlers.
 
 ---
 
@@ -490,23 +587,30 @@ FormBinder is the canonical pattern, but not mandatory. A calling screen may pol
 | INV-238-COMMIT-4 | Committing the already-selected date does not set dirty |
 | INV-238-INLINE-1 | Inline mode has fixed preferred size |
 | INV-238-INLINE-2 | Inline mode does not shift surrounding layout |
-| INV-238-POPUP-1 | Popup mode uses the RFC-HAL-199 Popup primitive |
+| INV-238-POPUP-1 | Popup mode uses RFC-HAL-236 overlay mechanism |
 | INV-238-POPUP-2 | Popup anchors to trigger widget rect; flips on screen overflow |
 | INV-238-POPUP-3 | Outside-click and Escape dismiss without commit |
 | INV-238-POPUP-4 | Popup mode is not a nav_open_modal screen |
-| INV-238-POPUP-5 | Focus returns to trigger widget on popup close |
+| INV-238-POPUP-5 | Keyboard capture forwards events to embedded picker; on_capture_leave closes popup |
 | INV-238-POPUP-6 | Popup open state is widget-internal; not in AppState |
+| INV-238-POPUP-7 | Embedded picker mode suppresses gradient, border, focus ring |
 | INV-238-PAINT-1 | All fills use TextBackgroundSpan (INV-BG-FILL compliance) |
 | INV-238-PAINT-2 | paint() and paint_overlay() are pure |
 | INV-238-PAINT-3 | No hardcoded colors; all from theme tokens |
 | INV-238-PAINT-4 | Calendar background uses gradient pipeline |
 | INV-238-PAINT-5 | Cell rects computed in layout(), read in paint() |
 | INV-238-PHASE-1 | No state mutation in layout() or paint() |
-| INV-238-PHASE-2 | Popup open/close is a deferred mutation (Phase 2) |
+| INV-238-PHASE-2 | Popup open/close is immediate in handle_event; not a deferred mutation |
 | INV-238-BIND-1 | Value emitted exactly once per commit |
 | INV-238-BIND-2 | Application consumes value in flush_pending_actions |
 | INV-238-BIND-3 | Binding is widget → application only |
 | INV-238-BIND-4 | FormBinder is canonical but not required |
+| INV-238-POLICY-1 | DatePolicy.disabled is OR'd with min/max constraints |
+| INV-238-POLICY-2 | Policy closures are pure; no external state mutation |
+| INV-238-POLICY-3 | Policy-disabled dates cannot be committed |
+| INV-238-KBD-6 | Vim keys are Text events in Capture mode only |
+| INV-238-KBD-7 | YYYYMM jump is progressive; Enter commits partial year |
+| INV-238-KBD-8 | Digit navigation uses two-digit 600ms window |
 
 ---
 
@@ -523,6 +627,7 @@ The following are permanently forbidden. No RFC-238 amendment may lift these wit
 - Popup open/close mutating `selected` (INV-238-POPUP-3)
 - OS-level modal popup behavior (INV-238-POPUP-4)
 - Sharing `DatePickerState` across widget instances (INV-238-STATE-3)
+- Popup open/close treated as a deferred Phase-2 mutation — popup state is immediate widget state
 
 ---
 
@@ -531,10 +636,10 @@ The following are permanently forbidden. No RFC-238 amendment may lift these wit
 | File | Role |
 |---|---|
 | `src/model/date_value.rs` | `DateValue` — value type, validation, ordering |
-| `src/widgets/date_picker.rs` | `DatePickerWidget` (inline) + `DatePickerState` |
-| `src/widgets/date_picker_popup.rs` | Popup mode wrapper — RFC-HAL-199 Popup integration |
-| `src/widgets/mod.rs` | `pub mod date_picker` |
-| `examples/date_picker_demo.rs` | Reference demo — inline and popup modes |
+| `src/widgets/date_picker.rs` | `DatePickerWidget` (inline + embedded) + `DatePickerState` + `DatePolicy` + `DateMark` |
+| `src/widgets/date_picker_field.rs` | `DatePickerField` — trigger + anchored popup overlay |
+| `src/widgets/mod.rs` | `pub mod date_picker`, `pub mod date_picker_field` |
+| `examples/date_picker_demo.rs` | Reference demo — inline and popup (field) modes |
 
 ---
 
