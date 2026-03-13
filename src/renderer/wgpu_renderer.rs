@@ -4065,6 +4065,11 @@ impl WgpuRenderer {
                             batch.vertex_range.start += global_image_vertex_offset;
                             batch.index_range.start += global_image_index_offset;
                         }
+                        // These pipelines use dedicated GPU buffers indexed from 0.
+                        // Do NOT add any offset — their batch ranges are already correct.
+                        crate::renderer::batcher::PipelineId::Shadow => {}
+                        crate::renderer::batcher::PipelineId::Gradient => {}
+                        crate::renderer::batcher::PipelineId::ColorPickerSv => {}
                         _ => {
                             batch.vertex_range.start += global_vertex_offset;
                             batch.index_range.start += global_index_offset;

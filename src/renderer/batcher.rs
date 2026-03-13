@@ -2052,6 +2052,8 @@ impl Batcher {
         let mut shadow_index_offset: u32 = 0;
         let mut gradient_vertex_offset: u32 = 0;
         let mut gradient_index_offset: u32 = 0;
+        let mut color_picker_sv_vertex_offset: u32 = 0;
+        let mut color_picker_sv_index_offset: u32 = 0;
 
         for prim in &self.primitives {
             // Check if we can extend the current batch
@@ -2073,6 +2075,9 @@ impl Batcher {
                     PipelineId::Image => (image_vertex_offset, image_index_offset),
                     PipelineId::Shadow => (shadow_vertex_offset, shadow_index_offset),
                     PipelineId::Gradient => (gradient_vertex_offset, gradient_index_offset),
+                    PipelineId::ColorPickerSv => {
+                        (color_picker_sv_vertex_offset, color_picker_sv_index_offset)
+                    }
                     _ => (rect_vertex_offset, rect_index_offset),
                 };
                 current_batch = Some(BatchBuilder::new(
@@ -2100,6 +2105,10 @@ impl Batcher {
                     PipelineId::Gradient => {
                         gradient_vertex_offset += v_count;
                         gradient_index_offset += i_count;
+                    }
+                    PipelineId::ColorPickerSv => {
+                        color_picker_sv_vertex_offset += v_count;
+                        color_picker_sv_index_offset += i_count;
                     }
                     _ => {
                         rect_vertex_offset += v_count;
