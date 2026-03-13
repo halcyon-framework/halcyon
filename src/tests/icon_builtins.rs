@@ -5,7 +5,7 @@ use std::collections::HashSet;
 #[test]
 fn test_builtin_registry_count() {
     let registry = builtin_registry();
-    assert_eq!(registry.len(), 13);
+    assert_eq!(registry.len(), 14);
 }
 
 #[test]
