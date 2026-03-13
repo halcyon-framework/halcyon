@@ -2922,6 +2922,7 @@ impl WgpuRenderer {
     /// ColorPickerSv primitives in the given primitive list.
     fn build_color_picker_sv_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
+        scale_factor: f32,
     ) -> (
         Vec<ColorPickerSvVertex>,
         Vec<u32>,
@@ -2935,6 +2936,9 @@ impl WgpuRenderer {
             std::collections::HashMap::new();
         let mut param_slot: u32 = 0;
 
+        let sx = scale_factor;
+        let sy = scale_factor;
+
         for prim in primitives {
             if let PrimitiveData::ColorPickerSv { rect, hue, radius } = &prim.data {
                 let hue_bits = hue.to_bits() as u64;
@@ -2942,10 +2946,10 @@ impl WgpuRenderer {
                     let slot = param_slot;
                     param_slot += 1;
                     let params = ColorPickerSvParamsUniform {
-                        rect_origin: [rect.x, rect.y],
-                        rect_size: [rect.width, rect.height],
+                        rect_origin: [rect.x * sx, rect.y * sy],
+                        rect_size: [rect.width * sx, rect.height * sy],
                         hue: *hue,
-                        corner_radius: *radius,
+                        corner_radius: *radius * sx,
                         _pad: [0.0; 2],
                     };
                     (slot, params)
@@ -2954,16 +2958,16 @@ impl WgpuRenderer {
                 let base = vertices.len() as u32;
                 vertices.extend_from_slice(&[
                     ColorPickerSvVertex {
-                        position: [rect.x, rect.y],
+                        position: [rect.x * sx, rect.y * sy],
                     },
                     ColorPickerSvVertex {
-                        position: [rect.x + rect.width, rect.y],
+                        position: [(rect.x + rect.width) * sx, rect.y * sy],
                     },
                     ColorPickerSvVertex {
-                        position: [rect.x + rect.width, rect.y + rect.height],
+                        position: [(rect.x + rect.width) * sx, (rect.y + rect.height) * sy],
                     },
                     ColorPickerSvVertex {
-                        position: [rect.x, rect.y + rect.height],
+                        position: [rect.x * sx, (rect.y + rect.height) * sy],
                     },
                 ]);
                 indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
@@ -4163,7 +4167,10 @@ impl WgpuRenderer {
 
                 // RFC-HAL-272: Build and accumulate color picker SV vertices for this surface
                 let (surf_cp_sv_verts, surf_cp_sv_idxs, surf_cp_sv_params) =
-                    Self::build_color_picker_sv_buffers_from_surface_primitives(&scene.primitives);
+                    Self::build_color_picker_sv_buffers_from_surface_primitives(
+                        &scene.primitives,
+                        scale_factor,
+                    );
                 let color_picker_sv_params_offsets =
                     self.upload_color_picker_sv_params(&surf_cp_sv_params);
                 if !surf_cp_sv_verts.is_empty() {

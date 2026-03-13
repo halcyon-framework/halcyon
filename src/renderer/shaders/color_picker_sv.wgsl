@@ -4,12 +4,13 @@
 // Fragment: UV → HSV(hue, s=u, v=1-v) → RGB.
 
 // ---- Group 0: rect globals ----
-struct RectGlobals {
-    viewport_size: vec2<f32>,
-    scale_factor:  f32,
-    _pad:          f32,
+struct Globals {
+    view_proj:    mat4x4<f32>,
+    surface_size: vec2<f32>,
+    time_seconds: f32,
+    flags:        u32,
 }
-@group(0) @binding(0) var<uniform> globals: RectGlobals;
+@group(0) @binding(0) var<uniform> globals: Globals;
 
 // ---- Group 1: per-instance params (dynamic offset) ----
 struct ColorPickerSvParams {
@@ -34,8 +35,8 @@ struct VertexOutput {
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    let ndc_x =  2.0 * in.position.x / globals.viewport_size.x - 1.0;
-    let ndc_y = -2.0 * in.position.y / globals.viewport_size.y + 1.0;
+    let ndc_x =  2.0 * in.position.x / globals.surface_size.x - 1.0;
+    let ndc_y = -2.0 * in.position.y / globals.surface_size.y + 1.0;
     out.clip_position = vec4<f32>(ndc_x, ndc_y, 0.0, 1.0);
     out.world_pos = in.position;
     return out;
