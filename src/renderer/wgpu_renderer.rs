@@ -63,6 +63,8 @@ const SHADOW_SHADER_SRC: &str = include_str!("shaders/shadow.wgsl");
 
 /// RFC-R-012-v2: Gradient shader source.
 const GRADIENT_SHADER_SRC: &str = include_str!("shaders/gradient.wgsl");
+/// RFC-HAL-272: ColorPicker SV shader source.
+const COLOR_PICKER_SV_SHADER_SRC: &str = include_str!("shaders/color_picker_sv.wgsl");
 
 /// RFC-R-013-v2: Maximum number of unique shadow param sets per frame.
 /// Each takes one aligned slot (256 bytes) in the shadow params buffer.
@@ -327,6 +329,18 @@ struct GradientParamsUniform {
     stops: [GradientStopUniform; 8],
 }
 
+/// RFC-HAL-272: Per-instance uniform for the color-picker SV pipeline.
+/// Size: 32 bytes (8 × f32). Aligned slot: 256 bytes.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ColorPickerSvParamsUniform {
+    rect_origin: [f32; 2],
+    rect_size: [f32; 2],
+    hue: f32,
+    corner_radius: f32,
+    _pad: [f32; 2],
+}
+
 /// RFC-R-012-v2: Maximum number of unique gradient param sets per frame.
 const MAX_GRADIENT_PARAMS_PER_FRAME: usize = 512;
 
@@ -334,6 +348,34 @@ const MAX_GRADIENT_PARAMS_PER_FRAME: usize = 512;
 /// GradientParamsUniform is 288 bytes. Next aligned boundary at 512 bytes
 /// (must be multiple of min_uniform_buffer_offset_alignment = 256).
 const GRADIENT_PARAMS_UNIFORM_ALIGNMENT: u64 = 512;
+
+/// RFC-HAL-272: Maximum number of unique color-picker SV param sets per frame.
+const MAX_COLOR_PICKER_SV_PARAMS_PER_FRAME: usize = 64;
+
+/// RFC-HAL-272: Aligned slot size for color-picker SV params buffer.
+/// ColorPickerSvParamsUniform is 32 bytes. Aligned to 256 bytes.
+const COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT: u64 = 256;
+
+/// RFC-HAL-272: Vertex type for the color-picker SV pipeline (position only).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct ColorPickerSvVertex {
+    position: [f32; 2],
+}
+
+impl ColorPickerSvVertex {
+    fn desc<'a>() -> wgpu::VertexBufferLayout<'a> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ColorPickerSvVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[wgpu::VertexAttribute {
+                offset: 0,
+                shader_location: 0,
+                format: wgpu::VertexFormat::Float32x2,
+            }],
+        }
+    }
+}
 
 // ============================================================================
 // RFC-HAL-029: Text Vertex imported from pipelines::text_pipeline
@@ -420,6 +462,14 @@ pub struct WgpuRenderer {
     gradient_index_buffer: Option<wgpu::Buffer>,
     gradient_vertex_capacity: u32,
     gradient_index_capacity: u32,
+    // RFC-HAL-272: ColorPicker SV pipeline
+    color_picker_sv_pipeline: wgpu::RenderPipeline,
+    color_picker_sv_params_buffer: wgpu::Buffer,
+    color_picker_sv_params_bind_group: wgpu::BindGroup,
+    color_picker_sv_vertex_buffer: Option<wgpu::Buffer>,
+    color_picker_sv_index_buffer: Option<wgpu::Buffer>,
+    color_picker_sv_vertex_capacity: u32,
+    color_picker_sv_index_capacity: u32,
     #[cfg(target_os = "macos")]
     text_engine: BackendTextEngine<CoreTextBackend>,
     #[cfg(target_os = "windows")]
@@ -981,6 +1031,37 @@ impl WgpuRenderer {
             }],
         });
 
+        // RFC-HAL-272: ColorPicker SV pipeline
+        let (color_picker_sv_pipeline, color_picker_sv_params_layout) =
+            Self::create_color_picker_sv_pipeline(&device, surface_format, &rect_globals_layout);
+
+        let color_picker_sv_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ColorPicker SV Params Buffer"),
+            size: MAX_COLOR_PICKER_SV_PARAMS_PER_FRAME as u64
+                * COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let color_picker_sv_params_bind_group =
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ColorPicker SV Params Bind Group"),
+                layout: &color_picker_sv_params_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &color_picker_sv_params_buffer,
+                        offset: 0,
+                        size: Some(
+                            std::num::NonZeroU64::new(
+                                std::mem::size_of::<ColorPickerSvParamsUniform>() as u64,
+                            )
+                            .unwrap(),
+                        ),
+                    }),
+                }],
+            });
+
         Self {
             instance,
             device,
@@ -1009,6 +1090,13 @@ impl WgpuRenderer {
             gradient_index_buffer: None,
             gradient_vertex_capacity: 0,
             gradient_index_capacity: 0,
+            color_picker_sv_pipeline,
+            color_picker_sv_params_buffer,
+            color_picker_sv_params_bind_group,
+            color_picker_sv_vertex_buffer: None,
+            color_picker_sv_index_buffer: None,
+            color_picker_sv_vertex_capacity: 0,
+            color_picker_sv_index_capacity: 0,
             text_engine,
             vertex_buffer: None,
             index_buffer: None,
@@ -1428,6 +1516,86 @@ impl WgpuRenderer {
         });
 
         (pipeline, gradient_params_layout)
+    }
+
+    fn create_color_picker_sv_pipeline(
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        rect_globals_layout: &wgpu::BindGroupLayout,
+    ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ColorPicker SV Shader"),
+            source: wgpu::ShaderSource::Wgsl(COLOR_PICKER_SV_SHADER_SRC.into()),
+        });
+
+        let params_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("ColorPicker SV Params Bind Group Layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: Some(
+                            std::num::NonZeroU64::new(
+                                std::mem::size_of::<ColorPickerSvParamsUniform>() as u64,
+                            )
+                            .unwrap(),
+                        ),
+                    },
+                    count: None,
+                }],
+            });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ColorPicker SV Pipeline Layout"),
+            bind_group_layouts: &[rect_globals_layout, &params_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ColorPicker SV Pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[ColorPickerSvVertex::desc()],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent::OVER,
+                        alpha: wgpu::BlendComponent::OVER,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview: None,
+            cache: None,
+        });
+
+        (pipeline, params_bind_group_layout)
     }
 
     /// RFC-HAL-263: Create a bind group for a specific image texture.
@@ -2750,6 +2918,130 @@ impl WgpuRenderer {
         offsets
     }
 
+    /// RFC-HAL-272: Build CPU-side vertex/index buffers and params map for all
+    /// ColorPickerSv primitives in the given primitive list.
+    fn build_color_picker_sv_buffers_from_surface_primitives(
+        primitives: &[crate::renderer::batcher::FlatPrimitive],
+    ) -> (
+        Vec<ColorPickerSvVertex>,
+        Vec<u32>,
+        std::collections::HashMap<u64, (u32, ColorPickerSvParamsUniform)>,
+    ) {
+        use crate::renderer::batcher::PrimitiveData;
+
+        let mut vertices: Vec<ColorPickerSvVertex> = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
+        let mut params_map: std::collections::HashMap<u64, (u32, ColorPickerSvParamsUniform)> =
+            std::collections::HashMap::new();
+        let mut param_slot: u32 = 0;
+
+        for prim in primitives {
+            if let PrimitiveData::ColorPickerSv { rect, hue, radius } = &prim.data {
+                let hue_bits = hue.to_bits() as u64;
+                params_map.entry(hue_bits).or_insert_with(|| {
+                    let slot = param_slot;
+                    param_slot += 1;
+                    let params = ColorPickerSvParamsUniform {
+                        rect_origin: [rect.x, rect.y],
+                        rect_size: [rect.width, rect.height],
+                        hue: *hue,
+                        corner_radius: *radius,
+                        _pad: [0.0; 2],
+                    };
+                    (slot, params)
+                });
+
+                let base = vertices.len() as u32;
+                vertices.extend_from_slice(&[
+                    ColorPickerSvVertex {
+                        position: [rect.x, rect.y],
+                    },
+                    ColorPickerSvVertex {
+                        position: [rect.x + rect.width, rect.y],
+                    },
+                    ColorPickerSvVertex {
+                        position: [rect.x + rect.width, rect.y + rect.height],
+                    },
+                    ColorPickerSvVertex {
+                        position: [rect.x, rect.y + rect.height],
+                    },
+                ]);
+                indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            }
+        }
+
+        (vertices, indices, params_map)
+    }
+
+    /// RFC-HAL-272: Upload ColorPickerSv vertex/index data to GPU, lazily reallocating.
+    fn update_color_picker_sv_gpu_buffers(
+        &mut self,
+        vertices: &[ColorPickerSvVertex],
+        indices: &[u32],
+    ) {
+        if vertices.is_empty() {
+            return;
+        }
+        let needed_verts = vertices.len() as u32;
+        let needed_idxs = indices.len() as u32;
+
+        if self.color_picker_sv_vertex_buffer.is_none()
+            || self.color_picker_sv_vertex_capacity < needed_verts
+        {
+            let cap = (needed_verts * 3 / 2).max(64);
+            self.color_picker_sv_vertex_buffer =
+                Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("ColorPicker SV Vertex Buffer"),
+                    size: cap as u64 * std::mem::size_of::<ColorPickerSvVertex>() as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            self.color_picker_sv_vertex_capacity = cap;
+        }
+        if self.color_picker_sv_index_buffer.is_none()
+            || self.color_picker_sv_index_capacity < needed_idxs
+        {
+            let cap = (needed_idxs * 3 / 2).max(64);
+            self.color_picker_sv_index_buffer =
+                Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("ColorPicker SV Index Buffer"),
+                    size: cap as u64 * std::mem::size_of::<u32>() as u64,
+                    usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            self.color_picker_sv_index_capacity = cap;
+        }
+        self.queue.write_buffer(
+            self.color_picker_sv_vertex_buffer.as_ref().unwrap(),
+            0,
+            bytemuck::cast_slice(vertices),
+        );
+        self.queue.write_buffer(
+            self.color_picker_sv_index_buffer.as_ref().unwrap(),
+            0,
+            bytemuck::cast_slice(indices),
+        );
+    }
+
+    /// RFC-HAL-272: Write ColorPickerSv params to the uniform buffer.
+    /// Returns hue_bits → dynamic_offset_bytes map for draw-time binding.
+    fn upload_color_picker_sv_params(
+        &self,
+        params_map: &std::collections::HashMap<u64, (u32, ColorPickerSvParamsUniform)>,
+    ) -> std::collections::HashMap<u64, u32> {
+        let mut offsets: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
+        for (hue_bits, (slot, params)) in params_map {
+            let byte_offset = *slot as u64 * COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT;
+            let mut padded = [0u8; COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT as usize];
+            let src = bytemuck::bytes_of(params);
+            padded[..src.len()].copy_from_slice(src);
+            self.queue
+                .write_buffer(&self.color_picker_sv_params_buffer, byte_offset, &padded);
+            offsets.insert(*hue_bits, byte_offset as u32);
+        }
+        offsets
+    }
+
     /// Convert text quad to NDC using physical coordinates.
     ///
     /// For text rendering, we need pixel-perfect alignment between atlas bitmaps
@@ -3864,6 +4156,15 @@ impl WgpuRenderer {
                 all_gradient_vertices.extend(surf_gradient_verts);
                 all_gradient_indices.extend(surf_gradient_idxs);
 
+                // RFC-HAL-272: Build and accumulate color picker SV vertices for this surface
+                let (surf_cp_sv_verts, surf_cp_sv_idxs, surf_cp_sv_params) =
+                    Self::build_color_picker_sv_buffers_from_surface_primitives(&scene.primitives);
+                let color_picker_sv_params_offsets =
+                    self.upload_color_picker_sv_params(&surf_cp_sv_params);
+                if !surf_cp_sv_verts.is_empty() {
+                    self.update_color_picker_sv_gpu_buffers(&surf_cp_sv_verts, &surf_cp_sv_idxs);
+                }
+
                 // Update global offsets for next surface
                 global_vertex_offset += scene.total_vertices;
                 global_index_offset += scene.total_indices;
@@ -3880,6 +4181,7 @@ impl WgpuRenderer {
                         rounded_clip_offsets,
                         shadow_params_offsets,
                         gradient_params_offsets,
+                        color_picker_sv_params_offsets,
                     },
                 );
             } else {
@@ -3903,6 +4205,7 @@ impl WgpuRenderer {
                         rounded_clip_offsets: HashMap::new(),
                         shadow_params_offsets: HashMap::new(),
                         gradient_params_offsets: HashMap::new(),
+                        color_picker_sv_params_offsets: HashMap::new(),
                     },
                 );
             }
@@ -4083,6 +4386,7 @@ impl WgpuRenderer {
                 PrimitiveData::Polyline { .. } => {}
                 PrimitiveData::Shadow { .. } => {} // RFC-R-013-v2: separate shadow buffers
                 PrimitiveData::GradientRect { .. } => {} // RFC-R-012-v2: separate gradient buffers
+                PrimitiveData::ColorPickerSv { .. } => {} // RFC-HAL-272: separate SV buffers
             }
         }
 
@@ -4356,6 +4660,7 @@ impl WgpuRenderer {
                 &surface_compiled.rounded_clip_offsets,
                 &surface_compiled.shadow_params_offsets,
                 &surface_compiled.gradient_params_offsets,
+                &surface_compiled.color_picker_sv_params_offsets,
                 surface_compiled.clear_color,
                 globals_offset,
                 path_clips_offset,
@@ -4412,6 +4717,7 @@ impl WgpuRenderer {
         rounded_clip_offsets: &std::collections::HashMap<u64, u32>,
         shadow_params_offsets: &std::collections::HashMap<u64, u32>,
         gradient_params_offsets: &std::collections::HashMap<u64, u32>,
+        color_picker_sv_params_offsets: &std::collections::HashMap<u64, u32>,
         clear_color: wgpu::Color,
         globals_offset: u32,
         path_clips_offset: u32,
@@ -4743,6 +5049,56 @@ impl WgpuRenderer {
                 }
             }
 
+            // RFC-HAL-272: ColorPicker SV dispatch (bg prepass)
+            if let (Some(vb), Some(ib)) = (
+                &self.color_picker_sv_vertex_buffer,
+                &self.color_picker_sv_index_buffer,
+            ) {
+                bg_pass.set_pipeline(&self.color_picker_sv_pipeline);
+                bg_pass.set_vertex_buffer(0, vb.slice(..));
+                bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches.iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::ColorPickerSv {
+                        continue;
+                    }
+
+                    let hue_bits = batch.key.texture_id.unwrap_or(0);
+                    let params_offset = color_picker_sv_params_offsets
+                        .get(&hue_bits)
+                        .copied()
+                        .unwrap_or(0);
+                    bg_pass.set_bind_group(
+                        1,
+                        &self.color_picker_sv_params_bind_group,
+                        &[params_offset],
+                    );
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    bg_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
             // Render path draws for this target
             #[cfg(debug_assertions)]
             debug_assert!(
@@ -5002,6 +5358,56 @@ impl WgpuRenderer {
                         .copied()
                         .unwrap_or(0);
                     main_pass.set_bind_group(1, &self.gradient_params_bind_group, &[params_offset]);
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    main_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // RFC-HAL-272: ColorPicker SV dispatch (main pass)
+            if let (Some(vb), Some(ib)) = (
+                &self.color_picker_sv_vertex_buffer,
+                &self.color_picker_sv_index_buffer,
+            ) {
+                main_pass.set_pipeline(&self.color_picker_sv_pipeline);
+                main_pass.set_vertex_buffer(0, vb.slice(..));
+                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches[..overlay_start].iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::ColorPickerSv {
+                        continue;
+                    }
+
+                    let hue_bits = batch.key.texture_id.unwrap_or(0);
+                    let params_offset = color_picker_sv_params_offsets
+                        .get(&hue_bits)
+                        .copied()
+                        .unwrap_or(0);
+                    main_pass.set_bind_group(
+                        1,
+                        &self.color_picker_sv_params_bind_group,
+                        &[params_offset],
+                    );
 
                     let clip_ref = if batch.clip_state.is_none() {
                         None
@@ -5428,6 +5834,56 @@ impl WgpuRenderer {
                     overlay_pass.set_bind_group(
                         1,
                         &self.gradient_params_bind_group,
+                        &[params_offset],
+                    );
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    overlay_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // RFC-HAL-272: ColorPicker SV dispatch (overlay pass)
+            if let (Some(vb), Some(ib)) = (
+                &self.color_picker_sv_vertex_buffer,
+                &self.color_picker_sv_index_buffer,
+            ) {
+                overlay_pass.set_pipeline(&self.color_picker_sv_pipeline);
+                overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                overlay_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches[overlay_start..].iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::ColorPickerSv {
+                        continue;
+                    }
+
+                    let hue_bits = batch.key.texture_id.unwrap_or(0);
+                    let params_offset = color_picker_sv_params_offsets
+                        .get(&hue_bits)
+                        .copied()
+                        .unwrap_or(0);
+                    overlay_pass.set_bind_group(
+                        1,
+                        &self.color_picker_sv_params_bind_group,
                         &[params_offset],
                     );
 

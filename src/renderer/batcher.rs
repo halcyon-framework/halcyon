@@ -253,7 +253,8 @@ pub enum PipelineId {
     /// RFC-R-013-v2: Analytical shadow pipeline
     Shadow = 7,
     /// RFC-R-012-v2: Gradient-filled rectangle pipeline
-    Gradient = 8,
+    Gradient = 8, // RFC-R-012-v2
+    ColorPickerSv = 9, // RFC-HAL-272
 }
 
 /// Key that determines batch compatibility
@@ -354,6 +355,17 @@ impl DrawBatchKey {
             PipelineId::Gradient,
             clip_hash,
             Some(gradient_params_hash),
+            z_layer,
+        )
+    }
+
+    /// RFC-HAL-272: Batch key for a color-picker SV square.
+    /// `hue_bits` is the IEEE 754 bit pattern of the hue float, used as params hash.
+    pub fn color_picker_sv(clip_hash: u64, hue_bits: u64, z_layer: ZIndex) -> Self {
+        Self::new(
+            PipelineId::ColorPickerSv,
+            clip_hash,
+            Some(hue_bits),
             z_layer,
         )
     }
@@ -539,6 +551,11 @@ pub enum PrimitiveData {
         radius: f32,
         params: GradientParamsData,
     },
+    /// RFC-HAL-272: Saturation/value square for the color picker.
+    /// `rect`   — bounding rect in logical pixels
+    /// `hue`    — hue in 0..1
+    /// `radius` — corner radius in logical pixels (0.0 = sharp)
+    ColorPickerSv { rect: RectF, hue: f32, radius: f32 },
 }
 
 /// RFC-R-012-v2: Gradient parameters for per-batch uniform binding.
@@ -2230,6 +2247,7 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
         PrimitiveData::Polyline { .. } => (0, 0), // TODO: Polyline geometry in Stage 2+
         PrimitiveData::Shadow { .. } => (4, 6), // One quad per shadow
         PrimitiveData::GradientRect { .. } => (4, 6), // One quad per gradient rect
+        PrimitiveData::ColorPickerSv { .. } => (4, 6), // RFC-HAL-272: One quad per SV square
     }
 }
 

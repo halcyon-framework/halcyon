@@ -190,6 +190,28 @@ pub struct DividerGeometry {
     pub thickness: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ColorPickerGeometry {
+    /// Width of the SV (saturation/value) square.
+    pub sv_size: f32,
+    /// Height of the hue strip.
+    pub hue_strip_height: f32,
+    /// Gap between SV square and hue strip.
+    pub strip_gap: f32,
+    /// Width of the hex input field inside the picker.
+    pub hex_field_width: f32,
+    /// Height of the trigger swatch rect (in ColorPickerField).
+    pub swatch_height: f32,
+    /// Width of the trigger swatch rect.
+    pub swatch_width: f32,
+    /// Corner radius for the SV square and hue strip.
+    pub radius: f32,
+    /// Corner radius for the trigger swatch.
+    pub swatch_radius: f32,
+    /// Padding inside the popup around picker contents.
+    pub popup_padding: f32,
+}
+
 /// Master geometry specification holding all widget geometries
 #[derive(Debug, Clone, Copy)]
 pub struct GeometrySpec {
@@ -206,6 +228,7 @@ pub struct GeometrySpec {
     pub busy_indicator: BusyIndicatorGeometry,
     pub spin_box: SpinBoxGeometry,
     pub divider: DividerGeometry,
+    pub color_picker: ColorPickerGeometry,
     // =========================================================================
     // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
     // =========================================================================
@@ -364,6 +387,17 @@ impl GeometrySpec {
                         label_gap: 6.0,
                     },
                     divider: DividerGeometry { thickness: 1.0 },
+                    color_picker: ColorPickerGeometry {
+                        sv_size: 180.0,
+                        hue_strip_height: 12.0,
+                        strip_gap: 6.0,
+                        hex_field_width: 80.0,
+                        swatch_height: 20.0,
+                        swatch_width: 32.0,
+                        radius: 2.0,
+                        swatch_radius: 2.0,
+                        popup_padding: 8.0,
+                    },
                     // EnterpriseGrid: tight but non-zero inset for visual finish
                     root_inset: 6.0,
                 }
@@ -450,6 +484,17 @@ impl GeometrySpec {
                         label_gap: 8.0,
                     },
                     divider: DividerGeometry { thickness: 1.0 },
+                    color_picker: ColorPickerGeometry {
+                        sv_size: 200.0,
+                        hue_strip_height: 14.0,
+                        strip_gap: 8.0,
+                        hex_field_width: 88.0,
+                        swatch_height: 24.0,
+                        swatch_width: 36.0,
+                        radius: 2.0,
+                        swatch_radius: 2.0,
+                        popup_padding: 10.0,
+                    },
                     // Regular: balanced desktop inset
                     root_inset: 8.0,
                 }
@@ -536,6 +581,17 @@ impl GeometrySpec {
                         label_gap: 8.0,
                     },
                     divider: DividerGeometry { thickness: 1.0 },
+                    color_picker: ColorPickerGeometry {
+                        sv_size: 220.0,
+                        hue_strip_height: 16.0,
+                        strip_gap: 10.0,
+                        hex_field_width: 96.0,
+                        swatch_height: 28.0,
+                        swatch_width: 40.0,
+                        radius: 3.0,
+                        swatch_radius: 3.0,
+                        popup_padding: 12.0,
+                    },
                     // Comfortable: relaxed touch-friendly inset
                     root_inset: 12.0,
                 }
