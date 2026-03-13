@@ -212,6 +212,21 @@ pub struct ColorPickerGeometry {
     pub popup_padding: f32,
 }
 
+/// SegmentedControl geometry values (RFC-HAL-274)
+#[derive(Debug, Clone, Copy)]
+pub struct SegmentedControlGeometry {
+    /// Height of the control.
+    pub height: f32,
+    /// Minimum segment width (content may expand it).
+    pub min_segment_width: f32,
+    /// Horizontal padding inside each segment.
+    pub padding_x: f32,
+    /// Corner radius for the outer bar.
+    pub radius: f32,
+    /// Width of separator lines between segments.
+    pub separator_width: f32,
+}
+
 /// Master geometry specification holding all widget geometries
 #[derive(Debug, Clone, Copy)]
 pub struct GeometrySpec {
@@ -229,6 +244,7 @@ pub struct GeometrySpec {
     pub spin_box: SpinBoxGeometry,
     pub divider: DividerGeometry,
     pub color_picker: ColorPickerGeometry,
+    pub segmented_control: SegmentedControlGeometry,
     // =========================================================================
     // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
     // =========================================================================
@@ -398,6 +414,13 @@ impl GeometrySpec {
                         swatch_radius: 2.0,
                         popup_padding: 8.0,
                     },
+                    segmented_control: SegmentedControlGeometry {
+                        height: 24.0,
+                        min_segment_width: 48.0,
+                        padding_x: 8.0,
+                        radius: 2.0,
+                        separator_width: 1.0,
+                    },
                     // EnterpriseGrid: tight but non-zero inset for visual finish
                     root_inset: 6.0,
                 }
@@ -495,6 +518,13 @@ impl GeometrySpec {
                         swatch_radius: 2.0,
                         popup_padding: 10.0,
                     },
+                    segmented_control: SegmentedControlGeometry {
+                        height: 28.0,
+                        min_segment_width: 56.0,
+                        padding_x: 10.0,
+                        radius: 2.0,
+                        separator_width: 1.0,
+                    },
                     // Regular: balanced desktop inset
                     root_inset: 8.0,
                 }
@@ -591,6 +621,13 @@ impl GeometrySpec {
                         radius: 3.0,
                         swatch_radius: 3.0,
                         popup_padding: 12.0,
+                    },
+                    segmented_control: SegmentedControlGeometry {
+                        height: 32.0,
+                        min_segment_width: 64.0,
+                        padding_x: 12.0,
+                        radius: 3.0,
+                        separator_width: 1.0,
                     },
                     // Comfortable: relaxed touch-friendly inset
                     root_inset: 12.0,
