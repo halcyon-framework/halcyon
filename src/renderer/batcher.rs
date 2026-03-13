@@ -1572,6 +1572,29 @@ impl Batcher {
         });
     }
 
+    /// RFC-HAL-272: Add a color picker SV area primitive.
+    pub fn add_color_picker_sv(
+        &mut self,
+        rect: RectF,
+        hue: f32,
+        radius: f32,
+        z_index: ZIndex,
+        scene_key: Option<crate::core::scene_identity::SceneNodeKey>,
+    ) {
+        let _ = scene_key;
+        let rect = self.apply_scroll_to_rect(rect);
+        let clip_hash = self.clip_state().hash;
+        let hue_bits = hue.to_bits() as u64;
+        let key = DrawBatchKey::color_picker_sv(clip_hash, hue_bits, z_index);
+        let order_key = self.next_order_key();
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::ColorPickerSv { rect, hue, radius },
+            clip_state: self.clip_state(),
+            order_key,
+        });
+    }
+
     /// RFC-R-004 Stage 13: Get or create a clip_id for the current clip state.
     ///
     /// - If no clip is active (ClipState::is_none()), returns 0 (fullscreen).
@@ -1915,6 +1938,10 @@ impl Batcher {
             // RFC-R-012-v2: Gradient pipeline
             SceneNode::GradientRect(node) => {
                 self.add_gradient_rect(node.rect, node.radius, &node.gradient, node.z_index);
+            }
+            // RFC-HAL-272: Color picker SV area
+            SceneNode::ColorPickerSv(node) => {
+                self.add_color_picker_sv(node.rect, node.hue, node.radius, node.z_index, node.key);
             }
         }
     }

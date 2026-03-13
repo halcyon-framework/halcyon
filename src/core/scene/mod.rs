@@ -493,6 +493,9 @@ pub enum SceneNode {
     // RFC-R-012-v2: Gradient pipeline
     /// Gradient-filled rectangle (linear or radial)
     GradientRect(GradientRectNode),
+    // RFC-HAL-272: Color picker SV area
+    /// Color picker saturation/value area (custom shader)
+    ColorPickerSv(ColorPickerSvNode),
 }
 
 // ============================================================================
@@ -522,6 +525,7 @@ impl SceneNode {
             SceneNode::ScrollbarH(n) => n.key,
             SceneNode::Shadow(n) => n.key,
             SceneNode::GradientRect(n) => n.key,
+            SceneNode::ColorPickerSv(n) => n.key,
         }
     }
 
@@ -548,6 +552,7 @@ impl SceneNode {
             SceneNode::ScrollbarH(_) => SceneNodeKind::ScrollbarH,
             SceneNode::Shadow(_) => SceneNodeKind::Shadow,
             SceneNode::GradientRect(_) => SceneNodeKind::GradientRect,
+            SceneNode::ColorPickerSv(_) => SceneNodeKind::ColorPickerSv,
         }
     }
 }
@@ -833,6 +838,25 @@ pub struct GradientRectNode {
     pub radius: f32,
     /// Gradient definition
     pub gradient: GradientDef,
+    /// Z-index for draw ordering
+    pub z_index: ZIndex,
+    /// Optional scene node key for diffing
+    pub key: Option<SceneNodeKey>,
+}
+
+/// RFC-HAL-272: Color picker saturation/value area node.
+///
+/// Rendered by a custom GPU shader that computes HSV → RGB per-pixel.
+///
+/// `key == None` => ephemeral node, recreated every frame.
+#[derive(Debug, Clone)]
+pub struct ColorPickerSvNode {
+    /// Rectangle bounds (logical coordinates)
+    pub rect: RectF,
+    /// Current hue in [0.0, 1.0]
+    pub hue: f32,
+    /// Corner radius (0.0 for sharp corners)
+    pub radius: f32,
     /// Z-index for draw ordering
     pub z_index: ZIndex,
     /// Optional scene node key for diffing
@@ -2034,6 +2058,27 @@ impl SceneBuilder {
         }));
     }
 
+    /// RFC-HAL-272: Push a color picker SV area node.
+    #[track_caller]
+    pub fn push_color_picker_sv(
+        &mut self,
+        rect: RectF,
+        hue: f32,
+        radius: f32,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+        self.nodes.push(SceneNode::ColorPickerSv(ColorPickerSvNode {
+            rect,
+            hue,
+            radius,
+            z_index,
+            key,
+        }));
+    }
+
     /// DEBUG: Print per-frame primitive counts and callsites.
     /// Call this before build() to see what was pushed this frame.
     #[cfg(debug_assertions)]
@@ -2311,6 +2356,17 @@ impl PaintSink for SceneBuilder {
         key: Option<SceneNodeKey>,
     ) {
         self.push_gradient_rect(rect, radius, gradient.clone(), z_index, key);
+    }
+
+    fn push_color_picker_sv(
+        &mut self,
+        rect: RectF,
+        hue: f32,
+        radius: f32,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_color_picker_sv(rect, hue, radius, z_index, key);
     }
 
     fn push_path(

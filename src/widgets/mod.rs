@@ -19,6 +19,7 @@ pub mod breadcrumbs;
 pub mod busy_indicator;
 pub mod button;
 pub mod checkbox;
+pub mod color_picker;
 pub mod combo_box;
 pub mod container;
 pub mod context_menu;

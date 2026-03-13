@@ -498,6 +498,16 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     );
 
+    /// RFC-HAL-272: Push a color picker saturation/value area.
+    fn push_color_picker_sv(
+        &mut self,
+        rect: RectF,
+        hue: f32,
+        radius: f32,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
     // ========================================================================
     // Path / Icon Drawing
     // ========================================================================

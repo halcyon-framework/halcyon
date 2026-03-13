@@ -809,6 +809,18 @@ impl<'a> PaintContext<'a> {
         );
     }
 
+    /// RFC-HAL-272: Emit a color picker saturation/value area.
+    pub fn paint_color_picker_sv(
+        &mut self,
+        rect: RectF,
+        hue: f32,
+        radius: f32,
+        z_index: crate::core::paint::ZIndex,
+    ) {
+        self.scene
+            .push_color_picker_sv(rect, hue, radius, z_index, self.scene_key);
+    }
+
     /// RFC-R-013-v2: Emit a multi-layered elevation shadow.
     ///
     /// Stacks 2-3 shadow layers for natural-looking elevation:

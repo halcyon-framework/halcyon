@@ -177,6 +177,16 @@ impl PaintSink for VoidPaintSink {
     ) {
     }
 
+    fn push_color_picker_sv(
+        &mut self,
+        _rect: RectF,
+        _hue: f32,
+        _radius: f32,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
     fn push_text_with_backgrounds(
         &mut self,
         _run: &GlyphRun,
