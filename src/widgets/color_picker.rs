@@ -79,6 +79,8 @@ pub struct ColorPicker {
     drag_target: Option<DragTarget>,
     /// Cached layout size for hit-testing in handle_event.
     layout_size: Size,
+    /// When true, skip outer border/background in paint (overlay container provides those).
+    embedded: bool,
 }
 
 impl ColorPicker {
@@ -90,6 +92,7 @@ impl ColorPicker {
             value: 1.0,
             drag_target: None,
             layout_size: Size::zero(),
+            embedded: false,
         }
     }
 
@@ -114,6 +117,21 @@ impl ColorPicker {
     /// Get HSV components.
     pub fn hsv(&self) -> (f32, f32, f32) {
         (self.hue, self.saturation, self.value)
+    }
+
+    /// Base z-layer for paint calls. When embedded in an overlay popup,
+    /// content must be above the background blocker at LAYER_OVERLAY + 1.
+    fn base_layer(&self) -> u32 {
+        if self.embedded {
+            crate::core::paint::LAYER_OVERLAY + 2
+        } else {
+            LAYER_CONTENT
+        }
+    }
+
+    pub fn with_embedded(mut self, embedded: bool) -> Self {
+        self.embedded = embedded;
+        self
     }
 
     /// Get hex string representation of the current color.
@@ -162,6 +180,7 @@ impl Widget for ColorPicker {
         let geom = &cx.theme.geometry.color_picker;
         let radius = geom.radius;
         let border_color = cx.theme.colors.borders.default;
+        let base = self.base_layer();
 
         // SV area rect
         let sv_rect = RectF::new(rect.x, rect.y, geom.sv_size, geom.sv_size);
@@ -171,38 +190,38 @@ impl Widget for ColorPicker {
         let strip_rect = RectF::new(rect.x, strip_y, geom.sv_size, geom.hue_strip_height);
 
         // --- SV Area (custom shader) ---
-        cx.paint_color_picker_sv(sv_rect, self.hue, radius, LAYER_CONTENT);
+        cx.paint_color_picker_sv(sv_rect, self.hue, radius, base);
 
-        // SV area border
-        cx.scene.push_border_rounded_rect(
-            sv_rect,
-            border_color,
-            1.0,
-            RoundedCorners::uniform(radius),
-            LAYER_CONTENT + 1,
-            None,
-        );
+        // SV area border (skip when embedded — overlay container provides border)
+        if !self.embedded {
+            cx.scene.push_border_rounded_rect(
+                sv_rect,
+                border_color,
+                1.0,
+                RoundedCorners::uniform(radius),
+                base + 1,
+                None,
+            );
+        }
 
         // SV indicator dot
         let dot_x = sv_rect.x + self.saturation * sv_rect.width;
         let dot_y = sv_rect.y + (1.0 - self.value) * sv_rect.height;
         let dot_r = 5.0;
         let dot_rect = RectF::new(dot_x - dot_r, dot_y - dot_r, dot_r * 2.0, dot_r * 2.0);
-        // White fill
-        cx.scene.push_rounded_rect(
+        // White fill (rect pipeline for overlay compatibility)
+        cx.scene.push_rect(
             dot_rect,
             Color::from_linear(1.0, 1.0, 1.0, 1.0),
-            RoundedCorners::uniform(dot_r),
-            LAYER_CONTENT + 2,
+            base + 2,
             None,
         );
         // Dark border
-        cx.scene.push_border_rounded_rect(
+        cx.scene.push_border_rect(
             dot_rect,
             Color::from_linear(0.0, 0.0, 0.0, 0.5),
             1.0,
-            RoundedCorners::uniform(dot_r),
-            LAYER_CONTENT + 3,
+            base + 3,
             None,
         );
 
@@ -237,24 +256,19 @@ impl Widget for ColorPicker {
                 color: Color::from_srgb(1.0, 0.0, 0.0, 1.0),
             },
         ];
-        cx.paint_linear_gradient(
-            strip_rect,
-            radius,
-            (0.0, 0.5),
-            (1.0, 0.5),
-            &hue_stops,
-            LAYER_CONTENT,
-        );
+        cx.paint_linear_gradient(strip_rect, radius, (0.0, 0.5), (1.0, 0.5), &hue_stops, base);
 
-        // Hue strip border
-        cx.scene.push_border_rounded_rect(
-            strip_rect,
-            border_color,
-            1.0,
-            RoundedCorners::uniform(radius),
-            LAYER_CONTENT + 1,
-            None,
-        );
+        // Hue strip border (skip when embedded — overlay container provides border)
+        if !self.embedded {
+            cx.scene.push_border_rounded_rect(
+                strip_rect,
+                border_color,
+                1.0,
+                RoundedCorners::uniform(radius),
+                base + 1,
+                None,
+            );
+        }
 
         // Hue indicator line
         let hue_x = strip_rect.x + self.hue * strip_rect.width;
@@ -265,21 +279,19 @@ impl Widget for ColorPicker {
             indicator_w,
             strip_rect.height,
         );
-        // White fill
-        cx.scene.push_rounded_rect(
+        // White fill (rect pipeline for overlay compatibility)
+        cx.scene.push_rect(
             indicator_rect,
             Color::from_linear(1.0, 1.0, 1.0, 1.0),
-            RoundedCorners::uniform(1.0),
-            LAYER_CONTENT + 2,
+            base + 2,
             None,
         );
         // Dark border
-        cx.scene.push_border_rounded_rect(
+        cx.scene.push_border_rect(
             indicator_rect,
             Color::from_linear(0.0, 0.0, 0.0, 0.5),
             1.0,
-            RoundedCorners::uniform(1.0),
-            LAYER_CONTENT + 3,
+            base + 3,
             None,
         );
     }
