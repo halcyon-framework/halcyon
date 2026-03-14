@@ -11,7 +11,7 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, RoundedCorners, TrackDisplayStyle};
+use crate::core::paint::{RoundedCorners, TrackDisplayStyle};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -666,48 +666,29 @@ impl RangeSlider {
             cx.scene.push_rect(fill_rect, fill_color, 3, None);
         }
 
-        // Edge handle grip indicators
-        let handle_zone_w = 8.0;
-        let grip_w = 5.0;
-        let grip_h = 2.0;
-        let grip_spacing = 3.5;
-        let grip_total_h = grip_h * 3.0 + grip_spacing * 2.0;
-
+        // Edge handle tabs — simple vertical bars extending above/below the bar
+        let handle_w = 4.0;
+        let handle_overhang = 3.0; // extends this many px above and below the bar
         let lt = self.low_edge_hover_t.get();
         let ht = self.high_edge_hover_t.get();
 
-        let white = Color::WHITE;
-        let rest_bg = theme.colors.accents.primary.lerp(white, 0.25);
-        let hot_bg = theme.colors.accents.primary.lerp(white, 0.45);
-        let rest_grip = theme.colors.accents.primary.lerp(white, 0.6);
-        let hot_grip = white;
+        // Handle colors: dark contrasting color, brighter on hover
+        let rest_handle = theme.colors.borders.strong;
+        let hot_handle = theme.colors.typography.primary;
 
         for (handle_x, anim_t) in [(low_x, lt), (high_x, ht)] {
-            let handle_bg_color = if self.disabled {
+            let handle_color = if self.disabled {
                 theme.colors.typography.muted
             } else {
-                rest_bg.lerp(hot_bg, anim_t)
+                rest_handle.lerp(hot_handle, anim_t)
             };
-            let handle_bg_rect = RectF::new(
-                handle_x - handle_zone_w * 0.5,
-                bar_y,
-                handle_zone_w,
-                bar_height,
+            let handle_rect = RectF::new(
+                handle_x - handle_w * 0.5,
+                bar_y - handle_overhang,
+                handle_w,
+                bar_height + handle_overhang * 2.0,
             );
-            cx.scene.push_rect(handle_bg_rect, handle_bg_color, 4, None);
-
-            let grip_color = if self.disabled {
-                theme.colors.typography.muted
-            } else {
-                rest_grip.lerp(hot_grip, anim_t)
-            };
-            let grip_x = handle_x - grip_w * 0.5;
-            let grip_start_y = bar_y + (bar_height - grip_total_h) * 0.5;
-            for i in 0..3 {
-                let gy = grip_start_y + i as f32 * (grip_h + grip_spacing);
-                cx.scene
-                    .push_rect(RectF::new(grip_x, gy, grip_w, grip_h), grip_color, 5, None);
-            }
+            cx.scene.push_rect(handle_rect, handle_color, 4, None);
         }
 
         // Paint label text after track
