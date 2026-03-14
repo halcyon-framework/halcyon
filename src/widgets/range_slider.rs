@@ -43,6 +43,23 @@ enum DragMode {
 }
 
 // ============================================================================
+// Bar Hover Zone
+// ============================================================================
+
+/// Which zone of the bar the cursor is currently in.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+enum BarHoverZone {
+    #[default]
+    None,
+    /// Cursor is over the low (left) edge handle zone.
+    LowEdge,
+    /// Cursor is over the high (right) edge handle zone.
+    HighEdge,
+    /// Cursor is between the handles (center-drag zone).
+    Center,
+}
+
+// ============================================================================
 // Value Type
 // ============================================================================
 
@@ -88,6 +105,8 @@ pub struct RangeSlider {
     snap_threshold: f32,
     /// Display style (Track = classic thin, Bar = filled rectangle).
     display_style: TrackDisplayStyle,
+    /// Current bar hover zone (only used when display_style == Bar).
+    bar_hover_zone: BarHoverZone,
 
     // Cached layout geometry
     layout_bounds: Size,
@@ -127,6 +146,7 @@ impl RangeSlider {
             anchors: Vec::new(),
             snap_threshold: 6.0,
             display_style: TrackDisplayStyle::Track,
+            bar_hover_zone: BarHoverZone::None,
             layout_bounds: Size::zero(),
             cached_track_length: 0.0,
             cached_thumb_diameter: 0.0,
@@ -338,6 +358,29 @@ impl RangeSlider {
         }
 
         None
+    }
+
+    /// Determine which bar zone the cursor is in, using cached geometry.
+    fn compute_bar_zone(&self, local_x: f32) -> BarHoverZone {
+        let track_length = self.cached_track_length;
+        let half_hit = self.cached_handle_hit_width * 0.5;
+        let low_t = self.domain.normalize(self.value.low);
+        let high_t = self.domain.normalize(self.value.high);
+        let low_px = low_t * track_length;
+        let high_px = high_t * track_length;
+
+        // Edge handles take priority
+        if (local_x - low_px).abs() <= half_hit {
+            return BarHoverZone::LowEdge;
+        }
+        if (local_x - high_px).abs() <= half_hit {
+            return BarHoverZone::HighEdge;
+        }
+        // Center zone
+        if local_x > low_px && local_x < high_px {
+            return BarHoverZone::Center;
+        }
+        BarHoverZone::None
     }
 
     fn paint_track_style(&self, cx: &mut PaintContext, rect: RectF) {
@@ -557,6 +600,12 @@ impl RangeSlider {
             let fill_rect = RectF::new(low_x, bar_y, fill_width, bar_height);
             let fill_color = if self.disabled {
                 theme.colors.borders.default
+            } else if self.bar_hover_zone == BarHoverZone::Center {
+                theme
+                    .colors
+                    .accents
+                    .primary
+                    .lerp(theme.colors.accents.hover, 0.4)
             } else {
                 theme.colors.accents.primary
             };
@@ -571,19 +620,27 @@ impl RangeSlider {
 
         // Edge handle grip indicators
         let handle_zone_w = 6.0;
-        let handle_bg_color = if self.disabled {
-            theme.colors.typography.muted
-        } else {
-            theme.colors.accents.hover
-        };
-        let grip_color = theme.colors.surfaces.content;
         let grip_w = 4.0;
         let grip_h = 1.0;
         let grip_spacing = 3.0;
         let grip_total_h = grip_h * 3.0 + grip_spacing * 2.0;
 
-        for &handle_x in &[low_x, high_x] {
-            // Handle background zone
+        let low_hovered = self.bar_hover_zone == BarHoverZone::LowEdge;
+        let high_hovered = self.bar_hover_zone == BarHoverZone::HighEdge;
+
+        for (handle_x, is_hovered) in [(low_x, low_hovered), (high_x, high_hovered)] {
+            // Handle background zone — always visible, brighter on hover
+            let handle_bg_color = if self.disabled {
+                theme.colors.typography.muted
+            } else if is_hovered {
+                theme.colors.accents.hover
+            } else {
+                theme
+                    .colors
+                    .accents
+                    .primary
+                    .lerp(theme.colors.accents.hover, 0.3)
+            };
             let handle_bg_rect = RectF::new(
                 handle_x - handle_zone_w * 0.5,
                 bar_y,
@@ -592,7 +649,16 @@ impl RangeSlider {
             );
             cx.scene.push_rect(handle_bg_rect, handle_bg_color, 4, None);
 
-            // Grip lines: 3 short horizontal lines centered in the handle zone
+            // Grip lines — always present, brighter on hover
+            let grip_color = if is_hovered {
+                theme.colors.typography.primary
+            } else {
+                theme
+                    .colors
+                    .surfaces
+                    .content
+                    .lerp(theme.colors.accents.primary, 0.4)
+            };
             let grip_x = handle_x - grip_w * 0.5;
             let grip_start_y = bar_y + (bar_height - grip_total_h) * 0.5;
             for i in 0..3 {
@@ -790,38 +856,53 @@ impl Widget for RangeSlider {
                             false
                         }
                     }
-                    PointerEventKind::Move => match self.drag_mode {
-                        Some(DragMode::Handle(handle)) => {
-                            match self.display_style {
-                                TrackDisplayStyle::Track => {
-                                    let raw = self.x_to_value(local_x);
-                                    let snapped = self.snap_to_anchor(raw, local_x);
-                                    self.set_handle_value(handle, snapped);
+                    PointerEventKind::Move => {
+                        if let Some(mode) = self.drag_mode {
+                            match mode {
+                                DragMode::Handle(handle) => {
+                                    match self.display_style {
+                                        TrackDisplayStyle::Track => {
+                                            let raw = self.x_to_value(local_x);
+                                            let snapped = self.snap_to_anchor(raw, local_x);
+                                            self.set_handle_value(handle, snapped);
+                                        }
+                                        TrackDisplayStyle::Bar => {
+                                            let raw = self.x_to_value_bar(local_x);
+                                            let snapped = self.snap_to_anchor_bar(raw, local_x);
+                                            self.set_handle_value(handle, snapped);
+                                        }
+                                    }
+                                    true
                                 }
-                                TrackDisplayStyle::Bar => {
-                                    let raw = self.x_to_value_bar(local_x);
-                                    let snapped = self.snap_to_anchor_bar(raw, local_x);
-                                    self.set_handle_value(handle, snapped);
+                                DragMode::CenterSlide { grab_offset } => {
+                                    let cursor_value = self.x_to_value_bar(local_x);
+                                    let new_low = cursor_value - grab_offset;
+                                    let gap = self.value.high - self.value.low;
+                                    let clamped_low =
+                                        new_low.clamp(self.domain.min, self.domain.max - gap);
+                                    let clamped_high = clamped_low + gap;
+                                    if (clamped_low - self.value.low).abs() > f32::EPSILON {
+                                        self.value.low = self.domain.constrain(clamped_low);
+                                        self.value.high = self.domain.constrain(clamped_high);
+                                        self.emit_change();
+                                    }
+                                    true
                                 }
                             }
-                            true
-                        }
-                        Some(DragMode::CenterSlide { grab_offset }) => {
-                            let cursor_value = self.x_to_value_bar(local_x);
-                            let new_low = cursor_value - grab_offset;
-                            let gap = self.value.high - self.value.low;
-                            // Clamp to domain
-                            let clamped_low = new_low.clamp(self.domain.min, self.domain.max - gap);
-                            let clamped_high = clamped_low + gap;
-                            if (clamped_low - self.value.low).abs() > f32::EPSILON {
-                                self.value.low = self.domain.constrain(clamped_low);
-                                self.value.high = self.domain.constrain(clamped_high);
-                                self.emit_change();
+                        } else if self.display_style == TrackDisplayStyle::Bar && inside {
+                            // Update hover zone for visual feedback
+                            let old_zone = self.bar_hover_zone;
+                            self.bar_hover_zone = self.compute_bar_zone(local_x);
+                            self.bar_hover_zone != old_zone
+                        } else {
+                            if self.bar_hover_zone != BarHoverZone::None {
+                                self.bar_hover_zone = BarHoverZone::None;
+                                true
+                            } else {
+                                false
                             }
-                            true
                         }
-                        None => false,
-                    },
+                    }
                     PointerEventKind::Up => {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
@@ -944,6 +1025,7 @@ impl Widget for RangeSlider {
     }
 
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        self.bar_hover_zone = BarHoverZone::None;
         let anim = Animation {
             from: self.hover_t.get(),
             to: 0.0,
