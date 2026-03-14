@@ -67,6 +67,10 @@ pub struct RangeSlider {
     on_change: Option<Box<dyn FnMut(RangeValue)>>,
     /// Optional label text.
     label: Option<String>,
+    /// Anchor snap points (domain values). Handles stick when dragged within threshold.
+    anchors: Vec<f32>,
+    /// Snap threshold in logical pixels (default: 6.0).
+    snap_threshold: f32,
 
     // Cached layout geometry
     layout_bounds: Size,
@@ -102,6 +106,8 @@ impl RangeSlider {
             active_handle: None,
             on_change: None,
             label: None,
+            anchors: Vec::new(),
+            snap_threshold: 6.0,
             layout_bounds: Size::zero(),
             cached_track_length: 0.0,
             cached_thumb_diameter: 0.0,
@@ -124,6 +130,16 @@ impl RangeSlider {
 
     pub fn with_label(mut self, label: &str) -> Self {
         self.label = Some(label.to_string());
+        self
+    }
+
+    pub fn with_anchors(mut self, anchors: Vec<f32>) -> Self {
+        self.anchors = anchors;
+        self
+    }
+
+    pub fn with_snap_threshold(mut self, px: f32) -> Self {
+        self.snap_threshold = px;
         self
     }
 
@@ -210,6 +226,30 @@ impl RangeSlider {
                 self.set_handle_value(RangeHandle::High, raw);
             }
         }
+    }
+
+    /// If the cursor is within snap_threshold pixels of an anchor's track position,
+    /// return the anchor value. Otherwise return the raw value unchanged.
+    fn snap_to_anchor(&self, raw_value: f32, local_x: f32) -> f32 {
+        if self.anchors.is_empty() {
+            return raw_value;
+        }
+        let thumb_r = self.cached_thumb_diameter * 0.5;
+        let usable = self.cached_track_length - self.cached_thumb_diameter;
+        if usable <= 0.0 {
+            return raw_value;
+        }
+        for &anchor in &self.anchors {
+            if anchor < self.domain.min || anchor > self.domain.max {
+                continue;
+            }
+            let anchor_t = self.domain.normalize(anchor);
+            let anchor_px = thumb_r + anchor_t * usable;
+            if (local_x - anchor_px).abs() <= self.snap_threshold {
+                return anchor;
+            }
+        }
+        raw_value
     }
 }
 
@@ -332,10 +372,25 @@ impl Widget for RangeSlider {
         };
         stack.paint(cx.scene, track_rect, deco_state, 2);
 
+        // Anchor tick marks (below fill and thumbs)
+        let usable = track_length - thumb_diameter;
+        let anchor_color = theme.colors.borders.strong;
+        for &anchor in &self.anchors {
+            if anchor < self.domain.min || anchor > self.domain.max {
+                continue;
+            }
+            let t = self.domain.normalize(anchor);
+            let tick_cx = rect.x + thumb_diameter * 0.5 + t * usable;
+            let tick_w = 1.0;
+            let tick_h = track_thickness + 4.0;
+            let tick_y = track_y - 2.0;
+            let tick_rect = RectF::new(tick_cx - tick_w * 0.5, tick_y, tick_w, tick_h);
+            cx.scene.push_rect(tick_rect, anchor_color, 2, None);
+        }
+
         // Range fill between the two handles
         let low_t = self.low_render_t.get();
         let high_t = self.high_render_t.get();
-        let usable = track_length - thumb_diameter;
         let low_cx = rect.x + thumb_diameter * 0.5 + low_t * usable;
         let high_cx = rect.x + thumb_diameter * 0.5 + high_t * usable;
         let fill_width = high_cx - low_cx;
@@ -461,7 +516,8 @@ impl Widget for RangeSlider {
                             let handle = self.nearest_handle(local_x);
                             self.active_handle = Some(handle);
                             let raw = self.x_to_value(local_x);
-                            self.set_handle_value(handle, raw);
+                            let snapped = self.snap_to_anchor(raw, local_x);
+                            self.set_handle_value(handle, snapped);
                             cx.capture_pointer(PointerButton::Primary);
                             // Keep frame loop alive during drag
                             let keep_alive = Animation {
@@ -481,7 +537,8 @@ impl Widget for RangeSlider {
                     PointerEventKind::Move => {
                         if let Some(handle) = self.active_handle {
                             let raw = self.x_to_value(local_x);
-                            self.set_handle_value(handle, raw);
+                            let snapped = self.snap_to_anchor(raw, local_x);
+                            self.set_handle_value(handle, snapped);
                             true
                         } else {
                             false

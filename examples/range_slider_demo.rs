@@ -15,6 +15,7 @@ fn main() {
     println!("Features:");
     println!("  - Drag handles to select a range");
     println!("  - Keyboard: arrows adjust focused handle, Tab switches handles");
+    println!("  - Magnetic snap: handles stick to anchor points (25/50/75)");
     println!("  - Stepped slider snaps to integer boundaries");
     println!("=============================\n");
 
@@ -50,6 +51,7 @@ impl Screen for RangeSliderDemoScreen {
             Box::new(
                 RangeSlider::new(0.0, 100.0, 20.0, 80.0)
                     .with_label("Price range")
+                    .with_anchors(vec![25.0, 50.0, 75.0])
                     .on_change(|rv| {
                         println!(
                             "[CALLBACK] Price range: low={:.1}, high={:.1}",
