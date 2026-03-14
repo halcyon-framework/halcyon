@@ -342,6 +342,20 @@ pub const LAYER_SCROLLBAR: ZIndex = 7;
 pub const LAYER_OVERLAY: ZIndex = 1000;
 
 // ============================================================================
+// TRACK DISPLAY STYLE (RFC-HAL-278)
+// ============================================================================
+
+/// RFC-HAL-278: Display style for track-based widgets (Slider, RangeSlider, ProgressBar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrackDisplayStyle {
+    /// Thin track line with circle thumb(s). Classic slider look.
+    #[default]
+    Track,
+    /// Filled rectangle with edge handles. Dense data UI look.
+    Bar,
+}
+
+// ============================================================================
 // SHADOW MODE (owned by paint, not scene)
 // ============================================================================
 

@@ -2,6 +2,7 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::paint::TrackDisplayStyle;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::widgets::range_slider::RangeSlider;
@@ -17,9 +18,10 @@ fn main() {
     println!("  - Keyboard: arrows adjust focused handle, Tab switches handles");
     println!("  - Magnetic snap: handles stick to anchor points (25/50/75)");
     println!("  - Stepped slider snaps to integer boundaries");
+    println!("  - Bar style: center-drag slides entire range");
     println!("=============================\n");
 
-    let app = App::new(AppConfig::new("RangeSlider Demo").with_size(500.0, 250.0));
+    let app = App::new(AppConfig::new("RangeSlider Demo").with_size(500.0, 300.0));
     app.run(RangeSliderDemoScreen::new());
 }
 
@@ -79,6 +81,28 @@ impl Screen for RangeSliderDemoScreen {
             ),
             None,
             3,
+        );
+
+        cx.tree
+            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 4);
+
+        // Slider 3: Bar style (chart viewport selector)
+        cx.tree.add_child(
+            root,
+            Box::new(
+                RangeSlider::new(0.0, 100.0, 30.0, 70.0)
+                    .with_display_style(TrackDisplayStyle::Bar)
+                    .with_label("Viewport")
+                    .with_anchors(vec![50.0])
+                    .on_change(|rv| {
+                        println!(
+                            "[CALLBACK] Viewport: low={:.1}, high={:.1}",
+                            rv.low, rv.high
+                        );
+                    }),
+            ),
+            None,
+            5,
         );
 
         &mut self.placeholder

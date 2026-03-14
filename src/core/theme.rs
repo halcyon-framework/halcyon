@@ -227,6 +227,19 @@ pub struct SegmentedControlGeometry {
     pub separator_width: f32,
 }
 
+/// RFC-HAL-278: Bar-style track widget geometry.
+#[derive(Debug, Clone, Copy)]
+pub struct TrackBarGeometry {
+    /// Height of the bar (vertical extent).
+    pub bar_height: f32,
+    /// Width of the edge handle hit zone (logical pixels).
+    pub handle_hit_width: f32,
+    /// Visual handle indicator width (the visible grab line).
+    pub handle_visual_width: f32,
+    /// Corner radius for the bar.
+    pub radius: f32,
+}
+
 /// Master geometry specification holding all widget geometries
 #[derive(Debug, Clone, Copy)]
 pub struct GeometrySpec {
@@ -245,6 +258,7 @@ pub struct GeometrySpec {
     pub divider: DividerGeometry,
     pub color_picker: ColorPickerGeometry,
     pub segmented_control: SegmentedControlGeometry,
+    pub track_bar: TrackBarGeometry,
     // =========================================================================
     // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
     // =========================================================================
@@ -421,6 +435,12 @@ impl GeometrySpec {
                         radius: 2.0,
                         separator_width: 1.0,
                     },
+                    track_bar: TrackBarGeometry {
+                        bar_height: 16.0,
+                        handle_hit_width: 8.0,
+                        handle_visual_width: 3.0,
+                        radius: 2.0,
+                    },
                     // EnterpriseGrid: tight but non-zero inset for visual finish
                     root_inset: 6.0,
                 }
@@ -525,6 +545,12 @@ impl GeometrySpec {
                         radius: 2.0,
                         separator_width: 1.0,
                     },
+                    track_bar: TrackBarGeometry {
+                        bar_height: 20.0,
+                        handle_hit_width: 10.0,
+                        handle_visual_width: 3.0,
+                        radius: 2.0,
+                    },
                     // Regular: balanced desktop inset
                     root_inset: 8.0,
                 }
@@ -628,6 +654,12 @@ impl GeometrySpec {
                         padding_x: 12.0,
                         radius: 3.0,
                         separator_width: 1.0,
+                    },
+                    track_bar: TrackBarGeometry {
+                        bar_height: 24.0,
+                        handle_hit_width: 12.0,
+                        handle_visual_width: 4.0,
+                        radius: 3.0,
                     },
                     // Comfortable: relaxed touch-friendly inset
                     root_inset: 12.0,
