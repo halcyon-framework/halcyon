@@ -20,7 +20,7 @@
 
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::RoundedCorners;
+use crate::core::paint::{RoundedCorners, TrackDisplayStyle};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -45,6 +45,7 @@ pub struct ProgressBar {
     label: Option<String>,
     /// Visual-only disabled state (INV-G1).
     disabled: bool,
+    display_style: TrackDisplayStyle,
 }
 
 impl ProgressBar {
@@ -55,6 +56,7 @@ impl ProgressBar {
             value: 0.0,
             label: None,
             disabled: false,
+            display_style: TrackDisplayStyle::Track,
         }
     }
 
@@ -80,62 +82,44 @@ impl ProgressBar {
         self.disabled = disabled;
     }
 
+    /// Set the display style (builder pattern).
+    pub fn with_display_style(mut self, style: TrackDisplayStyle) -> Self {
+        self.display_style = style;
+        self
+    }
+
     /// Get current value.
     pub fn value(&self) -> f32 {
         self.value
     }
-}
 
-impl Default for ProgressBar {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl WidgetDowncast for ProgressBar {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for ProgressBar {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
-        let geom = &cx.theme.geometry.progress_bar;
-        let track_height = geom.track_thickness;
-        let track_width = geom.track_length;
-
-        let mut total_width = track_width;
-        let mut height = track_height;
-
-        // Account for label height
-        if self.label.is_some() {
-            let font_size = cx.theme.typography.font_size;
-            let metrics = cx.text_engine.font_metrics(font_size);
-            let label_height = metrics.ascent + metrics.descent;
-            height = height.max(label_height);
-        }
-
-        // Account for label width
+    fn paint_label(&self, cx: &mut PaintContext, rect: RectF, track_length: f32) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.progress_bar;
         if let Some(label_text) = &self.label {
-            let font_size = cx.theme.typography.font_size;
-            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
-            total_width += geom.label_gap + text_width;
+            let text_x = rect.x + track_length + geom.label_gap;
+            let font_size = theme.typography.font_size;
+            let run = cx.text_engine.shape(label_text, font_size);
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y
+                + compute_control_text_baseline_y(
+                    rect.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    theme.typography.baseline_offset,
+                );
+            let label_y = baseline_y - metrics.ascent;
+            let text_color = if self.disabled {
+                theme.colors.typography.muted
+            } else {
+                theme.colors.typography.primary
+            };
+            cx.text_engine
+                .draw(&run, text_x, label_y, text_color, cx.scene);
         }
-
-        let width = total_width.min(constraints.max_width);
-        let height = height.clamp(constraints.min_height, constraints.max_height);
-        LayoutResult::fit(Size::new(width, height))
     }
 
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+    fn paint_track_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let geom = &theme.geometry.progress_bar;
 
@@ -163,13 +147,12 @@ impl Widget for ProgressBar {
         };
         stack.paint(cx.scene, track_rect, deco_state, 2);
 
-        // INV-B3: Fill depends only on current value. No accumulation, smoothing, or history.
+        // INV-B3: Fill depends only on current value.
         let fill_width = track_length * self.value;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(rect.x, track_y, fill_width, track_thickness);
             if self.disabled {
                 let fill_color = theme.colors.borders.default;
-                // Path pipeline (radius > 0) for correct z-ordering with rounded background
                 cx.scene.push_rounded_rect(
                     fill_rect,
                     fill_color,
@@ -178,7 +161,6 @@ impl Widget for ProgressBar {
                     None,
                 );
             } else {
-                // RFC-R-012-v2: Gradient fill for richer appearance
                 cx.paint_linear_gradient(
                     fill_rect,
                     track_radius,
@@ -199,27 +181,96 @@ impl Widget for ProgressBar {
             }
         }
 
-        // RFC-HAL-208: Paint label text after track
-        if let Some(label_text) = &self.label {
-            let text_x = rect.x + track_length + geom.label_gap;
-            let font_size = theme.typography.font_size;
-            let run = cx.text_engine.shape(label_text, font_size);
-            let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = rect.y
-                + compute_control_text_baseline_y(
-                    rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    theme.typography.baseline_offset,
-                );
-            let label_y = baseline_y - metrics.ascent;
-            let text_color = if self.disabled {
-                theme.colors.typography.muted
+        self.paint_label(cx, rect, track_length);
+    }
+
+    fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.track_bar;
+        let track_length = theme.geometry.progress_bar.track_length;
+        let bar_height = geom.bar_height;
+
+        let bar_y = rect.y + (rect.height - bar_height) * 0.5;
+        let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
+
+        // Background (rect pipeline only!)
+        cx.scene
+            .push_rect(bar_rect, theme.colors.surfaces.content, 1, None);
+        cx.scene
+            .push_border_rect(bar_rect, theme.colors.borders.default, 1.0, 2, None);
+
+        // Fill
+        let fill_width = track_length * self.value;
+        if fill_width > 0.0 {
+            let fill_rect = RectF::new(rect.x, bar_y, fill_width, bar_height);
+            let fill_color = if self.disabled {
+                theme.colors.borders.default
             } else {
-                theme.colors.typography.primary
+                theme.colors.accents.primary
             };
-            cx.text_engine
-                .draw(&run, text_x, label_y, text_color, cx.scene);
+            cx.scene.push_rect(fill_rect, fill_color, 3, None);
+        }
+
+        self.paint_label(cx, rect, track_length);
+    }
+}
+
+impl Default for ProgressBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WidgetDowncast for ProgressBar {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for ProgressBar {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let geom = &cx.theme.geometry.progress_bar;
+        let track_height = match self.display_style {
+            TrackDisplayStyle::Track => geom.track_thickness,
+            TrackDisplayStyle::Bar => cx.theme.geometry.track_bar.bar_height,
+        };
+        let track_width = geom.track_length;
+
+        let mut total_width = track_width;
+        let mut height = track_height;
+
+        // Account for label height
+        if self.label.is_some() {
+            let font_size = cx.theme.typography.font_size;
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let label_height = metrics.ascent + metrics.descent;
+            height = height.max(label_height);
+        }
+
+        // Account for label width
+        if let Some(label_text) = &self.label {
+            let font_size = cx.theme.typography.font_size;
+            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+            total_width += geom.label_gap + text_width;
+        }
+
+        let width = total_width.min(constraints.max_width);
+        let height = height.clamp(constraints.min_height, constraints.max_height);
+        LayoutResult::fit(Size::new(width, height))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        match self.display_style {
+            TrackDisplayStyle::Track => self.paint_track_style(cx, rect),
+            TrackDisplayStyle::Bar => self.paint_bar_style(cx, rect),
         }
     }
 

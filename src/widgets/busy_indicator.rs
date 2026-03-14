@@ -21,7 +21,7 @@
 
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::RoundedCorners;
+use crate::core::paint::{RoundedCorners, TrackDisplayStyle};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -50,6 +50,7 @@ pub struct BusyIndicator {
     label: Option<String>,
     /// Visual-only disabled state (INV-G1).
     disabled: bool,
+    display_style: TrackDisplayStyle,
 }
 
 impl BusyIndicator {
@@ -59,6 +60,7 @@ impl BusyIndicator {
             id: WidgetInternalId::new(),
             label: None,
             disabled: false,
+            display_style: TrackDisplayStyle::Track,
         }
     }
 
@@ -71,6 +73,131 @@ impl BusyIndicator {
     /// Set disabled state. Visual only — affects colors, not logic (INV-G1).
     pub fn set_disabled(&mut self, disabled: bool) {
         self.disabled = disabled;
+    }
+
+    /// Set the display style (builder pattern).
+    pub fn with_display_style(mut self, style: TrackDisplayStyle) -> Self {
+        self.display_style = style;
+        self
+    }
+
+    fn paint_label(&self, cx: &mut PaintContext, rect: RectF, track_length: f32) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.busy_indicator;
+        if let Some(label_text) = &self.label {
+            let text_x = rect.x + track_length + geom.label_gap;
+            let font_size = theme.typography.font_size;
+            let run = cx.text_engine.shape(label_text, font_size);
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y
+                + compute_control_text_baseline_y(
+                    rect.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    theme.typography.baseline_offset,
+                );
+            let label_y = baseline_y - metrics.ascent;
+            let text_color = if self.disabled {
+                theme.colors.typography.muted
+            } else {
+                theme.colors.typography.primary
+            };
+            cx.text_engine
+                .draw(&run, text_x, label_y, text_color, cx.scene);
+        }
+    }
+
+    /// Compute the ping-pong eased position for the sliding segment.
+    fn compute_indicator_t(&self, cx: &PaintContext) -> f32 {
+        let phase_raw = (cx.frame_time_ms() % CYCLE_MS) as f32 / CYCLE_MS as f32;
+        let t = if phase_raw < 0.5 {
+            phase_raw * 2.0
+        } else {
+            (1.0 - phase_raw) * 2.0
+        };
+        // Ease in-out for smooth motion
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    fn paint_track_style(&self, cx: &mut PaintContext, rect: RectF) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.busy_indicator;
+
+        let track_length = geom.track_length;
+        let track_thickness = geom.track_thickness;
+        let track_radius = geom.radius;
+
+        let track_y = rect.y + (rect.height - track_thickness) * 0.5;
+        let track_rect = RectF::new(rect.x, track_y, track_length, track_thickness);
+
+        let track_bg = theme.colors.surfaces.content;
+        let track_border = theme.colors.borders.default;
+
+        let stack = DecorationStack::background(track_bg, track_radius).with_border(
+            BorderStyle::new(geom.border_thickness, track_border, track_radius),
+        );
+
+        let deco_state = DecorationState {
+            focused: false,
+            focus_t: 0.0,
+            hover_t: 0.0,
+            draw_hover: false,
+        };
+        stack.paint(cx.scene, track_rect, deco_state, 2);
+
+        let indicator_width = track_length * geom.indicator_ratio;
+        let travel = track_length - indicator_width;
+        let eased = self.compute_indicator_t(cx);
+        let indicator_x = rect.x + eased * travel;
+
+        let indicator_rect = RectF::new(indicator_x, track_y, indicator_width, track_thickness);
+        let indicator_color = if self.disabled {
+            theme.colors.borders.default
+        } else {
+            theme.colors.accents.primary
+        };
+        cx.scene.push_rounded_rect(
+            indicator_rect,
+            indicator_color,
+            RoundedCorners::uniform(track_radius),
+            3,
+            None,
+        );
+
+        self.paint_label(cx, rect, track_length);
+    }
+
+    fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.track_bar;
+        let busy_geom = &theme.geometry.busy_indicator;
+        let track_length = busy_geom.track_length;
+        let bar_height = geom.bar_height;
+
+        let bar_y = rect.y + (rect.height - bar_height) * 0.5;
+        let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
+
+        // Background (rect pipeline only!)
+        cx.scene
+            .push_rect(bar_rect, theme.colors.surfaces.content, 1, None);
+        cx.scene
+            .push_border_rect(bar_rect, theme.colors.borders.default, 1.0, 2, None);
+
+        // Animated sliding segment
+        let indicator_width = track_length * busy_geom.indicator_ratio;
+        let travel = track_length - indicator_width;
+        let eased = self.compute_indicator_t(cx);
+        let indicator_x = rect.x + eased * travel;
+
+        let indicator_rect = RectF::new(indicator_x, bar_y, indicator_width, bar_height);
+        let indicator_color = if self.disabled {
+            theme.colors.borders.default
+        } else {
+            theme.colors.accents.primary
+        };
+        cx.scene.push_rect(indicator_rect, indicator_color, 3, None);
+
+        self.paint_label(cx, rect, track_length);
     }
 }
 
@@ -97,7 +224,10 @@ impl Widget for BusyIndicator {
         _children: &[NodeId],
     ) -> LayoutResult {
         let geom = &cx.theme.geometry.busy_indicator;
-        let track_height = geom.track_thickness;
+        let track_height = match self.display_style {
+            TrackDisplayStyle::Track => geom.track_thickness,
+            TrackDisplayStyle::Bar => cx.theme.geometry.track_bar.bar_height,
+        };
         let track_width = geom.track_length;
 
         let mut total_width = track_width;
@@ -124,88 +254,9 @@ impl Widget for BusyIndicator {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let theme = cx.theme;
-        let geom = &theme.geometry.busy_indicator;
-
-        let track_length = geom.track_length;
-        let track_thickness = geom.track_thickness;
-        let track_radius = geom.radius;
-
-        // Track centered vertically
-        let track_y = rect.y + (rect.height - track_thickness) * 0.5;
-        let track_rect = RectF::new(rect.x, track_y, track_length, track_thickness);
-
-        // Track background + border
-        let track_bg = theme.colors.surfaces.content;
-        let track_border = theme.colors.borders.default;
-
-        let stack = DecorationStack::background(track_bg, track_radius).with_border(
-            BorderStyle::new(geom.border_thickness, track_border, track_radius),
-        );
-
-        let deco_state = DecorationState {
-            focused: false,
-            focus_t: 0.0,
-            hover_t: 0.0,
-            draw_hover: false,
-        };
-        stack.paint(cx.scene, track_rect, deco_state, 2);
-
-        // INV-E2: Animation driven by frame_time_ms from global frame loop.
-        // INV-H1: Same frame_time_ms → same output (deterministic).
-        // INV-C2: Purely visual — no progress, no duration, no completion.
-        let indicator_width = track_length * geom.indicator_ratio;
-        let travel = track_length - indicator_width;
-
-        // Compute phase: ping-pong motion (0→1→0 cycle)
-        let phase_raw = (cx.frame_time_ms() % CYCLE_MS) as f32 / CYCLE_MS as f32;
-        // Ping-pong: 0→0.5 maps to 0→1, 0.5→1 maps to 1→0
-        let t = if phase_raw < 0.5 {
-            phase_raw * 2.0
-        } else {
-            (1.0 - phase_raw) * 2.0
-        };
-
-        // Ease in-out for smooth motion
-        let eased = t * t * (3.0 - 2.0 * t);
-        let indicator_x = rect.x + eased * travel;
-
-        let indicator_rect = RectF::new(indicator_x, track_y, indicator_width, track_thickness);
-        let indicator_color = if self.disabled {
-            theme.colors.borders.default
-        } else {
-            theme.colors.accents.primary
-        };
-        // Path pipeline (radius > 0) for correct z-ordering with rounded background
-        cx.scene.push_rounded_rect(
-            indicator_rect,
-            indicator_color,
-            RoundedCorners::uniform(track_radius),
-            3,
-            None,
-        );
-
-        // RFC-HAL-208: Paint label text after track
-        if let Some(label_text) = &self.label {
-            let text_x = rect.x + track_length + geom.label_gap;
-            let font_size = theme.typography.font_size;
-            let run = cx.text_engine.shape(label_text, font_size);
-            let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = rect.y
-                + compute_control_text_baseline_y(
-                    rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    theme.typography.baseline_offset,
-                );
-            let label_y = baseline_y - metrics.ascent;
-            let text_color = if self.disabled {
-                theme.colors.typography.muted
-            } else {
-                theme.colors.typography.primary
-            };
-            cx.text_engine
-                .draw(&run, text_x, label_y, text_color, cx.scene);
+        match self.display_style {
+            TrackDisplayStyle::Track => self.paint_track_style(cx, rect),
+            TrackDisplayStyle::Bar => self.paint_bar_style(cx, rect),
         }
     }
 

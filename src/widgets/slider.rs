@@ -9,7 +9,7 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, RoundedCorners};
+use crate::core::paint::{Color, RoundedCorners, TrackDisplayStyle};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -176,6 +176,7 @@ pub struct Slider {
     thumb_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
+    display_style: TrackDisplayStyle,
 }
 
 impl Slider {
@@ -212,6 +213,7 @@ impl Slider {
             thumb_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
+            display_style: TrackDisplayStyle::Track,
         }
     }
 
@@ -328,99 +330,74 @@ impl Slider {
         };
         self.domain.denormalize(t)
     }
-}
 
-impl Default for Slider {
-    fn default() -> Self {
-        Self::new(0.0, 100.0)
-    }
-}
-
-impl WidgetDowncast for Slider {
-    fn as_any(&self) -> &dyn std::any::Any {
+    /// Set the display style (builder pattern).
+    pub fn with_display_style(mut self, style: TrackDisplayStyle) -> Self {
+        self.display_style = style;
         self
     }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
+
+    /// Convert a local X position to a domain value for bar style (no thumb offset).
+    fn x_to_value_bar(&self, local_x: f32) -> f32 {
+        let t = (local_x / self.cached_track_length).clamp(0.0, 1.0);
+        self.domain.denormalize(t)
     }
-}
 
-impl Widget for Slider {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
-        let geom = &cx.theme.geometry.slider;
-        let track_height = geom.thumb_diameter; // Height accommodates thumb
-        let track_width = geom.track_length;
+    fn paint_label(&self, cx: &mut PaintContext, rect: RectF, track_length: f32) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.slider;
+        let mut text_x = rect.x + track_length;
 
-        // Cache geometry for handle_event (no theme access in EventContext)
-        self.cached_track_length = track_width;
-        self.cached_thumb_diameter = geom.thumb_diameter;
-
-        // RFC-HAL-210 INV-D1: Layout accounts for track + label + value label
-        let mut total_width = track_width;
-        let mut height = track_height;
-
-        if self.label.is_some() || self.show_value {
-            let font_size = cx.theme.typography.font_size;
-            let metrics = cx.text_engine.font_metrics(font_size);
-            let label_height = metrics.ascent + metrics.descent;
-            height = height.max(label_height);
-        }
-
+        // RFC-HAL-208 INV-C2: Paint label text after track
         if let Some(label_text) = &self.label {
-            let font_size = cx.theme.typography.font_size;
-            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
-            total_width += geom.label_gap + text_width;
+            text_x += geom.label_gap;
+            let font_size = theme.typography.font_size;
+            let run = cx.text_engine.shape(label_text, font_size);
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y
+                + compute_control_text_baseline_y(
+                    rect.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    theme.typography.baseline_offset,
+                );
+            let label_y = baseline_y - metrics.ascent;
+            let text_color = if self.state.disabled {
+                theme.colors.typography.muted
+            } else {
+                theme.colors.typography.primary
+            };
+            let (w, _) = cx.text_engine.measure(label_text, font_size);
+            cx.text_engine
+                .draw(&run, text_x, label_y, text_color, cx.scene);
+            text_x += w;
         }
 
+        // RFC-HAL-210 INV-C1: Value label (owned, read-only)
         if self.show_value && !self.value_text.is_empty() {
-            let font_size = cx.theme.typography.font_size;
-            let (text_width, _) = cx.text_engine.measure(&self.value_text, font_size);
-            total_width += geom.label_gap + text_width;
+            text_x += geom.label_gap;
+            let font_size = theme.typography.font_size;
+            let run = cx.text_engine.shape(&self.value_text, font_size);
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y
+                + compute_control_text_baseline_y(
+                    rect.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    theme.typography.baseline_offset,
+                );
+            let label_y = baseline_y - metrics.ascent;
+            let text_color = if self.state.disabled {
+                theme.colors.typography.muted
+            } else {
+                theme.colors.typography.secondary
+            };
+            cx.text_engine
+                .draw(&run, text_x, label_y, text_color, cx.scene);
         }
-
-        let width = total_width.min(constraints.max_width);
-        let height = height.clamp(constraints.min_height, constraints.max_height);
-        self.layout_bounds = Size::new(width, height);
-        LayoutResult::fit(self.layout_bounds)
     }
 
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Consume hover and focus animations
-        {
-            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-            if let Some(handle) = self.hover_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
-                    self.hover_t.set(value);
-                } else {
-                    self.hover_anim.set(None);
-                }
-            }
-            if let Some(handle) = self.focus_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
-                    self.focus_t.set(value);
-                } else {
-                    self.focus_anim.set(None);
-                }
-            }
-            if let Some(handle) = self.thumb_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
-                    self.thumb_render_t.set(value);
-                } else {
-                    self.thumb_anim.set(None);
-                    self.thumb_render_t
-                        .set(self.domain.normalize(self.state.value));
-                }
-            } else {
-                self.thumb_render_t
-                    .set(self.domain.normalize(self.state.value));
-            }
-        }
-
+    fn paint_track_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
 
@@ -512,7 +489,6 @@ impl Widget for Slider {
                 .lerp(theme.colors.accents.hover, self.hover_t.get())
         };
 
-        // Path pipeline (radius > 0) for correct z-ordering
         cx.scene.push_rounded_rect(
             thumb_rect,
             thumb_color,
@@ -521,55 +497,181 @@ impl Widget for Slider {
             None,
         );
 
-        // Paint label and value text
-        let mut text_x = rect.x + track_length;
+        self.paint_label(cx, rect, track_length);
+    }
 
-        // RFC-HAL-208 INV-C2: Paint label text after track
-        if let Some(label_text) = &self.label {
-            text_x += geom.label_gap;
-            let font_size = theme.typography.font_size;
-            let run = cx.text_engine.shape(label_text, font_size);
-            let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = rect.y
-                + compute_control_text_baseline_y(
-                    rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    theme.typography.baseline_offset,
+    fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.track_bar;
+        let slider_geom = &theme.geometry.slider;
+        let track_length = slider_geom.track_length;
+        let bar_height = geom.bar_height;
+
+        let bar_y = rect.y + (rect.height - bar_height) * 0.5;
+        let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
+
+        // Background (rect pipeline only!)
+        cx.scene
+            .push_rect(bar_rect, theme.colors.surfaces.content, 1, None);
+        cx.scene
+            .push_border_rect(bar_rect, theme.colors.borders.default, 1.0, 2, None);
+
+        // Focus ring
+        if self.state.focused && !self.state.disabled {
+            let focus_t = self.focus_t.get();
+            if focus_t > 0.001 {
+                let focus_color = theme
+                    .colors
+                    .borders
+                    .focus
+                    .with_alpha(theme.focus_ring.alpha * focus_t);
+                let focus_spread = theme.focus_ring.spread;
+                let focus_rect = RectF::new(
+                    bar_rect.x - focus_spread,
+                    bar_rect.y - focus_spread,
+                    bar_rect.width + 2.0 * focus_spread,
+                    bar_rect.height + 2.0 * focus_spread,
                 );
-            let label_y = baseline_y - metrics.ascent;
-            let text_color = if self.state.disabled {
-                theme.colors.typography.muted
-            } else {
-                theme.colors.typography.primary
-            };
-            let (w, _) = cx.text_engine.measure(label_text, font_size);
-            cx.text_engine
-                .draw(&run, text_x, label_y, text_color, cx.scene);
-            text_x += w;
+                cx.scene
+                    .push_border_rect(focus_rect, focus_color, 1.5, 1, None);
+            }
         }
 
-        // RFC-HAL-210 INV-C1: Value label (owned, read-only)
-        if self.show_value && !self.value_text.is_empty() {
-            text_x += geom.label_gap;
-            let font_size = theme.typography.font_size;
-            let run = cx.text_engine.shape(&self.value_text, font_size);
-            let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = rect.y
-                + compute_control_text_baseline_y(
-                    rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    theme.typography.baseline_offset,
-                );
-            let label_y = baseline_y - metrics.ascent;
-            let text_color = if self.state.disabled {
-                theme.colors.typography.muted
+        // Fill from left to value position
+        let t = self.thumb_render_t.get();
+        let fill_x = t * track_length;
+        if fill_x > 0.0 {
+            let fill_rect = RectF::new(rect.x, bar_y, fill_x, bar_height);
+            let fill_color = if self.state.disabled {
+                theme.colors.borders.default
             } else {
-                theme.colors.typography.secondary
+                theme
+                    .colors
+                    .accents
+                    .primary
+                    .lerp(theme.colors.accents.hover, self.hover_t.get())
             };
-            cx.text_engine
-                .draw(&run, text_x, label_y, text_color, cx.scene);
+            cx.scene.push_rect(fill_rect, fill_color, 3, None);
+        }
+
+        // Handle: vertical edge tab at value position
+        let handle_w = 4.0;
+        let handle_overhang = 3.0;
+        let handle_x = rect.x + fill_x;
+        let handle_color = if self.state.disabled {
+            theme.colors.typography.muted
+        } else {
+            theme.colors.borders.strong
+        };
+        let handle_rect = RectF::new(
+            handle_x - handle_w * 0.5,
+            bar_y - handle_overhang,
+            handle_w,
+            bar_height + handle_overhang * 2.0,
+        );
+        cx.scene.push_rect(handle_rect, handle_color, 4, None);
+
+        self.paint_label(cx, rect, track_length);
+    }
+}
+
+impl Default for Slider {
+    fn default() -> Self {
+        Self::new(0.0, 100.0)
+    }
+}
+
+impl WidgetDowncast for Slider {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for Slider {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let geom = &cx.theme.geometry.slider;
+        let track_height = match self.display_style {
+            TrackDisplayStyle::Track => geom.thumb_diameter, // Height accommodates thumb
+            TrackDisplayStyle::Bar => cx.theme.geometry.track_bar.bar_height,
+        };
+        let track_width = geom.track_length;
+
+        // Cache geometry for handle_event (no theme access in EventContext)
+        self.cached_track_length = track_width;
+        self.cached_thumb_diameter = geom.thumb_diameter;
+
+        // RFC-HAL-210 INV-D1: Layout accounts for track + label + value label
+        let mut total_width = track_width;
+        let mut height = track_height;
+
+        if self.label.is_some() || self.show_value {
+            let font_size = cx.theme.typography.font_size;
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let label_height = metrics.ascent + metrics.descent;
+            height = height.max(label_height);
+        }
+
+        if let Some(label_text) = &self.label {
+            let font_size = cx.theme.typography.font_size;
+            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+            total_width += geom.label_gap + text_width;
+        }
+
+        if self.show_value && !self.value_text.is_empty() {
+            let font_size = cx.theme.typography.font_size;
+            let (text_width, _) = cx.text_engine.measure(&self.value_text, font_size);
+            total_width += geom.label_gap + text_width;
+        }
+
+        let width = total_width.min(constraints.max_width);
+        let height = height.clamp(constraints.min_height, constraints.max_height);
+        self.layout_bounds = Size::new(width, height);
+        LayoutResult::fit(self.layout_bounds)
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Consume hover and focus animations
+        {
+            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            if let Some(handle) = self.hover_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.hover_t.set(value);
+                } else {
+                    self.hover_anim.set(None);
+                }
+            }
+            if let Some(handle) = self.focus_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.focus_t.set(value);
+                } else {
+                    self.focus_anim.set(None);
+                }
+            }
+            if let Some(handle) = self.thumb_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.thumb_render_t.set(value);
+                } else {
+                    self.thumb_anim.set(None);
+                    self.thumb_render_t
+                        .set(self.domain.normalize(self.state.value));
+                }
+            } else {
+                self.thumb_render_t
+                    .set(self.domain.normalize(self.state.value));
+            }
+        }
+
+        match self.display_style {
+            TrackDisplayStyle::Track => self.paint_track_style(cx, rect),
+            TrackDisplayStyle::Bar => self.paint_bar_style(cx, rect),
         }
     }
 
@@ -610,7 +712,10 @@ impl Widget for Slider {
                             self.on_semantic_event(SliderEvent::FocusGain);
                             self.state.active = true;
                             // RFC-HAL-210 INV-B1: Set value on click position
-                            let raw = self.x_to_value(local_x);
+                            let raw = match self.display_style {
+                                TrackDisplayStyle::Track => self.x_to_value(local_x),
+                                TrackDisplayStyle::Bar => self.x_to_value_bar(local_x),
+                            };
                             self.on_semantic_event(SliderEvent::SetValue(raw));
                             cx.capture_pointer(PointerButton::Primary);
                             // Keep frame loop alive during drag for smooth thumb movement
@@ -632,7 +737,10 @@ impl Widget for Slider {
                     PointerEventKind::Move => {
                         if self.state.active {
                             self.thumb_anim.set(None);
-                            let raw = self.x_to_value(local_x);
+                            let raw = match self.display_style {
+                                TrackDisplayStyle::Track => self.x_to_value(local_x),
+                                TrackDisplayStyle::Bar => self.x_to_value_bar(local_x),
+                            };
                             self.on_semantic_event(SliderEvent::SetValue(raw));
                             true
                         } else {
