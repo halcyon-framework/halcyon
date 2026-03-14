@@ -1,0 +1,636 @@
+// RFC-HAL-275: RangeSlider Widget
+// Dual-handle slider for selecting a value range [low, high] within a bounded domain.
+// Extends Slider architecture with second handle and range-fill semantics.
+// Reuses SliderDomain and SliderGeometry — no new theme geometry.
+
+use std::cell::Cell;
+
+use crate::core::animation::{Animation, Easing, TransitionHandle};
+use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
+use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
+use crate::core::paint::RoundedCorners;
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
+use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget_tree::NodeId;
+use crate::utils::id::WidgetInternalId;
+use crate::widgets::slider::SliderDomain;
+
+// ============================================================================
+// Handle Identity
+// ============================================================================
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RangeHandle {
+    Low,
+    High,
+}
+
+// ============================================================================
+// Value Type
+// ============================================================================
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct RangeValue {
+    pub low: f32,
+    pub high: f32,
+}
+
+impl RangeValue {
+    pub fn new(low: f32, high: f32) -> Self {
+        debug_assert!(
+            low <= high,
+            "RangeValue: low ({}) must be <= high ({})",
+            low,
+            high
+        );
+        Self { low, high }
+    }
+}
+
+// ============================================================================
+// Widget
+// ============================================================================
+
+pub struct RangeSlider {
+    id: WidgetInternalId,
+    domain: SliderDomain,
+    value: RangeValue,
+    disabled: bool,
+    focused: bool,
+    /// Which handle has keyboard focus (when widget is focused).
+    focused_handle: RangeHandle,
+    /// Which handle is being dragged (None = no drag).
+    active_handle: Option<RangeHandle>,
+    /// Callback fired continuously during drag.
+    on_change: Option<Box<dyn FnMut(RangeValue)>>,
+    /// Optional label text.
+    label: Option<String>,
+
+    // Cached layout geometry
+    layout_bounds: Size,
+    cached_track_length: f32,
+    cached_thumb_diameter: f32,
+
+    // Animation state
+    hover_t: Cell<f32>,
+    hover_anim: Cell<Option<TransitionHandle>>,
+    focus_t: Cell<f32>,
+    focus_anim: Cell<Option<TransitionHandle>>,
+    drag_anim: Cell<Option<TransitionHandle>>,
+    low_render_t: Cell<f32>,
+    high_render_t: Cell<f32>,
+}
+
+impl RangeSlider {
+    pub fn new(min: f32, max: f32, low: f32, high: f32) -> Self {
+        let domain = SliderDomain {
+            min,
+            max,
+            step: None,
+        };
+        let clamped_low = domain.constrain(low);
+        let clamped_high = domain.constrain(high).max(clamped_low);
+        Self {
+            id: WidgetInternalId::new(),
+            domain,
+            value: RangeValue::new(clamped_low, clamped_high),
+            disabled: false,
+            focused: false,
+            focused_handle: RangeHandle::Low,
+            active_handle: None,
+            on_change: None,
+            label: None,
+            layout_bounds: Size::zero(),
+            cached_track_length: 0.0,
+            cached_thumb_diameter: 0.0,
+            hover_t: Cell::new(0.0),
+            hover_anim: Cell::new(None),
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
+            drag_anim: Cell::new(None),
+            low_render_t: Cell::new(0.0),
+            high_render_t: Cell::new(0.0),
+        }
+    }
+
+    pub fn with_step(mut self, step: f32) -> Self {
+        self.domain.step = Some(step);
+        self.value.low = self.domain.constrain(self.value.low);
+        self.value.high = self.domain.constrain(self.value.high);
+        self
+    }
+
+    pub fn with_label(mut self, label: &str) -> Self {
+        self.label = Some(label.to_string());
+        self
+    }
+
+    pub fn on_change(mut self, f: impl FnMut(RangeValue) + 'static) -> Self {
+        self.on_change = Some(Box::new(f));
+        self
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.disabled = disabled;
+    }
+
+    pub fn value(&self) -> RangeValue {
+        self.value
+    }
+
+    pub fn set_value(&mut self, low: f32, high: f32) {
+        let l = self.domain.constrain(low);
+        let h = self.domain.constrain(high).max(l);
+        self.value = RangeValue::new(l, h);
+    }
+
+    fn emit_change(&mut self) {
+        if let Some(ref mut cb) = self.on_change {
+            cb(self.value);
+        }
+    }
+
+    fn x_to_value(&self, local_x: f32) -> f32 {
+        let thumb_radius = self.cached_thumb_diameter * 0.5;
+        let usable = self.cached_track_length - self.cached_thumb_diameter;
+        let t = if usable > 0.0 {
+            ((local_x - thumb_radius) / usable).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.domain.denormalize(t)
+    }
+
+    fn nearest_handle(&self, local_x: f32) -> RangeHandle {
+        let thumb_r = self.cached_thumb_diameter * 0.5;
+        let usable = self.cached_track_length - self.cached_thumb_diameter;
+        let low_t = self.domain.normalize(self.value.low);
+        let high_t = self.domain.normalize(self.value.high);
+        let low_cx = thumb_r + low_t * usable;
+        let high_cx = thumb_r + high_t * usable;
+        let dist_low = (local_x - low_cx).abs();
+        let dist_high = (local_x - high_cx).abs();
+        if dist_low <= dist_high {
+            RangeHandle::Low
+        } else {
+            RangeHandle::High
+        }
+    }
+
+    fn set_handle_value(&mut self, handle: RangeHandle, raw: f32) {
+        let constrained = self.domain.constrain(raw);
+        match handle {
+            RangeHandle::Low => {
+                let new_low = constrained.min(self.value.high);
+                if (new_low - self.value.low).abs() > f32::EPSILON {
+                    self.value.low = new_low;
+                    self.emit_change();
+                }
+            }
+            RangeHandle::High => {
+                let new_high = constrained.max(self.value.low);
+                if (new_high - self.value.high).abs() > f32::EPSILON {
+                    self.value.high = new_high;
+                    self.emit_change();
+                }
+            }
+        }
+    }
+
+    fn adjust_handle(&mut self, handle: RangeHandle, delta: f32) {
+        match handle {
+            RangeHandle::Low => {
+                let raw = self.value.low + delta;
+                self.set_handle_value(RangeHandle::Low, raw);
+            }
+            RangeHandle::High => {
+                let raw = self.value.high + delta;
+                self.set_handle_value(RangeHandle::High, raw);
+            }
+        }
+    }
+}
+
+impl Default for RangeSlider {
+    fn default() -> Self {
+        Self::new(0.0, 100.0, 25.0, 75.0)
+    }
+}
+
+impl WidgetDowncast for RangeSlider {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for RangeSlider {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let geom = &cx.theme.geometry.slider;
+        let track_height = geom.thumb_diameter;
+        let track_width = geom.track_length;
+
+        self.cached_track_length = track_width;
+        self.cached_thumb_diameter = geom.thumb_diameter;
+
+        let mut total_width = track_width;
+        let mut height = track_height;
+
+        if self.label.is_some() {
+            let font_size = cx.theme.typography.font_size;
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let label_height = metrics.ascent + metrics.descent;
+            height = height.max(label_height);
+        }
+
+        if let Some(label_text) = &self.label {
+            let font_size = cx.theme.typography.font_size;
+            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+            total_width += geom.label_gap + text_width;
+        }
+
+        let width = total_width.min(constraints.max_width);
+        let height = height.clamp(constraints.min_height, constraints.max_height);
+        self.layout_bounds = Size::new(width, height);
+        LayoutResult::fit(self.layout_bounds)
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Consume animations
+        {
+            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            if let Some(handle) = self.hover_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.hover_t.set(value);
+                } else {
+                    self.hover_anim.set(None);
+                }
+            }
+            if let Some(handle) = self.focus_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.focus_t.set(value);
+                } else {
+                    self.focus_anim.set(None);
+                }
+            }
+            // Update render positions from current values
+            self.low_render_t.set(self.domain.normalize(self.value.low));
+            self.high_render_t
+                .set(self.domain.normalize(self.value.high));
+        }
+
+        let theme = cx.theme;
+        let geom = &theme.geometry.slider;
+
+        let track_length = geom.track_length;
+        let track_thickness = geom.track_thickness;
+        let thumb_diameter = geom.thumb_diameter;
+        let track_radius = track_thickness * 0.5;
+
+        // Track centered vertically
+        let track_y = rect.y + (rect.height - track_thickness) * 0.5;
+        let track_rect = RectF::new(rect.x, track_y, track_length, track_thickness);
+
+        // Track colors
+        let track_bg = theme.colors.surfaces.content;
+        let track_border = theme.colors.borders.default;
+
+        // Track decoration (same as Slider)
+        let stack = DecorationStack::background(track_bg, track_radius).with_border(
+            BorderStyle::new(geom.border_thickness, track_border, track_radius),
+        );
+
+        let focused_and_enabled = self.focused && !self.disabled;
+        let stack = stack.with_focus(FocusStyle::shadow_ring(
+            theme.focus_ring.spread,
+            theme.focus_ring.softness,
+            theme
+                .colors
+                .borders
+                .focus
+                .with_alpha(theme.focus_ring.alpha),
+            track_radius,
+        ));
+        let deco_state = DecorationState {
+            focused: false,
+            focus_t: if focused_and_enabled {
+                self.focus_t.get()
+            } else {
+                0.0
+            },
+            hover_t: 0.0,
+            draw_hover: false,
+        };
+        stack.paint(cx.scene, track_rect, deco_state, 2);
+
+        // Range fill between the two handles
+        let low_t = self.low_render_t.get();
+        let high_t = self.high_render_t.get();
+        let usable = track_length - thumb_diameter;
+        let low_cx = rect.x + thumb_diameter * 0.5 + low_t * usable;
+        let high_cx = rect.x + thumb_diameter * 0.5 + high_t * usable;
+        let fill_width = high_cx - low_cx;
+        if fill_width > 0.0 {
+            let fill_rect = RectF::new(low_cx, track_y, fill_width, track_thickness);
+            let fill_color = if self.disabled {
+                theme.colors.borders.default
+            } else {
+                theme
+                    .colors
+                    .accents
+                    .primary
+                    .lerp(theme.colors.accents.hover, self.hover_t.get())
+            };
+            cx.scene.push_rounded_rect(
+                fill_rect,
+                fill_color,
+                RoundedCorners::uniform(track_radius),
+                3,
+                None,
+            );
+        }
+
+        // Determine which handle is active/focused for z-ordering
+        let active_or_focused = self.active_handle.unwrap_or(self.focused_handle);
+
+        // Paint both thumbs
+        for &handle in &[RangeHandle::Low, RangeHandle::High] {
+            let t = match handle {
+                RangeHandle::Low => low_t,
+                RangeHandle::High => high_t,
+            };
+            let thumb_center_x = rect.x + thumb_diameter * 0.5 + t * usable;
+            let thumb_x = thumb_center_x - thumb_diameter * 0.5;
+            let thumb_y = rect.y + (rect.height - thumb_diameter) * 0.5;
+            let thumb_rect = RectF::new(thumb_x, thumb_y, thumb_diameter, thumb_diameter);
+            let thumb_radius = thumb_diameter * 0.5;
+
+            let is_active = self.active_handle == Some(handle);
+            let thumb_color = if self.disabled {
+                theme.colors.typography.muted
+            } else if is_active {
+                theme
+                    .colors
+                    .accents
+                    .primary
+                    .lerp(theme.colors.accents.hover, self.hover_t.get())
+            } else {
+                theme
+                    .colors
+                    .borders
+                    .focus
+                    .lerp(theme.colors.accents.hover, self.hover_t.get())
+            };
+
+            let z = if handle == active_or_focused { 5 } else { 4 };
+            cx.scene.push_rounded_rect(
+                thumb_rect,
+                thumb_color,
+                RoundedCorners::uniform(thumb_radius),
+                z,
+                None,
+            );
+        }
+
+        // Paint label text after track
+        if let Some(label_text) = &self.label {
+            let text_x = rect.x + track_length + geom.label_gap;
+            let font_size = theme.typography.font_size;
+            let run = cx.text_engine.shape(label_text, font_size);
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y
+                + compute_control_text_baseline_y(
+                    rect.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    theme.typography.baseline_offset,
+                );
+            let label_y = baseline_y - metrics.ascent;
+            let text_color = if self.disabled {
+                theme.colors.typography.muted
+            } else {
+                theme.colors.typography.primary
+            };
+            cx.text_engine
+                .draw(&run, text_x, label_y, text_color, cx.scene);
+        }
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        true
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        if self.disabled {
+            return false;
+        }
+
+        match event {
+            Event::Pointer(pe) => {
+                let (local_x, local_y) = pe.local_pos;
+                let inside = local_x >= 0.0
+                    && local_x <= self.layout_bounds.width
+                    && local_y >= 0.0
+                    && local_y <= self.layout_bounds.height;
+
+                match pe.kind {
+                    PointerEventKind::Down
+                    | PointerEventKind::DoubleClick
+                    | PointerEventKind::TripleClick => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        if inside {
+                            let handle = self.nearest_handle(local_x);
+                            self.active_handle = Some(handle);
+                            let raw = self.x_to_value(local_x);
+                            self.set_handle_value(handle, raw);
+                            cx.capture_pointer(PointerButton::Primary);
+                            // Keep frame loop alive during drag
+                            let keep_alive = Animation {
+                                from: 0.0,
+                                to: 1.0,
+                                duration: 3600.0,
+                                easing: Easing::Linear,
+                            };
+                            if let Some(handle) = cx.start_animation(keep_alive) {
+                                self.drag_anim.set(Some(handle));
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    PointerEventKind::Move => {
+                        if let Some(handle) = self.active_handle {
+                            let raw = self.x_to_value(local_x);
+                            self.set_handle_value(handle, raw);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    PointerEventKind::Up => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        if self.active_handle.is_some() {
+                            self.active_handle = None;
+                            self.drag_anim.set(None);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                }
+            }
+            Event::Key(ke) if ke.is_down && self.focused => match ke.key_code {
+                KeyCode::Right | KeyCode::Up => {
+                    self.adjust_handle(self.focused_handle, self.domain.small_delta());
+                    true
+                }
+                KeyCode::Left | KeyCode::Down => {
+                    self.adjust_handle(self.focused_handle, -self.domain.small_delta());
+                    true
+                }
+                KeyCode::Tab => {
+                    // Toggle focused handle between Low and High
+                    self.focused_handle = if ke.modifiers.shift {
+                        RangeHandle::Low
+                    } else {
+                        RangeHandle::High
+                    };
+                    true
+                }
+                KeyCode::Home => {
+                    match self.focused_handle {
+                        RangeHandle::Low => {
+                            self.set_handle_value(RangeHandle::Low, self.domain.min)
+                        }
+                        RangeHandle::High => {
+                            self.set_handle_value(RangeHandle::High, self.value.low)
+                        }
+                    }
+                    true
+                }
+                KeyCode::End => {
+                    match self.focused_handle {
+                        RangeHandle::Low => {
+                            self.set_handle_value(RangeHandle::Low, self.value.high)
+                        }
+                        RangeHandle::High => {
+                            self.set_handle_value(RangeHandle::High, self.domain.max)
+                        }
+                    }
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn focusable(&self) -> bool {
+        !self.disabled
+    }
+
+    fn on_focus(&mut self, cx: &mut EventContext) {
+        self.focused = true;
+        self.focused_handle = RangeHandle::Low;
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(1.0);
+            self.focus_anim.set(None);
+        }
+    }
+
+    fn on_blur(&mut self, cx: &mut EventContext) {
+        self.focused = false;
+        self.active_handle = None;
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(0.0);
+            self.focus_anim.set(None);
+        }
+    }
+
+    fn accepts_keyboard_activation(&self) -> bool {
+        false
+    }
+
+    fn on_hover_enter(&mut self, cx: &mut EventContext) {
+        if self.disabled {
+            return;
+        }
+        let anim = Animation {
+            from: self.hover_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.hover_anim.set(Some(handle));
+        } else {
+            self.hover_t.set(1.0);
+            self.hover_anim.set(None);
+        }
+    }
+
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        let anim = Animation {
+            from: self.hover_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.hover_anim.set(Some(handle));
+        } else {
+            self.hover_t.set(0.0);
+            self.hover_anim.set(None);
+        }
+    }
+
+    fn on_mount(&mut self) {
+        self.hover_t.set(0.0);
+        self.hover_anim.set(None);
+        self.focus_t.set(0.0);
+        self.focus_anim.set(None);
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "RangeSlider"
+    }
+}

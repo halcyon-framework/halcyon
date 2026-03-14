@@ -52,7 +52,7 @@ pub struct SliderDomain {
 
 impl SliderDomain {
     /// Clamp and optionally snap a value to the domain.
-    fn constrain(&self, value: f32) -> f32 {
+    pub(crate) fn constrain(&self, value: f32) -> f32 {
         let clamped = value.clamp(self.min, self.max);
         if let Some(step) = self.step {
             if step > 0.0 {
@@ -67,17 +67,17 @@ impl SliderDomain {
     }
 
     /// Default keyboard delta: step if set, otherwise 1% of range.
-    fn small_delta(&self) -> f32 {
+    pub(crate) fn small_delta(&self) -> f32 {
         self.step.unwrap_or((self.max - self.min) * 0.01)
     }
 
     /// Page delta: 10x small delta, clamped to range.
-    fn large_delta(&self) -> f32 {
+    pub(crate) fn large_delta(&self) -> f32 {
         (self.small_delta() * 10.0).min(self.max - self.min)
     }
 
     /// Normalized position [0, 1] for a given value.
-    fn normalize(&self, value: f32) -> f32 {
+    pub(crate) fn normalize(&self, value: f32) -> f32 {
         let range = self.max - self.min;
         if range <= 0.0 {
             0.0
@@ -87,7 +87,7 @@ impl SliderDomain {
     }
 
     /// Denormalize a [0, 1] position to a domain value.
-    fn denormalize(&self, t: f32) -> f32 {
+    pub(crate) fn denormalize(&self, t: f32) -> f32 {
         self.min + t.clamp(0.0, 1.0) * (self.max - self.min)
     }
 }

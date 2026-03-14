@@ -46,6 +46,7 @@ pub mod progress_bar;
 pub mod radio_button;
 pub mod radio_group;
 pub mod radio_group_widget;
+pub mod range_slider;
 pub mod screen_host;
 pub mod scroll_area;
 pub mod scrollbar;
