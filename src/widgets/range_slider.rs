@@ -544,7 +544,7 @@ impl RangeSlider {
             let tick_h = bar_height + 4.0;
             let tick_y = bar_y - 2.0;
             let tick_rect = RectF::new(tick_cx - tick_w * 0.5, tick_y, tick_w, tick_h);
-            cx.scene.push_rect(tick_rect, anchor_color, 2, None);
+            cx.scene.push_rect(tick_rect, anchor_color, 4, None);
         }
 
         // Range fill (low -> high)
@@ -569,21 +569,38 @@ impl RangeSlider {
             );
         }
 
-        // Edge handle indicators (vertical lines at low and high positions)
-        let handle_w = geom.handle_visual_width;
-        let handle_color = if self.disabled {
+        // Edge handle grip indicators
+        let handle_zone_w = 6.0;
+        let handle_bg_color = if self.disabled {
             theme.colors.typography.muted
         } else {
-            theme.colors.borders.strong
+            theme.colors.accents.hover
         };
+        let grip_color = theme.colors.surfaces.content;
+        let grip_w = 4.0;
+        let grip_h = 1.0;
+        let grip_spacing = 3.0;
+        let grip_total_h = grip_h * 3.0 + grip_spacing * 2.0;
 
-        // Low handle line
-        let low_handle_rect = RectF::new(low_x - handle_w * 0.5, bar_y, handle_w, bar_height);
-        cx.scene.push_rect(low_handle_rect, handle_color, 4, None);
+        for &handle_x in &[low_x, high_x] {
+            // Handle background zone
+            let handle_bg_rect = RectF::new(
+                handle_x - handle_zone_w * 0.5,
+                bar_y,
+                handle_zone_w,
+                bar_height,
+            );
+            cx.scene.push_rect(handle_bg_rect, handle_bg_color, 4, None);
 
-        // High handle line
-        let high_handle_rect = RectF::new(high_x - handle_w * 0.5, bar_y, handle_w, bar_height);
-        cx.scene.push_rect(high_handle_rect, handle_color, 4, None);
+            // Grip lines: 3 short horizontal lines centered in the handle zone
+            let grip_x = handle_x - grip_w * 0.5;
+            let grip_start_y = bar_y + (bar_height - grip_total_h) * 0.5;
+            for i in 0..3 {
+                let gy = grip_start_y + i as f32 * (grip_h + grip_spacing);
+                cx.scene
+                    .push_rect(RectF::new(grip_x, gy, grip_w, grip_h), grip_color, 5, None);
+            }
+        }
 
         // Paint label text after track
         self.paint_label(cx, rect, track_length);
