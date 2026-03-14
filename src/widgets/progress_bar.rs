@@ -213,6 +213,45 @@ impl ProgressBar {
 
         self.paint_label(cx, rect, track_length);
     }
+
+    fn paint_pill_style(&self, cx: &mut PaintContext, rect: RectF) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.track_bar;
+        let track_length = theme.geometry.progress_bar.track_length;
+        let bar_height = geom.bar_height;
+        let pill_radius = bar_height * 0.5;
+        let corners = RoundedCorners::uniform(pill_radius);
+
+        let bar_y = rect.y + (rect.height - bar_height) * 0.5;
+        let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
+
+        // Background (path pipeline only!)
+        cx.scene
+            .push_rounded_rect(bar_rect, theme.colors.surfaces.content, corners, 1, None);
+        cx.scene.push_border_rounded_rect(
+            bar_rect,
+            theme.colors.borders.default,
+            1.0,
+            corners,
+            2,
+            None,
+        );
+
+        // Fill
+        let fill_width = track_length * self.value;
+        if fill_width > 0.0 {
+            let fill_rect = RectF::new(rect.x, bar_y, fill_width, bar_height);
+            let fill_color = if self.disabled {
+                theme.colors.borders.default
+            } else {
+                theme.colors.accents.primary
+            };
+            cx.scene
+                .push_rounded_rect(fill_rect, fill_color, corners, 3, None);
+        }
+
+        self.paint_label(cx, rect, track_length);
+    }
 }
 
 impl Default for ProgressBar {
@@ -240,7 +279,9 @@ impl Widget for ProgressBar {
         let geom = &cx.theme.geometry.progress_bar;
         let track_height = match self.display_style {
             TrackDisplayStyle::Track => geom.track_thickness,
-            TrackDisplayStyle::Bar => cx.theme.geometry.track_bar.bar_height,
+            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
+                cx.theme.geometry.track_bar.bar_height
+            }
         };
         let track_width = geom.track_length;
 
@@ -271,6 +312,7 @@ impl Widget for ProgressBar {
         match self.display_style {
             TrackDisplayStyle::Track => self.paint_track_style(cx, rect),
             TrackDisplayStyle::Bar => self.paint_bar_style(cx, rect),
+            TrackDisplayStyle::Pill => self.paint_pill_style(cx, rect),
         }
     }
 

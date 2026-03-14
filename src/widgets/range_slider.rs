@@ -695,6 +695,129 @@ impl RangeSlider {
         self.paint_label(cx, rect, track_length);
     }
 
+    fn paint_pill_style(&self, cx: &mut PaintContext, rect: RectF) {
+        let theme = cx.theme;
+        let geom = &theme.geometry.track_bar;
+        let slider_geom = &theme.geometry.slider;
+        let track_length = slider_geom.track_length;
+        let bar_height = geom.bar_height;
+        let pill_radius = bar_height * 0.5;
+        let corners = RoundedCorners::uniform(pill_radius);
+
+        let bar_y = rect.y + (rect.height - bar_height) * 0.5;
+        let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
+
+        // Background + border (path pipeline only!)
+        cx.scene
+            .push_rounded_rect(bar_rect, theme.colors.surfaces.content, corners, 1, None);
+        cx.scene.push_border_rounded_rect(
+            bar_rect,
+            theme.colors.borders.default,
+            1.0,
+            corners,
+            2,
+            None,
+        );
+
+        // Focus ring
+        if self.focused && !self.disabled {
+            let focus_t = self.focus_t.get();
+            if focus_t > 0.001 {
+                let focus_color = theme
+                    .colors
+                    .borders
+                    .focus
+                    .with_alpha(theme.focus_ring.alpha * focus_t);
+                let focus_spread = theme.focus_ring.spread;
+                let focus_rect = RectF::new(
+                    bar_rect.x - focus_spread,
+                    bar_rect.y - focus_spread,
+                    bar_rect.width + 2.0 * focus_spread,
+                    bar_rect.height + 2.0 * focus_spread,
+                );
+                let focus_corners = RoundedCorners::uniform(pill_radius + focus_spread);
+                cx.scene.push_border_rounded_rect(
+                    focus_rect,
+                    focus_color,
+                    1.5,
+                    focus_corners,
+                    1,
+                    None,
+                );
+            }
+        }
+
+        // Anchor tick marks (path pipeline)
+        let anchor_color = theme.colors.borders.strong;
+        for &anchor in &self.anchors {
+            if anchor < self.domain.min || anchor > self.domain.max {
+                continue;
+            }
+            let t = self.domain.normalize(anchor);
+            let tick_cx = rect.x + t * track_length;
+            let tick_w = 1.0;
+            let tick_h = bar_height + 4.0;
+            let tick_y = bar_y - 2.0;
+            let tick_rect = RectF::new(tick_cx - tick_w * 0.5, tick_y, tick_w, tick_h);
+            cx.scene.push_rounded_rect(
+                tick_rect,
+                anchor_color,
+                RoundedCorners::uniform(0.5),
+                4,
+                None,
+            );
+        }
+
+        // Range fill (low -> high)
+        let low_t = self.low_render_t.get();
+        let high_t = self.high_render_t.get();
+        let low_x = rect.x + low_t * track_length;
+        let high_x = rect.x + high_t * track_length;
+        let fill_width = high_x - low_x;
+        if fill_width > 0.0 {
+            let fill_rect = RectF::new(low_x, bar_y, fill_width, bar_height);
+            let ct = self.center_hover_t.get();
+            let fill_color = if self.disabled {
+                theme.colors.borders.default
+            } else {
+                theme
+                    .colors
+                    .accents
+                    .primary
+                    .lerp(theme.colors.accents.hover, ct * 0.4)
+            };
+            cx.scene
+                .push_rounded_rect(fill_rect, fill_color, corners, 3, None);
+        }
+
+        // Edge handle tabs — rounded pillbox at each edge
+        let handle_w = 4.0;
+        let handle_overhang = 3.0;
+        let lt = self.low_edge_hover_t.get();
+        let ht = self.high_edge_hover_t.get();
+        let rest_handle = theme.colors.borders.strong;
+        let hot_handle = theme.colors.typography.primary;
+        let handle_corners = RoundedCorners::uniform(handle_w * 0.5);
+
+        for (handle_x, anim_t) in [(low_x, lt), (high_x, ht)] {
+            let handle_color = if self.disabled {
+                theme.colors.typography.muted
+            } else {
+                rest_handle.lerp(hot_handle, anim_t)
+            };
+            let handle_rect = RectF::new(
+                handle_x - handle_w * 0.5,
+                bar_y - handle_overhang,
+                handle_w,
+                bar_height + handle_overhang * 2.0,
+            );
+            cx.scene
+                .push_rounded_rect(handle_rect, handle_color, handle_corners, 4, None);
+        }
+
+        self.paint_label(cx, rect, track_length);
+    }
+
     fn paint_label(&self, cx: &mut PaintContext, rect: RectF, track_length: f32) {
         if let Some(label_text) = &self.label {
             let theme = cx.theme;
@@ -747,7 +870,9 @@ impl Widget for RangeSlider {
         let geom_slider = &cx.theme.geometry.slider;
         let height = match self.display_style {
             TrackDisplayStyle::Track => geom_slider.thumb_diameter.max(geom_slider.track_thickness),
-            TrackDisplayStyle::Bar => cx.theme.geometry.track_bar.bar_height,
+            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
+                cx.theme.geometry.track_bar.bar_height
+            }
         };
         let track_width = geom_slider.track_length;
 
@@ -826,6 +951,7 @@ impl Widget for RangeSlider {
         match self.display_style {
             TrackDisplayStyle::Track => self.paint_track_style(cx, rect),
             TrackDisplayStyle::Bar => self.paint_bar_style(cx, rect),
+            TrackDisplayStyle::Pill => self.paint_pill_style(cx, rect),
         }
     }
 
@@ -870,7 +996,7 @@ impl Widget for RangeSlider {
                                     self.set_handle_value(handle, snapped);
                                     DragMode::Handle(handle)
                                 }
-                                TrackDisplayStyle::Bar => {
+                                TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
                                     let mode = self
                                         .hit_test_bar(local_x)
                                         .unwrap_or(DragMode::Handle(RangeHandle::Low));
@@ -911,7 +1037,7 @@ impl Widget for RangeSlider {
                                             let snapped = self.snap_to_anchor(raw, local_x);
                                             self.set_handle_value(handle, snapped);
                                         }
-                                        TrackDisplayStyle::Bar => {
+                                        TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
                                             let raw = self.x_to_value_bar(local_x);
                                             let snapped = self.snap_to_anchor_bar(raw, local_x);
                                             self.set_handle_value(handle, snapped);
@@ -934,7 +1060,11 @@ impl Widget for RangeSlider {
                                     true
                                 }
                             }
-                        } else if self.display_style == TrackDisplayStyle::Bar && inside {
+                        } else if matches!(
+                            self.display_style,
+                            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill
+                        ) && inside
+                        {
                             // Update hover zone for visual feedback
                             let old_zone = self.bar_hover_zone;
                             let new_zone = self.compute_bar_zone(local_x);

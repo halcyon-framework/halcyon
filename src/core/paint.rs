@@ -353,6 +353,8 @@ pub enum TrackDisplayStyle {
     Track,
     /// Filled rectangle with edge handles. Dense data UI look.
     Bar,
+    /// Thick bar with fully rounded ends (pill/capsule shape).
+    Pill,
 }
 
 // ============================================================================
