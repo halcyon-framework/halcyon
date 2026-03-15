@@ -550,7 +550,16 @@ impl Widget for MultiSelect {
                             None,
                         );
 
-                        chip_rects_out.push(ChipRect { id, close_rect });
+                        let local_close_rect = RectF::new(
+                            close_rect.x - rect.x,
+                            close_rect.y - rect.y,
+                            close_rect.width,
+                            close_rect.height,
+                        );
+                        chip_rects_out.push(ChipRect {
+                            id,
+                            close_rect: local_close_rect,
+                        });
                         chip_x += chip_w + ms.chip_gap;
                     }
 
@@ -815,24 +824,10 @@ impl Widget for MultiSelect {
 
                 let row_y = row_base_y + i as f32 * ROW_HEIGHT;
 
-                // Checkbox indicator + label as a single text run
-                let check_char = if checked { "\u{2611} " } else { "\u{2610} " }; // ☑ / ☐
-                let full_label = format!("{}{}", check_char, label);
-                let run = cx.text_engine.shape(&full_label, font_size);
-                let text_x = popup_rect.x + text_padding;
-                let text_y = row_y + (ROW_HEIGHT - run.height) / 2.0;
-
                 let bg_color = if highlighted && enabled {
-                    list_colors.row_hover
+                    t.colors.accents.background
                 } else {
                     list_colors.row_background
-                };
-                let text_color = if !enabled {
-                    t.colors.typography.muted
-                } else if checked {
-                    t.colors.accents.primary
-                } else {
-                    t.colors.typography.primary
                 };
 
                 // At max_selections and not checked → muted
@@ -840,12 +835,22 @@ impl Widget for MultiSelect {
                     .max_selections
                     .map(|m| self.working_set.len() >= m)
                     .unwrap_or(false);
-                let text_color = if at_limit && !checked && enabled {
+
+                // Checkbox indicator (separate run for distinct color)
+                let check_char = if checked { "\u{2611} " } else { "\u{2610} " }; // ☑ / ☐
+                let check_run = cx.text_engine.shape(check_char, font_size);
+                let text_x = popup_rect.x + text_padding;
+                let text_y = row_y + (ROW_HEIGHT - check_run.height) / 2.0;
+
+                let check_color = if !enabled {
                     t.colors.typography.muted
+                } else if checked {
+                    t.colors.accents.primary
                 } else {
-                    text_color
+                    t.colors.borders.default
                 };
 
+                // Row background via the checkbox run's background span
                 let bgs = vec![TextBackgroundSpan {
                     x_offset: -text_padding,
                     y_offset: -(text_y - row_y),
@@ -855,11 +860,30 @@ impl Widget for MultiSelect {
                 }];
 
                 cx.scene.push_text_with_backgrounds(
-                    &run,
+                    &check_run,
                     text_x,
                     text_y,
-                    text_color,
+                    check_color,
                     bgs,
+                    POPUP_TEXT_LAYER,
+                    None,
+                );
+
+                // Label (separate run)
+                let label_run = cx.text_engine.shape(label, font_size);
+                let label_x = text_x + check_run.width;
+                let label_color = if !enabled || (at_limit && !checked) {
+                    t.colors.typography.muted
+                } else {
+                    t.colors.typography.primary
+                };
+
+                cx.scene.push_text_with_backgrounds(
+                    &label_run,
+                    label_x,
+                    text_y,
+                    label_color,
+                    vec![],
                     POPUP_TEXT_LAYER,
                     None,
                 );
@@ -1259,5 +1283,17 @@ impl Widget for MultiSelect {
         if self.popup_open {
             self.close_popup_commit();
         }
+    }
+
+    fn focusable(&self) -> bool {
+        !matches!(self.policy, MultiSelectPolicy::ReadOnly)
+    }
+
+    fn hit_testable(&self) -> bool {
+        true
+    }
+
+    fn wants_scroll(&self) -> bool {
+        self.popup_open
     }
 }
