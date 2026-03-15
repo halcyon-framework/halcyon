@@ -261,6 +261,20 @@ pub struct TrackBarGeometry {
     pub radius: f32,
 }
 
+/// RFC-HAL-276: MultiSelect widget geometry.
+#[derive(Debug, Clone, Copy)]
+pub struct MultiSelectGeometry {
+    pub chip_height: f32,
+    pub chip_padding_x: f32,
+    pub chip_gap: f32,
+    pub chip_radius: f32,
+    pub chip_close_size: f32,
+    pub checkbox_size: f32,
+    pub checkbox_gap: f32,
+    pub popup_max_visible_rows: usize,
+    pub radius: f32,
+}
+
 /// Master geometry specification holding all widget geometries
 #[derive(Debug, Clone, Copy)]
 pub struct GeometrySpec {
@@ -280,6 +294,7 @@ pub struct GeometrySpec {
     pub color_picker: ColorPickerGeometry,
     pub segmented_control: SegmentedControlGeometry,
     pub time_picker: TimePickerGeometry,
+    pub multi_select: MultiSelectGeometry,
     pub track_bar: TrackBarGeometry,
     // =========================================================================
     // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
@@ -458,14 +473,25 @@ impl GeometrySpec {
                         separator_width: 1.0,
                     },
                     time_picker: TimePickerGeometry {
-                        column_width: 28.0,
+                        column_width: 24.0,
                         column_height: 24.0,
-                        ampm_width: 26.0,
-                        separator_width: 8.0,
+                        ampm_width: 24.0,
+                        separator_width: 6.0,
                         radius: 2.0,
                         field_height: 24.0,
                         field_padding_x: 6.0,
                         popup_padding: 6.0,
+                    },
+                    multi_select: MultiSelectGeometry {
+                        chip_height: 18.0,
+                        chip_padding_x: 4.0,
+                        chip_gap: 3.0,
+                        chip_radius: 2.0,
+                        chip_close_size: 10.0,
+                        checkbox_size: 12.0,
+                        checkbox_gap: 6.0,
+                        popup_max_visible_rows: 8,
+                        radius: 2.0,
                     },
                     track_bar: TrackBarGeometry {
                         bar_height: 16.0,
@@ -578,14 +604,25 @@ impl GeometrySpec {
                         separator_width: 1.0,
                     },
                     time_picker: TimePickerGeometry {
-                        column_width: 32.0,
+                        column_width: 28.0,
                         column_height: 28.0,
-                        ampm_width: 30.0,
-                        separator_width: 10.0,
+                        ampm_width: 28.0,
+                        separator_width: 8.0,
                         radius: 2.0,
                         field_height: 28.0,
                         field_padding_x: 8.0,
                         popup_padding: 8.0,
+                    },
+                    multi_select: MultiSelectGeometry {
+                        chip_height: 22.0,
+                        chip_padding_x: 6.0,
+                        chip_gap: 4.0,
+                        chip_radius: 2.0,
+                        chip_close_size: 12.0,
+                        checkbox_size: 14.0,
+                        checkbox_gap: 6.0,
+                        popup_max_visible_rows: 8,
+                        radius: 2.0,
                     },
                     track_bar: TrackBarGeometry {
                         bar_height: 20.0,
@@ -698,14 +735,25 @@ impl GeometrySpec {
                         separator_width: 1.0,
                     },
                     time_picker: TimePickerGeometry {
-                        column_width: 36.0,
+                        column_width: 32.0,
                         column_height: 32.0,
-                        ampm_width: 34.0,
-                        separator_width: 12.0,
+                        ampm_width: 32.0,
+                        separator_width: 10.0,
                         radius: 3.0,
                         field_height: 32.0,
                         field_padding_x: 10.0,
                         popup_padding: 8.0,
+                    },
+                    multi_select: MultiSelectGeometry {
+                        chip_height: 24.0,
+                        chip_padding_x: 8.0,
+                        chip_gap: 5.0,
+                        chip_radius: 3.0,
+                        chip_close_size: 14.0,
+                        checkbox_size: 16.0,
+                        checkbox_gap: 8.0,
+                        popup_max_visible_rows: 10,
+                        radius: 3.0,
                     },
                     track_bar: TrackBarGeometry {
                         bar_height: 24.0,

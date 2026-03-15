@@ -653,15 +653,82 @@ impl TimePicker {
                 self.digit_buffer = None;
                 // Auto-advance to next column (INV-273-D3)
                 self.advance_column();
+            } else {
+                // Second digit invalid for this column.
+                // Flush first digit as single value, advance, then apply second digit to new column.
+                let first = self.digit_buffer.take().unwrap();
+
+                // Apply first digit to current column
+                match self.focused_column {
+                    TimeColumn::Hour => {
+                        if self.display_mode == TimeDisplayMode::H12 {
+                            let is_pm = self.working.hour >= 12;
+                            let mut h24 = first;
+                            if is_pm {
+                                h24 += 12;
+                            }
+                            self.working.hour = h24.min(23);
+                        } else {
+                            self.working.hour = first;
+                        }
+                    }
+                    TimeColumn::Minute => self.working.minute = first,
+                    TimeColumn::Second => self.working.second = Some(first),
+                    TimeColumn::AmPm => {}
+                }
+
+                // Advance to next column
+                self.advance_column();
+
+                // Apply second digit to the new column (recursive single-digit apply)
+                self.apply_digit(digit);
             }
-            // else: second digit invalid — ignore it, keep first digit in buffer
         } else {
-            // First digit — store in buffer
-            // AmPm doesn't accept digits
+            // First digit — check if it can start a valid two-digit value
             if self.focused_column == TimeColumn::AmPm {
-                return;
+                return; // AmPm doesn't accept digits
             }
-            self.digit_buffer = Some(digit);
+
+            let can_start_two_digit = match self.focused_column {
+                TimeColumn::Hour => {
+                    if self.display_mode == TimeDisplayMode::H12 {
+                        digit <= 1 // only 1x can be two-digit (10, 11, 12)
+                    } else {
+                        digit <= 2 // 0x, 1x, 2x can be two-digit (00-23)
+                    }
+                }
+                TimeColumn::Minute | TimeColumn::Second => {
+                    digit <= 5 // 0x-5x can be two-digit (00-59)
+                }
+                TimeColumn::AmPm => false,
+            };
+
+            if can_start_two_digit {
+                // Wait for second digit
+                self.digit_buffer = Some(digit);
+            } else {
+                // Can't start a valid pair — apply immediately as the value and auto-advance
+                match self.focused_column {
+                    TimeColumn::Hour => {
+                        if self.display_mode == TimeDisplayMode::H12 {
+                            let is_pm = self.working.hour >= 12;
+                            let mut h24 = digit;
+                            if is_pm {
+                                h24 += 12;
+                            }
+                            self.working.hour = h24.min(23);
+                        } else {
+                            self.working.hour = digit;
+                        }
+                    }
+                    TimeColumn::Minute => self.working.minute = digit,
+                    TimeColumn::Second => {
+                        self.working.second = Some(digit);
+                    }
+                    TimeColumn::AmPm => {}
+                }
+                self.advance_column();
+            }
         }
     }
 
@@ -897,7 +964,7 @@ impl Widget for TimePicker {
                             self.decrement_column();
                             true
                         }
-                        KeyCode::Enter => {
+                        KeyCode::Enter | KeyCode::Space => {
                             // Commit + exit capture
                             self.flush_digit_buffer();
                             self.commit();
