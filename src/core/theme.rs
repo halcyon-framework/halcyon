@@ -227,6 +227,27 @@ pub struct SegmentedControlGeometry {
     pub separator_width: f32,
 }
 
+/// TimePicker geometry values (RFC-HAL-273)
+#[derive(Debug, Clone, Copy)]
+pub struct TimePickerGeometry {
+    /// Width of each time column (hour, minute).
+    pub column_width: f32,
+    /// Height of each column (visible row count * row height).
+    pub column_height: f32,
+    /// Width of AM/PM toggle column.
+    pub ampm_width: f32,
+    /// Width of colon separator.
+    pub separator_width: f32,
+    /// Corner radius for the picker background.
+    pub radius: f32,
+    /// Trigger field height.
+    pub field_height: f32,
+    /// Horizontal padding inside trigger field.
+    pub field_padding_x: f32,
+    /// Padding inside popup around the picker.
+    pub popup_padding: f32,
+}
+
 /// RFC-HAL-278: Bar-style track widget geometry.
 #[derive(Debug, Clone, Copy)]
 pub struct TrackBarGeometry {
@@ -258,6 +279,7 @@ pub struct GeometrySpec {
     pub divider: DividerGeometry,
     pub color_picker: ColorPickerGeometry,
     pub segmented_control: SegmentedControlGeometry,
+    pub time_picker: TimePickerGeometry,
     pub track_bar: TrackBarGeometry,
     // =========================================================================
     // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
@@ -435,6 +457,16 @@ impl GeometrySpec {
                         radius: 2.0,
                         separator_width: 1.0,
                     },
+                    time_picker: TimePickerGeometry {
+                        column_width: 36.0,
+                        column_height: 28.0,
+                        ampm_width: 32.0,
+                        separator_width: 12.0,
+                        radius: 2.0,
+                        field_height: 24.0,
+                        field_padding_x: 6.0,
+                        popup_padding: 6.0,
+                    },
                     track_bar: TrackBarGeometry {
                         bar_height: 16.0,
                         handle_hit_width: 8.0,
@@ -545,6 +577,16 @@ impl GeometrySpec {
                         radius: 2.0,
                         separator_width: 1.0,
                     },
+                    time_picker: TimePickerGeometry {
+                        column_width: 42.0,
+                        column_height: 32.0,
+                        ampm_width: 36.0,
+                        separator_width: 14.0,
+                        radius: 2.0,
+                        field_height: 28.0,
+                        field_padding_x: 8.0,
+                        popup_padding: 8.0,
+                    },
                     track_bar: TrackBarGeometry {
                         bar_height: 20.0,
                         handle_hit_width: 10.0,
@@ -654,6 +696,16 @@ impl GeometrySpec {
                         padding_x: 12.0,
                         radius: 3.0,
                         separator_width: 1.0,
+                    },
+                    time_picker: TimePickerGeometry {
+                        column_width: 48.0,
+                        column_height: 36.0,
+                        ampm_width: 40.0,
+                        separator_width: 16.0,
+                        radius: 3.0,
+                        field_height: 32.0,
+                        field_padding_x: 10.0,
+                        popup_padding: 10.0,
                     },
                     track_bar: TrackBarGeometry {
                         bar_height: 24.0,
