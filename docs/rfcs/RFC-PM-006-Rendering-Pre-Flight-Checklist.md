@@ -56,13 +56,25 @@ Every distinct visual unit (widget background, popup, overlay panel) must use **
 
 If the popup uses `push_rect` for background, ALL elements inside the popup must also use `push_rect`.
 
-### RULE 3: Text Is Always Safe
+### RULE 3: Text Is Safe In Main Pass Only
 
-Text (`push_text_with_backgrounds`, `text_engine.draw`) renders in its own pass AFTER all shape pipelines. Text can be mixed with any pipeline without z-ordering issues. This rule applies ONLY to shape primitives.
+Text (`push_text_with_backgrounds`, `text_engine.draw`) renders in the main pass text section AFTER all main-pass shape pipelines. Within the main pass, text can be mixed with shape primitives safely.
+
+**HOWEVER:** The overlay pass has NO text section (see Rule 5). Text at `LAYER_OVERLAY` z-values still renders in the main pass, so overlay-pass shapes will cover it. See Rule 5 for the correct pattern for popup content.
 
 ### RULE 4: DecorationStack Is Mixed-Pipeline
 
 `DecorationStack` uses `push_rounded_rect` internally. Do NOT use DecorationStack if other elements in the same visual unit use `push_rect`. Either use DecorationStack for everything, or `push_rect` for everything.
+
+### RULE 5: Overlay Pass Has No Text Rendering
+
+The overlay render pass dispatches shape pipelines (Shadow, Gradient, ColorPickerSv, RadialGauge, Rect, Image) but **NOT the text pipeline**. All text renders in the main pass regardless of z-layer.
+
+This means: if a popup overlay uses `push_rect` for backgrounds (overlay pass), any `push_text_with_backgrounds` content (main pass) will be covered by the overlay rects.
+
+**For popup overlay content: ALL elements must go through the text pipeline.** Use `TextBackgroundSpan` for solid backgrounds, and `push_text_with_backgrounds` for text. This keeps everything in the main pass text section where z-ordering works. This is how `DatePickerField` works.
+
+**Exception:** Dedicated shader pipelines (ColorPickerSv, RadialGauge) DO have overlay pass sections and work correctly in overlays.
 
 ---
 
@@ -92,11 +104,16 @@ CC must answer these questions before writing paint code:
       → If both `push_rect` AND `push_rounded_rect` appear in the same
         method: THIS IS A BUG. Fix before proceeding.
 
-□ 6. Is `push_text_with_backgrounds` / `TextBackgroundSpan` used for anything
-      other than inline text highlights?
-      → If used as a solid background rectangle: THIS IS A BUG.
-        Use `push_rect` instead. TextBackgroundSpan goes through the text
-        pipeline (renders last) and will cover rect-pipeline content.
+□ 6. Is this widget used inside a popup overlay (embedded mode)?
+      → If YES: ALL visual output (backgrounds, highlights, text) MUST go
+        through the text pipeline (`push_text_with_backgrounds` + `TextBackgroundSpan`).
+        Do NOT use `push_rect` for backgrounds — the overlay pass covers main-pass text.
+        Follow the DatePickerWidget pattern.
+
+□ 7. Is `TextBackgroundSpan` used as a solid background in a NON-overlay context?
+      → If YES and the widget is NOT embedded in a popup: prefer `push_rect` instead.
+        TextBackgroundSpan is the correct tool ONLY for popup overlay backgrounds
+        (where everything must be in the text pipeline) and inline text highlights.
 ```
 
 ---
@@ -152,16 +169,27 @@ cx.scene.push_rect(column_highlight, hl_color, z+1, None);       // Rect — ren
 
 **Fix:** Use `push_rect` for popup background too.
 
-### Mistake: TextBackgroundSpan as solid background
+### Mistake: push_rect for popup overlay backgrounds (main-pass only widgets)
 ```rust
-// BROKEN — TextBackgroundSpan goes through text pipeline (renders LAST)
-cx.scene.push_text_with_backgrounds(&run, x, y, color,
-    vec![TextBackgroundSpan { width: w, height: h, color: bg, .. }],
-    LAYER_OVERLAY + 1, None);
-// Picker content at LAYER_OVERLAY + 2 via push_rect — renders BEFORE the text bg!
+// BROKEN — push_rect goes to overlay pass, but text stays in main pass
+// paint_overlay:
+cx.scene.push_rect(popup_rect, bg_color, LAYER_OVERLAY + 1, None);  // Overlay pass
+// picker paint (embedded):
+cx.scene.push_text_with_backgrounds(&run, x, y, color, vec![], LAYER_OVERLAY + 4, None);  // Main pass — covered by overlay rect!
 ```
 
-**Fix:** Use `push_rect` for solid backgrounds. `TextBackgroundSpan` is ONLY for inline text highlights.
+**Fix:** Use `TextBackgroundSpan` for popup backgrounds (keeps everything in text pipeline / main pass). This is the DatePicker pattern. When embedded in a popup, ALL content must go through the text pipeline.
+
+### Mistake: push_rect inside embedded widget paint
+```rust
+// BROKEN — embedded widget uses push_rect for highlight, but text is in main pass
+fn paint(&self, ...) {
+    cx.scene.push_rect(highlight, color, LAYER_OVERLAY + 3, None);  // Overlay pass
+    cx.scene.push_text_with_backgrounds(&run, x, y, ..., LAYER_OVERLAY + 4, None);  // Main pass — covered!
+}
+```
+
+**Fix:** When `self.embedded == true`, use `TextBackgroundSpan` for backgrounds/highlights, not `push_rect`. Follow DatePickerWidget's pattern: skip shape backgrounds when embedded, rely on popup blocker + text-pipeline backgrounds only.
 
 ---
 
@@ -173,6 +201,7 @@ This checklist MUST be referenced in the "Do NOT" section of every CC task that 
 ## Do NOT
 - Mix push_rect and push_rounded_rect in the same paint method (see RFC-PM-006)
 - Use DecorationStack alongside push_rect calls (see RFC-PM-006)
+- Use push_rect for backgrounds/highlights in embedded popup widgets (overlay pass has no text — see RFC-PM-006 Rule 5)
 - Skip the rendering pipeline checklist (RFC-PM-006 §4)
 ```
 
@@ -192,3 +221,4 @@ If a task does not include this reference and involves painting, the task is inc
 | 6 | Radial gauge | Not rendering | Coordinate space mismatch (physical vs logical) |
 | 7 | TimePicker popup | Popup content invisible | Picker at LAYER_CONTENT, backdrop at LAYER_OVERLAY |
 | 8 | TimePicker popup | Background covers content | `TextBackgroundSpan` (text pipeline) covers `push_rect` (rect pipeline) |
+| 9 | TimePicker popup | push_rect popup bg covers text | Overlay pass has NO text rendering; text always in main pass; overlay rect covers main-pass text |
