@@ -6,7 +6,7 @@ use std::cell::Cell;
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY};
+use crate::core::paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -138,6 +138,170 @@ impl TimePicker {
             LAYER_OVERLAY + 2
         } else {
             LAYER_CONTENT
+        }
+    }
+
+    /// Paint when used standalone (not in popup). Uses push_rect for backgrounds.
+    fn paint_standalone(&self, cx: &mut PaintContext, rect: RectF) {
+        let t = cx.theme;
+        let geom = &t.geometry.time_picker;
+
+        // 1. Background
+        cx.scene
+            .push_rect(rect, t.colors.surfaces.content, LAYER_CONTENT, None);
+
+        // 2. Focused column highlight
+        if self.focused {
+            let highlight_rect = self.highlight_rect(rect, geom);
+            cx.scene.push_rect(
+                highlight_rect,
+                t.colors.surfaces.level2,
+                LAYER_CONTENT + 1,
+                None,
+            );
+        }
+
+        // 3-6. Text content
+        self.paint_text_content(cx, rect, LAYER_CONTENT + 2);
+
+        // 7. Border
+        cx.scene
+            .push_border_rect(rect, t.colors.borders.default, 1.0, LAYER_CONTENT + 3, None);
+    }
+
+    /// Paint when embedded in a popup overlay. ALL content goes through text pipeline
+    /// because the overlay pass has no text rendering section.
+    fn paint_embedded(&self, cx: &mut PaintContext, rect: RectF) {
+        let t = cx.theme;
+        let geom = &t.geometry.time_picker;
+        let base = self.base_layer();
+        let font_size = t.typography.font_size;
+
+        // 1. Column highlight via TextBackgroundSpan (skip background — popup blocker provides it)
+        if self.focused {
+            let hr = self.highlight_rect(rect, geom);
+            let dummy_run = cx.text_engine.shape(" ", font_size);
+            cx.scene.push_text_with_backgrounds(
+                &dummy_run,
+                hr.x,
+                hr.y,
+                Color::TRANSPARENT,
+                vec![TextBackgroundSpan {
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    width: hr.width,
+                    height: hr.height,
+                    color: t.colors.surfaces.level2,
+                }],
+                base + 1,
+                None,
+            );
+        }
+
+        // 2-5. Text content (already uses push_text_with_backgrounds)
+        self.paint_text_content(cx, rect, base + 2);
+
+        // No border when embedded — popup frame provides it
+    }
+
+    fn highlight_rect(&self, rect: RectF, geom: &crate::core::theme::TimePickerGeometry) -> RectF {
+        match self.focused_column {
+            TimeColumn::Hour => RectF::new(rect.x, rect.y, geom.column_width, rect.height),
+            TimeColumn::Minute => RectF::new(
+                rect.x + geom.column_width + geom.separator_width,
+                rect.y,
+                geom.column_width,
+                rect.height,
+            ),
+            TimeColumn::AmPm => RectF::new(
+                rect.x + geom.column_width * 2.0 + geom.separator_width,
+                rect.y,
+                geom.ampm_width,
+                rect.height,
+            ),
+        }
+    }
+
+    fn paint_text_content(&self, cx: &mut PaintContext, rect: RectF, text_z: u32) {
+        let t = cx.theme;
+        let geom = &t.geometry.time_picker;
+        let font_size = t.typography.font_size;
+        let metrics = cx.text_engine.font_metrics(font_size);
+        let baseline_y = rect.y
+            + compute_control_text_baseline_y(
+                rect.height,
+                metrics.ascent,
+                metrics.descent,
+                t.typography.baseline_offset,
+            );
+        let label_y = baseline_y - metrics.ascent;
+
+        // Hour column text
+        let hour_text = self.display_hour();
+        let hour_run = cx.text_engine.shape(&hour_text, font_size);
+        let hour_x = rect.x + (geom.column_width - hour_run.width) * 0.5;
+        cx.scene.push_text_with_backgrounds(
+            &hour_run,
+            hour_x,
+            label_y,
+            t.colors.typography.primary,
+            vec![],
+            text_z,
+            None,
+        );
+
+        // Colon separator
+        let colon_run = cx.text_engine.shape(":", font_size);
+        let colon_x = rect.x + geom.column_width + (geom.separator_width - colon_run.width) * 0.5;
+        cx.scene.push_text_with_backgrounds(
+            &colon_run,
+            colon_x,
+            label_y,
+            t.colors.typography.secondary,
+            vec![],
+            text_z,
+            None,
+        );
+
+        // Minute column text
+        let minute_text = self.display_minute();
+        let minute_run = cx.text_engine.shape(&minute_text, font_size);
+        let minute_x = rect.x
+            + geom.column_width
+            + geom.separator_width
+            + (geom.column_width - minute_run.width) * 0.5;
+        cx.scene.push_text_with_backgrounds(
+            &minute_run,
+            minute_x,
+            label_y,
+            t.colors.typography.primary,
+            vec![],
+            text_z,
+            None,
+        );
+
+        // AM/PM text (if H12)
+        if self.display_mode == TimeDisplayMode::H12 {
+            let ampm_text = self.display_ampm();
+            let ampm_run = cx.text_engine.shape(ampm_text, font_size);
+            let ampm_x = rect.x
+                + geom.column_width * 2.0
+                + geom.separator_width
+                + (geom.ampm_width - ampm_run.width) * 0.5;
+            let ampm_color = if self.focused && self.focused_column == TimeColumn::AmPm {
+                t.colors.typography.primary
+            } else {
+                t.colors.typography.secondary
+            };
+            cx.scene.push_text_with_backgrounds(
+                &ampm_run,
+                ampm_x,
+                label_y,
+                ampm_color,
+                vec![],
+                text_z,
+                None,
+            );
         }
     }
 
@@ -317,119 +481,11 @@ impl Widget for TimePicker {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let t = cx.theme;
-        let geom = &t.geometry.time_picker;
-
-        let base = self.base_layer();
-
-        // 1. Background
-        cx.scene
-            .push_rect(rect, t.colors.surfaces.content, base, None);
-
-        // 2. Focused column highlight
-        let highlight_rect = match self.focused_column {
-            TimeColumn::Hour => RectF::new(rect.x, rect.y, geom.column_width, rect.height),
-            TimeColumn::Minute => RectF::new(
-                rect.x + geom.column_width + geom.separator_width,
-                rect.y,
-                geom.column_width,
-                rect.height,
-            ),
-            TimeColumn::AmPm => RectF::new(
-                rect.x + geom.column_width * 2.0 + geom.separator_width,
-                rect.y,
-                geom.ampm_width,
-                rect.height,
-            ),
-        };
-        if self.focused {
-            cx.scene
-                .push_rect(highlight_rect, t.colors.surfaces.level2, base + 1, None);
+        if self.embedded {
+            self.paint_embedded(cx, rect);
+        } else {
+            self.paint_standalone(cx, rect);
         }
-
-        // Text rendering setup
-        let font_size = t.typography.font_size;
-        let metrics = cx.text_engine.font_metrics(font_size);
-        let baseline_y = rect.y
-            + compute_control_text_baseline_y(
-                rect.height,
-                metrics.ascent,
-                metrics.descent,
-                t.typography.baseline_offset,
-            );
-        let label_y = baseline_y - metrics.ascent;
-
-        // 3. Hour column text
-        let hour_text = self.display_hour();
-        let hour_run = cx.text_engine.shape(&hour_text, font_size);
-        let hour_x = rect.x + (geom.column_width - hour_run.width) * 0.5;
-        cx.scene.push_text_with_backgrounds(
-            &hour_run,
-            hour_x,
-            label_y,
-            t.colors.typography.primary,
-            vec![],
-            base + 2,
-            None,
-        );
-
-        // 4. Colon separator
-        let colon_run = cx.text_engine.shape(":", font_size);
-        let colon_x = rect.x + geom.column_width + (geom.separator_width - colon_run.width) * 0.5;
-        cx.scene.push_text_with_backgrounds(
-            &colon_run,
-            colon_x,
-            label_y,
-            t.colors.typography.secondary,
-            vec![],
-            base + 2,
-            None,
-        );
-
-        // 5. Minute column text
-        let minute_text = self.display_minute();
-        let minute_run = cx.text_engine.shape(&minute_text, font_size);
-        let minute_x = rect.x
-            + geom.column_width
-            + geom.separator_width
-            + (geom.column_width - minute_run.width) * 0.5;
-        cx.scene.push_text_with_backgrounds(
-            &minute_run,
-            minute_x,
-            label_y,
-            t.colors.typography.primary,
-            vec![],
-            base + 2,
-            None,
-        );
-
-        // 6. AM/PM text (if H12)
-        if self.display_mode == TimeDisplayMode::H12 {
-            let ampm_text = self.display_ampm();
-            let ampm_run = cx.text_engine.shape(ampm_text, font_size);
-            let ampm_x = rect.x
-                + geom.column_width * 2.0
-                + geom.separator_width
-                + (geom.ampm_width - ampm_run.width) * 0.5;
-            let ampm_color = if self.focused && self.focused_column == TimeColumn::AmPm {
-                t.colors.typography.primary
-            } else {
-                t.colors.typography.secondary
-            };
-            cx.scene.push_text_with_backgrounds(
-                &ampm_run,
-                ampm_x,
-                label_y,
-                ampm_color,
-                vec![],
-                base + 2,
-                None,
-            );
-        }
-
-        // 7. Border
-        cx.scene
-            .push_border_rect(rect, t.colors.borders.default, 1.0, base + 3, None);
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
