@@ -3,7 +3,7 @@
 ### *Unified Visual Mode System for Track-Based Widgets*
 
 **Author:** Daedalus
-**Status:** Draft (Binding upon adoption)
+**Status:** Implemented
 **Depends on:**
 
 * RFC-HAL-002 (Constitution & Architectural Invariants)
@@ -15,20 +15,20 @@
 
 # 1. Purpose
 
-Define a unified display style system for all track-based widgets. Currently these widgets render as thin tracks with circle thumbs. This RFC adds a second visual mode — **bar style** — where the widget renders as a filled rectangle with edge handles.
+Define a unified display style system for all track-based widgets. Four visual modes serve different UI contexts — from classic form controls to dense trading dashboards to radial gauges.
 
-The value model, domain semantics, interaction invariants, and accessibility contracts are UNCHANGED. Only the rendering and hit-testing paths differ.
+The value model, domain semantics, interaction invariants, and accessibility contracts are UNCHANGED across all styles. Only the rendering, layout geometry, and hit-testing paths differ.
 
 ---
 
 # 2. Affected Widgets
 
-| Widget | Current Style | Bar Style |
-|--------|--------------|-----------|
-| **Slider** | Thin track + circle thumb | Filled bar, single vertical edge handle |
-| **RangeSlider** | Thin track + two circle thumbs | Filled bar spanning low→high, left/right edge handles, center-drag to slide range |
-| **ProgressBar** | Thin track + fill from left | Filled bar with progress fill, thicker visual presence |
-| **BusyIndicator** | Thin track + sliding segment | Filled bar with sliding segment |
+| Widget | Track | Bar | Pill | Radial |
+|--------|-------|-----|------|--------|
+| **Slider** | Thin track + circle thumb | Square bar + edge tab | Falls back to Bar | Circular arc + angular drag |
+| **RangeSlider** | Thin track + two circle thumbs | Square bar + edge tabs + center-drag | Falls back to Bar | Falls back to Track |
+| **ProgressBar** | Thin track + fill | Square bar + fill | Capsule + fill | Circular ring + arc fill |
+| **BusyIndicator** | Thin track + sliding segment | Square bar + sliding segment | Capsule + sliding segment | Circular ring + rotating arc |
 
 ---
 
@@ -37,196 +37,177 @@ The value model, domain semantics, interaction invariants, and accessibility con
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TrackDisplayStyle {
-    /// Thin track line with circle thumb(s). Classic slider look.
-    /// Default for form controls, settings panels, property editors.
     #[default]
     Track,
-    /// Filled rectangle with edge handles. Dense data UI look.
-    /// Default for chart viewport selectors, timeline scrubbers, dense dashboards.
     Bar,
+    Pill,
+    Radial,
 }
 ```
 
-This enum lives in a shared location (e.g., `src/core/paint.rs` or a new `src/core/track_style.rs`) so all track widgets can import it.
+Lives in `src/core/paint.rs`.
+
+### Style Availability by Widget
+
+| Style | Slider | RangeSlider | ProgressBar | BusyIndicator |
+|-------|--------|-------------|-------------|---------------|
+| Track | ✓ native | ✓ native | ✓ native | ✓ native |
+| Bar | ✓ native | ✓ native + center-drag | ✓ native | ✓ native |
+| Pill | → falls back to Bar | → falls back to Bar | ✓ native (capsule) | ✓ native (capsule) |
+| Radial | ✓ native (rotary knob) | → falls back to Track | ✓ native (ring gauge) | ✓ native (spinning arc) |
 
 ---
 
-# 4. Per-Widget Application
+# 4. Invariants
 
 ### INV-278-A1: Style Is Construction-Time
 
-Display style is set at construction or via builder. It does NOT change at runtime. Switching style requires rebuilding the widget.
+Display style is set at construction or via builder. It does NOT change at runtime.
 
 ### INV-278-A2: Same Value Semantics
 
-Both styles produce identical `value`, `RangeValue`, or progress fraction. The consumer sees no difference in data. Callbacks fire the same way.
+All styles produce identical values. Callbacks fire identically.
 
 ### INV-278-A3: Same Domain
 
-`SliderDomain` (min, max, step) is identical for both styles. Anchor snap points work identically.
+`SliderDomain` (min, max, step) and anchor snap points are identical across all styles. Anchors do not apply to Radial.
+
+### INV-278-A4: Pipeline Segregation (Critical)
+
+**Each display style must use exactly ONE render pipeline for ALL its visual elements.**
+
+| Style | Pipeline | Primitives |
+|-------|----------|-----------|
+| Track | Mixed (DecorationStack) | Existing behavior |
+| Bar | Rect pipeline ONLY | `push_rect`, `push_border_rect` |
+| Pill | Path pipeline ONLY | `push_rounded_rect`, `push_border_rounded_rect` |
+| Radial | Radial gauge pipeline ONLY | `push_radial_gauge` |
+
+**Mixing pipelines within a style causes z-ordering bugs.** Z values only sort within a single pipeline. Six bugs were caused by cross-pipeline z-ordering during implementation.
 
 ---
 
-# 5. Bar Style Geometry
+# 5. Theme Geometry
 
-New theme geometry for bar-style rendering:
+### TrackBarGeometry (shared by Bar and Pill)
 
 ```rust
 pub struct TrackBarGeometry {
-    /// Height of the bar (vertical extent). Thicker than track style.
     pub bar_height: f32,
-    /// Width of the edge handle hit zone (logical pixels).
     pub handle_hit_width: f32,
-    /// Visual handle indicator width (the visible grab line).
     pub handle_visual_width: f32,
-    /// Corner radius for the bar.
     pub radius: f32,
 }
 ```
 
-Added to `GeometrySpec` alongside existing `SliderGeometry`.
+| Density | bar_height | handle_hit_width | handle_visual_width | radius |
+|---------|-----------|-----------------|-------------------|--------|
+| Compact | 16.0 | 8.0 | 3.0 | 2.0 |
+| Regular | 20.0 | 10.0 | 3.0 | 2.0 |
+| Comfortable | 24.0 | 12.0 | 4.0 | 3.0 |
 
-**Compact:**
-```
-bar_height: 16.0, handle_hit_width: 8.0, handle_visual_width: 3.0, radius: 2.0
-```
+### Radial Layout
 
-**Regular:**
-```
-bar_height: 20.0, handle_hit_width: 10.0, handle_visual_width: 3.0, radius: 2.0
-```
-
-**Comfortable:**
-```
-bar_height: 24.0, handle_hit_width: 12.0, handle_visual_width: 4.0, radius: 3.0
-```
+Radial widgets are **square**: width = height = `bar_height * 2.0`.
 
 ---
 
-# 6. Bar Style Rendering Rules
+# 6. Style Rendering Rules
 
-### 6.1 Slider (Bar)
+## 6.1 Bar Style
 
-- **Track**: full-width bar at `bar_height`, filled with `surfaces.content`, bordered with `borders.default`.
-- **Fill**: from left edge to handle position, filled with `accents.primary`.
-- **Handle**: vertical line at value position, `handle_visual_width` wide, full bar height. Color: `borders.strong` (or `accents.hover` on drag).
-- **No circle thumb.** The handle is a vertical line/bar.
+Square corners. All `push_rect` / `push_border_rect`.
 
-### 6.2 RangeSlider (Bar)
+Z-layer ordering: z=1 background, z=2 border, z=3 fill, z=4 anchor ticks + handle backgrounds, z=5 handle detail.
 
-- **Track background**: full-width bar, `surfaces.content`.
-- **Range fill**: filled rectangle from low to high, `accents.primary`.
-- **Left handle**: vertical line at low position (left edge of fill).
-- **Right handle**: vertical line at high position (right edge of fill).
-- **Center drag**: clicking inside the fill (not on an edge handle) and dragging slides the ENTIRE range without changing the width. Both low and high move together. This is the key differentiator from Track style.
-- **Edge resize**: clicking on a handle edge resizes the range (moves only that handle).
+**Handles (Slider):** Vertical edge tab — 4px wide, extends 3px above/below bar. `borders.strong` at rest.
 
-### 6.3 ProgressBar (Bar)
+**Handles (RangeSlider):** Two vertical edge tabs. Three animated hover channels (70ms EaseOut): low edge, high edge, center. Center hover lifts fill luminance. Edge hover brightens handle.
 
-- **Track**: full-width bar at `bar_height`.
-- **Fill**: from left to progress fraction, `accents.primary`.
-- No handles (not interactive).
+**Center-drag (RangeSlider):** Click inside fill → drag entire range. Gap preserved. No anchor snap during center-drag. Grab offset preserved (no range jump).
 
-### 6.4 BusyIndicator (Bar)
+## 6.2 Pill Style
 
-- **Track**: full-width bar at `bar_height`.
-- **Sliding segment**: animated rectangle within the bar.
+Fully rounded ends (radius = `bar_height * 0.5`). All `push_rounded_rect` / `push_border_rounded_rect`. Only available on ProgressBar and BusyIndicator. Slider and RangeSlider fall back to Bar.
+
+## 6.3 Radial Style
+
+Dedicated `radial_gauge` shader pipeline. Single quad, fragment shader computes arc via `atan2`.
+
+Shader params: `fill` [0,1], `thickness` (ring width), `track_color`, `fill_color`. Arc starts at 12 o'clock, proceeds clockwise. Anti-aliased ring edges.
+
+Slider Radial: angular drag via `atan2(-dx, dy)`. RangeSlider: not supported (falls back to Track).
 
 ---
 
-# 7. Hit-Testing (Bar Style)
+# 7. Hit-Testing
 
-### INV-278-H1: Edge Handle Zone
-
-For Slider and RangeSlider bar style, the handle hit zone extends `handle_hit_width / 2` on each side of the handle's visual position. This is wider than the visual indicator for easier grabbing.
-
-### INV-278-H2: Center Drag Zone (RangeSlider Only)
-
-The area between the two edge handles (inside the fill) is the center-drag zone. Pointer-down in this zone initiates a range-slide (both handles move, gap preserved).
-
-### INV-278-H3: Handle Priority
-
-If the center-drag zone overlaps with an edge handle zone (narrow range), the edge handle takes priority. The user can always resize.
-
-### INV-278-H4: Outside Range Click
-
-Clicking outside the range fill (in the unfilled track area) moves the nearest handle to the click position — same as Track style.
+- **Bar/Pill edge handles:** hit zone = `handle_hit_width / 2` each side
+- **RangeSlider center-drag:** area between edge handles; edge priority over center when overlapping
+- **Outside range click:** moves nearest handle
+- **Radial:** angular mapping within bounding square
 
 ---
 
-# 8. Center-Drag Semantics (RangeSlider Bar Only)
+# 8. Center-Drag Semantics (RangeSlider Bar)
 
-### INV-278-CD1: Gap Preservation
-
-During center-drag, `high - low` remains constant. Both values shift by the same delta.
-
-### INV-278-CD2: Edge Clamping
-
-If the range hits the domain min or max during center-drag, both handles stop. The range does not compress.
-
-### INV-278-CD3: No Snap During Center-Drag
-
-Anchor snap does NOT apply during center-drag (the range slides freely). Snap only applies when resizing individual handles.
+- Gap preserved (`high - low` constant)
+- Edge clamped at domain boundaries
+- No anchor snap during center-drag
+- Grab offset stored at drag start
 
 ---
 
 # 9. Builder API
 
-All affected widgets gain:
-
 ```rust
-pub fn with_display_style(mut self, style: TrackDisplayStyle) -> Self {
-    self.display_style = style;
-    self
-}
+pub fn with_display_style(mut self, style: TrackDisplayStyle) -> Self
 ```
 
-Default: `TrackDisplayStyle::Track` (preserves existing behavior).
+Default: `TrackDisplayStyle::Track`.
 
 ---
 
-# 10. Implementation Approach
+# 10. Pipeline Architecture
 
-Each widget's `paint()` method branches on `self.display_style`:
+### 10.1 Radial Gauge Pipeline
 
-```rust
-fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-    match self.display_style {
-        TrackDisplayStyle::Track => self.paint_track_style(cx, rect),
-        TrackDisplayStyle::Bar => self.paint_bar_style(cx, rect),
-    }
-}
-```
+| Component | File |
+|-----------|------|
+| Shader | `src/renderer/shaders/radial_gauge.wgsl` |
+| Pipeline ID | `PipelineId::RadialGauge` in `batcher.rs` |
+| Buffer builder | `build_radial_gauge_buffers_from_surface_primitives` in `wgpu_renderer.rs` |
+| Scene primitive | `SceneNode::RadialGauge` |
+| PaintSink method | `push_radial_gauge()` |
 
-Similarly, `handle_event` branches for hit-testing:
+### 10.2 Pipeline Trap Documentation
 
-```rust
-// In handle_event, pointer Down:
-let hit = match self.display_style {
-    TrackDisplayStyle::Track => self.hit_test_track(local_x, local_y),
-    TrackDisplayStyle::Bar => self.hit_test_bar(local_x, local_y),
-};
-```
+Bugs encountered and documented for future reference:
 
-This avoids code duplication — common value logic stays shared, only rendering and hit-testing diverge.
+1. **Batcher offset pollution** — dedicated pipelines need own vertex/index offset counters
+2. **`compile_multi` no-op arms** — prevent rect offset adjustment on dedicated pipelines
+3. **Globals struct mismatch** — shader struct must match exact byte layout (80 bytes)
+4. **DPI scale_factor** — buffer builders must account for scale (or use logical coords with view_proj)
+5. **Cross-pipeline z-ordering** — z values only sort within a single pipeline; root cause of INV-278-A4
+6. **Overlay pass ordering** — dedicated pipelines render before rect pipeline in overlay pass
+7. **Coordinate space** — view_proj expects logical coordinates; physical-space params cause invisible rendering
 
 ---
 
 # 11. Acceptance Criteria
 
-- `TrackDisplayStyle::Track` produces identical output to current widgets (no regression).
-- `TrackDisplayStyle::Bar` renders as filled rectangle with edge handles.
-- RangeSlider bar style supports center-drag (slide entire range).
-- Center-drag preserves gap, clamps at domain edges.
-- Anchor snap works on edge-resize, not center-drag.
-- ProgressBar and BusyIndicator bar style renders with thicker visual presence.
-- Theme geometry provides density-aware bar dimensions.
+- Track style identical to pre-RFC behavior
+- Bar style: square bar with edge tabs, center-drag on RangeSlider
+- Pill style: capsule shape on ProgressBar and BusyIndicator
+- Radial style: circular arc gauge with angular drag on Slider
+- No cross-pipeline z-ordering issues
+- All styles respect density modes
 
 ---
 
 # 12. Non-Goals
 
-- Vertical orientation (horizontal only at this RFC level).
-- Custom handle rendering (e.g., arrows, custom shapes).
-- Animated style transitions (style is construction-time only).
-- Combined Track+Bar hybrid rendering.
+- Vertical orientation
+- Custom handle shapes
+- Animated style transitions
+- RangeSlider Radial
