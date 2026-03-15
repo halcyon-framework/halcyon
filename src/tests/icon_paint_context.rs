@@ -171,6 +171,18 @@ impl PaintSink for IconTrackingSink {
     ) {
     }
 
+    fn push_radial_gauge(
+        &mut self,
+        _rect: RectF,
+        _fill: f32,
+        _thickness: f32,
+        _track_color: Color,
+        _fill_color: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
     fn push_text_with_backgrounds(
         &mut self,
         _run: &GlyphRun,

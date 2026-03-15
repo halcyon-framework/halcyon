@@ -355,6 +355,8 @@ pub enum TrackDisplayStyle {
     Bar,
     /// Thick bar with fully rounded ends (pill/capsule shape).
     Pill,
+    /// Circular arc / ring gauge. Requires radial_gauge pipeline.
+    Radial,
 }
 
 // ============================================================================
@@ -520,6 +522,18 @@ pub trait PaintSink {
         rect: RectF,
         hue: f32,
         radius: f32,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
+    /// RFC-HAL-278: Push a radial gauge (circular arc/ring).
+    fn push_radial_gauge(
+        &mut self,
+        rect: RectF,
+        fill: f32,
+        thickness: f32,
+        track_color: Color,
+        fill_color: Color,
         z_index: ZIndex,
         key: Option<SceneNodeKey>,
     );

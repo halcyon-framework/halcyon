@@ -1,4 +1,4 @@
-// RFC-HAL-278: Track Display Styles Demo — Track vs Bar vs Pill
+// RFC-HAL-278: Track Display Styles Demo — Track vs Bar vs Pill vs Radial
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
@@ -15,13 +15,13 @@ fn main() {
         .init();
 
     println!("=== Track Display Styles Demo ===");
-    println!("Comparing Track vs Bar vs Pill display styles:");
-    println!("  - Slider (Track + Bar + Pill)");
-    println!("  - ProgressBar (Track + Bar + Pill)");
-    println!("  - BusyIndicator (Track + Bar + Pill)");
+    println!("Comparing Track vs Bar vs Radial display styles:");
+    println!("  - Slider (Track + Bar + Radial)");
+    println!("  - ProgressBar (Track + Bar + Pill + Radial)");
+    println!("  - BusyIndicator (Track + Bar + Pill + Radial)");
     println!("==================================\n");
 
-    let app = App::new(AppConfig::new("Track Display Styles Demo").with_size(500.0, 500.0));
+    let app = App::new(AppConfig::new("Track Display Styles Demo").with_size(500.0, 650.0));
     app.run(BarStyleDemoScreen::new());
 }
 
@@ -73,22 +73,8 @@ impl Screen for BarStyleDemoScreen {
             2,
         );
 
-        // Slider: Pill style
-        cx.tree.add_child(
-            root,
-            Box::new(
-                Slider::new(0.0, 100.0)
-                    .with_value(40.0)
-                    .with_display_style(TrackDisplayStyle::Pill)
-                    .with_label("Slider (Pill)")
-                    .with_value_display(),
-            ),
-            None,
-            3,
-        );
-
         cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 4);
+            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 3);
 
         // ProgressBar: Track style
         cx.tree.add_child(
@@ -99,7 +85,7 @@ impl Screen for BarStyleDemoScreen {
                     .with_label("Progress (Track)"),
             ),
             None,
-            5,
+            4,
         );
 
         // ProgressBar: Bar style
@@ -112,7 +98,7 @@ impl Screen for BarStyleDemoScreen {
                     .with_label("Progress (Bar)"),
             ),
             None,
-            6,
+            5,
         );
 
         // ProgressBar: Pill style
@@ -125,18 +111,18 @@ impl Screen for BarStyleDemoScreen {
                     .with_label("Progress (Pill)"),
             ),
             None,
-            7,
+            6,
         );
 
         cx.tree
-            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 8);
+            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 7);
 
         // BusyIndicator: Track style
         cx.tree.add_child(
             root,
             Box::new(BusyIndicator::new().with_label("Busy (Track)")),
             None,
-            9,
+            8,
         );
 
         // BusyIndicator: Bar style
@@ -148,7 +134,7 @@ impl Screen for BarStyleDemoScreen {
                     .with_label("Busy (Bar)"),
             ),
             None,
-            10,
+            9,
         );
 
         // BusyIndicator: Pill style
@@ -160,7 +146,47 @@ impl Screen for BarStyleDemoScreen {
                     .with_label("Busy (Pill)"),
             ),
             None,
-            11,
+            10,
+        );
+
+        cx.tree
+            .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 11);
+
+        // Radial style
+        cx.tree.add_child(
+            root,
+            Box::new(
+                Slider::new(0.0, 100.0)
+                    .with_value(40.0)
+                    .with_display_style(TrackDisplayStyle::Radial)
+                    .with_label("Slider (Radial)")
+                    .with_value_display(),
+            ),
+            None,
+            12,
+        );
+
+        cx.tree.add_child(
+            root,
+            Box::new(
+                ProgressBar::new()
+                    .with_value(0.6)
+                    .with_display_style(TrackDisplayStyle::Radial)
+                    .with_label("Progress (Radial)"),
+            ),
+            None,
+            13,
+        );
+
+        cx.tree.add_child(
+            root,
+            Box::new(
+                BusyIndicator::new()
+                    .with_display_style(TrackDisplayStyle::Radial)
+                    .with_label("Busy (Radial)"),
+            ),
+            None,
+            14,
         );
 
         &mut self.placeholder

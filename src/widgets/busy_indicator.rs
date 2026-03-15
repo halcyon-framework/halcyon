@@ -241,6 +241,25 @@ impl BusyIndicator {
 
         self.paint_label(cx, rect, track_length);
     }
+
+    fn paint_radial_style(&self, cx: &mut PaintContext, rect: RectF) {
+        let theme = cx.theme;
+        let size = theme.geometry.track_bar.bar_height * 2.0;
+
+        let track_color = theme.colors.surfaces.content;
+        let fill_color = if self.disabled {
+            theme.colors.borders.default
+        } else {
+            theme.colors.accents.primary
+        };
+
+        let fill = self.compute_indicator_t(cx);
+        let gauge_rect = RectF::new(rect.x, rect.y, size, size);
+        cx.scene
+            .push_radial_gauge(gauge_rect, fill, 0.15, track_color, fill_color, 2, None);
+
+        self.paint_label(cx, rect, size);
+    }
 }
 
 impl Default for BusyIndicator {
@@ -266,11 +285,33 @@ impl Widget for BusyIndicator {
         _children: &[NodeId],
     ) -> LayoutResult {
         let geom = &cx.theme.geometry.busy_indicator;
+
+        if self.display_style == TrackDisplayStyle::Radial {
+            let size = cx.theme.geometry.track_bar.bar_height * 2.0;
+            let mut total_width = size;
+            let mut height = size;
+            if self.label.is_some() {
+                let font_size = cx.theme.typography.font_size;
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let label_height = metrics.ascent + metrics.descent;
+                height = height.max(label_height);
+            }
+            if let Some(label_text) = &self.label {
+                let font_size = cx.theme.typography.font_size;
+                let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+                total_width += geom.label_gap + text_width;
+            }
+            let width = total_width.min(constraints.max_width);
+            let height = height.clamp(constraints.min_height, constraints.max_height);
+            return LayoutResult::fit(Size::new(width, height));
+        }
+
         let track_height = match self.display_style {
             TrackDisplayStyle::Track => geom.track_thickness,
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
                 cx.theme.geometry.track_bar.bar_height
             }
+            TrackDisplayStyle::Radial => unreachable!(),
         };
         let track_width = geom.track_length;
 
@@ -302,6 +343,7 @@ impl Widget for BusyIndicator {
             TrackDisplayStyle::Track => self.paint_track_style(cx, rect),
             TrackDisplayStyle::Bar => self.paint_bar_style(cx, rect),
             TrackDisplayStyle::Pill => self.paint_pill_style(cx, rect),
+            TrackDisplayStyle::Radial => self.paint_radial_style(cx, rect),
         }
     }
 

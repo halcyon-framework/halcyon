@@ -574,100 +574,38 @@ impl Slider {
         self.paint_label(cx, rect, track_length);
     }
 
-    fn paint_pill_style(&self, cx: &mut PaintContext, rect: RectF) {
+    fn paint_radial_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
-        let geom = &theme.geometry.track_bar;
-        let slider_geom = &theme.geometry.slider;
-        let track_length = slider_geom.track_length;
-        let bar_height = geom.bar_height;
-        let pill_radius = bar_height * 0.5;
-        let corners = RoundedCorners::uniform(pill_radius);
+        let size = theme.geometry.track_bar.bar_height * 2.0;
 
-        let bar_y = rect.y + (rect.height - bar_height) * 0.5;
-        let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
-
-        // Background (path pipeline only!)
-        cx.scene
-            .push_rounded_rect(bar_rect, theme.colors.surfaces.content, corners, 1, None);
-        cx.scene.push_border_rounded_rect(
-            bar_rect,
-            theme.colors.borders.default,
-            1.0,
-            corners,
-            2,
-            None,
-        );
-
-        // Focus ring
-        if self.state.focused && !self.state.disabled {
-            let focus_t = self.focus_t.get();
-            if focus_t > 0.001 {
-                let focus_color = theme
-                    .colors
-                    .borders
-                    .focus
-                    .with_alpha(theme.focus_ring.alpha * focus_t);
-                let focus_spread = theme.focus_ring.spread;
-                let focus_rect = RectF::new(
-                    bar_rect.x - focus_spread,
-                    bar_rect.y - focus_spread,
-                    bar_rect.width + 2.0 * focus_spread,
-                    bar_rect.height + 2.0 * focus_spread,
-                );
-                let focus_corners = RoundedCorners::uniform(pill_radius + focus_spread);
-                cx.scene.push_border_rounded_rect(
-                    focus_rect,
-                    focus_color,
-                    1.5,
-                    focus_corners,
-                    1,
-                    None,
-                );
-            }
-        }
-
-        // Fill from left to value position
-        let t = self.thumb_render_t.get();
-        let fill_x = t * track_length;
-        if fill_x > 0.0 {
-            let fill_rect = RectF::new(rect.x, bar_y, fill_x, bar_height);
-            let fill_color = if self.state.disabled {
-                theme.colors.borders.default
-            } else {
-                theme
-                    .colors
-                    .accents
-                    .primary
-                    .lerp(theme.colors.accents.hover, self.hover_t.get())
-            };
-            cx.scene
-                .push_rounded_rect(fill_rect, fill_color, corners, 3, None);
-        }
-
-        // Handle: rounded edge tab at value position
-        let handle_w = 4.0;
-        let handle_overhang = 3.0;
-        let handle_x = rect.x + fill_x;
-        let handle_color = if self.state.disabled {
-            theme.colors.typography.muted
+        let track_color = theme.colors.surfaces.content;
+        let fill_color = if self.state.disabled {
+            theme.colors.borders.default
         } else {
-            theme.colors.borders.strong
+            theme
+                .colors
+                .accents
+                .primary
+                .lerp(theme.colors.accents.hover, self.hover_t.get())
         };
-        let handle_rect = RectF::new(
-            handle_x - handle_w * 0.5,
-            bar_y - handle_overhang,
-            handle_w,
-            bar_height + handle_overhang * 2.0,
-        );
-        cx.scene.push_rounded_rect(
-            handle_rect,
-            handle_color,
-            RoundedCorners::uniform(handle_w * 0.5),
-            4,
-            None,
-        );
 
-        self.paint_label(cx, rect, track_length);
+        let fill = self.thumb_render_t.get();
+        let gauge_rect = RectF::new(rect.x, rect.y, size, size);
+        cx.scene
+            .push_radial_gauge(gauge_rect, fill, 0.15, track_color, fill_color, 2, None);
+
+        self.paint_label(cx, rect, size);
+    }
+
+    /// Convert pointer position to domain value for radial style (angular mapping).
+    fn angle_to_value(&self, local_x: f32, local_y: f32, size: f32) -> f32 {
+        let center_x = size * 0.5;
+        let center_y = size * 0.5;
+        let dx = local_x - center_x;
+        let dy = local_y - center_y;
+        let angle = f32::atan2(-dx, dy); // top-center = 0, clockwise
+        let norm = (angle + std::f32::consts::PI) / (2.0 * std::f32::consts::PI);
+        self.domain.denormalize(norm.clamp(0.0, 1.0))
     }
 }
 
@@ -694,11 +632,40 @@ impl Widget for Slider {
         _children: &[NodeId],
     ) -> LayoutResult {
         let geom = &cx.theme.geometry.slider;
+        if self.display_style == TrackDisplayStyle::Radial {
+            let size = cx.theme.geometry.track_bar.bar_height * 2.0;
+            self.cached_track_length = size;
+            self.cached_thumb_diameter = geom.thumb_diameter;
+            let mut total_width = size;
+            let mut height = size;
+            if self.label.is_some() || self.show_value {
+                let font_size = cx.theme.typography.font_size;
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let label_height = metrics.ascent + metrics.descent;
+                height = height.max(label_height);
+            }
+            if let Some(label_text) = &self.label {
+                let font_size = cx.theme.typography.font_size;
+                let (text_width, _) = cx.text_engine.measure(label_text, font_size);
+                total_width += geom.label_gap + text_width;
+            }
+            if self.show_value && !self.value_text.is_empty() {
+                let font_size = cx.theme.typography.font_size;
+                let (text_width, _) = cx.text_engine.measure(&self.value_text, font_size);
+                total_width += geom.label_gap + text_width;
+            }
+            let width = total_width.min(constraints.max_width);
+            let height = height.clamp(constraints.min_height, constraints.max_height);
+            self.layout_bounds = Size::new(width, height);
+            return LayoutResult::fit(self.layout_bounds);
+        }
+
         let track_height = match self.display_style {
             TrackDisplayStyle::Track => geom.thumb_diameter, // Height accommodates thumb
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
                 cx.theme.geometry.track_bar.bar_height
             }
+            TrackDisplayStyle::Radial => unreachable!(),
         };
         let track_width = geom.track_length;
 
@@ -769,8 +736,8 @@ impl Widget for Slider {
 
         match self.display_style {
             TrackDisplayStyle::Track => self.paint_track_style(cx, rect),
-            TrackDisplayStyle::Bar => self.paint_bar_style(cx, rect),
-            TrackDisplayStyle::Pill => self.paint_pill_style(cx, rect),
+            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.paint_bar_style(cx, rect),
+            TrackDisplayStyle::Radial => self.paint_radial_style(cx, rect),
         }
     }
 
@@ -816,6 +783,9 @@ impl Widget for Slider {
                                 TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
                                     self.x_to_value_bar(local_x)
                                 }
+                                TrackDisplayStyle::Radial => {
+                                    self.angle_to_value(local_x, local_y, self.cached_track_length)
+                                }
                             };
                             self.on_semantic_event(SliderEvent::SetValue(raw));
                             cx.capture_pointer(PointerButton::Primary);
@@ -842,6 +812,9 @@ impl Widget for Slider {
                                 TrackDisplayStyle::Track => self.x_to_value(local_x),
                                 TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
                                     self.x_to_value_bar(local_x)
+                                }
+                                TrackDisplayStyle::Radial => {
+                                    self.angle_to_value(local_x, local_y, self.cached_track_length)
                                 }
                             };
                             self.on_semantic_event(SliderEvent::SetValue(raw));

@@ -349,6 +349,7 @@ fn extract_key(node: &SceneNode) -> Option<SceneNodeKey> {
         SceneNode::Shadow(n) => n.key,
         SceneNode::GradientRect(n) => n.key,
         SceneNode::ColorPickerSv(n) => n.key,
+        SceneNode::RadialGauge(n) => n.key,
     }
 }
 

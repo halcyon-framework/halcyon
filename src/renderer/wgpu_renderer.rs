@@ -65,6 +65,8 @@ const SHADOW_SHADER_SRC: &str = include_str!("shaders/shadow.wgsl");
 const GRADIENT_SHADER_SRC: &str = include_str!("shaders/gradient.wgsl");
 /// RFC-HAL-272: ColorPicker SV shader source.
 const COLOR_PICKER_SV_SHADER_SRC: &str = include_str!("shaders/color_picker_sv.wgsl");
+/// RFC-HAL-278: RadialGauge shader source.
+const RADIAL_GAUGE_SHADER_SRC: &str = include_str!("shaders/radial_gauge.wgsl");
 
 /// RFC-R-013-v2: Maximum number of unique shadow param sets per frame.
 /// Each takes one aligned slot (256 bytes) in the shadow params buffer.
@@ -341,6 +343,20 @@ struct ColorPickerSvParamsUniform {
     _pad: [f32; 2],
 }
 
+/// RFC-HAL-278: Per-instance uniform for the radial gauge pipeline.
+/// Size: 64 bytes (16 × f32). Aligned slot: 256 bytes.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct RadialGaugeParamsUniform {
+    track_color: [f32; 4],
+    fill_color: [f32; 4],
+    rect_origin: [f32; 2],
+    rect_size: [f32; 2],
+    fill: f32,
+    thickness: f32,
+    _pad: [f32; 2],
+}
+
 /// RFC-R-012-v2: Maximum number of unique gradient param sets per frame.
 const MAX_GRADIENT_PARAMS_PER_FRAME: usize = 512;
 
@@ -356,6 +372,13 @@ const MAX_COLOR_PICKER_SV_PARAMS_PER_FRAME: usize = 64;
 /// ColorPickerSvParamsUniform is 32 bytes. Aligned to 256 bytes.
 const COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT: u64 = 256;
 
+/// RFC-HAL-278: Maximum number of unique radial gauge param sets per frame.
+const MAX_RADIAL_GAUGE_PARAMS_PER_FRAME: usize = 64;
+
+/// RFC-HAL-278: Aligned slot size for radial gauge params buffer.
+/// RadialGaugeParamsUniform is 64 bytes (vec4s first for WGSL alignment). Aligned to 256 bytes.
+const RADIAL_GAUGE_PARAMS_UNIFORM_ALIGNMENT: u64 = 256;
+
 /// RFC-HAL-272: Vertex type for the color-picker SV pipeline (position only).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -367,6 +390,27 @@ impl ColorPickerSvVertex {
     fn desc<'a>() -> wgpu::VertexBufferLayout<'a> {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<ColorPickerSvVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[wgpu::VertexAttribute {
+                offset: 0,
+                shader_location: 0,
+                format: wgpu::VertexFormat::Float32x2,
+            }],
+        }
+    }
+}
+
+/// RFC-HAL-278: Vertex type for the radial gauge pipeline (position only).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct RadialGaugeVertex {
+    position: [f32; 2],
+}
+
+impl RadialGaugeVertex {
+    fn desc<'a>() -> wgpu::VertexBufferLayout<'a> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<RadialGaugeVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &[wgpu::VertexAttribute {
                 offset: 0,
@@ -470,6 +514,14 @@ pub struct WgpuRenderer {
     color_picker_sv_index_buffer: Option<wgpu::Buffer>,
     color_picker_sv_vertex_capacity: u32,
     color_picker_sv_index_capacity: u32,
+    // RFC-HAL-278: RadialGauge pipeline
+    radial_gauge_pipeline: wgpu::RenderPipeline,
+    radial_gauge_params_buffer: wgpu::Buffer,
+    radial_gauge_params_bind_group: wgpu::BindGroup,
+    radial_gauge_vertex_buffer: Option<wgpu::Buffer>,
+    radial_gauge_index_buffer: Option<wgpu::Buffer>,
+    radial_gauge_vertex_capacity: u32,
+    radial_gauge_index_capacity: u32,
     #[cfg(target_os = "macos")]
     text_engine: BackendTextEngine<CoreTextBackend>,
     #[cfg(target_os = "windows")]
@@ -1062,6 +1114,35 @@ impl WgpuRenderer {
                 }],
             });
 
+        // RFC-HAL-278: RadialGauge pipeline
+        let (radial_gauge_pipeline, radial_gauge_params_layout) =
+            Self::create_radial_gauge_pipeline(&device, surface_format, &rect_globals_layout);
+
+        let radial_gauge_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("RadialGauge Params Buffer"),
+            size: MAX_RADIAL_GAUGE_PARAMS_PER_FRAME as u64 * RADIAL_GAUGE_PARAMS_UNIFORM_ALIGNMENT,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let radial_gauge_params_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("RadialGauge Params Bind Group"),
+            layout: &radial_gauge_params_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &radial_gauge_params_buffer,
+                    offset: 0,
+                    size: Some(
+                        std::num::NonZeroU64::new(
+                            std::mem::size_of::<RadialGaugeParamsUniform>() as u64
+                        )
+                        .unwrap(),
+                    ),
+                }),
+            }],
+        });
+
         Self {
             instance,
             device,
@@ -1097,6 +1178,13 @@ impl WgpuRenderer {
             color_picker_sv_index_buffer: None,
             color_picker_sv_vertex_capacity: 0,
             color_picker_sv_index_capacity: 0,
+            radial_gauge_pipeline,
+            radial_gauge_params_buffer,
+            radial_gauge_params_bind_group,
+            radial_gauge_vertex_buffer: None,
+            radial_gauge_index_buffer: None,
+            radial_gauge_vertex_capacity: 0,
+            radial_gauge_index_capacity: 0,
             text_engine,
             vertex_buffer: None,
             index_buffer: None,
@@ -1561,6 +1649,87 @@ impl WgpuRenderer {
                 module: &shader,
                 entry_point: Some("vs_main"),
                 buffers: &[ColorPickerSvVertex::desc()],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent::OVER,
+                        alpha: wgpu::BlendComponent::OVER,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview: None,
+            cache: None,
+        });
+
+        (pipeline, params_bind_group_layout)
+    }
+
+    /// RFC-HAL-278: Create the radial gauge render pipeline.
+    fn create_radial_gauge_pipeline(
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        rect_globals_layout: &wgpu::BindGroupLayout,
+    ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("RadialGauge Shader"),
+            source: wgpu::ShaderSource::Wgsl(RADIAL_GAUGE_SHADER_SRC.into()),
+        });
+
+        let params_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("RadialGauge Params Bind Group Layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: Some(
+                            std::num::NonZeroU64::new(
+                                std::mem::size_of::<RadialGaugeParamsUniform>() as u64,
+                            )
+                            .unwrap(),
+                        ),
+                    },
+                    count: None,
+                }],
+            });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("RadialGauge Pipeline Layout"),
+            bind_group_layouts: &[rect_globals_layout, &params_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("RadialGauge Pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[RadialGaugeVertex::desc()],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -3046,6 +3215,136 @@ impl WgpuRenderer {
         offsets
     }
 
+    /// RFC-HAL-278: Build CPU-side vertex/index buffers and params map for all
+    /// RadialGauge primitives in the given primitive list.
+    fn build_radial_gauge_buffers_from_surface_primitives(
+        primitives: &[crate::renderer::batcher::FlatPrimitive],
+        _scale_factor: f32,
+    ) -> (
+        Vec<RadialGaugeVertex>,
+        Vec<u32>,
+        std::collections::HashMap<u64, (u32, RadialGaugeParamsUniform)>,
+    ) {
+        use crate::renderer::batcher::PrimitiveData;
+
+        let mut vertices: Vec<RadialGaugeVertex> = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
+        let mut params_map: std::collections::HashMap<u64, (u32, RadialGaugeParamsUniform)> =
+            std::collections::HashMap::new();
+        let mut param_slot: u32 = 0;
+
+        for prim in primitives {
+            if let PrimitiveData::RadialGauge {
+                rect,
+                fill,
+                thickness,
+                track_color,
+                fill_color,
+            } = &prim.data
+            {
+                let param_hash = prim.key.texture_id.unwrap_or(0);
+                params_map.entry(param_hash).or_insert_with(|| {
+                    let slot = param_slot;
+                    param_slot += 1;
+                    let params = RadialGaugeParamsUniform {
+                        track_color: *track_color,
+                        fill_color: *fill_color,
+                        rect_origin: [rect.x, rect.y],
+                        rect_size: [rect.width, rect.height],
+                        fill: *fill,
+                        thickness: *thickness,
+                        _pad: [0.0; 2],
+                    };
+                    (slot, params)
+                });
+
+                let base = vertices.len() as u32;
+                vertices.extend_from_slice(&[
+                    RadialGaugeVertex {
+                        position: [0.0, 0.0],
+                    },
+                    RadialGaugeVertex {
+                        position: [1.0, 0.0],
+                    },
+                    RadialGaugeVertex {
+                        position: [1.0, 1.0],
+                    },
+                    RadialGaugeVertex {
+                        position: [0.0, 1.0],
+                    },
+                ]);
+                indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            }
+        }
+
+        (vertices, indices, params_map)
+    }
+
+    /// RFC-HAL-278: Upload RadialGauge vertex/index data to GPU, lazily reallocating.
+    fn update_radial_gauge_gpu_buffers(&mut self, vertices: &[RadialGaugeVertex], indices: &[u32]) {
+        if vertices.is_empty() {
+            return;
+        }
+        let needed_verts = vertices.len() as u32;
+        let needed_idxs = indices.len() as u32;
+
+        if self.radial_gauge_vertex_buffer.is_none()
+            || self.radial_gauge_vertex_capacity < needed_verts
+        {
+            let cap = (needed_verts * 3 / 2).max(64);
+            self.radial_gauge_vertex_buffer =
+                Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("RadialGauge Vertex Buffer"),
+                    size: cap as u64 * std::mem::size_of::<RadialGaugeVertex>() as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            self.radial_gauge_vertex_capacity = cap;
+        }
+        if self.radial_gauge_index_buffer.is_none()
+            || self.radial_gauge_index_capacity < needed_idxs
+        {
+            let cap = (needed_idxs * 3 / 2).max(64);
+            self.radial_gauge_index_buffer =
+                Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("RadialGauge Index Buffer"),
+                    size: cap as u64 * std::mem::size_of::<u32>() as u64,
+                    usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            self.radial_gauge_index_capacity = cap;
+        }
+        self.queue.write_buffer(
+            self.radial_gauge_vertex_buffer.as_ref().unwrap(),
+            0,
+            bytemuck::cast_slice(vertices),
+        );
+        self.queue.write_buffer(
+            self.radial_gauge_index_buffer.as_ref().unwrap(),
+            0,
+            bytemuck::cast_slice(indices),
+        );
+    }
+
+    /// RFC-HAL-278: Write RadialGauge params to the uniform buffer.
+    /// Returns param_hash → dynamic_offset_bytes map for draw-time binding.
+    fn upload_radial_gauge_params(
+        &self,
+        params_map: &std::collections::HashMap<u64, (u32, RadialGaugeParamsUniform)>,
+    ) -> std::collections::HashMap<u64, u32> {
+        let mut offsets: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
+        for (param_hash, (slot, params)) in params_map {
+            let byte_offset = *slot as u64 * RADIAL_GAUGE_PARAMS_UNIFORM_ALIGNMENT;
+            let mut padded = [0u8; RADIAL_GAUGE_PARAMS_UNIFORM_ALIGNMENT as usize];
+            let src = bytemuck::bytes_of(params);
+            padded[..src.len()].copy_from_slice(src);
+            self.queue
+                .write_buffer(&self.radial_gauge_params_buffer, byte_offset, &padded);
+            offsets.insert(*param_hash, byte_offset as u32);
+        }
+        offsets
+    }
+
     /// Convert text quad to NDC using physical coordinates.
     ///
     /// For text rendering, we need pixel-perfect alignment between atlas bitmaps
@@ -4074,6 +4373,7 @@ impl WgpuRenderer {
                         crate::renderer::batcher::PipelineId::Shadow => {}
                         crate::renderer::batcher::PipelineId::Gradient => {}
                         crate::renderer::batcher::PipelineId::ColorPickerSv => {}
+                        crate::renderer::batcher::PipelineId::RadialGauge => {} // dedicated radial gauge buffers
                         _ => {
                             batch.vertex_range.start += global_vertex_offset;
                             batch.index_range.start += global_index_offset;
@@ -4177,6 +4477,17 @@ impl WgpuRenderer {
                     self.update_color_picker_sv_gpu_buffers(&surf_cp_sv_verts, &surf_cp_sv_idxs);
                 }
 
+                // RFC-HAL-278: Build and accumulate radial gauge vertices for this surface
+                let (surf_rg_verts, surf_rg_idxs, surf_rg_params) =
+                    Self::build_radial_gauge_buffers_from_surface_primitives(
+                        &scene.primitives,
+                        scale_factor,
+                    );
+                let radial_gauge_params_offsets = self.upload_radial_gauge_params(&surf_rg_params);
+                if !surf_rg_verts.is_empty() {
+                    self.update_radial_gauge_gpu_buffers(&surf_rg_verts, &surf_rg_idxs);
+                }
+
                 // Update global offsets for next surface
                 global_vertex_offset += scene.total_vertices;
                 global_index_offset += scene.total_indices;
@@ -4194,6 +4505,7 @@ impl WgpuRenderer {
                         shadow_params_offsets,
                         gradient_params_offsets,
                         color_picker_sv_params_offsets,
+                        radial_gauge_params_offsets,
                     },
                 );
             } else {
@@ -4218,6 +4530,7 @@ impl WgpuRenderer {
                         shadow_params_offsets: HashMap::new(),
                         gradient_params_offsets: HashMap::new(),
                         color_picker_sv_params_offsets: HashMap::new(),
+                        radial_gauge_params_offsets: HashMap::new(),
                     },
                 );
             }
@@ -4399,6 +4712,7 @@ impl WgpuRenderer {
                 PrimitiveData::Shadow { .. } => {} // RFC-R-013-v2: separate shadow buffers
                 PrimitiveData::GradientRect { .. } => {} // RFC-R-012-v2: separate gradient buffers
                 PrimitiveData::ColorPickerSv { .. } => {} // RFC-HAL-272: separate SV buffers
+                PrimitiveData::RadialGauge { .. } => {} // RFC-HAL-278: separate radial gauge buffers
             }
         }
 
@@ -4673,6 +4987,7 @@ impl WgpuRenderer {
                 &surface_compiled.shadow_params_offsets,
                 &surface_compiled.gradient_params_offsets,
                 &surface_compiled.color_picker_sv_params_offsets,
+                &surface_compiled.radial_gauge_params_offsets,
                 surface_compiled.clear_color,
                 globals_offset,
                 path_clips_offset,
@@ -4730,6 +5045,7 @@ impl WgpuRenderer {
         shadow_params_offsets: &std::collections::HashMap<u64, u32>,
         gradient_params_offsets: &std::collections::HashMap<u64, u32>,
         color_picker_sv_params_offsets: &std::collections::HashMap<u64, u32>,
+        radial_gauge_params_offsets: &std::collections::HashMap<u64, u32>,
         clear_color: wgpu::Color,
         globals_offset: u32,
         path_clips_offset: u32,
@@ -5111,6 +5427,56 @@ impl WgpuRenderer {
                 }
             }
 
+            // RFC-HAL-278: RadialGauge dispatch (bg prepass)
+            if let (Some(vb), Some(ib)) = (
+                &self.radial_gauge_vertex_buffer,
+                &self.radial_gauge_index_buffer,
+            ) {
+                bg_pass.set_pipeline(&self.radial_gauge_pipeline);
+                bg_pass.set_vertex_buffer(0, vb.slice(..));
+                bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches.iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::RadialGauge {
+                        continue;
+                    }
+
+                    let param_hash = batch.key.texture_id.unwrap_or(0);
+                    let params_offset = radial_gauge_params_offsets
+                        .get(&param_hash)
+                        .copied()
+                        .unwrap_or(0);
+                    bg_pass.set_bind_group(
+                        1,
+                        &self.radial_gauge_params_bind_group,
+                        &[params_offset],
+                    );
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    bg_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
             // Render path draws for this target
             #[cfg(debug_assertions)]
             debug_assert!(
@@ -5418,6 +5784,56 @@ impl WgpuRenderer {
                     main_pass.set_bind_group(
                         1,
                         &self.color_picker_sv_params_bind_group,
+                        &[params_offset],
+                    );
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    main_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // RFC-HAL-278: RadialGauge dispatch (main pass)
+            if let (Some(vb), Some(ib)) = (
+                &self.radial_gauge_vertex_buffer,
+                &self.radial_gauge_index_buffer,
+            ) {
+                main_pass.set_pipeline(&self.radial_gauge_pipeline);
+                main_pass.set_vertex_buffer(0, vb.slice(..));
+                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches[..overlay_start].iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::RadialGauge {
+                        continue;
+                    }
+
+                    let param_hash = batch.key.texture_id.unwrap_or(0);
+                    let params_offset = radial_gauge_params_offsets
+                        .get(&param_hash)
+                        .copied()
+                        .unwrap_or(0);
+                    main_pass.set_bind_group(
+                        1,
+                        &self.radial_gauge_params_bind_group,
                         &[params_offset],
                     );
 
@@ -5854,6 +6270,56 @@ impl WgpuRenderer {
                     overlay_pass.set_bind_group(
                         1,
                         &self.color_picker_sv_params_bind_group,
+                        &[params_offset],
+                    );
+
+                    let clip_ref = if batch.clip_state.is_none() {
+                        None
+                    } else {
+                        Some(&batch.clip_state.rect)
+                    };
+                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                        clip_ref,
+                        logical_size.0,
+                        logical_size.1,
+                        physical_size.0,
+                        physical_size.1,
+                        scale_factor,
+                    );
+                    overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                    let start = batch.index_range.start;
+                    let end = batch.index_range.end();
+                    overlay_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // RFC-HAL-278: RadialGauge dispatch (overlay pass)
+            if let (Some(vb), Some(ib)) = (
+                &self.radial_gauge_vertex_buffer,
+                &self.radial_gauge_index_buffer,
+            ) {
+                overlay_pass.set_pipeline(&self.radial_gauge_pipeline);
+                overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                overlay_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                for batch in frame_batches.batches[overlay_start..].iter() {
+                    if batch.scene_key.get() != target_scene_key {
+                        continue;
+                    }
+                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::RadialGauge {
+                        continue;
+                    }
+
+                    let param_hash = batch.key.texture_id.unwrap_or(0);
+                    let params_offset = radial_gauge_params_offsets
+                        .get(&param_hash)
+                        .copied()
+                        .unwrap_or(0);
+                    overlay_pass.set_bind_group(
+                        1,
+                        &self.radial_gauge_params_bind_group,
                         &[params_offset],
                     );
 

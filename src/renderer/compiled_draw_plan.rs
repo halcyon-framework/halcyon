@@ -171,6 +171,8 @@ pub struct SurfaceCompiledData {
     pub(crate) gradient_params_offsets: HashMap<u64, u32>,
     /// RFC-HAL-272: ColorPicker SV params dynamic uniform offsets
     pub(crate) color_picker_sv_params_offsets: HashMap<u64, u32>,
+    /// RFC-HAL-278: RadialGauge params dynamic uniform offsets
+    pub(crate) radial_gauge_params_offsets: HashMap<u64, u32>,
 }
 
 /// RFC-HAL-081B: Multi-target compile phase output.

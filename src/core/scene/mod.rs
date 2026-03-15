@@ -496,6 +496,9 @@ pub enum SceneNode {
     // RFC-HAL-272: Color picker SV area
     /// Color picker saturation/value area (custom shader)
     ColorPickerSv(ColorPickerSvNode),
+    // RFC-HAL-278: Radial gauge
+    /// Circular arc/ring gauge (custom shader)
+    RadialGauge(RadialGaugeNode),
 }
 
 // ============================================================================
@@ -526,6 +529,7 @@ impl SceneNode {
             SceneNode::Shadow(n) => n.key,
             SceneNode::GradientRect(n) => n.key,
             SceneNode::ColorPickerSv(n) => n.key,
+            SceneNode::RadialGauge(n) => n.key,
         }
     }
 
@@ -553,6 +557,7 @@ impl SceneNode {
             SceneNode::Shadow(_) => SceneNodeKind::Shadow,
             SceneNode::GradientRect(_) => SceneNodeKind::GradientRect,
             SceneNode::ColorPickerSv(_) => SceneNodeKind::ColorPickerSv,
+            SceneNode::RadialGauge(_) => SceneNodeKind::RadialGauge,
         }
     }
 }
@@ -857,6 +862,29 @@ pub struct ColorPickerSvNode {
     pub hue: f32,
     /// Corner radius (0.0 for sharp corners)
     pub radius: f32,
+    /// Z-index for draw ordering
+    pub z_index: ZIndex,
+    /// Optional scene node key for diffing
+    pub key: Option<SceneNodeKey>,
+}
+
+/// RFC-HAL-278: Radial gauge node — circular arc/ring display.
+///
+/// Rendered by a custom GPU shader. Single quad, arc computed in fragment.
+///
+/// `key == None` => ephemeral node, recreated every frame.
+#[derive(Debug, Clone)]
+pub struct RadialGaugeNode {
+    /// Bounding square (logical coordinates)
+    pub rect: RectF,
+    /// Fill extent [0.0, 1.0] (0 = empty, 1 = full circle)
+    pub fill: f32,
+    /// Ring thickness, normalized (e.g. 0.15)
+    pub thickness: f32,
+    /// Track (unfilled) color as [r, g, b, a] in linear space
+    pub track_color: [f32; 4],
+    /// Fill color as [r, g, b, a] in linear space
+    pub fill_color: [f32; 4],
     /// Z-index for draw ordering
     pub z_index: ZIndex,
     /// Optional scene node key for diffing
@@ -2079,6 +2107,31 @@ impl SceneBuilder {
         }));
     }
 
+    /// RFC-HAL-278: Push a radial gauge node.
+    #[track_caller]
+    pub fn push_radial_gauge(
+        &mut self,
+        rect: RectF,
+        fill: f32,
+        thickness: f32,
+        track_color: Color,
+        fill_color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+        self.nodes.push(SceneNode::RadialGauge(RadialGaugeNode {
+            rect,
+            fill,
+            thickness,
+            track_color: [track_color.r, track_color.g, track_color.b, track_color.a],
+            fill_color: [fill_color.r, fill_color.g, fill_color.b, fill_color.a],
+            z_index,
+            key,
+        }));
+    }
+
     /// DEBUG: Print per-frame primitive counts and callsites.
     /// Call this before build() to see what was pushed this frame.
     #[cfg(debug_assertions)]
@@ -2367,6 +2420,27 @@ impl PaintSink for SceneBuilder {
         key: Option<SceneNodeKey>,
     ) {
         self.push_color_picker_sv(rect, hue, radius, z_index, key);
+    }
+
+    fn push_radial_gauge(
+        &mut self,
+        rect: RectF,
+        fill: f32,
+        thickness: f32,
+        track_color: paint::Color,
+        fill_color: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_radial_gauge(
+            rect,
+            fill,
+            thickness,
+            track_color.into(),
+            fill_color.into(),
+            z_index,
+            key,
+        );
     }
 
     fn push_path(

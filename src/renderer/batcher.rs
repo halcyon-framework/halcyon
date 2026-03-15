@@ -255,6 +255,7 @@ pub enum PipelineId {
     /// RFC-R-012-v2: Gradient-filled rectangle pipeline
     Gradient = 8, // RFC-R-012-v2
     ColorPickerSv = 9, // RFC-HAL-272
+    RadialGauge = 10,  // RFC-HAL-278
 }
 
 /// Key that determines batch compatibility
@@ -366,6 +367,16 @@ impl DrawBatchKey {
             PipelineId::ColorPickerSv,
             clip_hash,
             Some(hue_bits),
+            z_layer,
+        )
+    }
+
+    /// RFC-HAL-278: Batch key for a radial gauge.
+    pub fn radial_gauge(clip_hash: u64, param_hash: u64, z_layer: ZIndex) -> Self {
+        Self::new(
+            PipelineId::RadialGauge,
+            clip_hash,
+            Some(param_hash),
             z_layer,
         )
     }
@@ -556,6 +567,14 @@ pub enum PrimitiveData {
     /// `hue`    — hue in 0..1
     /// `radius` — corner radius in logical pixels (0.0 = sharp)
     ColorPickerSv { rect: RectF, hue: f32, radius: f32 },
+    /// RFC-HAL-278: Radial gauge arc.
+    RadialGauge {
+        rect: RectF,
+        fill: f32,
+        thickness: f32,
+        track_color: [f32; 4],
+        fill_color: [f32; 4],
+    },
 }
 
 /// RFC-R-012-v2: Gradient parameters for per-batch uniform binding.
@@ -1595,6 +1614,53 @@ impl Batcher {
         });
     }
 
+    /// RFC-HAL-278: Add a radial gauge primitive.
+    pub fn add_radial_gauge(
+        &mut self,
+        rect: RectF,
+        fill: f32,
+        thickness: f32,
+        track_color: [f32; 4],
+        fill_color: [f32; 4],
+        z_index: ZIndex,
+        scene_key: Option<crate::core::scene_identity::SceneNodeKey>,
+    ) {
+        let _ = scene_key;
+        let rect = self.apply_scroll_to_rect(rect);
+        let clip_hash = self.clip_state().hash;
+        let param_hash = {
+            let mut h = fill.to_bits() as u64;
+            h = h
+                .wrapping_mul(0x517cc1b727220a95)
+                .wrapping_add(thickness.to_bits() as u64);
+            for &c in &track_color {
+                h = h
+                    .wrapping_mul(0x517cc1b727220a95)
+                    .wrapping_add(c.to_bits() as u64);
+            }
+            for &c in &fill_color {
+                h = h
+                    .wrapping_mul(0x517cc1b727220a95)
+                    .wrapping_add(c.to_bits() as u64);
+            }
+            h
+        };
+        let key = DrawBatchKey::radial_gauge(clip_hash, param_hash, z_index);
+        let order_key = self.next_order_key();
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::RadialGauge {
+                rect,
+                fill,
+                thickness,
+                track_color,
+                fill_color,
+            },
+            clip_state: self.clip_state(),
+            order_key,
+        });
+    }
+
     /// RFC-R-004 Stage 13: Get or create a clip_id for the current clip state.
     ///
     /// - If no clip is active (ClipState::is_none()), returns 0 (fullscreen).
@@ -1943,6 +2009,18 @@ impl Batcher {
             SceneNode::ColorPickerSv(node) => {
                 self.add_color_picker_sv(node.rect, node.hue, node.radius, node.z_index, node.key);
             }
+            // RFC-HAL-278: Radial gauge
+            SceneNode::RadialGauge(node) => {
+                self.add_radial_gauge(
+                    node.rect,
+                    node.fill,
+                    node.thickness,
+                    node.track_color,
+                    node.fill_color,
+                    node.z_index,
+                    node.key,
+                );
+            }
         }
     }
 
@@ -2054,6 +2132,8 @@ impl Batcher {
         let mut gradient_index_offset: u32 = 0;
         let mut color_picker_sv_vertex_offset: u32 = 0;
         let mut color_picker_sv_index_offset: u32 = 0;
+        let mut radial_gauge_vertex_offset: u32 = 0;
+        let mut radial_gauge_index_offset: u32 = 0;
 
         for prim in &self.primitives {
             // Check if we can extend the current batch
@@ -2077,6 +2157,9 @@ impl Batcher {
                     PipelineId::Gradient => (gradient_vertex_offset, gradient_index_offset),
                     PipelineId::ColorPickerSv => {
                         (color_picker_sv_vertex_offset, color_picker_sv_index_offset)
+                    }
+                    PipelineId::RadialGauge => {
+                        (radial_gauge_vertex_offset, radial_gauge_index_offset)
                     }
                     _ => (rect_vertex_offset, rect_index_offset),
                 };
@@ -2109,6 +2192,10 @@ impl Batcher {
                     PipelineId::ColorPickerSv => {
                         color_picker_sv_vertex_offset += v_count;
                         color_picker_sv_index_offset += i_count;
+                    }
+                    PipelineId::RadialGauge => {
+                        radial_gauge_vertex_offset += v_count;
+                        radial_gauge_index_offset += i_count;
                     }
                     _ => {
                         rect_vertex_offset += v_count;
@@ -2284,6 +2371,7 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
         PrimitiveData::Shadow { .. } => (4, 6), // One quad per shadow
         PrimitiveData::GradientRect { .. } => (4, 6), // One quad per gradient rect
         PrimitiveData::ColorPickerSv { .. } => (4, 6), // RFC-HAL-272: One quad per SV square
+        PrimitiveData::RadialGauge { .. } => (4, 6), // RFC-HAL-278: One quad per gauge
     }
 }
 

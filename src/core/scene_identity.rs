@@ -53,4 +53,5 @@ pub enum SceneNodeKind {
     Shadow = 16,
     GradientRect = 17,
     ColorPickerSv = 18,
+    RadialGauge = 19,
 }
