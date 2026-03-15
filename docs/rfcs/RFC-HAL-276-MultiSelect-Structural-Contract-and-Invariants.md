@@ -1,149 +1,341 @@
-# RFC-HAL-276: **MultiSelect — Structural Contract and Invariants**
+# RFC-HAL-276: **MultiSelect — Multi-Value Selection Widget**
 
-### *Multi-Item Dropdown Selection with Chip Display*
+### *Toggle-Based Selection of Multiple Items from a Filterable List*
 
 **Author:** Daedalus
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
 * RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-199 (Popup, ComboBox, and Anchored Selection Controls)
-* RFC-HAL-201 (ComboBox Widget — Resolver-Driven)
-* RFC-HAL-206 (ComboBox Binding Invariants)
+* RFC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
+* RFC-HAL-199 (Popup & Anchored Selection Controls)
+* RFC-PM-006 (Rendering Pre-Flight Checklist)
+* Existing: ComboBox (shared infrastructure patterns)
 
 ---
 
 # 1. Purpose
 
-Define the structural contract for a dropdown-style widget that allows selection of zero or more items from a list. Selected items display as removable chips in the trigger area. The popup list renders checkmarks on selected items.
+Define a widget for selecting zero or more items from a list. The MultiSelect is the multi-value counterpart to ComboBox (single-value). It is a core form control needed for: filters, permissions, category assignment, tag selection, feature toggles, role assignment, and any "pick several from many" interaction.
+
+This widget is also the foundation that TagInput (RFC-277) builds on — TagInput adds free-text tag creation on top of MultiSelect's selection model.
 
 ---
 
-# 2. Value Type
+# 2. Architectural Decision: New Widget, Not ComboBox Mode
+
+ComboBox is fundamentally single-select. Its commit model, display logic, and interaction flow all assume one selected value. MultiSelect differs in every dimension:
+
+| Aspect | ComboBox | MultiSelect |
+|--------|----------|-------------|
+| Selection | One item | Zero to many |
+| Display (closed) | Single text value | Tag chips / count badge |
+| Popup click | Selects + closes | Toggles + stays open |
+| Commit | Implicit on select | Explicit close or Enter |
+| Keyboard Enter | Commits highlighted | Toggles highlighted |
+| Display text | Committed item's label | "N selected" or chip list |
+
+Shared infrastructure to reference (not duplicate): `OptionSnapshot` pattern, popup positioning, overlay paint approach, search/filter logic, scrollbar integration.
+
+---
+
+# 3. Data Model
 
 ```rust
-pub type MultiSelectValue = Vec<ItemId>;
+/// Option item for MultiSelect.
+#[derive(Debug, Clone)]
+pub struct MultiSelectItem {
+    pub id: u64,
+    pub label: String,
+    pub group: Option<String>,   // optional grouping header
+    pub enabled: bool,           // disabled items visible but not toggleable
+}
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ItemId(pub u64);
+/// Selection state.
+pub type SelectionSet = HashSet<u64>;
 ```
 
 ### Invariants
 
-**INV-276-V1: Stable Identity**
-`ItemId` is user-assigned and stable. The widget references items by ID, never by display string or index.
+**INV-276-D1: External Item List**
+Items are provided by the application via `set_items(Vec<MultiSelectItem>)`. The widget does not generate items.
 
-**INV-276-V2: Order Preservation**
-The selection vector preserves insertion order. Items appear in the chip display in the order they were selected.
+**INV-276-D2: Selection Is a Set**
+Selection is a `HashSet<u64>` of item IDs. No duplicates. An item ID appears at most once.
 
-**INV-276-V3: No Duplicates**
-An `ItemId` appears at most once in the selection. Re-selecting an already-selected item deselects it (toggle).
+**INV-276-D3: Working Selection**
+Like TimePicker's working value, the MultiSelect has a working selection that can diverge from the committed selection during editing. Escape reverts to committed. Close/Enter commits working → committed.
 
----
+**INV-276-D4: Selection Order**
+The committed selection also maintains insertion order via a parallel `Vec<u64>`. Chips display in the order items were selected.
 
-# 3. Item Definition
-
-```rust
-pub struct MultiSelectItem {
-    pub id: ItemId,
-    pub label: String,
-    pub icon: Option<IconSpec>,
-    pub enabled: bool,
-    pub group: Option<String>,
-}
-```
-
-**INV-276-IT1: Label Required**
-Every item MUST have a non-empty label.
-
-**INV-276-IT2: Grouping**
-Items with the same `group` string render under a shared group header in the popup list. Ungrouped items render before grouped items.
+**INV-276-D5: Disabled Items**
+Disabled items (`enabled: false`) are visible in the list but cannot be toggled. They render muted. If a disabled item was previously selected, it remains selected but cannot be deselected through the UI.
 
 ---
 
-# 4. Widget State
+# 4. Widget Architecture
 
 ```rust
-pub struct MultiSelectState {
-    /// Available items.
+pub struct MultiSelect {
+    id: WidgetInternalId,
+    /// All available items.
     items: Vec<MultiSelectItem>,
-    /// Currently selected item IDs (ordered).
-    selected: Vec<ItemId>,
-    /// Popup is open.
-    is_open: bool,
-    /// Search/filter text (if search is enabled).
+    /// Committed selection (set + ordered vec).
+    committed_set: SelectionSet,
+    committed_order: Vec<u64>,
+    /// Working selection (diverges during popup open).
+    working_set: SelectionSet,
+    working_order: Vec<u64>,
+    /// Search/filter state.
     filter_text: String,
-    /// Whether inline search is enabled.
-    search_enabled: bool,
-    /// Maximum selectable items (None = unlimited).
-    max_selections: Option<usize>,
+    filtered_ids: Vec<u64>,   // item IDs matching current filter
+    /// Popup state.
+    popup_open: bool,
+    highlighted_index: Option<usize>,  // index into filtered_ids
+    popup_scroll_row: usize,
+    /// Display mode.
+    display_mode: MultiSelectDisplayMode,
+    /// Interaction policy.
+    policy: MultiSelectPolicy,
+    /// Widget state.
+    focused: bool,
+    in_capture: bool,
+    /// Limits.
+    max_selections: Option<usize>,  // None = unlimited
+    /// Callbacks.
+    on_change: Option<Box<dyn FnMut(&[u64])>>,  // ordered selection
+    /// Placeholder text.
+    placeholder: String,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MultiSelectDisplayMode {
+    #[default]
+    Chips,       // show selected items as tag chips in the control
+    CountBadge,  // show "N selected" text
+    Summary,     // show first N labels + "+M more"
+}
+```
+
+### Builders
+
+```rust
+MultiSelect::new()
+    .with_items(items)
+    .with_selection(&[id1, id2])
+    .with_display_mode(MultiSelectDisplayMode::Chips)
+    .with_policy(MultiSelectPolicy::Full)
+    .with_max_selections(5)
+    .with_placeholder("Select items...")
+    .on_change(|ordered_ids| { ... })
 ```
 
 ---
 
-# 5. Interaction Invariants
+# 5. Interaction Policy
 
-**INV-276-I1: Toggle Selection**
-Clicking a list item toggles its selection state. Selected → deselected. Deselected → selected. Each toggle is a discrete commit (no pending/confirm step).
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MultiSelectPolicy {
+    /// Full interaction: open popup, toggle items, remove chips, filter, Select All/Clear All.
+    #[default]
+    Full,
+    /// Toggle only: popup opens, items toggle, but NO chip removal, NO filter, NO Select All.
+    /// Useful for constrained selection (e.g., choose exactly N from a fixed set).
+    ToggleOnly,
+    /// Locked: display selection with chips but no × buttons, no popup, no interaction.
+    /// The selection is externally controlled. Visual indicator (dimmed affordance).
+    Locked,
+    /// ReadOnly: display selection as text (no chips, no affordance). Not capture-eligible.
+    ReadOnly,
+}
+```
 
-**INV-276-I2: Chip Removal**
-Clicking the × button on a chip in the trigger area deselects that item. This emits a deselect action through `cx.update(...)` — it does NOT directly mutate state.
+### Policy Invariants
 
-**INV-276-I3: Popup Stays Open**
-The popup does NOT close on item toggle. It stays open for multiple selections. The popup closes on click-outside, Escape, or an explicit close action.
+**INV-276-POL1: Full**
+All interactions active: popup open, toggle, chip ×, filter, keyboard, Select All / Clear All. Default.
 
-**INV-276-I4: Filter/Search**
-If `search_enabled` is true, a text input at the top of the popup filters visible items by label substring match. The filter is case-insensitive. Clearing the filter shows all items.
+**INV-276-POL2: ToggleOnly**
+Popup opens and items can be toggled. Filter field is hidden. Chip × removal is disabled. Select All / Clear All hidden. Useful when the application wants the user to consider each item individually.
 
-**INV-276-I5: Keyboard**
-In the popup list, Up/Down arrows move the highlight. Space/Enter toggles the highlighted item. Escape closes the popup.
+**INV-276-POL3: Locked**
+Chips render without × buttons. Clicking the control does nothing. Not capture-eligible. Affordance (▼) renders dimmed. The application controls the selection programmatically. Visually distinct from ReadOnly — the user sees chips (implying "these are set, not by you").
 
-**INV-276-I6: Max Selection Enforcement**
-If `max_selections` is set and the limit is reached, unselected items become visually disabled and non-interactive until a deselection occurs.
+**INV-276-POL4: ReadOnly**
+Renders as plain text (comma-separated labels or count badge). No chips, no affordance, no border change on focus. Not focusable. Pure display.
 
----
-
-# 6. Trigger Area Rendering
-
-**INV-276-T1: Chip Display**
-Selected items render as inline chips in the trigger area. Each chip shows the item label and a × removal button.
-
-**INV-276-T2: Overflow**
-When chips exceed the trigger width, the display truncates to a `+N more` label after the last fully visible chip. The full list is visible in the popup.
-
-**INV-276-T3: Empty State**
-When no items are selected, the trigger shows placeholder text (e.g., "Select items...").
-
-**INV-276-T4: Activation**
-Clicking the trigger area (not on a chip ×) opens the popup. If the popup is already open, it closes.
-
----
-
-# 7. Popup List Rendering
-
-**INV-276-P1: Checkmarks**
-Selected items render with a checkmark icon to the left of the label. Unselected items have no checkmark (blank space preserved for alignment).
-
-**INV-276-P2: Group Headers**
-If items have `group` values, group headers render as non-interactive separators above their item group.
-
-**INV-276-P3: Disabled Items**
-Disabled items render muted and do not respond to interaction.
+**INV-276-POL5: Policy Is Construction-Time**
+Set via `.with_policy(MultiSelectPolicy::Full)`. Can be changed at runtime via `set_policy()`, but the widget resets its interaction state (closes popup, clears filter) on policy change.
 
 ---
 
-# 8. Layout
+# 6. Display (Closed State)
+
+### Chips Mode (Default)
+
+```
+┌─────────────────────────────────────────┐
+│ [Tag A ×] [Tag B ×] [Tag C ×]   ▼     │
+└─────────────────────────────────────────┘
+```
+
+**INV-276-CH1: Chip Layout**
+Chips flow left-to-right. Each chip shows the item label + a × close button. Chip height: theme-derived. Chip background: `surfaces.level2`. Chip text: `typography.primary`. Chip ×: `typography.muted`, brightens on hover.
+
+**INV-276-CH2: Chip Remove**
+Clicking × on a chip deselects the item immediately (direct commit, no popup needed). Fires `on_change`.
+
+**INV-276-CH3: Overflow**
+Chips that don't fit in the control width: show as many as fit + a "+N more" badge at the end.
+
+**INV-276-CH4: Empty State**
+No items selected → show placeholder text in `typography.muted`.
+
+### Count Badge Mode
+
+```
+┌─────────────────────────────────────────┐
+│ 3 selected                         ▼   │
+└─────────────────────────────────────────┘
+```
+
+### Summary Mode
+
+```
+┌─────────────────────────────────────────┐
+│ Tag A, Tag B + 2 more              ▼   │
+└─────────────────────────────────────────┘
+```
+
+---
+
+# 7. Popup (Open State)
+
+```
+┌─────────────────────────────────────────┐
+│ [Tag A ×] [Tag B ×]              ▼     │
+├─────────────────────────────────────────┤
+│ 🔍 [ filter...                       ] │
+├─────────────────────────────────────────┤
+│  Select All          Clear All         │
+├─────────────────────────────────────────┤
+│ ☑ Tag A                                │
+│ ☑ Tag B                                │
+│ ☐ Tag C                                │
+│ ▸ Tag D                     ← highlighted│
+│ ☐ Tag E                                │
+│ ── Group Header ──                     │
+│ ☐ Tag F  (disabled)                    │
+└─────────────────────────────────────────┘
+```
+
+**INV-276-P1: Toggle, Don't Close**
+Clicking an item TOGGLES its selection. Popup stays open.
+
+**INV-276-P2: Checkbox Visual**
+Each row: checkbox indicator (☑/☐) + item label. Checkbox matches existing Checkbox widget visual style but is painted inline (not a child widget).
+
+**INV-276-P3: Filter**
+Search field at the top filters items by label. Fuzzy matching. Filter does NOT affect selection state — items can be selected even if currently filtered out.
+
+**INV-276-P4: Group Headers**
+Items sharing the same `group` value render under a non-interactive header row.
+
+**INV-276-P5: Select All / Clear All**
+Shown when item count exceeds 10. "Select All" selects all enabled, visible (filtered) items. "Clear All" deselects all.
+
+**INV-276-P6: Popup Close**
+Popup closes on: click outside, Escape, Enter, Tab away. Close commits working → committed (except Escape which reverts).
+
+**INV-276-P7: Max Selections**
+When limit reached, unchecked items render disabled. Checked items remain uncheckable.
+
+---
+
+# 8. Interaction
+
+### Focus & Capture
+
+**INV-276-I1: Capture Model**
+Three-state. Click or Enter/Space opens popup (enters capture). Escape/blur closes (exits capture).
+
+**INV-276-I2: Click Opens Popup**
+Click on control (not on chip ×) → open popup, focus filter field.
+
+### Keyboard (Popup Open)
+
+**INV-276-K1: Up/Down**
+Navigate highlight. Skip group headers. Skip disabled items.
+
+**INV-276-K2: Space**
+Toggle selection of highlighted item.
+
+**INV-276-K3: Enter**
+Commit working → committed. Close popup.
+
+**INV-276-K4: Escape**
+Revert working → committed. Close popup.
+
+**INV-276-K5: Typing**
+Characters go to filter field. Backspace deletes filter text. When filter is empty, Backspace deselects the last item in working_order (keyboard chip removal).
+
+**INV-276-K6: Tab**
+Commit and close. Propagate Tab.
+
+### Keyboard (Popup Closed)
+
+**INV-276-K7: Backspace**
+Deselects last item in committed_order. Direct commit. Fires `on_change`.
+
+**INV-276-K8: Enter/Space**
+Open popup.
+
+---
+
+# 9. Commit Semantics
+
+**INV-276-C1: Working Selection**
+Opening popup clones `committed → working`. All toggles modify `working`.
+
+**INV-276-C2: Commit on Close**
+Close (Enter, click outside, Tab) → `working → committed`. `on_change` fires only if the set actually changed.
+
+**INV-276-C3: Revert on Escape**
+Escape → discard working, restore committed, close.
+
+**INV-276-C4: Chip Remove Is Immediate**
+Clicking × bypasses working/committed split. Directly modifies committed. Fires `on_change`.
+
+---
+
+# 10. Rendering
+
+**INV-276-R1: Pipeline Safety**
+Control area: `push_rect` for background/border/chips. Popup: overlay pass per RFC-PM-006 Rule 5. Text via `push_text_with_backgrounds`.
+
+**INV-276-R2: Three-State Border**
+Unfocused: `borders.default`, 1px. Focused: `borders.focus`, 2px. Popup open: `borders.focus`, 2px + capture ring.
+
+**INV-276-R3: Dropdown Affordance**
+▼ triangle at right edge. Same as ComboBox.
+
+**INV-276-R4: Popup**
+Anchored below control. Scrollable. Same overlay approach as ComboBox.
+
+---
+
+# 11. Theme Geometry
 
 ```rust
 pub struct MultiSelectGeometry {
-    pub trigger_height: f32,
-    pub trigger_min_width: f32,
     pub chip_height: f32,
     pub chip_padding_x: f32,
     pub chip_gap: f32,
     pub chip_radius: f32,
-    pub popup_max_height: f32,
+    pub chip_close_size: f32,
+    pub popup_max_visible_rows: usize,
     pub popup_padding: f32,
     pub radius: f32,
 }
@@ -151,22 +343,29 @@ pub struct MultiSelectGeometry {
 
 ---
 
-# 9. Acceptance Criteria
+# 12. Acceptance Criteria
 
-- Zero or more items selectable.
-- Toggle semantics (click selected = deselect).
-- Popup stays open across multiple toggles.
-- Chip display with × removal in trigger area.
-- Overflow renders as `+N more`.
-- Filter/search narrows visible items.
-- Checkmarks on selected items in popup.
-- Max selection limit enforced visually.
+- Open popup, click items to toggle checkboxes, popup stays open
+- Close popup → selection committed, `on_change` fires if changed
+- Escape → reverts to pre-popup selection
+- Chips display in closed state with × remove buttons (insertion order)
+- × on chip deselects immediately without popup
+- Filter field narrows visible items without affecting selection
+- Keyboard: Space toggles, Enter closes+commits, Escape reverts+closes
+- Group headers render but are not selectable
+- Max selections: unchecked items dim when limit reached
+- Count badge and summary display modes work
+- Backspace (popup closed) removes last selected item
+- Select All / Clear All in popup (when > 10 items)
+- Three-state border matching framework convention
 
 ---
 
-# 10. Non-Goals
+# 13. Non-Goals
 
-- Drag-to-reorder selected items.
-- Async/remote item loading (handled by a resolver layer above this widget).
-- Custom chip rendering (label + × only at this RFC level).
-- Tree-structured items (flat list only).
+- Free-text tag creation (RFC-277 TagInput adds this)
+- Drag-to-reorder selected items
+- Hierarchical/tree-structured items (use TreeView for that)
+- Async item loading (application pre-loads items)
+- Multi-column popup
+- Icons per item (future extension)
