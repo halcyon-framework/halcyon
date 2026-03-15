@@ -1,11 +1,11 @@
 // RFC-HAL-273: TimePicker Demo
-// Demonstrates standalone TimePicker with 24h, 12h, and seconds display modes.
+// Demonstrates standalone TimePicker with 24h, 12h, seconds, and working hours modes.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
-use halcyon::widgets::time_picker::{TimeDisplayMode, TimePicker, TimeValue};
+use halcyon::widgets::time_picker::{TimeDisplayMode, TimeDomain, TimePicker, TimeValue};
 
 fn main() {
     tracing_subscriber::fmt()
@@ -14,6 +14,7 @@ fn main() {
 
     println!("=== TimePicker Demo ===");
     println!("Features:");
+    println!("  - Enter to edit, Escape to cancel, hjkl for vim navigation");
     println!("  - Up/Down adjusts focused column value with wrapping");
     println!("  - Left/Right navigates between columns");
     println!("  - Tab advances, Shift+Tab reverses");
@@ -23,7 +24,7 @@ fn main() {
     println!("  - Digit typing for direct entry (e.g., 1 then 4 sets hour to 14)");
     println!("========================\n");
 
-    let app = App::new(AppConfig::new("TimePicker Demo").with_size(400.0, 250.0));
+    let app = App::new(AppConfig::new("TimePicker Demo").with_size(400.0, 300.0));
     app.run(TimePickerDemoScreen::new());
 }
 
@@ -97,10 +98,33 @@ impl Screen for TimePickerDemoScreen {
             2,
         );
 
+        // Working hours picker (09:00-17:00, 15-min steps)
+        let row_work = cx
+            .tree
+            .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 4);
+        cx.tree
+            .add_child(row_work, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
+        cx.tree.add_child(
+            row_work,
+            Box::new(Label::new("Working hours (15m step):")),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            row_work,
+            Box::new(
+                TimePicker::new(TimeValue::new(10, 30, None))
+                    .with_domain(TimeDomain::working_hours())
+                    .with_step_minutes(15),
+            ),
+            None,
+            2,
+        );
+
         // Help text
         let help_row = cx
             .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 4);
+            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 5);
         cx.tree
             .add_child(help_row, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
         cx.tree.add_child(

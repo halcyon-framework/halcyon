@@ -6,7 +6,9 @@ use std::cell::Cell;
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan};
+use crate::core::paint::{
+    Color, LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, ShadowMode, TextBackgroundSpan,
+};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -77,6 +79,63 @@ enum TimeColumn {
     AmPm,
 }
 
+/// Editing policy for TimePicker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TimeEditPolicy {
+    #[default]
+    Full,
+    AdjustOnly,
+    ReadOnly,
+}
+
+/// Time domain: bounds and step configuration.
+#[derive(Debug, Clone, Copy)]
+pub struct TimeDomain {
+    pub min: TimeValue,
+    pub max: TimeValue,
+    pub step_minutes: u8,
+    pub step_seconds: u8,
+    pub wrap: bool,
+}
+
+impl TimeDomain {
+    pub fn full() -> Self {
+        Self {
+            min: TimeValue::new(0, 0, None),
+            max: TimeValue::new(23, 59, Some(59)),
+            step_minutes: 1,
+            step_seconds: 1,
+            wrap: true,
+        }
+    }
+
+    pub fn working_hours() -> Self {
+        Self {
+            min: TimeValue::new(9, 0, None),
+            max: TimeValue::new(17, 0, None),
+            step_minutes: 15,
+            step_seconds: 1,
+            wrap: false,
+        }
+    }
+
+    pub fn custom(min: TimeValue, max: TimeValue) -> Self {
+        Self {
+            min,
+            max,
+            step_minutes: 1,
+            step_seconds: 1,
+            wrap: true,
+        }
+    }
+}
+
+impl Default for TimeDomain {
+    fn default() -> Self {
+        Self::full()
+    }
+}
+
 pub struct TimePicker {
     id: WidgetInternalId,
     /// Committed value.
@@ -91,8 +150,14 @@ pub struct TimePicker {
     focused_column: TimeColumn,
     /// Whether the widget has keyboard focus.
     focused: bool,
+    /// Whether in capture (editing) mode.
+    in_capture: bool,
     /// Whether in embedded mode (inside a popup).
     embedded: bool,
+    /// Domain: bounds and step configuration.
+    domain: TimeDomain,
+    /// Editing policy.
+    edit_policy: TimeEditPolicy,
     /// Callback fired on commit.
     on_commit: Option<Box<dyn FnMut(TimeValue)>>,
     /// Digit entry buffer for direct typing.
@@ -115,7 +180,10 @@ impl TimePicker {
             show_seconds: false,
             focused_column: TimeColumn::Hour,
             focused: false,
+            in_capture: false,
             embedded: false,
+            domain: TimeDomain::default(),
+            edit_policy: TimeEditPolicy::default(),
             on_commit: None,
             digit_buffer: None,
             cached_width: Cell::new(0.0),
@@ -137,6 +205,26 @@ impl TimePicker {
 
     pub fn with_embedded(mut self, embedded: bool) -> Self {
         self.embedded = embedded;
+        self
+    }
+
+    pub fn with_domain(mut self, domain: TimeDomain) -> Self {
+        self.domain = domain;
+        self
+    }
+
+    pub fn with_step_minutes(mut self, step: u8) -> Self {
+        self.domain.step_minutes = step.max(1);
+        self
+    }
+
+    pub fn with_step_seconds(mut self, step: u8) -> Self {
+        self.domain.step_seconds = step.max(1);
+        self
+    }
+
+    pub fn with_edit_policy(mut self, policy: TimeEditPolicy) -> Self {
+        self.edit_policy = policy;
         self
     }
 
@@ -189,8 +277,8 @@ impl TimePicker {
         cx.scene
             .push_rect(rect, t.colors.surfaces.content, LAYER_CONTENT, None);
 
-        // 2. Focused column highlight
-        if self.focused {
+        // 2. Focused column highlight (capture mode only)
+        if self.in_capture {
             let highlight_rect = self.highlight_rect(rect, geom);
             cx.scene.push_rect(
                 highlight_rect,
@@ -203,9 +291,30 @@ impl TimePicker {
         // 3-6. Text content
         self.paint_text_content(cx, rect, LAYER_CONTENT + 2);
 
-        // 7. Border
+        // 7. Three-state border: unfocused → focused (navigation) → captured (editing)
+        let (border_color, border_width) = if self.focused {
+            (t.colors.borders.focus, 2.0)
+        } else {
+            (t.colors.borders.default, 1.0)
+        };
         cx.scene
-            .push_border_rect(rect, t.colors.borders.default, 1.0, LAYER_CONTENT + 3, None);
+            .push_border_rect(rect, border_color, border_width, LAYER_CONTENT + 3, None);
+
+        // 8. Capture ring (Editing mode only)
+        if self.in_capture {
+            let fr = &t.focus_ring;
+            cx.scene.push_shadow(
+                rect,
+                t.geometry.time_picker.radius,
+                ShadowMode::Ring,
+                (0.0, 0.0),
+                fr.spread + 0.5,
+                0.4,
+                fr.capture_color.with_alpha(0.85),
+                LAYER_FOCUS,
+                None,
+            );
+        }
     }
 
     /// Paint when embedded in a popup overlay. ALL content goes through text pipeline
@@ -216,8 +325,8 @@ impl TimePicker {
         let base = self.base_layer();
         let font_size = t.typography.font_size;
 
-        // 1. Column highlight via TextBackgroundSpan (skip background — popup blocker provides it)
-        if self.focused {
+        // 1. Column highlight via TextBackgroundSpan (capture mode only)
+        if self.in_capture {
             let hr = self.highlight_rect(rect, geom);
             let dummy_run = cx.text_engine.shape(" ", font_size);
             cx.scene.push_text_with_backgrounds(
@@ -425,22 +534,34 @@ impl TimePicker {
     fn increment_column(&mut self) {
         match self.focused_column {
             TimeColumn::Hour => {
-                self.working.hour = if self.working.hour >= 23 {
-                    0
+                if self.domain.wrap {
+                    self.working.hour = if self.working.hour >= 23 {
+                        0
+                    } else {
+                        self.working.hour + 1
+                    };
                 } else {
-                    self.working.hour + 1
-                };
+                    self.working.hour = (self.working.hour + 1).min(self.domain.max.hour);
+                }
             }
             TimeColumn::Minute => {
-                self.working.minute = if self.working.minute >= 59 {
-                    0
+                let step = self.domain.step_minutes.max(1);
+                let next = self.working.minute + step;
+                if self.domain.wrap {
+                    self.working.minute = if next >= 60 { 0 } else { next };
                 } else {
-                    self.working.minute + 1
-                };
+                    self.working.minute = next.min(59);
+                }
             }
             TimeColumn::Second => {
+                let step = self.domain.step_seconds.max(1);
                 let s = self.working.second.unwrap_or(0);
-                self.working.second = Some(if s >= 59 { 0 } else { s + 1 });
+                let next = s + step;
+                if self.domain.wrap {
+                    self.working.second = Some(if next >= 60 { 0 } else { next });
+                } else {
+                    self.working.second = Some(next.min(59));
+                }
             }
             TimeColumn::AmPm => {
                 self.working.hour = (self.working.hour + 12) % 24;
@@ -451,22 +572,40 @@ impl TimePicker {
     fn decrement_column(&mut self) {
         match self.focused_column {
             TimeColumn::Hour => {
-                self.working.hour = if self.working.hour == 0 {
-                    23
+                if self.domain.wrap {
+                    self.working.hour = if self.working.hour == 0 {
+                        23
+                    } else {
+                        self.working.hour - 1
+                    };
                 } else {
-                    self.working.hour - 1
-                };
+                    self.working.hour = if self.working.hour > self.domain.min.hour {
+                        self.working.hour - 1
+                    } else {
+                        self.working.hour
+                    };
+                }
             }
             TimeColumn::Minute => {
-                self.working.minute = if self.working.minute == 0 {
-                    59
+                let step = self.domain.step_minutes.max(1);
+                if self.domain.wrap {
+                    self.working.minute = if self.working.minute < step {
+                        60 - step
+                    } else {
+                        self.working.minute - step
+                    };
                 } else {
-                    self.working.minute - 1
-                };
+                    self.working.minute = self.working.minute.saturating_sub(step);
+                }
             }
             TimeColumn::Second => {
+                let step = self.domain.step_seconds.max(1);
                 let s = self.working.second.unwrap_or(0);
-                self.working.second = Some(if s == 0 { 59 } else { s - 1 });
+                if self.domain.wrap {
+                    self.working.second = Some(if s < step { 60 - step } else { s - step });
+                } else {
+                    self.working.second = Some(s.saturating_sub(step));
+                }
             }
             TimeColumn::AmPm => {
                 self.working.hour = (self.working.hour + 12) % 24;
@@ -656,7 +795,7 @@ impl Widget for TimePicker {
         }
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
         }
@@ -670,15 +809,22 @@ impl Widget for TimePicker {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
+                        if self.edit_policy == TimeEditPolicy::ReadOnly {
+                            return false;
+                        }
+                        // Click enters capture AND sets focused column
+                        cx.request_keyboard_capture();
                         if let Some(col) = self.column_at_x(lx) {
                             self.flush_digit_buffer();
                             self.focused_column = col;
-                            true
-                        } else {
-                            false
                         }
+                        true
                     }
                     PointerEventKind::Scroll { delta_y, .. } => {
+                        // Scroll works in BOTH modes (pointer action, not keyboard)
+                        if self.edit_policy == TimeEditPolicy::ReadOnly {
+                            return false;
+                        }
                         if let Some(col) = self.column_at_x(lx) {
                             self.flush_digit_buffer();
                             let prev_col = self.focused_column;
@@ -698,65 +844,145 @@ impl Widget for TimePicker {
                 }
             }
             Event::Key(ke) if ke.is_down => {
-                self.flush_digit_buffer();
-                match ke.key_code {
-                    KeyCode::Left => {
-                        if !self.retreat_column() {
-                            let cols = self.active_columns();
-                            self.focused_column = *cols.last().unwrap();
+                // Navigation mode: only Enter enters capture
+                if !self.in_capture {
+                    match ke.key_code {
+                        KeyCode::Enter => {
+                            if self.edit_policy != TimeEditPolicy::ReadOnly {
+                                cx.request_keyboard_capture();
+                                true
+                            } else {
+                                false
+                            }
                         }
-                        true
+                        _ => false, // all other keys: do nothing in navigation mode
                     }
-                    KeyCode::Right => {
-                        if !self.advance_column() {
-                            let cols = self.active_columns();
-                            self.focused_column = cols[0];
-                        }
-                        true
-                    }
-                    KeyCode::Tab => {
-                        if ke.modifiers.shift {
+                } else {
+                    // Capture mode: full editing
+                    self.flush_digit_buffer();
+                    match ke.key_code {
+                        KeyCode::Left => {
                             if !self.retreat_column() {
-                                return false; // don't consume — let Tab propagate to focus system
+                                let cols = self.active_columns();
+                                self.focused_column = *cols.last().unwrap();
                             }
-                        } else {
-                            if !self.advance_column() {
-                                return false; // don't consume — let Tab propagate
-                            }
+                            true
                         }
-                        true
+                        KeyCode::Right => {
+                            if !self.advance_column() {
+                                let cols = self.active_columns();
+                                self.focused_column = cols[0];
+                            }
+                            true
+                        }
+                        KeyCode::Tab => {
+                            if ke.modifiers.shift {
+                                if !self.retreat_column() {
+                                    cx.release_keyboard_capture();
+                                    return false; // propagate Tab
+                                }
+                            } else {
+                                if !self.advance_column() {
+                                    cx.release_keyboard_capture();
+                                    return false; // propagate Tab
+                                }
+                            }
+                            true
+                        }
+                        KeyCode::Up => {
+                            self.increment_column();
+                            true
+                        }
+                        KeyCode::Down => {
+                            self.decrement_column();
+                            true
+                        }
+                        KeyCode::Enter => {
+                            // Commit + exit capture
+                            self.flush_digit_buffer();
+                            self.commit();
+                            cx.release_keyboard_capture();
+                            true
+                        }
+                        KeyCode::Escape => {
+                            // Revert + exit capture
+                            self.working = self.value;
+                            self.digit_buffer = None;
+                            cx.release_keyboard_capture();
+                            true
+                        }
+                        _ => false,
                     }
-                    KeyCode::Up => {
-                        self.increment_column();
-                        true
-                    }
-                    KeyCode::Down => {
-                        self.decrement_column();
-                        true
-                    }
-                    KeyCode::Enter => {
-                        self.commit();
-                        true
-                    }
-                    KeyCode::Escape => {
-                        self.working = self.value;
-                        self.digit_buffer = None;
-                        true
-                    }
-                    _ => false,
                 }
             }
             Event::Text(te) => {
-                // Digit typing
+                // Text input ONLY in capture mode
+                if !self.in_capture {
+                    return false;
+                }
+                if self.edit_policy == TimeEditPolicy::AdjustOnly
+                    || self.edit_policy == TimeEditPolicy::ReadOnly
+                {
+                    return false;
+                }
                 if te.modifiers.ctrl || te.modifiers.alt || te.modifiers.meta {
                     return false;
                 }
                 if let Some(ch) = te.text.chars().next() {
+                    match ch {
+                        // hjkl vim keys (capture mode)
+                        'h' => {
+                            self.flush_digit_buffer();
+                            if !self.retreat_column() {
+                                let cols = self.active_columns();
+                                self.focused_column = *cols.last().unwrap();
+                            }
+                            return true;
+                        }
+                        'l' => {
+                            self.flush_digit_buffer();
+                            if !self.advance_column() {
+                                let cols = self.active_columns();
+                                self.focused_column = cols[0];
+                            }
+                            return true;
+                        }
+                        'k' => {
+                            self.flush_digit_buffer();
+                            self.increment_column();
+                            return true;
+                        }
+                        'j' => {
+                            self.flush_digit_buffer();
+                            self.decrement_column();
+                            return true;
+                        }
+                        // AM/PM toggle
+                        'a' | 'A' => {
+                            if self.display_mode == TimeDisplayMode::H12 {
+                                self.flush_digit_buffer();
+                                if self.working.hour >= 12 {
+                                    self.working.hour -= 12;
+                                }
+                                return true;
+                            }
+                        }
+                        'p' | 'P' => {
+                            if self.display_mode == TimeDisplayMode::H12 {
+                                self.flush_digit_buffer();
+                                if self.working.hour < 12 {
+                                    self.working.hour += 12;
+                                }
+                                return true;
+                            }
+                        }
+                        _ => {}
+                    }
+                    // Digit entry
                     if let Some(digit) = ch.to_digit(10) {
                         self.apply_digit(digit as u8);
                         return true;
                     } else {
-                        // Non-digit key — flush buffer
                         self.flush_digit_buffer();
                     }
                 }
@@ -774,6 +1000,21 @@ impl Widget for TimePicker {
         true
     }
 
+    fn capture_eligible(&self) -> bool {
+        self.edit_policy != TimeEditPolicy::ReadOnly
+    }
+
+    fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        self.in_capture = true;
+    }
+
+    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        self.in_capture = false;
+        self.digit_buffer = None;
+        // Revert working to committed on capture leave (INV-273-CAP3)
+        self.working = self.value;
+    }
+
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
         self.focused_column = TimeColumn::Hour;
@@ -781,7 +1022,9 @@ impl Widget for TimePicker {
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
-        self.flush_digit_buffer();
+        self.in_capture = false;
+        self.digit_buffer = None;
+        self.working = self.value;
     }
 
     fn wants_scroll(&self) -> bool {
