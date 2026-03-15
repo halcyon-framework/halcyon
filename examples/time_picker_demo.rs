@@ -1,5 +1,5 @@
 // RFC-HAL-273: TimePicker Demo
-// Demonstrates standalone TimePicker with 24h and 12h display modes.
+// Demonstrates standalone TimePicker with 24h, 12h, and seconds display modes.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
@@ -23,7 +23,7 @@ fn main() {
     println!("  - Digit typing for direct entry (e.g., 1 then 4 sets hour to 14)");
     println!("========================\n");
 
-    let app = App::new(AppConfig::new("TimePicker Demo").with_size(400.0, 200.0));
+    let app = App::new(AppConfig::new("TimePicker Demo").with_size(400.0, 250.0));
     app.run(TimePickerDemoScreen::new());
 }
 
@@ -59,7 +59,7 @@ impl Screen for TimePickerDemoScreen {
             .add_child(row_24h, Box::new(Label::new("Time (24h):")), None, 1);
         cx.tree.add_child(
             row_24h,
-            Box::new(TimePicker::new(TimeValue::new(14, 30))),
+            Box::new(TimePicker::new(TimeValue::new(14, 30, None))),
             None,
             2,
         );
@@ -75,8 +75,24 @@ impl Screen for TimePickerDemoScreen {
         cx.tree.add_child(
             row_12h,
             Box::new(
-                TimePicker::new(TimeValue::new(9, 15)).with_display_mode(TimeDisplayMode::H12),
+                TimePicker::new(TimeValue::new(9, 15, None))
+                    .with_display_mode(TimeDisplayMode::H12),
             ),
+            None,
+            2,
+        );
+
+        // 24h with seconds picker
+        let row_sec = cx
+            .tree
+            .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 3);
+        cx.tree
+            .add_child(row_sec, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
+        cx.tree
+            .add_child(row_sec, Box::new(Label::new("Time (24h+s):")), None, 1);
+        cx.tree.add_child(
+            row_sec,
+            Box::new(TimePicker::new(TimeValue::new(8, 45, Some(30))).with_seconds(true)),
             None,
             2,
         );
@@ -84,7 +100,7 @@ impl Screen for TimePickerDemoScreen {
         // Help text
         let help_row = cx
             .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 3);
+            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 4);
         cx.tree
             .add_child(help_row, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
         cx.tree.add_child(

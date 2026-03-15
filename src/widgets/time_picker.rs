@@ -1,5 +1,5 @@
 // RFC-HAL-273: TimePicker — Column-based time selection widget.
-// Monolithic widget (no child composition). Renders hour:minute columns directly.
+// Monolithic widget (no child composition). Renders hour:minute[:second] columns directly.
 
 use std::cell::Cell;
 
@@ -15,22 +15,30 @@ use crate::utils::id::WidgetInternalId;
 /// Time of day value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeValue {
-    pub hour: u8,   // 0..24
-    pub minute: u8, // 0..60
+    pub hour: u8,           // 0..24
+    pub minute: u8,         // 0..60
+    pub second: Option<u8>, // 0..60, if present
 }
 
 impl TimeValue {
-    pub fn new(hour: u8, minute: u8) -> Self {
+    pub fn new(hour: u8, minute: u8, second: Option<u8>) -> Self {
         debug_assert!(hour < 24, "hour must be < 24, got {}", hour);
         debug_assert!(minute < 60, "minute must be < 60, got {}", minute);
+        if let Some(s) = second {
+            debug_assert!(s < 60, "second must be < 60, got {}", s);
+        }
         Self {
             hour: hour.min(23),
             minute: minute.min(59),
+            second: second.map(|s| s.min(59)),
         }
     }
 
     pub fn format_24h(&self) -> String {
-        format!("{:02}:{:02}", self.hour, self.minute)
+        match self.second {
+            Some(s) => format!("{:02}:{:02}:{:02}", self.hour, self.minute, s),
+            None => format!("{:02}:{:02}", self.hour, self.minute),
+        }
     }
 
     pub fn format_12h(&self) -> String {
@@ -43,7 +51,10 @@ impl TimeValue {
         } else {
             (self.hour - 12, "PM")
         };
-        format!("{}:{:02} {}", h, self.minute, ampm)
+        match self.second {
+            Some(s) => format!("{}:{:02}:{:02} {}", h, self.minute, s, ampm),
+            None => format!("{}:{:02} {}", h, self.minute, ampm),
+        }
     }
 
     pub fn is_am(&self) -> bool {
@@ -62,6 +73,7 @@ pub enum TimeDisplayMode {
 enum TimeColumn {
     Hour,
     Minute,
+    Second,
     AmPm,
 }
 
@@ -73,6 +85,8 @@ pub struct TimePicker {
     working: TimeValue,
     /// Display mode.
     display_mode: TimeDisplayMode,
+    /// Whether to show the seconds column.
+    show_seconds: bool,
     /// Which column has focus.
     focused_column: TimeColumn,
     /// Whether the widget has keyboard focus.
@@ -85,6 +99,10 @@ pub struct TimePicker {
     digit_buffer: Option<u8>,
     /// Cached layout width for event handling.
     cached_width: Cell<f32>,
+    /// Cached column geometry for column_at_x (EventContext has no theme).
+    cached_column_width: Cell<f32>,
+    cached_separator_width: Cell<f32>,
+    cached_ampm_width: Cell<f32>,
 }
 
 impl TimePicker {
@@ -94,17 +112,26 @@ impl TimePicker {
             value,
             working: value,
             display_mode: TimeDisplayMode::H24,
+            show_seconds: false,
             focused_column: TimeColumn::Hour,
             focused: false,
             embedded: false,
             on_commit: None,
             digit_buffer: None,
             cached_width: Cell::new(0.0),
+            cached_column_width: Cell::new(0.0),
+            cached_separator_width: Cell::new(0.0),
+            cached_ampm_width: Cell::new(0.0),
         }
     }
 
     pub fn with_display_mode(mut self, mode: TimeDisplayMode) -> Self {
         self.display_mode = mode;
+        self
+    }
+
+    pub fn with_seconds(mut self, show: bool) -> Self {
+        self.show_seconds = show;
         self
     }
 
@@ -139,6 +166,18 @@ impl TimePicker {
         } else {
             LAYER_CONTENT
         }
+    }
+
+    /// Returns the ordered list of active columns based on configuration.
+    fn active_columns(&self) -> Vec<TimeColumn> {
+        let mut cols = vec![TimeColumn::Hour, TimeColumn::Minute];
+        if self.show_seconds {
+            cols.push(TimeColumn::Second);
+        }
+        if self.display_mode == TimeDisplayMode::H12 {
+            cols.push(TimeColumn::AmPm);
+        }
+        cols
     }
 
     /// Paint when used standalone (not in popup). Uses push_rect for backgrounds.
@@ -213,12 +252,20 @@ impl TimePicker {
                 geom.column_width,
                 rect.height,
             ),
-            TimeColumn::AmPm => RectF::new(
-                rect.x + geom.column_width * 2.0 + geom.separator_width,
+            TimeColumn::Second => RectF::new(
+                rect.x + geom.column_width * 2.0 + geom.separator_width * 2.0,
                 rect.y,
-                geom.ampm_width,
+                geom.column_width,
                 rect.height,
             ),
+            TimeColumn::AmPm => {
+                let base_x = if self.show_seconds {
+                    rect.x + geom.column_width * 3.0 + geom.separator_width * 2.0
+                } else {
+                    rect.x + geom.column_width * 2.0 + geom.separator_width
+                };
+                RectF::new(base_x, rect.y, geom.ampm_width, rect.height)
+            }
         }
     }
 
@@ -250,7 +297,7 @@ impl TimePicker {
             None,
         );
 
-        // Colon separator
+        // Colon separator (hour:minute)
         let colon_run = cx.text_engine.shape(":", font_size);
         let colon_x = rect.x + geom.column_width + (geom.separator_width - colon_run.width) * 0.5;
         cx.scene.push_text_with_backgrounds(
@@ -280,14 +327,47 @@ impl TimePicker {
             None,
         );
 
+        // Track x offset after minute column
+        let mut after_minute_x = rect.x + geom.column_width * 2.0 + geom.separator_width;
+
+        // Second column (if enabled)
+        if self.show_seconds {
+            // Second colon separator
+            let colon2_x = after_minute_x + (geom.separator_width - colon_run.width) * 0.5;
+            cx.scene.push_text_with_backgrounds(
+                &colon_run,
+                colon2_x,
+                label_y,
+                t.colors.typography.secondary,
+                vec![],
+                text_z,
+                None,
+            );
+
+            // Second column text
+            let second_text = self.display_second();
+            let second_run = cx.text_engine.shape(&second_text, font_size);
+            let second_x = after_minute_x
+                + geom.separator_width
+                + (geom.column_width - second_run.width) * 0.5;
+            cx.scene.push_text_with_backgrounds(
+                &second_run,
+                second_x,
+                label_y,
+                t.colors.typography.primary,
+                vec![],
+                text_z,
+                None,
+            );
+
+            after_minute_x += geom.separator_width + geom.column_width;
+        }
+
         // AM/PM text (if H12)
         if self.display_mode == TimeDisplayMode::H12 {
             let ampm_text = self.display_ampm();
             let ampm_run = cx.text_engine.shape(ampm_text, font_size);
-            let ampm_x = rect.x
-                + geom.column_width * 2.0
-                + geom.separator_width
-                + (geom.ampm_width - ampm_run.width) * 0.5;
+            let ampm_x = after_minute_x + (geom.ampm_width - ampm_run.width) * 0.5;
             let ampm_color = if self.focused && self.focused_column == TimeColumn::AmPm {
                 t.colors.typography.primary
             } else {
@@ -312,32 +392,34 @@ impl TimePicker {
         }
     }
 
-    fn advance_column(&mut self) {
-        self.focused_column = match self.focused_column {
-            TimeColumn::Hour => TimeColumn::Minute,
-            TimeColumn::Minute => {
-                if self.display_mode == TimeDisplayMode::H12 {
-                    TimeColumn::AmPm
-                } else {
-                    TimeColumn::Hour
-                }
+    /// Advance to next column. Returns false if already at last column.
+    fn advance_column(&mut self) -> bool {
+        let cols = self.active_columns();
+        if let Some(idx) = cols.iter().position(|c| *c == self.focused_column) {
+            if idx + 1 < cols.len() {
+                self.focused_column = cols[idx + 1];
+                true
+            } else {
+                false
             }
-            TimeColumn::AmPm => TimeColumn::Hour,
-        };
+        } else {
+            false
+        }
     }
 
-    fn retreat_column(&mut self) {
-        self.focused_column = match self.focused_column {
-            TimeColumn::Hour => {
-                if self.display_mode == TimeDisplayMode::H12 {
-                    TimeColumn::AmPm
-                } else {
-                    TimeColumn::Minute
-                }
+    /// Retreat to previous column. Returns false if already at first column.
+    fn retreat_column(&mut self) -> bool {
+        let cols = self.active_columns();
+        if let Some(idx) = cols.iter().position(|c| *c == self.focused_column) {
+            if idx > 0 {
+                self.focused_column = cols[idx - 1];
+                true
+            } else {
+                false
             }
-            TimeColumn::Minute => TimeColumn::Hour,
-            TimeColumn::AmPm => TimeColumn::Minute,
-        };
+        } else {
+            false
+        }
     }
 
     fn increment_column(&mut self) {
@@ -356,8 +438,11 @@ impl TimePicker {
                     self.working.minute + 1
                 };
             }
+            TimeColumn::Second => {
+                let s = self.working.second.unwrap_or(0);
+                self.working.second = Some(if s >= 59 { 0 } else { s + 1 });
+            }
             TimeColumn::AmPm => {
-                // Toggle AM/PM: flip 12 hours
                 self.working.hour = (self.working.hour + 12) % 24;
             }
         }
@@ -379,6 +464,10 @@ impl TimePicker {
                     self.working.minute - 1
                 };
             }
+            TimeColumn::Second => {
+                let s = self.working.second.unwrap_or(0);
+                self.working.second = Some(if s == 0 { 59 } else { s - 1 });
+            }
             TimeColumn::AmPm => {
                 self.working.hour = (self.working.hour + 12) % 24;
             }
@@ -386,44 +475,79 @@ impl TimePicker {
     }
 
     fn apply_digit(&mut self, digit: u8) {
-        if let Some(first) = self.digit_buffer.take() {
-            let combined = first * 10 + digit;
-            match self.focused_column {
+        if let Some(first) = self.digit_buffer {
+            let value = first * 10 + digit;
+            let valid = match self.focused_column {
                 TimeColumn::Hour => {
-                    if combined < 24 {
-                        self.working.hour = combined;
-                        self.advance_column();
-                    }
-                    // else ignore second digit
-                }
-                TimeColumn::Minute => {
-                    if combined < 60 {
-                        self.working.minute = combined;
-                        self.advance_column();
+                    if self.display_mode == TimeDisplayMode::H12 {
+                        value >= 1 && value <= 12
+                    } else {
+                        value < 24
                     }
                 }
-                TimeColumn::AmPm => {}
+                TimeColumn::Minute | TimeColumn::Second => value < 60,
+                TimeColumn::AmPm => false,
+            };
+            if valid {
+                match self.focused_column {
+                    TimeColumn::Hour => {
+                        if self.display_mode == TimeDisplayMode::H12 {
+                            let is_pm = self.working.hour >= 12;
+                            let mut h24 = value;
+                            if value == 12 {
+                                h24 = 0;
+                            }
+                            if is_pm {
+                                h24 += 12;
+                            }
+                            self.working.hour = h24.min(23);
+                        } else {
+                            self.working.hour = value;
+                        }
+                    }
+                    TimeColumn::Minute => self.working.minute = value,
+                    TimeColumn::Second => {
+                        self.working.second = Some(value);
+                    }
+                    TimeColumn::AmPm => {}
+                }
+                self.digit_buffer = None;
+                // Auto-advance to next column (INV-273-D3)
+                self.advance_column();
             }
+            // else: second digit invalid — ignore it, keep first digit in buffer
         } else {
+            // First digit — store in buffer
+            // AmPm doesn't accept digits
+            if self.focused_column == TimeColumn::AmPm {
+                return;
+            }
             self.digit_buffer = Some(digit);
         }
     }
 
     fn flush_digit_buffer(&mut self) {
-        if let Some(d) = self.digit_buffer.take() {
+        if let Some(digit) = self.digit_buffer.take() {
             match self.focused_column {
                 TimeColumn::Hour => {
-                    if d < 24 {
-                        self.working.hour = d;
+                    if self.display_mode == TimeDisplayMode::H12 {
+                        let is_pm = self.working.hour >= 12;
+                        let mut h24 = digit;
+                        if is_pm {
+                            h24 += 12;
+                        }
+                        self.working.hour = h24.min(23);
+                    } else {
+                        self.working.hour = digit;
                     }
                 }
-                TimeColumn::Minute => {
-                    if d < 60 {
-                        self.working.minute = d;
-                    }
+                TimeColumn::Minute => self.working.minute = digit,
+                TimeColumn::Second => {
+                    self.working.second = Some(digit);
                 }
                 TimeColumn::AmPm => {}
             }
+            // NO auto-advance on single digit (INV-273-D5)
         }
     }
 
@@ -447,8 +571,46 @@ impl TimePicker {
         format!("{:02}", self.working.minute)
     }
 
+    fn display_second(&self) -> String {
+        format!("{:02}", self.working.second.unwrap_or(0))
+    }
+
     fn display_ampm(&self) -> &'static str {
         if self.working.hour < 12 { "AM" } else { "PM" }
+    }
+
+    /// Determine which column a local x coordinate falls in, using cached geometry.
+    fn column_at_x(&self, local_x: f32) -> Option<TimeColumn> {
+        let cw = self.cached_column_width.get();
+        let sw = self.cached_separator_width.get();
+        let aw = self.cached_ampm_width.get();
+
+        let mut x = 0.0;
+        // Hour
+        if local_x < x + cw {
+            return Some(TimeColumn::Hour);
+        }
+        x += cw + sw;
+        // Minute
+        if local_x < x + cw {
+            return Some(TimeColumn::Minute);
+        }
+        x += cw;
+        // Second (if visible)
+        if self.show_seconds {
+            x += sw;
+            if local_x < x + cw {
+                return Some(TimeColumn::Second);
+            }
+            x += cw;
+        }
+        // AmPm (if H12)
+        if self.display_mode == TimeDisplayMode::H12 {
+            if local_x < x + aw {
+                return Some(TimeColumn::AmPm);
+            }
+        }
+        None
     }
 }
 
@@ -470,11 +632,17 @@ impl Widget for TimePicker {
     ) -> LayoutResult {
         let geom = &cx.theme.geometry.time_picker;
         let mut w = geom.column_width * 2.0 + geom.separator_width;
+        if self.show_seconds {
+            w += geom.separator_width + geom.column_width;
+        }
         if self.display_mode == TimeDisplayMode::H12 {
             w += geom.ampm_width;
         }
         let h = geom.column_height;
         self.cached_width.set(w);
+        self.cached_column_width.set(geom.column_width);
+        self.cached_separator_width.set(geom.separator_width);
+        self.cached_ampm_width.set(geom.ampm_width);
         let width = w.max(constraints.min_width).min(constraints.max_width);
         let height = h.max(constraints.min_height).min(constraints.max_height);
         LayoutResult::fit(Size::new(width, height))
@@ -502,66 +670,29 @@ impl Widget for TimePicker {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
-                        // Click on a column → set focused_column
-                        // We don't have theme access in EventContext, so use cached width to estimate columns.
-                        // Approximate: total_width / num_columns
-                        let total_w = self.cached_width.get();
-                        if total_w <= 0.0 {
-                            return false;
-                        }
-                        let num_cols = if self.display_mode == TimeDisplayMode::H12 {
-                            3.0
+                        if let Some(col) = self.column_at_x(lx) {
+                            self.flush_digit_buffer();
+                            self.focused_column = col;
+                            true
                         } else {
-                            2.0
-                        };
-                        let col_w = total_w / num_cols;
-                        let col_idx = (lx / col_w) as usize;
-                        self.focused_column = match col_idx {
-                            0 => TimeColumn::Hour,
-                            1 => TimeColumn::Minute,
-                            _ => {
-                                if self.display_mode == TimeDisplayMode::H12 {
-                                    TimeColumn::AmPm
-                                } else {
-                                    TimeColumn::Minute
-                                }
-                            }
-                        };
-                        self.flush_digit_buffer();
-                        true
+                            false
+                        }
                     }
                     PointerEventKind::Scroll { delta_y, .. } => {
-                        // Scroll adjusts column under cursor
-                        let total_w = self.cached_width.get();
-                        if total_w <= 0.0 {
-                            return false;
-                        }
-                        let num_cols = if self.display_mode == TimeDisplayMode::H12 {
-                            3.0
-                        } else {
-                            2.0
-                        };
-                        let col_w = total_w / num_cols;
-                        let col_idx = (lx / col_w) as usize;
-                        let prev_col = self.focused_column;
-                        self.focused_column = match col_idx {
-                            0 => TimeColumn::Hour,
-                            1 => TimeColumn::Minute,
-                            _ => {
-                                if self.display_mode == TimeDisplayMode::H12 {
-                                    TimeColumn::AmPm
-                                } else {
-                                    TimeColumn::Minute
-                                }
+                        if let Some(col) = self.column_at_x(lx) {
+                            self.flush_digit_buffer();
+                            let prev_col = self.focused_column;
+                            self.focused_column = col;
+                            if delta_y < 0.0 {
+                                self.increment_column();
+                            } else if delta_y > 0.0 {
+                                self.decrement_column();
                             }
-                        };
-                        if delta_y < 0.0 {
-                            self.increment_column();
-                        } else if delta_y > 0.0 {
-                            self.decrement_column();
+                            self.focused_column = prev_col;
+                            true
+                        } else {
+                            false
                         }
-                        self.focused_column = prev_col;
-                        true
                     }
                     _ => false,
                 }
@@ -570,18 +701,28 @@ impl Widget for TimePicker {
                 self.flush_digit_buffer();
                 match ke.key_code {
                     KeyCode::Left => {
-                        self.retreat_column();
+                        if !self.retreat_column() {
+                            let cols = self.active_columns();
+                            self.focused_column = *cols.last().unwrap();
+                        }
                         true
                     }
                     KeyCode::Right => {
-                        self.advance_column();
+                        if !self.advance_column() {
+                            let cols = self.active_columns();
+                            self.focused_column = cols[0];
+                        }
                         true
                     }
                     KeyCode::Tab => {
                         if ke.modifiers.shift {
-                            self.retreat_column();
+                            if !self.retreat_column() {
+                                return false; // don't consume — let Tab propagate to focus system
+                            }
                         } else {
-                            self.advance_column();
+                            if !self.advance_column() {
+                                return false; // don't consume — let Tab propagate
+                            }
                         }
                         true
                     }
@@ -635,6 +776,7 @@ impl Widget for TimePicker {
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
+        self.focused_column = TimeColumn::Hour;
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
