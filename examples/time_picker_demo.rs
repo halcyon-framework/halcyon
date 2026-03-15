@@ -1,12 +1,11 @@
 // RFC-HAL-273: TimePicker Demo
-// Demonstrates TimePickerField with 24h and 12h display modes.
+// Demonstrates standalone TimePicker with 24h and 12h display modes.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
-use halcyon::widgets::time_picker::{TimeDisplayMode, TimeValue};
-use halcyon::widgets::time_picker_field::TimePickerField;
+use halcyon::widgets::time_picker::{TimeDisplayMode, TimePicker, TimeValue};
 
 fn main() {
     tracing_subscriber::fmt()
@@ -15,16 +14,16 @@ fn main() {
 
     println!("=== TimePicker Demo ===");
     println!("Features:");
-    println!("  - Click field to open time picker popup");
     println!("  - Up/Down adjusts focused column value with wrapping");
     println!("  - Left/Right navigates between columns");
-    println!("  - Enter commits and closes popup");
-    println!("  - Escape closes popup without committing");
+    println!("  - Tab advances, Shift+Tab reverses");
+    println!("  - Enter commits value");
+    println!("  - Escape resets working value");
     println!("  - Scroll wheel adjusts column under cursor");
     println!("  - Digit typing for direct entry (e.g., 1 then 4 sets hour to 14)");
     println!("========================\n");
 
-    let app = App::new(AppConfig::new("TimePicker Demo").with_size(500.0, 300.0));
+    let app = App::new(AppConfig::new("TimePicker Demo").with_size(400.0, 200.0));
     app.run(TimePickerDemoScreen::new());
 }
 
@@ -50,7 +49,7 @@ impl Screen for TimePickerDemoScreen {
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(40.0)), None, 0);
 
-        // 24h mode field
+        // 24h mode picker
         let row_24h = cx
             .tree
             .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 1);
@@ -60,12 +59,12 @@ impl Screen for TimePickerDemoScreen {
             .add_child(row_24h, Box::new(Label::new("Time (24h):")), None, 1);
         cx.tree.add_child(
             row_24h,
-            Box::new(TimePickerField::new(TimeValue::new(14, 30)).with_window_height(300.0)),
+            Box::new(TimePicker::new(TimeValue::new(14, 30))),
             None,
             2,
         );
 
-        // 12h mode field
+        // 12h mode picker
         let row_12h = cx
             .tree
             .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 2);
@@ -76,9 +75,7 @@ impl Screen for TimePickerDemoScreen {
         cx.tree.add_child(
             row_12h,
             Box::new(
-                TimePickerField::new(TimeValue::new(9, 15))
-                    .with_display_mode(TimeDisplayMode::H12)
-                    .with_window_height(300.0),
+                TimePicker::new(TimeValue::new(9, 15)).with_display_mode(TimeDisplayMode::H12),
             ),
             None,
             2,
@@ -92,7 +89,9 @@ impl Screen for TimePickerDemoScreen {
             .add_child(help_row, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
         cx.tree.add_child(
             help_row,
-            Box::new(Label::new("Click a field to open the time picker")),
+            Box::new(Label::new(
+                "Click a picker, then use arrows/digits to adjust",
+            )),
             None,
             1,
         );
@@ -103,7 +102,6 @@ impl Screen for TimePickerDemoScreen {
     fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         if let FusedInputEvent::KeyDown { key_code, .. } = event {
             if matches!(key_code, KeyCode::Escape) {
-                // ESC ignored per demo law
                 return false;
             }
         }
