@@ -516,9 +516,18 @@ impl Widget for MultiSelect {
                         // Chip background
                         cx.scene.push_rounded_rect(
                             chip_rect,
-                            t.colors.surfaces.level2,
+                            t.colors.surfaces.level3,
                             RoundedCorners::uniform(ms.chip_radius),
                             LAYER_CONTENT,
+                            None,
+                        );
+                        // Chip border
+                        cx.scene.push_border_rounded_rect(
+                            chip_rect,
+                            t.colors.borders.subtle,
+                            0.5,
+                            RoundedCorners::uniform(ms.chip_radius),
+                            LAYER_CONTENT + 1,
                             None,
                         );
 
