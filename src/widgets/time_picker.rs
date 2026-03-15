@@ -6,7 +6,7 @@ use std::cell::Cell;
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::LAYER_CONTENT;
+use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -129,6 +129,16 @@ impl TimePicker {
     pub fn set_value(&mut self, v: TimeValue) {
         self.value = v;
         self.working = v;
+    }
+
+    /// Base z-layer offset. When embedded in a popup overlay, uses LAYER_OVERLAY + 2
+    /// to render above the backdrop (LAYER_OVERLAY) and popup background (LAYER_OVERLAY + 1).
+    fn base_layer(&self) -> u32 {
+        if self.embedded {
+            LAYER_OVERLAY + 2
+        } else {
+            LAYER_CONTENT
+        }
     }
 
     fn commit(&mut self) {
@@ -310,9 +320,11 @@ impl Widget for TimePicker {
         let t = cx.theme;
         let geom = &t.geometry.time_picker;
 
+        let base = self.base_layer();
+
         // 1. Background
         cx.scene
-            .push_rect(rect, t.colors.surfaces.content, LAYER_CONTENT, None);
+            .push_rect(rect, t.colors.surfaces.content, base, None);
 
         // 2. Focused column highlight
         let highlight_rect = match self.focused_column {
@@ -331,12 +343,8 @@ impl Widget for TimePicker {
             ),
         };
         if self.focused {
-            cx.scene.push_rect(
-                highlight_rect,
-                t.colors.surfaces.level2,
-                LAYER_CONTENT + 1,
-                None,
-            );
+            cx.scene
+                .push_rect(highlight_rect, t.colors.surfaces.level2, base + 1, None);
         }
 
         // Text rendering setup
@@ -361,7 +369,7 @@ impl Widget for TimePicker {
             label_y,
             t.colors.typography.primary,
             vec![],
-            LAYER_CONTENT + 2,
+            base + 2,
             None,
         );
 
@@ -374,7 +382,7 @@ impl Widget for TimePicker {
             label_y,
             t.colors.typography.secondary,
             vec![],
-            LAYER_CONTENT + 2,
+            base + 2,
             None,
         );
 
@@ -391,7 +399,7 @@ impl Widget for TimePicker {
             label_y,
             t.colors.typography.primary,
             vec![],
-            LAYER_CONTENT + 2,
+            base + 2,
             None,
         );
 
@@ -414,14 +422,14 @@ impl Widget for TimePicker {
                 label_y,
                 ampm_color,
                 vec![],
-                LAYER_CONTENT + 2,
+                base + 2,
                 None,
             );
         }
 
         // 7. Border
         cx.scene
-            .push_border_rect(rect, t.colors.borders.default, 1.0, LAYER_CONTENT + 3, None);
+            .push_border_rect(rect, t.colors.borders.default, 1.0, base + 3, None);
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {

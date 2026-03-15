@@ -220,23 +220,12 @@ impl Widget for ColorPickerField {
             );
         }
 
-        // Background blocker
+        // Popup background (rect pipeline — same pipeline as picker content)
         {
-            use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
-            let bg_color = cx.theme.colors.surfaces.level2;
-            let bg_run = cx.text_engine.shape(" ", cx.theme.typography.font_size);
-            cx.scene.push_text_with_backgrounds(
-                &bg_run,
-                popup_rect.x,
-                popup_rect.y,
-                bg_color,
-                vec![TextBackgroundSpan {
-                    x_offset: 0.0,
-                    y_offset: 0.0,
-                    width: popup_w,
-                    height: popup_h,
-                    color: bg_color,
-                }],
+            use crate::core::paint::LAYER_OVERLAY;
+            cx.scene.push_rect(
+                popup_rect,
+                cx.theme.colors.surfaces.level2,
                 LAYER_OVERLAY + 1,
                 None,
             );

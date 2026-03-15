@@ -91,6 +91,12 @@ CC must answer these questions before writing paint code:
 □ 5. After all paint code is written, grep the paint method for mixed calls:
       → If both `push_rect` AND `push_rounded_rect` appear in the same
         method: THIS IS A BUG. Fix before proceeding.
+
+□ 6. Is `push_text_with_backgrounds` / `TextBackgroundSpan` used for anything
+      other than inline text highlights?
+      → If used as a solid background rectangle: THIS IS A BUG.
+        Use `push_rect` instead. TextBackgroundSpan goes through the text
+        pipeline (renders last) and will cover rect-pipeline content.
 ```
 
 ---
@@ -109,6 +115,7 @@ CC must answer these questions before writing paint code:
 | `push_radial_gauge` | RadialGauge | 4th |
 | `push_color_picker_sv` | ColorPickerSv | 3rd |
 | `push_image` | Image | 6th |
+| `TextBackgroundSpan` | Text | 8th (always last — do NOT use for solid backgrounds!) |
 | `text_engine.draw` | Text | 8th (always last) |
 
 Elements within the SAME pipeline respect z-index ordering.
@@ -145,6 +152,17 @@ cx.scene.push_rect(column_highlight, hl_color, z+1, None);       // Rect — ren
 
 **Fix:** Use `push_rect` for popup background too.
 
+### Mistake: TextBackgroundSpan as solid background
+```rust
+// BROKEN — TextBackgroundSpan goes through text pipeline (renders LAST)
+cx.scene.push_text_with_backgrounds(&run, x, y, color,
+    vec![TextBackgroundSpan { width: w, height: h, color: bg, .. }],
+    LAYER_OVERLAY + 1, None);
+// Picker content at LAYER_OVERLAY + 2 via push_rect — renders BEFORE the text bg!
+```
+
+**Fix:** Use `push_rect` for solid backgrounds. `TextBackgroundSpan` is ONLY for inline text highlights.
+
 ---
 
 # 7. Enforcement
@@ -172,4 +190,5 @@ If a task does not include this reference and involves painting, the task is inc
 | 4 | RangeSlider Bar | Grips invisible (alpha) | Misdiagnosed as color — was actually pipeline ordering |
 | 5 | RangeSlider Pill | Same class as #2/#3 | Pill used rounded rect, mixed with rect elements |
 | 6 | Radial gauge | Not rendering | Coordinate space mismatch (physical vs logical) |
-| 7 | TimePicker popup | Popup content invisible | Popup uses mixed pipelines in paint_overlay |
+| 7 | TimePicker popup | Popup content invisible | Picker at LAYER_CONTENT, backdrop at LAYER_OVERLAY |
+| 8 | TimePicker popup | Background covers content | `TextBackgroundSpan` (text pipeline) covers `push_rect` (rect pipeline) |
