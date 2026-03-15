@@ -3,7 +3,7 @@
 ### *Time-of-Day Column Selection Widget*
 
 **Author:** Daedalus
-**Status:** Implemented (Revision 3)
+**Status:** Implemented (Revision 4 — Final)
 **Depends on:**
 
 * RFC-HAL-002 (Constitution & Architectural Invariants)
@@ -171,9 +171,10 @@ Sets `in_capture = false`. Clears digit buffer. Does NOT commit (revert to value
 **INV-273-CAP4: Click Enters Capture**
 `PointerEventKind::Down` on the widget calls `cx.request_keyboard_capture()` and sets `focused_column` to the clicked column.
 
-**INV-273-CAP5: Visual Distinction**
-- Navigation mode: standard border, no column highlight
-- Editing mode: capture ring (focus_ring with capture_color, like DatePicker), active column highlighted with `surfaces.level2`
+**INV-273-CAP5: Three-State Visual**
+- Unfocused: `borders.default`, 1px border
+- Focused (Navigation mode): `borders.focus`, 2px border — "I have focus, press Enter to edit"
+- Captured (Editing mode): `borders.focus`, 2px border + capture ring shadow (`push_shadow` with `capture_color`) + active column highlighted with `surfaces.level2`
 
 ---
 
@@ -190,10 +191,24 @@ Sets `in_capture = false`. Clears digit buffer. Does NOT commit (revert to value
 - Down / `j` → decrement focused column by step
 - Wrapping or clamping depends on domain (see §9)
 
-**INV-273-KEY3: Digit Entry**
-Two-digit completion with validation. First digit stores in buffer. Second digit: `buffer * 10 + digit`. If valid for column (hour < 24 or < 13 for H12, minute/second < 60), apply and auto-advance to next column. If invalid, reject second digit. Non-digit input flushes single digit.
+**INV-273-KEY3: Digit Entry — Smart Auto-Apply**
+First digit behavior depends on whether it can start a valid two-digit value:
 
-AmPm column: `a` key → AM, `p` key → PM. No digit entry.
+| Column | Digit | Can start two-digit? | Action |
+|--------|-------|---------------------|--------|
+| Hour (24h) | 0-2 | Yes (00-23) | Wait for 2nd digit |
+| Hour (24h) | 3-9 | No (30+ invalid) | Apply as 03-09, auto-advance |
+| Hour (12h) | 0-1 | Yes (01-12) | Wait for 2nd digit |
+| Hour (12h) | 2-9 | No | Apply as 02-09, auto-advance |
+| Minute/Second | 0-5 | Yes (00-59) | Wait for 2nd digit |
+| Minute/Second | 6-9 | No (60+ invalid) | Apply as 06-09, auto-advance |
+
+Two-digit completion: `buffer * 10 + digit`. If valid for column, apply and auto-advance. If INVALID (e.g., "29" for hour in 24h), flush the first digit as a single value, advance to next column, and redirect the second digit as the first digit of the new column.
+
+AmPm column: `a`/`A` key → AM, `p`/`P` key → PM. No digit entry.
+
+**INV-273-KEY5: Space Commits**
+Space is an alternative commit key (same as Enter). Flushes digit buffer, commits working → value, exits capture.
 
 **INV-273-KEY4: Scroll Wheel (Both Modes)**
 Scroll wheel adjusts the column **under the cursor** by step. Does NOT require capture — scroll is a pointer-initiated action. The focused column does NOT change during scroll. Scroll flushes digit buffer.
@@ -297,8 +312,8 @@ When seconds are visible, total width adds `separator_width + column_width`.
 **INV-273-C1: Working Value**
 All adjustments modify `working` only. Committed `value` is unchanged until explicit commit.
 
-**INV-273-C2: Enter Commits + Exits Capture**
-Enter in Editing mode: flush digit buffer, commit `working` → `value`, fire `on_commit` callback, call `cx.release_keyboard_capture()`.
+**INV-273-C2: Enter/Space Commits + Exits Capture**
+Enter or Space in Editing mode: flush digit buffer, commit `working` → `value`, fire `on_commit` callback, call `cx.release_keyboard_capture()`.
 
 **INV-273-C3: Escape Reverts + Exits Capture**
 Escape: revert `working` to `value`, clear digit buffer, call `cx.release_keyboard_capture()`.
@@ -310,7 +325,7 @@ Tab: flush digit buffer (apply pending single digit to working but do NOT commit
 If focus leaves the widget entirely (`on_blur`), revert `working` to `value`. No implicit commit on blur.
 
 **INV-273-C6: No Auto-Commit**
-No action other than Enter commits. Per RFC-HAL-002 §4.11.
+No action other than Enter or Space commits. Per RFC-HAL-002 §4.11.
 
 ---
 
@@ -342,6 +357,9 @@ pub struct TimePickerGeometry {
 Standalone mode: `push_rect` / `push_border_rect` only.
 Embedded mode: `TextBackgroundSpan` + `push_text_with_backgrounds` only.
 
+**INV-273-R1A: Three-State Border**
+Standalone mode border: `if focused { (borders.focus, 2.0) } else { (borders.default, 1.0) }`. Matches DatePicker pattern.
+
 **INV-273-R2: Column Highlight (Capture Only)**
 The focused column renders a `surfaces.level2` background ONLY when `in_capture == true`.
 
@@ -361,11 +379,14 @@ All column text uses `compute_control_text_baseline_y`.
 - `TimeValue` round-trips without loss
 - 12h and 24h display modes correct
 - Optional seconds column works
+- **Three-state border: unfocused (default/1px), focused (focus/2px), captured (focus/2px + ring)**
 - **Navigation mode: arrows/digits do nothing. Only Enter/click enters Capture.**
 - **Capture mode: Left/Right/h/l navigate columns, Up/Down/j/k adjust values, digits enter**
 - Click on any column enters Capture and focuses that column
 - Tab from last column in Capture exits capture + propagates
-- Enter commits, Escape reverts, no auto-commit on blur
+- **Enter or Space commits**, Escape reverts, no auto-commit on blur
+- **Smart single-digit: typing `8` for hours → immediately applies 08, auto-advances**
+- **Invalid second digit redirects: typing `29` for hours → 02, advances, 9 goes to minutes**
 - Scroll wheel adjusts column under cursor in both modes
 - Domain bounds clamp/wrap correctly
 - Step granularity respected (e.g., step=15 on minutes → 00→15→30→45)
@@ -378,7 +399,8 @@ All column text uses `compute_control_text_baseline_y`.
 # 15. Non-Goals
 
 - Date+time combined picker (see RFC-HAL-273A §4)
-- Smart masked text input field (see RFC-HAL-273A §3)
+- Smart masked text input field (see RFC-HAL-273A §3, RFC-HAL-281)
+- Time slot selection from discrete availability (see RFC-HAL-280)
 - Scroll/gesture momentum for mobile (future touch RFC)
 - Timezone, duration picker
 
