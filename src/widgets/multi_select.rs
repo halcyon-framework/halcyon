@@ -342,6 +342,15 @@ impl MultiSelect {
         self.active_zone = InternalZone::List;
         self.popup_scroll_row = 0;
         self.highlighted_index = None;
+        // Pre-highlight first enabled item
+        for (i, &id) in self.filtered_ids.iter().enumerate() {
+            if let Some(item) = self.items.iter().find(|it| it.id == id) {
+                if item.enabled {
+                    self.highlighted_index = Some(i);
+                    break;
+                }
+            }
+        }
     }
 
     fn close_popup_commit(&mut self) {
@@ -1157,11 +1166,13 @@ impl Widget for MultiSelect {
                 // ── Popup Open — shared across zones ──
                 KeyCode::Enter if self.popup_open => {
                     self.close_popup_commit();
+                    cx.release_keyboard_capture();
                     true
                 }
                 KeyCode::Tab => {
                     if self.popup_open {
                         self.close_popup_commit();
+                        cx.release_keyboard_capture();
                     }
                     false // propagate Tab
                 }
@@ -1289,19 +1300,27 @@ impl Widget for MultiSelect {
                 _ => false,
             },
             // ── Event::Text — zone-aware routing ──
-            Event::Text(te)
-                if self.popup_open && matches!(self.policy, MultiSelectPolicy::Full) =>
-            {
+            Event::Text(te) if self.popup_open => {
                 if self.active_zone == InternalZone::List {
-                    // `f` or `F` switches to Filter zone
-                    if te.text == "f" || te.text == "F" {
-                        self.active_zone = InternalZone::Filter;
-                        self.filter_field.on_focus(cx);
-                        self.filter_field.select_all();
-                        return true;
+                    match te.text.as_str() {
+                        "j" | "J" => {
+                            self.highlight_next_enabled();
+                            self.ensure_highlight_visible();
+                            true
+                        }
+                        "k" | "K" => {
+                            self.highlight_prev_enabled();
+                            self.ensure_highlight_visible();
+                            true
+                        }
+                        "f" | "F" if matches!(self.policy, MultiSelectPolicy::Full) => {
+                            self.active_zone = InternalZone::Filter;
+                            self.filter_field.on_focus(cx);
+                            self.filter_field.select_all();
+                            true
+                        }
+                        _ => false,
                     }
-                    // Other text in List zone: no-op
-                    false
                 } else {
                     // Filter zone: forward to TextField
                     let handled = self.filter_field.handle_event(cx, event, phase);
@@ -1333,6 +1352,7 @@ impl Widget for MultiSelect {
                             && local_y < self.control_height + popup_height;
                         if !in_bounds {
                             self.close_popup_commit();
+                            cx.release_keyboard_capture();
                             return true;
                         }
                     }
