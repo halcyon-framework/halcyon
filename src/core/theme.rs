@@ -1727,12 +1727,12 @@ impl Theme {
     ///
     /// - Unfocused: `borders.default`, 1.0px
     /// - Focused (navigation mode): `borders.focus`, 2.0px
-    /// - Captured (editing mode): `focus_ring.capture_color`, 2.0px
+    /// - Captured (editing mode): `focus_ring.capture_color`, 1.0px
     pub fn control_border(&self, focused: bool, captured: bool) -> (Color, f32) {
         if captured {
-            (self.focus_ring.capture_color, 2.0)
+            (self.focus_ring.capture_color, 1.0)
         } else if focused {
-            (self.colors.borders.focus, 2.0)
+            (self.colors.borders.focus, 1.0)
         } else {
             (self.colors.borders.default, 1.0)
         }
