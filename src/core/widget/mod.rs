@@ -1733,6 +1733,19 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Default is no-op.
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {}
 
+    /// Called when Escape is pressed during Capture mode, BEFORE the framework
+    /// releases capture. Return `true` to consume the Escape (stay in capture).
+    /// Return `false` to let the framework release capture normally.
+    ///
+    /// Use case: widgets with internal zones (e.g. MultiSelect has List/Filter).
+    /// Escape from an inner zone returns to the default zone without exiting capture.
+    ///
+    /// Default: `false` — Escape always releases capture (preserves INV-176-ESC-1
+    /// behavior for all existing widgets).
+    fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
+        false
+    }
+
     // ========================================================================
     // RFC-HAL-038 Stage 3: Focus Scopes
     // ========================================================================

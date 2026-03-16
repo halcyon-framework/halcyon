@@ -2515,12 +2515,22 @@ fn dispatch_engine_action(
     {
         return match domain_state.keyboard_mode {
             KeyboardAuthorityMode::Capture => {
-                // INV-176-ESC-1: Escape ALWAYS releases capture.
-                // INV-176-ESC-2: No rollback, no cancellation, no widget behavior.
+                // INV-176-ESC-1 (amended): Escape is first offered to the captured widget.
+                // If widget returns true, capture continues (widget handled it internally).
+                // If widget returns false, capture is released normally.
                 if *key_code == crate::core::event::KeyCode::Escape {
-                    domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
-                    event_router.notify_capture_leave(widget_tree, domain_state);
-                    tracing::debug!("RFC-HAL-176: Escape released capture, returned to Navigation");
+                    let consumed = event_router.offer_capture_escape(widget_tree, domain_state);
+                    if !consumed {
+                        domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
+                        event_router.notify_capture_leave(widget_tree, domain_state);
+                        tracing::debug!(
+                            "RFC-HAL-176: Escape released capture, returned to Navigation"
+                        );
+                    } else {
+                        tracing::debug!(
+                            "RFC-HAL-176: Escape consumed by widget (internal zone switch)"
+                        );
+                    }
                     true
                 } else {
                     false

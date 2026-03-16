@@ -55,6 +55,15 @@ pub enum MultiSelectDisplayMode {
     Summary,
 }
 
+/// Internal keyboard routing zone when popup is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InternalZone {
+    /// Arrow keys navigate list, Space toggles, `f` enters Filter.
+    List,
+    /// All typing goes to filter TextField, Escape returns to List.
+    Filter,
+}
+
 /// Cached chip rect for hit-testing × buttons.
 #[derive(Debug, Clone, Copy)]
 struct ChipRect {
@@ -90,6 +99,7 @@ pub struct MultiSelect {
     // Widget state
     focused: bool,
     in_capture: bool,
+    active_zone: InternalZone,
     // Callbacks
     on_change: Option<Box<dyn FnMut(&[u64])>>,
     // Cached layout
@@ -126,6 +136,7 @@ impl MultiSelect {
             placeholder: String::new(),
             focused: false,
             in_capture: false,
+            active_zone: InternalZone::List,
             on_change: None,
             control_height: 0.0,
             last_layout_width: 0.0,
@@ -328,6 +339,7 @@ impl MultiSelect {
         self.refilter();
         self.popup_open = true;
         self.in_capture = true;
+        self.active_zone = InternalZone::List;
         self.popup_scroll_row = 0;
         self.highlighted_index = None;
     }
@@ -336,6 +348,7 @@ impl MultiSelect {
         self.commit();
         self.popup_open = false;
         self.in_capture = false;
+        self.active_zone = InternalZone::List;
         self.filter_field = Self::make_filter_field();
         self.refilter();
     }
@@ -344,6 +357,7 @@ impl MultiSelect {
         self.revert();
         self.popup_open = false;
         self.in_capture = false;
+        self.active_zone = InternalZone::List;
     }
 
     fn visible_rows(&self) -> usize {
@@ -911,12 +925,15 @@ impl Widget for MultiSelect {
                 }
             }
 
-            // Caret (only when filter has real text or always to show editability)
-            if !filter_text.is_empty() {
+            // Caret — only in Filter zone
+            if self.active_zone == InternalZone::Filter {
                 let blink = (cx.frame_time_ms() / 500) % 2 == 0;
                 if blink {
                     let cursor_pos = self.filter_field.cursor_pos().min(filter_text.len());
-                    let caret_x = if cursor_pos > 0 && filter_text.is_char_boundary(cursor_pos) {
+                    let caret_x = if cursor_pos > 0
+                        && !filter_text.is_empty()
+                        && filter_text.is_char_boundary(cursor_pos)
+                    {
                         cx.text_engine
                             .shape(&filter_text[..cursor_pos], font_size)
                             .width
@@ -925,18 +942,6 @@ impl Widget for MultiSelect {
                     };
                     bgs.push(TextBackgroundSpan {
                         x_offset: caret_x,
-                        y_offset: 0.0,
-                        width: t.typography.caret_thickness,
-                        height: run.ascent + run.descent,
-                        color: t.colors.accents.primary,
-                    });
-                }
-            } else {
-                // Always show caret at position 0 when filter is empty (indicates editability)
-                let blink = (cx.frame_time_ms() / 500) % 2 == 0;
-                if blink {
-                    bgs.push(TextBackgroundSpan {
-                        x_offset: 0.0,
                         y_offset: 0.0,
                         width: t.typography.caret_thickness,
                         height: run.ascent + run.descent,
@@ -1141,77 +1146,47 @@ impl Widget for MultiSelect {
 
         match event {
             Event::Key(ke) if ke.is_down => match ke.key_code {
+                // ── Popup Closed ──
                 KeyCode::Enter | KeyCode::Space if !self.popup_open => {
                     if self.can_interact() {
                         self.open_popup();
-                        self.filter_field.on_focus(cx);
                         cx.request_focus();
                     }
                     true
                 }
+                // ── Popup Open — shared across zones ──
                 KeyCode::Enter if self.popup_open => {
                     self.close_popup_commit();
                     true
                 }
-                KeyCode::Space if self.popup_open => {
-                    // When filter has text → space is a text character, forward to filter
-                    if matches!(self.policy, MultiSelectPolicy::Full)
-                        && !self.filter_field.text().is_empty()
-                    {
-                        let handled = self.filter_field.handle_event(cx, event, phase);
-                        if handled {
-                            self.refilter_from_field();
+                KeyCode::Tab => {
+                    if self.popup_open {
+                        self.close_popup_commit();
+                    }
+                    false // propagate Tab
+                }
+                // ── Popup Open — List Zone ──
+                KeyCode::Space if self.popup_open && self.active_zone == InternalZone::List => {
+                    if let Some(idx) = self.highlighted_index {
+                        if idx < self.filtered_ids.len() {
+                            let id = self.filtered_ids[idx];
+                            self.toggle_item(id);
                         }
-                        handled
-                    } else {
-                        // Filter empty or no filter → toggle highlighted item
-                        if let Some(idx) = self.highlighted_index {
-                            if idx < self.filtered_ids.len() {
-                                let id = self.filtered_ids[idx];
-                                self.toggle_item(id);
-                            }
-                        }
-                        true
                     }
+                    true
                 }
-                KeyCode::Escape => {
-                    if self.popup_open {
-                        self.close_popup_revert();
-                        true
-                    } else {
-                        false
-                    }
+                KeyCode::Down if self.popup_open && self.active_zone == InternalZone::List => {
+                    self.highlight_next_enabled();
+                    self.ensure_highlight_visible();
+                    true
                 }
-                KeyCode::Backspace
-                    if self.popup_open && matches!(self.policy, MultiSelectPolicy::Full) =>
-                {
-                    let handled = self.filter_field.handle_event(cx, event, phase);
-                    if handled {
-                        self.refilter_from_field();
-                    }
-                    handled
+                KeyCode::Up if self.popup_open && self.active_zone == InternalZone::List => {
+                    self.highlight_prev_enabled();
+                    self.ensure_highlight_visible();
+                    true
                 }
-                KeyCode::Down => {
-                    if self.popup_open {
-                        self.highlight_next_enabled();
-                        self.ensure_highlight_visible();
-                        true
-                    } else {
-                        false
-                    }
-                }
-                KeyCode::Up => {
-                    if self.popup_open {
-                        self.highlight_prev_enabled();
-                        self.ensure_highlight_visible();
-                        true
-                    } else {
-                        false
-                    }
-                }
-                KeyCode::Home if self.popup_open => {
+                KeyCode::Home if self.popup_open && self.active_zone == InternalZone::List => {
                     if !self.filtered_ids.is_empty() {
-                        // Find first enabled
                         for (i, &id) in self.filtered_ids.iter().enumerate() {
                             if let Some(item) = self.items.iter().find(|it| it.id == id) {
                                 if item.enabled {
@@ -1224,7 +1199,7 @@ impl Widget for MultiSelect {
                     }
                     true
                 }
-                KeyCode::End if self.popup_open => {
+                KeyCode::End if self.popup_open && self.active_zone == InternalZone::List => {
                     if !self.filtered_ids.is_empty() {
                         for (i, &id) in self.filtered_ids.iter().enumerate().rev() {
                             if let Some(item) = self.items.iter().find(|it| it.id == id) {
@@ -1238,7 +1213,7 @@ impl Widget for MultiSelect {
                     }
                     true
                 }
-                KeyCode::PageDown if self.popup_open => {
+                KeyCode::PageDown if self.popup_open && self.active_zone == InternalZone::List => {
                     if !self.filtered_ids.is_empty() {
                         let visible = self.visible_rows();
                         let last = self.filtered_ids.len() - 1;
@@ -1248,7 +1223,7 @@ impl Widget for MultiSelect {
                     }
                     true
                 }
-                KeyCode::PageUp if self.popup_open => {
+                KeyCode::PageUp if self.popup_open && self.active_zone == InternalZone::List => {
                     if !self.filtered_ids.is_empty() {
                         let visible = self.visible_rows();
                         let idx = self.highlighted_index.unwrap_or(0);
@@ -1257,30 +1232,84 @@ impl Widget for MultiSelect {
                     }
                     true
                 }
-                KeyCode::Tab => {
-                    if self.popup_open {
-                        self.close_popup_commit();
-                    }
-                    false // propagate Tab
-                }
-                _ => {
-                    if self.popup_open && matches!(self.policy, MultiSelectPolicy::Full) {
+                // ── Popup Open — Filter Zone ──
+                KeyCode::Space if self.popup_open && self.active_zone == InternalZone::Filter => {
+                    if !self.filter_field.text().is_empty() {
+                        // Insert space character into filter
                         let handled = self.filter_field.handle_event(cx, event, phase);
                         if handled {
                             self.refilter_from_field();
                         }
                         handled
                     } else {
-                        false
+                        // Filter empty → toggle highlighted item (same as List zone)
+                        if let Some(idx) = self.highlighted_index {
+                            if idx < self.filtered_ids.len() {
+                                let id = self.filtered_ids[idx];
+                                self.toggle_item(id);
+                            }
+                        }
+                        true
                     }
                 }
-            },
-            Event::Text(_) if self.popup_open && matches!(self.policy, MultiSelectPolicy::Full) => {
-                let handled = self.filter_field.handle_event(cx, event, phase);
-                if handled {
-                    self.refilter_from_field();
+                KeyCode::Down if self.popup_open && self.active_zone == InternalZone::Filter => {
+                    // Implicit zone switch to List + navigate
+                    self.active_zone = InternalZone::List;
+                    self.highlight_next_enabled();
+                    self.ensure_highlight_visible();
+                    true
                 }
-                handled
+                KeyCode::Up if self.popup_open && self.active_zone == InternalZone::Filter => {
+                    // Implicit zone switch to List + navigate
+                    self.active_zone = InternalZone::List;
+                    self.highlight_prev_enabled();
+                    self.ensure_highlight_visible();
+                    true
+                }
+                KeyCode::Backspace
+                    if self.popup_open && self.active_zone == InternalZone::Filter =>
+                {
+                    // Backspace in filter: delete text. Never removes chips.
+                    let handled = self.filter_field.handle_event(cx, event, phase);
+                    if handled {
+                        self.refilter_from_field();
+                    }
+                    handled
+                }
+                _ if self.popup_open && self.active_zone == InternalZone::Filter => {
+                    // All other keys in Filter zone: forward to TextField
+                    let handled = self.filter_field.handle_event(cx, event, phase);
+                    if handled {
+                        self.refilter_from_field();
+                    }
+                    handled
+                }
+                // ── Popup Open — List Zone — remaining keys are no-op ──
+                _ if self.popup_open && self.active_zone == InternalZone::List => false,
+                _ => false,
+            },
+            // ── Event::Text — zone-aware routing ──
+            Event::Text(te)
+                if self.popup_open && matches!(self.policy, MultiSelectPolicy::Full) =>
+            {
+                if self.active_zone == InternalZone::List {
+                    // `f` or `F` switches to Filter zone
+                    if te.text == "f" || te.text == "F" {
+                        self.active_zone = InternalZone::Filter;
+                        self.filter_field.on_focus(cx);
+                        self.filter_field.select_all();
+                        return true;
+                    }
+                    // Other text in List zone: no-op
+                    false
+                } else {
+                    // Filter zone: forward to TextField
+                    let handled = self.filter_field.handle_event(cx, event, phase);
+                    if handled {
+                        self.refilter_from_field();
+                    }
+                    handled
+                }
             }
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
@@ -1331,7 +1360,6 @@ impl Widget for MultiSelect {
                                 self.close_popup_commit();
                             } else {
                                 self.open_popup();
-                                self.filter_field.on_focus(cx);
                             }
                         }
                         cx.request_focus();
@@ -1482,11 +1510,19 @@ impl Widget for MultiSelect {
         self.can_interact()
     }
 
-    fn on_capture_enter(&mut self, cx: &mut EventContext) {
+    fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         self.in_capture = true;
         if !self.popup_open {
             self.open_popup();
-            self.filter_field.on_focus(cx);
+        }
+    }
+
+    fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
+        if self.popup_open && self.active_zone == InternalZone::Filter {
+            self.active_zone = InternalZone::List;
+            true // stay in capture
+        } else {
+            false // release capture
         }
     }
 

@@ -1726,7 +1726,7 @@ impl Theme {
     /// Returns (border_color, border_width).
     ///
     /// - Unfocused: `borders.default`, 1.0px
-    /// - Focused (navigation mode): `borders.focus`, 2.0px
+    /// - Focused (navigation mode): `borders.focus`, 1.0px
     /// - Captured (editing mode): `focus_ring.capture_color`, 1.0px
     pub fn control_border(&self, focused: bool, captured: bool) -> (Color, f32) {
         if captured {

@@ -2132,6 +2132,40 @@ impl EventRouter {
         }
     }
 
+    /// Offer Escape to the captured widget before releasing capture.
+    /// Returns true if the widget consumed it (internal zone switch).
+    pub fn offer_capture_escape(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+    ) -> bool {
+        use crate::core::widget::EventContext;
+
+        let Some(focused_id) = domain_state.focus_manager.focused() else {
+            return false;
+        };
+        let Some(node_id) = tree.find_node_by_widget_id(focused_id) else {
+            return false;
+        };
+        let tree_ptr = tree as *mut WidgetTree;
+        let clipboard_ptr = self.clipboard_ptr();
+        if let Some(node) = tree.node_mut(node_id) {
+            let mut cx = EventContext::new(
+                focused_id,
+                tree_ptr,
+                self.frame_time_ms,
+                clipboard_ptr,
+                None,
+                None,
+                false,
+                false,
+            );
+            node.widget.on_capture_escape(&mut cx)
+        } else {
+            false
+        }
+    }
+
     /// Notify the focused widget that it has lost Capture mode.
     /// Called when Escape releases Capture in app.rs.
     pub fn notify_capture_leave(

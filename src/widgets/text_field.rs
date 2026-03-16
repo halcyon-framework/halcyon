@@ -263,6 +263,14 @@ impl TextField {
         self.state.cursor.pos
     }
 
+    /// Select all text (for use by embedded hosts on re-entry).
+    pub(crate) fn select_all(&mut self) {
+        let len = self.state.document.len();
+        self.state.selection.anchor = 0;
+        self.state.selection.head = len;
+        self.state.cursor.pos = len;
+    }
+
     /// Set the text content.
     ///
     /// RFC-HAL-158B INV-DIRTY-TEXT-1: This setter MUST propagate dirty to the widget tree.
