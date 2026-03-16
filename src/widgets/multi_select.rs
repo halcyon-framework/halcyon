@@ -89,6 +89,7 @@ pub struct MultiSelect {
     placeholder: String,
     // Widget state
     focused: bool,
+    in_capture: bool,
     // Callbacks
     on_change: Option<Box<dyn FnMut(&[u64])>>,
     // Cached layout
@@ -124,6 +125,7 @@ impl MultiSelect {
             max_selections: None,
             placeholder: String::new(),
             focused: false,
+            in_capture: false,
             on_change: None,
             control_height: 0.0,
             last_layout_width: 0.0,
@@ -325,6 +327,7 @@ impl MultiSelect {
         self.filter_field = Self::make_filter_field();
         self.refilter();
         self.popup_open = true;
+        self.in_capture = true;
         self.popup_scroll_row = 0;
         self.highlighted_index = None;
     }
@@ -332,6 +335,7 @@ impl MultiSelect {
     fn close_popup_commit(&mut self) {
         self.commit();
         self.popup_open = false;
+        self.in_capture = false;
         self.filter_field = Self::make_filter_field();
         self.refilter();
     }
@@ -339,6 +343,7 @@ impl MultiSelect {
     fn close_popup_revert(&mut self) {
         self.revert();
         self.popup_open = false;
+        self.in_capture = false;
     }
 
     fn visible_rows(&self) -> usize {
@@ -484,25 +489,28 @@ impl Widget for MultiSelect {
         let text_padding = t.geometry.text_field.padding_x;
 
         // ── Control background + border ──
-        let border_color = if self.focused {
-            t.colors.borders.focus
-        } else {
-            t.colors.borders.default
-        };
+        let (border_color, border_width) = t.control_border(self.focused, self.in_capture);
         let bg_color = t.colors.surfaces.content;
         let radius = ms.radius;
-        let stack = DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(
-            t.borders.b1,
+
+        // Background fill only (no border in DecorationStack)
+        cx.scene.push_rounded_rect(
+            rect,
+            bg_color,
+            RoundedCorners::uniform(radius),
+            LAYER_CONTENT,
+            None,
+        );
+
+        // Three-state border stroke (thin outline, NOT a fill)
+        cx.scene.push_border_rounded_rect(
+            rect,
             border_color,
-            radius,
-        ));
-        let deco_state = DecorationState {
-            focused: false,
-            focus_t: 0.0,
-            hover_t: 0.0,
-            draw_hover: false,
-        };
-        stack.paint(cx.scene, rect, deco_state, 0);
+            border_width,
+            RoundedCorners::uniform(radius),
+            LAYER_CONTENT + 1,
+            None,
+        );
 
         // ── Content area (left of affordance) ──
         let content_width = (rect.width - aw).max(0.0);
@@ -1452,6 +1460,7 @@ impl Widget for MultiSelect {
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
+        self.in_capture = false;
         if self.popup_open {
             self.close_popup_commit();
         }
@@ -1474,6 +1483,7 @@ impl Widget for MultiSelect {
     }
 
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
+        self.in_capture = true;
         if !self.popup_open {
             self.open_popup();
             self.filter_field.on_focus(cx);
@@ -1481,6 +1491,7 @@ impl Widget for MultiSelect {
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        self.in_capture = false;
         if self.popup_open {
             self.close_popup_commit();
         }

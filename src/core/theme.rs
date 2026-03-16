@@ -1719,6 +1719,24 @@ impl Theme {
         self.density = density;
         self.geometry = GeometrySpec::for_density(density, &self.typography);
     }
+
+    /// Three-state control border: unfocused → focused → captured.
+    ///
+    /// The canonical border rule for all capture-eligible widgets.
+    /// Returns (border_color, border_width).
+    ///
+    /// - Unfocused: `borders.default`, 1.0px
+    /// - Focused (navigation mode): `borders.focus`, 2.0px
+    /// - Captured (editing mode): `focus_ring.capture_color`, 2.0px
+    pub fn control_border(&self, focused: bool, captured: bool) -> (Color, f32) {
+        if captured {
+            (self.focus_ring.capture_color, 2.0)
+        } else if focused {
+            (self.colors.borders.focus, 2.0)
+        } else {
+            (self.colors.borders.default, 1.0)
+        }
+    }
 }
 
 impl Default for Theme {
