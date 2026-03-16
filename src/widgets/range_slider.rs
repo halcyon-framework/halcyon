@@ -1117,4 +1117,16 @@ impl Widget for RangeSlider {
     fn debug_type_name(&self) -> &'static str {
         "RangeSlider"
     }
+
+    fn capture_eligible(&self) -> bool {
+        !self.disabled
+    }
+
+    fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        // RangeSlider already handles arrow keys when focused — no additional state needed
+    }
+
+    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        // No-op
+    }
 }

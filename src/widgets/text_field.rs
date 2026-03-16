@@ -1406,6 +1406,19 @@ impl Widget for TextField {
         tracing::info!("TextField: on_hover_leave");
         self.hover = false;
     }
+
+    fn capture_eligible(&self) -> bool {
+        self.config.is_enabled && !self.config.is_read_only
+    }
+
+    fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        self.focused = true;
+        self.reset_caret_blink_on_activity(_cx);
+    }
+
+    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        // Keep focused — capture release doesn't blur
+    }
 }
 
 // ============================================================================

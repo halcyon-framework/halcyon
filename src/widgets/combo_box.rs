@@ -1474,4 +1474,21 @@ impl Widget for ComboBox {
     fn debug_type_name(&self) -> &'static str {
         "ComboBox"
     }
+
+    fn capture_eligible(&self) -> bool {
+        true
+    }
+
+    fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        if !self.popup_open && self.has_popup_content() {
+            self.popup_open = true;
+            self.popup_scroll_row = 0;
+        }
+    }
+
+    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        if self.popup_open {
+            self.close_without_commit();
+        }
+    }
 }
