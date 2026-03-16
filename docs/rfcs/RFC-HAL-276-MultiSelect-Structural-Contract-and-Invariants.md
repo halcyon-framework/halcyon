@@ -259,12 +259,34 @@ When limit reached, unchecked items render disabled. Checked items remain unchec
 ### Focus & Capture
 
 **INV-276-I1: Capture Model**
-Three-state. Click or Enter/Space opens popup (enters capture). Escape/blur closes (exits capture).
+Two-tier. Click, Enter, Space, or `i` (RFC-176 ENTER_WIDGET) opens popup and enters Capture mode. The widget maintains two internal zones: **List** (default) and **Filter**. Escape behavior depends on the active zone (see INV-276-I3).
 
 **INV-276-I2: Click Opens Popup**
-Click on control (not on chip ×) → open popup, focus filter field.
+Click on control area (not on chip ×) → open popup, enter List zone.
 
-### Keyboard (Popup Open)
+**INV-276-I3: Internal Zones**
+While captured (popup open), the widget routes keyboard events based on the active zone:
+
+| Zone | Purpose | Entered via | Exited via |
+|------|---------|-------------|------------|
+| **List** | Navigate and toggle items | Popup open (default), Escape from Filter | Escape → release capture |
+| **Filter** | Type to narrow items | `f` from List zone | Escape → return to List zone |
+
+The active zone determines keyboard routing. Only one zone is active at a time. The zone indicator is implicit: caret visible = Filter active, no caret = List active.
+
+**INV-276-I4: Zone Transition Rules**
+- Popup opens → active zone is List
+- `f` pressed in List zone (Full policy only) → active zone becomes Filter. If filter already has text, select-all so typing replaces it.
+- Escape pressed in Filter zone → active zone becomes List. Filter text is preserved. Capture is NOT released.
+- Escape pressed in List zone → commit, close popup, release capture.
+- Up/Down pressed in Filter zone → implicit zone switch to List (convenience shortcut).
+- Enter pressed in either zone → commit, close popup, release capture.
+- Tab pressed in either zone → commit, close popup, release capture, propagate Tab.
+
+**INV-276-I5: Framework Dependency — on_capture_escape**
+The framework (app.rs) currently intercepts Escape during Capture mode before the widget sees it. MultiSelect requires a Widget trait method `on_capture_escape(&mut self, cx) -> bool` that the framework calls first. If the widget returns `true`, capture continues. If `false`, the framework releases capture normally. This is a Type B extending amendment to RFC-HAL-176 (INV-176-ESC-1).
+
+### Keyboard — List Zone (Popup Open, List Active)
 
 **INV-276-K1: Up/Down**
 Navigate highlight. Skip group headers. Skip disabled items.
@@ -273,24 +295,53 @@ Navigate highlight. Skip group headers. Skip disabled items.
 Toggle selection of highlighted item.
 
 **INV-276-K3: Enter**
-Commit working → committed. Close popup.
+Commit working → committed. Close popup. Release capture.
 
 **INV-276-K4: Escape**
-Revert working → committed. Close popup.
+Commit working → committed. Close popup. Release capture. (Widget returns `false` from `on_capture_escape`.)
 
-**INV-276-K5: Typing**
-Characters go to filter field. Backspace deletes filter text. When filter is empty, Backspace deselects the last item in working_order (keyboard chip removal).
+**INV-276-K5: `f` Key**
+Switch to Filter zone. If filter field already has text, select-all the existing text. Only available when policy is Full.
 
 **INV-276-K6: Tab**
-Commit and close. Propagate Tab.
+Commit and close. Release capture. Propagate Tab to next sibling.
 
-### Keyboard (Popup Closed)
+**INV-276-K7: Typing (non-`f` characters)**
+No-op in List zone. Characters do not reach the filter field. The user must explicitly press `f` to enter Filter zone.
 
-**INV-276-K7: Backspace**
-Deselects last item in committed_order. Direct commit. Fires `on_change`.
+### Keyboard — Filter Zone (Popup Open, Filter Active)
 
-**INV-276-K8: Enter/Space**
-Open popup.
+**INV-276-K8: All Typing**
+Characters go to embedded TextField. Filter narrows visible items in real time.
+
+**INV-276-K9: Backspace**
+Deletes filter text characters. When filter is empty, Backspace is a no-op. Backspace NEVER removes tags/chips.
+
+**INV-276-K10: Escape**
+Return to List zone. Capture is NOT released. Filter text is preserved. (Widget returns `true` from `on_capture_escape`.)
+
+**INV-276-K11: Up/Down**
+Implicit zone switch: return to List zone AND move highlight. Convenience shortcut — user doesn't need to press Escape first.
+
+**INV-276-K12: Space**
+When filter has text: insert space character into filter. When filter is empty: toggle highlighted item (same as List zone behavior).
+
+**INV-276-K13: Enter**
+Commit working → committed. Close popup. Release capture. Same as List zone.
+
+**INV-276-K14: Tab**
+Commit, close, release capture, propagate Tab. Same as List zone.
+
+**INV-276-K15: Left/Right Arrows**
+Move cursor within filter text. Do NOT navigate the item list.
+
+### Keyboard — Popup Closed
+
+**INV-276-K16: Enter/Space/`i`**
+Open popup. Enter capture. Active zone = List.
+
+**INV-276-K17: Tab/Shift+Tab**
+Move focus to next/prev sibling widget. Do NOT open popup.
 
 ---
 
@@ -315,8 +366,12 @@ Clicking × bypasses working/committed split. Directly modifies committed. Fires
 **INV-276-R1: Pipeline Safety**
 Control area: `push_rect` for background/border/chips. Popup: overlay pass per RFC-PM-006 Rule 5. Text via `push_text_with_backgrounds`.
 
-**INV-276-R2: Three-State Border**
-Unfocused: `borders.default`, 1px. Focused: `borders.focus`, 2px. Popup open: `borders.focus`, 2px + capture ring.
+**INV-276-R2: Three-State Border (Color-Only Signaling)**
+Border width is always 1px. State is signaled by color only, using `Theme::control_border(focused, captured)`:
+- Unfocused: `borders.default` (gray)
+- Focused (navigation mode): `borders.focus` (slate blue)
+- Captured (popup open): `focus_ring.capture_color` (orange)
+No shadow rings. No width changes. Color IS the indicator.
 
 **INV-276-R3: Dropdown Affordance**
 ▼ triangle at right edge. Same as ComboBox.
@@ -347,17 +402,19 @@ pub struct MultiSelectGeometry {
 
 - Open popup, click items to toggle checkboxes, popup stays open
 - Close popup → selection committed, `on_change` fires if changed
-- Escape → reverts to pre-popup selection
+- Escape from List zone → commits and releases capture
+- Escape from Filter zone → returns to List zone, stays captured
+- `f` in List zone → enters Filter zone, select-all if text exists
+- Up/Down in Filter zone → switches to List zone + navigates
 - Chips display in closed state with × remove buttons (insertion order)
 - × on chip deselects immediately without popup
 - Filter field narrows visible items without affecting selection
-- Keyboard: Space toggles, Enter closes+commits, Escape reverts+closes
+- Keyboard: Space toggles (List) or inserts space (Filter with text)
 - Group headers render but are not selectable
 - Max selections: unchecked items dim when limit reached
 - Count badge and summary display modes work
-- Backspace (popup closed) removes last selected item
-- Select All / Clear All in popup (when > 10 items)
-- Three-state border matching framework convention
+- Three-state border: color-only signaling via Theme::control_border()
+- `i` key enters capture (RFC-176 ENTER_WIDGET)
 
 ---
 
