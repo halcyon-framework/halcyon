@@ -19,6 +19,7 @@ use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::TreeWidgetId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::scrollbar::ScrollbarV;
+use crate::widgets::text_field::TextField;
 
 // Popup geometry constants.
 const ROW_HEIGHT: f32 = 24.0;
@@ -75,7 +76,7 @@ pub struct MultiSelect {
     working_set: HashSet<u64>,
     working_order: Vec<u64>,
     // Filter
-    filter_text: String,
+    filter_field: TextField,
     filtered_ids: Vec<u64>,
     // Popup state
     popup_open: bool,
@@ -109,7 +110,11 @@ impl MultiSelect {
             committed_order: Vec::new(),
             working_set: HashSet::new(),
             working_order: Vec::new(),
-            filter_text: String::new(),
+            filter_field: {
+                let mut tf = TextField::new().with_placeholder("Type to filter...");
+                tf.set_embedded(true);
+                tf
+            },
             filtered_ids: Vec::new(),
             popup_open: false,
             highlighted_index: None,
@@ -184,7 +189,7 @@ impl MultiSelect {
     pub fn set_policy(&mut self, policy: MultiSelectPolicy) {
         self.policy = policy;
         self.popup_open = false;
-        self.filter_text.clear();
+        self.filter_field = Self::make_filter_field();
         self.refilter();
     }
 
@@ -196,19 +201,23 @@ impl MultiSelect {
 
     // ── Internal ──
 
+    fn make_filter_field() -> TextField {
+        let mut tf = TextField::new().with_placeholder("Type to filter...");
+        tf.set_embedded(true);
+        tf
+    }
+
     fn refilter(&mut self) {
-        let lower = self.filter_text.to_lowercase();
-        self.filtered_ids = self
-            .items
-            .iter()
-            .filter(|it| {
-                if lower.is_empty() {
-                    return true;
-                }
-                it.label.to_lowercase().contains(&lower)
-            })
-            .map(|it| it.id)
-            .collect();
+        let query = self.filter_field.text().to_lowercase();
+        self.filtered_ids = if query.is_empty() {
+            self.items.iter().map(|i| i.id).collect()
+        } else {
+            self.items
+                .iter()
+                .filter(|i| i.label.to_lowercase().contains(&query))
+                .map(|i| i.id)
+                .collect()
+        };
         // Clamp highlighted_index
         if let Some(idx) = self.highlighted_index {
             if idx >= self.filtered_ids.len() {
@@ -217,6 +226,34 @@ impl MultiSelect {
                 } else {
                     Some(self.filtered_ids.len() - 1)
                 };
+            }
+        }
+        // Clamp scroll
+        let max_scroll = self.max_scroll_row();
+        if self.popup_scroll_row > max_scroll {
+            self.popup_scroll_row = max_scroll;
+        }
+    }
+
+    fn refilter_from_field(&mut self) {
+        let query = self.filter_field.text().to_lowercase();
+        self.filtered_ids = if query.is_empty() {
+            self.items.iter().map(|i| i.id).collect()
+        } else {
+            self.items
+                .iter()
+                .filter(|i| i.label.to_lowercase().contains(&query))
+                .map(|i| i.id)
+                .collect()
+        };
+        // Reset highlight to first enabled
+        self.highlighted_index = None;
+        for (i, &id) in self.filtered_ids.iter().enumerate() {
+            if let Some(item) = self.items.iter().find(|it| it.id == id) {
+                if item.enabled {
+                    self.highlighted_index = Some(i);
+                    break;
+                }
             }
         }
         // Clamp scroll
@@ -258,7 +295,7 @@ impl MultiSelect {
     fn revert(&mut self) {
         self.working_set = self.committed_set.clone();
         self.working_order = self.committed_order.clone();
-        self.filter_text.clear();
+        self.filter_field = Self::make_filter_field();
         self.refilter();
     }
 
@@ -285,7 +322,7 @@ impl MultiSelect {
         }
         self.working_set = self.committed_set.clone();
         self.working_order = self.committed_order.clone();
-        self.filter_text.clear();
+        self.filter_field = Self::make_filter_field();
         self.refilter();
         self.popup_open = true;
         self.popup_scroll_row = 0;
@@ -295,7 +332,7 @@ impl MultiSelect {
     fn close_popup_commit(&mut self) {
         self.commit();
         self.popup_open = false;
-        self.filter_text.clear();
+        self.filter_field = Self::make_filter_field();
         self.refilter();
     }
 
@@ -428,6 +465,14 @@ impl Widget for MultiSelect {
         self.scrollbar_v.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
         self.scrollbar_v.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
         self.scrollbar_v.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
+        // Sync filter field layout metrics
+        let filter_constraints = Constraints {
+            min_width: 0.0,
+            max_width: constraints.max_width,
+            min_height: 0.0,
+            max_height: FILTER_ROW_HEIGHT,
+        };
+        self.filter_field.layout(cx, filter_constraints, &[]);
         LayoutResult::fit(Size::new(constraints.max_width, self.control_height))
     }
 
@@ -722,7 +767,7 @@ impl Widget for MultiSelect {
             return;
         }
         let visible_rows = self.visible_rows();
-        if visible_rows == 0 && self.filter_text.is_empty() {
+        if visible_rows == 0 && self.filter_field.text().is_empty() {
             return;
         }
         let visible_rows = visible_rows.max(1); // at least 1 row for "no matches"
@@ -785,70 +830,33 @@ impl Widget for MultiSelect {
             None,
         );
 
-        // Filter field (text display)
+        // Filter field (embedded TextField)
         if has_filter {
-            let filter_y = popup_rect.y;
-            let display_text = if self.filter_text.is_empty() {
-                "Type to filter..."
-            } else {
-                &self.filter_text
-            };
-            let text_color = if self.filter_text.is_empty() {
-                t.colors.typography.muted
-            } else {
-                t.colors.typography.primary
-            };
-            let run = cx.text_engine.shape(display_text, font_size);
-            let text_y = filter_y + (FILTER_ROW_HEIGHT - run.height) / 2.0;
-
-            // Filter row background
-            let mut bgs = vec![TextBackgroundSpan {
-                x_offset: -text_padding,
-                y_offset: -(text_y - filter_y),
-                width: popup_rect.width,
-                height: FILTER_ROW_HEIGHT,
-                color: t.colors.surfaces.level1,
-            }];
+            let filter_rect = RectF::new(
+                popup_rect.x + 1.0,
+                popup_rect.y,
+                popup_rect.width - 2.0,
+                FILTER_ROW_HEIGHT,
+            );
+            self.filter_field.paint(cx, filter_rect, &[]);
 
             // Separator line below filter
-            bgs.push(TextBackgroundSpan {
-                x_offset: -text_padding,
-                y_offset: -(text_y - filter_y) + FILTER_ROW_HEIGHT - 1.0,
-                width: popup_rect.width,
-                height: 1.0,
-                color: t.colors.borders.subtle,
-            });
-
+            let sep_run = cx.text_engine.shape(" ", font_size);
             cx.scene.push_text_with_backgrounds(
-                &run,
-                popup_rect.x + text_padding,
-                text_y,
-                text_color,
-                bgs,
+                &sep_run,
+                popup_rect.x,
+                popup_rect.y + FILTER_ROW_HEIGHT - 1.0,
+                crate::core::paint::Color::TRANSPARENT,
+                vec![TextBackgroundSpan {
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    width: popup_rect.width,
+                    height: 1.0,
+                    color: t.colors.borders.subtle,
+                }],
                 POPUP_TEXT_LAYER,
                 None,
             );
-
-            // Caret after filter text
-            let filter_run_width = if self.filter_text.is_empty() {
-                0.0
-            } else {
-                cx.text_engine.shape(&self.filter_text, font_size).width
-            };
-            let caret_x = popup_rect.x + text_padding + filter_run_width;
-            let blink = (cx.frame_time_ms() / 500) % 2 == 0;
-            if blink {
-                let caret_run = cx.text_engine.shape("|", font_size);
-                cx.scene.push_text_with_backgrounds(
-                    &caret_run,
-                    caret_x,
-                    filter_y + (FILTER_ROW_HEIGHT - caret_run.height) / 2.0,
-                    t.colors.typography.primary,
-                    vec![],
-                    POPUP_TEXT_LAYER + 1,
-                    None,
-                );
-            }
         }
 
         // Item rows
@@ -1030,6 +1038,7 @@ impl Widget for MultiSelect {
                 KeyCode::Enter | KeyCode::Space if !self.popup_open => {
                     if self.can_interact() {
                         self.open_popup();
+                        self.filter_field.on_focus(cx);
                         cx.request_focus();
                     }
                     true
@@ -1056,14 +1065,14 @@ impl Widget for MultiSelect {
                         false
                     }
                 }
-                KeyCode::Backspace => {
-                    if self.popup_open && !self.filter_text.is_empty() {
-                        self.filter_text.pop();
-                        self.refilter();
-                        true
-                    } else {
-                        false
+                KeyCode::Backspace
+                    if self.popup_open && matches!(self.policy, MultiSelectPolicy::Full) =>
+                {
+                    let handled = self.filter_field.handle_event(cx, event, phase);
+                    if handled {
+                        self.refilter_from_field();
                     }
+                    handled
                 }
                 KeyCode::Down => {
                     if self.popup_open {
@@ -1137,26 +1146,24 @@ impl Widget for MultiSelect {
                     }
                     false // propagate Tab
                 }
-                _ => false,
-            },
-            Event::Text(te)
-                if self.popup_open && matches!(self.policy, MultiSelectPolicy::Full) =>
-            {
-                self.filter_text.push_str(&te.text);
-                self.refilter();
-                self.highlighted_index = None;
-                // Auto-highlight first enabled
-                if !self.filtered_ids.is_empty() {
-                    for (i, &id) in self.filtered_ids.iter().enumerate() {
-                        if let Some(item) = self.items.iter().find(|it| it.id == id) {
-                            if item.enabled {
-                                self.highlighted_index = Some(i);
-                                break;
-                            }
+                _ => {
+                    if self.popup_open && matches!(self.policy, MultiSelectPolicy::Full) {
+                        let handled = self.filter_field.handle_event(cx, event, phase);
+                        if handled {
+                            self.refilter_from_field();
                         }
+                        handled
+                    } else {
+                        false
                     }
                 }
-                true
+            },
+            Event::Text(_) if self.popup_open && matches!(self.policy, MultiSelectPolicy::Full) => {
+                let handled = self.filter_field.handle_event(cx, event, phase);
+                if handled {
+                    self.refilter_from_field();
+                }
+                handled
             }
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
@@ -1207,6 +1214,7 @@ impl Widget for MultiSelect {
                                 self.close_popup_commit();
                             } else {
                                 self.open_popup();
+                                self.filter_field.on_focus(cx);
                             }
                         }
                         cx.request_focus();
@@ -1350,5 +1358,22 @@ impl Widget for MultiSelect {
 
     fn wants_scroll(&self) -> bool {
         self.popup_open
+    }
+
+    fn capture_eligible(&self) -> bool {
+        self.can_interact()
+    }
+
+    fn on_capture_enter(&mut self, cx: &mut EventContext) {
+        if !self.popup_open {
+            self.open_popup();
+            self.filter_field.on_focus(cx);
+        }
+    }
+
+    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        if self.popup_open {
+            self.close_popup_commit();
+        }
     }
 }
