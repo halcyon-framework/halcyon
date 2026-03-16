@@ -2267,6 +2267,27 @@ impl Widget for TextArea {
                         );
                         cursor_moved = true;
                     }
+                    (KeyCode::Home, true, true) => {
+                        // Shift+Ctrl+Home: extend selection to document start
+                        if self.state.selection.anchor == self.state.selection.head {
+                            self.state.selection.anchor = self.state.cursor.pos;
+                        }
+                        self.state.cursor.pos = 0;
+                        self.state.cursor.preferred_x = None;
+                        self.state.selection.head = 0;
+                        cursor_moved = true;
+                    }
+                    (KeyCode::End, true, true) => {
+                        // Shift+Ctrl+End: extend selection to document end
+                        if self.state.selection.anchor == self.state.selection.head {
+                            self.state.selection.anchor = self.state.cursor.pos;
+                        }
+                        let doc_end = self.state.document.len();
+                        self.state.cursor.pos = doc_end;
+                        self.state.cursor.preferred_x = None;
+                        self.state.selection.head = doc_end;
+                        cursor_moved = true;
+                    }
 
                     // ============================================================
                     // Ctrl: Block movement (paragraph boundaries)
@@ -2288,6 +2309,23 @@ impl Widget for TextArea {
                             &mut self.state.selection,
                             boundaries,
                         );
+                        cursor_moved = true;
+                    }
+                    (KeyCode::Home, false, true) => {
+                        // Ctrl+Home: move to document start
+                        self.state.cursor.pos = 0;
+                        self.state.cursor.preferred_x = None;
+                        self.state.selection.anchor = 0;
+                        self.state.selection.head = 0;
+                        cursor_moved = true;
+                    }
+                    (KeyCode::End, false, true) => {
+                        // Ctrl+End: move to document end
+                        let doc_end = self.state.document.len();
+                        self.state.cursor.pos = doc_end;
+                        self.state.cursor.preferred_x = None;
+                        self.state.selection.anchor = doc_end;
+                        self.state.selection.head = doc_end;
                         cursor_moved = true;
                     }
 
@@ -2400,6 +2438,81 @@ impl Widget for TextArea {
                             boundaries,
                             false,
                         );
+                        cursor_moved = true;
+                    }
+                    // ============================================================
+                    // PageUp / PageDown: Move cursor by viewport height
+                    // ============================================================
+                    (KeyCode::PageUp, false, false)
+                        if self.editing_policy.allow_vertical_navigation =>
+                    {
+                        let line_h = self.ascent + self.descent;
+                        let lines_per_page = ((self.text_viewport().height / line_h).floor()
+                            as usize)
+                            .max(1)
+                            .saturating_sub(1)
+                            .max(1);
+                        for _ in 0..lines_per_page {
+                            move_up(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        }
+                        cursor_moved = true;
+                    }
+                    (KeyCode::PageDown, false, false)
+                        if self.editing_policy.allow_vertical_navigation =>
+                    {
+                        let line_h = self.ascent + self.descent;
+                        let lines_per_page = ((self.text_viewport().height / line_h).floor()
+                            as usize)
+                            .max(1)
+                            .saturating_sub(1)
+                            .max(1);
+                        for _ in 0..lines_per_page {
+                            move_down(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        }
+                        cursor_moved = true;
+                    }
+                    (KeyCode::PageUp, true, false)
+                        if self.editing_policy.allow_vertical_navigation =>
+                    {
+                        let line_h = self.ascent + self.descent;
+                        let lines_per_page = ((self.text_viewport().height / line_h).floor()
+                            as usize)
+                            .max(1)
+                            .saturating_sub(1)
+                            .max(1);
+                        for _ in 0..lines_per_page {
+                            move_up_select(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        }
+                        cursor_moved = true;
+                    }
+                    (KeyCode::PageDown, true, false)
+                        if self.editing_policy.allow_vertical_navigation =>
+                    {
+                        let line_h = self.ascent + self.descent;
+                        let lines_per_page = ((self.text_viewport().height / line_h).floor()
+                            as usize)
+                            .max(1)
+                            .saturating_sub(1)
+                            .max(1);
+                        for _ in 0..lines_per_page {
+                            move_down_select(
+                                &mut self.state.cursor,
+                                &mut self.state.selection,
+                                boundaries,
+                            );
+                        }
                         cursor_moved = true;
                     }
                     // ============================================================
