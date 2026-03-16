@@ -1146,14 +1146,25 @@ impl Widget for MultiSelect {
                     true
                 }
                 KeyCode::Space if self.popup_open => {
-                    // Toggle highlighted item
-                    if let Some(idx) = self.highlighted_index {
-                        if idx < self.filtered_ids.len() {
-                            let id = self.filtered_ids[idx];
-                            self.toggle_item(id);
+                    // When filter has text → space is a text character, forward to filter
+                    if matches!(self.policy, MultiSelectPolicy::Full)
+                        && !self.filter_field.text().is_empty()
+                    {
+                        let handled = self.filter_field.handle_event(cx, event, phase);
+                        if handled {
+                            self.refilter_from_field();
                         }
+                        handled
+                    } else {
+                        // Filter empty or no filter → toggle highlighted item
+                        if let Some(idx) = self.highlighted_index {
+                            if idx < self.filtered_ids.len() {
+                                let id = self.filtered_ids[idx];
+                                self.toggle_item(id);
+                            }
+                        }
+                        true
                     }
-                    true
                 }
                 KeyCode::Escape => {
                     if self.popup_open {
