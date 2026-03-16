@@ -4928,6 +4928,9 @@ impl App {
         // Linux-only: redraw gating to ignore compositor-injected RedrawRequested events
         // INV-LINUX-REDRAW-1: request_redraw() forbidden inside RedrawRequested on Linux;
         // all redraw scheduling must go through AboutToWait.
+        // Latch: any widget/scroll/transition needs continuous animation frames (survives to AboutToWait)
+        let mut animation_needed: bool = false;
+
         #[cfg(target_os = "linux")]
         let mut linux_continuous_redraw_latch: bool = false;
         #[cfg(target_os = "linux")]
@@ -5219,6 +5222,11 @@ impl App {
                                 if widget_tree.any_widget_needs_animation() {
                                     ticker.notify_reason(FrameReason::Animation);
                                 }
+
+                                // Latch: any widget needs continuous animation frames
+                                animation_needed = widget_tree.any_scroll_needs_animation()
+                                    || widget_tree.any_widget_needs_animation()
+                                    || transition_layer.has_active_animations();
 
                                 // RFC-HAL-241: Update drag ghost smoothing
                                 if let Some(session) = interaction_domains.primary_state_mut().drag_drop.session_mut() {
@@ -5682,7 +5690,8 @@ impl App {
                             let needs_redraw = pending_resize.is_some()
                                 || linux_continuous_redraw_latch
                                 || renderer.is_focused()
-                                || event_router.continuous_frames_requested();
+                                || event_router.continuous_frames_requested()
+                                || animation_needed;
 
                             // During resize burst, pace frames adaptively based on EMA frame cost
                             if in_resize_burst {
@@ -5727,7 +5736,7 @@ impl App {
                         // Non-Linux: Stage 42G: Request redraw if focused OR if continuous frames requested.
                         // INV-42G-3: Active resize triggers continuous frames independent of focus.
                         #[cfg(not(target_os = "linux"))]
-                        if renderer.is_focused() || event_router.continuous_frames_requested() {
+                        if renderer.is_focused() || event_router.continuous_frames_requested() || animation_needed {
                             window.request_redraw();
                         }
                     }

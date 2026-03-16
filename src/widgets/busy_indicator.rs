@@ -359,4 +359,8 @@ impl Widget for BusyIndicator {
     fn focusable(&self) -> bool {
         false
     }
+
+    fn needs_animation(&self) -> bool {
+        true
+    }
 }
