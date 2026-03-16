@@ -33,8 +33,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::paint::TextBackgroundSpan;
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
+use crate::core::paint::{RoundedCorners, TextBackgroundSpan};
 use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
@@ -158,6 +157,7 @@ pub struct TextField {
     state: TextFieldState,
     focused: bool,
     hover: bool,
+    in_capture: bool,
     /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
     blink_last_ms: Cell<u64>,
     /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
@@ -185,6 +185,7 @@ impl TextField {
             state: TextFieldState::new(),
             focused: false,
             hover: false,
+            in_capture: false,
             blink_last_ms: Cell::new(0),
             blink_caret_visible: Cell::new(false),
             config: TextFieldConfig::default(),
@@ -724,28 +725,27 @@ impl Widget for TextField {
 
         // Paint background + border (skip when embedded in host control like ComboBox)
         if !self.embedded {
-            let border_color = if self.focused {
-                t.colors.borders.focus
-            } else {
-                t.colors.borders.default
-            };
+            let (border_color, border_width) = t.control_border(self.focused, self.in_capture);
             let bg_color = t.colors.surfaces.content;
 
-            // Build decoration stack with border only (no focus ring - TextField uses border color change)
-            // RFC-HAL-093: Use border thickness token instead of hardcoded literal
-            let stack = DecorationStack::background(bg_color, geom.radius)
-                .with_border(BorderStyle::new(t.borders.b1, border_color, geom.radius));
+            // Background fill
+            cx.scene.push_rounded_rect(
+                rect,
+                bg_color,
+                RoundedCorners::uniform(geom.radius),
+                0,
+                cx.scene_key,
+            );
 
-            // Build runtime state (no hover, no focus ring for TextField)
-            let deco_state = DecorationState {
-                focused: false,
-                focus_t: 0.0,
-                hover_t: 0.0,
-                draw_hover: false,
-            };
-
-            // Paint decorations: base_z=0 → border at z=0, background at z=1 (preserves original)
-            stack.paint(cx.scene, rect, deco_state, 0);
+            // Border stroke
+            cx.scene.push_border_rounded_rect(
+                rect,
+                border_color,
+                border_width,
+                RoundedCorners::uniform(geom.radius),
+                1,
+                None,
+            );
 
             // RFC-R-013-v2: Subtle inner shadow for recessed input appearance
             let s = &cx.theme.shadows;
@@ -818,14 +818,15 @@ impl Widget for TextField {
                 }
             }
 
-            // Build caret background span if focused and visible
-            if self.focused && self.blink_caret_visible.get() {
+            // Build caret background span if captured and visible
+            if self.in_capture && self.blink_caret_visible.get() {
                 let caret_x_logical = self.caret_x_from_boundaries(caret_idx);
+                let caret_y_offset = (rect.y + padding_y) - text_top_y;
                 backgrounds.push(TextBackgroundSpan {
                     x_offset: caret_x_logical,
-                    y_offset: 0.0,
+                    y_offset: caret_y_offset,
                     width: t.typography.caret_thickness,
-                    height: caret_height,
+                    height: text_viewport.height,
                     color: t.colors.accents.primary,
                 });
             }
@@ -849,13 +850,13 @@ impl Widget for TextField {
                     .draw(&run, text_viewport.x, text_top_y, color, cx.scene);
             }
 
-            // Draw caret even when empty (for empty field with focus)
-            if self.focused && self.blink_caret_visible.get() {
+            // Draw caret even when empty (for empty field with capture)
+            if self.in_capture && self.blink_caret_visible.get() {
                 let caret_rect = RectF::new(
                     text_viewport.x,
-                    text_top_y,
+                    rect.y + padding_y,
                     t.typography.caret_thickness,
-                    caret_height,
+                    text_viewport.height,
                 );
                 // Caret must be above background, use LAYER_CONTENT for proper visibility
                 cx.scene.push_rect(
@@ -866,13 +867,13 @@ impl Widget for TextField {
                 );
             }
         } else {
-            // No text and no placeholder - just draw caret if focused
-            if self.focused && self.blink_caret_visible.get() {
+            // No text and no placeholder - just draw caret if captured
+            if self.in_capture && self.blink_caret_visible.get() {
                 let caret_rect = RectF::new(
                     text_viewport.x,
-                    text_top_y,
+                    rect.y + padding_y,
                     t.typography.caret_thickness,
-                    caret_height,
+                    text_viewport.height,
                 );
                 // Caret must be above background, use LAYER_CONTENT for proper visibility
                 cx.scene.push_rect(
@@ -897,7 +898,7 @@ impl Widget for TextField {
         self.reset_caret_blink_on_activity(cx);
 
         // RFC-HAL-108 §13: Centralized policy enforcement (focused Key/Text only)
-        if self.focused && matches!(event, Event::Key(_) | Event::Text(_)) {
+        if self.in_capture && matches!(event, Event::Key(_) | Event::Text(_)) {
             let policy = TextEditPolicy {
                 enabled: self.config.is_enabled,
                 read_only: self.config.is_read_only,
@@ -919,7 +920,7 @@ impl Widget for TextField {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
-                        cx.request_focus();
+                        cx.request_keyboard_capture();
                         self.focused = true;
 
                         // Request pointer capture for drag
@@ -1037,7 +1038,7 @@ impl Widget for TextField {
                 modifiers,
                 is_down: true,
                 ..
-            }) if self.focused => {
+            }) if self.in_capture => {
                 // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                 if self.layout_dirty.get() {
                     self.rebuild_layout_cache_now(cx.text_engine());
@@ -1148,7 +1149,7 @@ impl Widget for TextField {
                 cursor_moved
             }
             // RFC-HAL-107: Text input via substrate
-            Event::Text(text_event) if self.focused => {
+            Event::Text(text_event) if self.in_capture => {
                 // Clipboard and selection shortcuts: Cmd (macOS) or Ctrl (Windows/Linux)
                 #[cfg(target_os = "macos")]
                 let shortcut_mod = text_event.modifiers.meta;
@@ -1312,7 +1313,7 @@ impl Widget for TextField {
                 true
             }
             // RFC-HAL-055 Stage 1.1: IME composition events
-            Event::Ime(ime_event) if self.focused => {
+            Event::Ime(ime_event) if self.in_capture => {
                 match ime_event {
                     ImeEvent::PreEdit { text, cursor: _ } => {
                         delegate::handle_ime_preedit(
@@ -1383,7 +1384,7 @@ impl Widget for TextField {
     }
 
     fn needs_animation(&self) -> bool {
-        self.focused
+        self.in_capture
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
@@ -1420,11 +1421,13 @@ impl Widget for TextField {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        self.in_capture = true;
         self.focused = true;
         self.reset_caret_blink_on_activity(_cx);
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        self.in_capture = false;
         // Keep focused — capture release doesn't blur
     }
 }

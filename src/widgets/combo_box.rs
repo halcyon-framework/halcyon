@@ -15,7 +15,6 @@ use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEvent
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::search_projection_harness::{
@@ -138,6 +137,7 @@ pub struct ComboBox {
     focus_zone: PopupFocusZone,
     // Widget state
     focused: bool,
+    in_capture: bool,
     // Latched commit output (one-shot retrieval by parent)
     committed_latch: Option<CommittedValue>,
     // Whether the current highlight was set by hover (vs keyboard)
@@ -189,6 +189,7 @@ impl ComboBox {
             popup_open: false,
             focus_zone: PopupFocusZone::TextInput,
             focused: false,
+            in_capture: false,
             committed_latch: None,
             highlight_from_hover: false,
             type_to_search: false,
@@ -728,11 +729,7 @@ impl Widget for ComboBox {
         let radius = t.geometry.combo_box.radius;
 
         // 1. Unified background + border for entire control (single shell, no seam)
-        let border_color = if self.focused {
-            t.colors.borders.focus
-        } else {
-            t.colors.borders.default
-        };
+        let (border_color, border_width) = t.control_border(self.focused, self.in_capture);
         let bg_color = match self.input_background_state() {
             InputBgState::Default => t.colors.surfaces.content,
             InputBgState::Browsing => t.colors.combo_box_input.browsing,
@@ -740,18 +737,21 @@ impl Widget for ComboBox {
             InputBgState::NoMatch => t.colors.combo_box_input.no_match,
             InputBgState::Loading => t.colors.combo_box_input.loading,
         };
-        let stack = DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(
-            t.borders.b1,
+        cx.scene.push_rounded_rect(
+            rect,
+            bg_color,
+            RoundedCorners::uniform(radius),
+            0,
+            cx.scene_key,
+        );
+        cx.scene.push_border_rounded_rect(
+            rect,
             border_color,
-            radius,
-        ));
-        let deco_state = DecorationState {
-            focused: false,
-            focus_t: 0.0,
-            hover_t: 0.0,
-            draw_hover: false,
-        };
-        stack.paint(cx.scene, rect, deco_state, 0);
+            border_width,
+            RoundedCorners::uniform(radius),
+            1,
+            None,
+        );
 
         // 2. TextField text area (embedded — renders only text/caret/selection, no border/bg)
         let text_rect = RectF {
@@ -1480,6 +1480,7 @@ impl Widget for ComboBox {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        self.in_capture = true;
         if !self.popup_open && self.has_popup_content() {
             self.popup_open = true;
             self.popup_scroll_row = 0;
@@ -1487,6 +1488,7 @@ impl Widget for ComboBox {
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        self.in_capture = false;
         if self.popup_open {
             self.close_without_commit();
         }

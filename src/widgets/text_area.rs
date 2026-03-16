@@ -203,6 +203,7 @@ pub struct TextArea {
     state: TextAreaState,
     focused: bool,
     hover: bool,
+    in_capture: bool,
     /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
     blink_last_ms: Cell<u64>,
     /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
@@ -281,6 +282,7 @@ impl TextArea {
             state: TextAreaState::new(),
             focused: false,
             hover: false,
+            in_capture: false,
             blink_last_ms: Cell::new(0),
             blink_caret_visible: Cell::new(false),
             blink_accumulated_secs: Cell::new(0.0),
@@ -1625,11 +1627,7 @@ impl Widget for TextArea {
         let geom = t.geometry.text_field; // Reuse text_field geometry for now
 
         // Border
-        let border_color = if self.focused {
-            t.colors.borders.focus
-        } else {
-            t.colors.borders.default
-        };
+        let (border_color, _border_width) = t.control_border(self.focused, self.in_capture);
         cx.scene.push_rounded_rect(
             rect,
             border_color,
@@ -1794,7 +1792,7 @@ impl Widget for TextArea {
 
         // RFC-EXIT-A1: Caret as text-native vertical bar
         // Rendered after all text nodes so it appears above glyphs
-        let caret_emitted = self.focused && self.blink_caret_visible.get();
+        let caret_emitted = self.in_capture && self.blink_caret_visible.get();
         if caret_emitted {
             let (_, caret_x) = self.caret_position(self.state.cursor.pos);
             let caret_y = self.caret_content_y();
@@ -1875,7 +1873,7 @@ impl Widget for TextArea {
         self.reset_caret_blink_on_activity(cx);
 
         // RFC-HAL-108 §13: Centralized policy enforcement (focused Key/Text only)
-        if self.focused && matches!(event, Event::Key(_) | Event::Text(_)) {
+        if self.in_capture && matches!(event, Event::Key(_) | Event::Text(_)) {
             let policy = TextEditPolicy {
                 enabled: self.config.is_enabled,
                 read_only: self.config.is_read_only,
@@ -1943,7 +1941,7 @@ impl Widget for TextArea {
                             return true;
                         }
 
-                        cx.request_focus();
+                        cx.request_keyboard_capture();
                         self.focused = true;
                         cx.capture_pointer(PointerButton::Primary);
 
@@ -2206,7 +2204,7 @@ impl Widget for TextArea {
                 is_down: true,
                 modifiers,
                 ..
-            }) if self.focused => {
+            }) if self.in_capture => {
                 // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                 if self.layout_dirty.get() {
                     self.rebuild_layout_cache_now(cx.text_engine());
@@ -2514,7 +2512,7 @@ impl Widget for TextArea {
                 }
                 cursor_moved
             }
-            Event::Text(text_event) if self.focused => {
+            Event::Text(text_event) if self.in_capture => {
                 #[cfg(target_os = "macos")]
                 let shortcut_mod = text_event.modifiers.meta;
                 #[cfg(not(target_os = "macos"))]
@@ -2684,7 +2682,7 @@ impl Widget for TextArea {
                 self.reset_caret_blink(cx);
                 true
             }
-            Event::Ime(ime_event) if self.focused => match ime_event {
+            Event::Ime(ime_event) if self.in_capture => match ime_event {
                 ImeEvent::PreEdit { text, cursor: _ } => {
                     delegate::handle_ime_preedit(
                         &mut self.state.ime_pre_composition_snapshot,
@@ -2755,7 +2753,7 @@ impl Widget for TextArea {
     }
 
     fn needs_animation(&self) -> bool {
-        self.focused || self.state.scroll.borrow().needs_animation()
+        self.in_capture || self.state.scroll.borrow().needs_animation()
     }
 
     fn wants_scroll(&self) -> bool {
@@ -2813,11 +2811,13 @@ impl Widget for TextArea {
     }
 
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
+        self.in_capture = true;
         self.focused = true;
         self.reset_caret_blink_on_activity(cx);
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        self.in_capture = false;
         // Keep focused — capture release doesn't blur
     }
 }

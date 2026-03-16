@@ -8,7 +8,6 @@ use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::RoundedCorners;
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::date_value::DateValue;
@@ -38,6 +37,7 @@ pub struct DatePickerField {
     popup_open: bool,
     focused: bool,
     hovered: bool,
+    in_capture: bool,
     placeholder: String,
     cached_trigger_rect: Cell<RectF>,
     placement: PopupPlacement,
@@ -53,6 +53,7 @@ impl DatePickerField {
             popup_open: false,
             focused: false,
             hovered: false,
+            in_capture: false,
             placeholder: String::new(),
             cached_trigger_rect: Cell::new(RectF::zero()),
             placement: PopupPlacement::Below,
@@ -162,23 +163,27 @@ impl Widget for DatePickerField {
         let t = cx.theme;
         let radius = t.geometry.combo_box.radius;
 
-        // Border color: focus when popup open, default otherwise
-        let border_color = if self.focused {
-            t.colors.borders.focus
-        } else {
-            t.colors.borders.default
-        };
+        // Border color: focus/capture/default via control_border
+        let (border_color, border_width) = t.control_border(self.focused, self.in_capture);
 
-        // Background + border — same DecorationStack pattern as ComboBox
-        let stack = DecorationStack::background(t.colors.surfaces.content, radius)
-            .with_border(BorderStyle::new(t.borders.b1, border_color, radius));
-        let deco_state = DecorationState {
-            focused: false,
-            focus_t: 0.0,
-            hover_t: 0.0,
-            draw_hover: false,
-        };
-        stack.paint(cx.scene, rect, deco_state, 0);
+        // Background fill
+        cx.scene.push_rounded_rect(
+            rect,
+            t.colors.surfaces.content,
+            RoundedCorners::uniform(radius),
+            0,
+            cx.scene_key,
+        );
+
+        // Border stroke
+        cx.scene.push_border_rounded_rect(
+            rect,
+            border_color,
+            border_width,
+            RoundedCorners::uniform(radius),
+            1,
+            None,
+        );
 
         // Label
         let label = if self.popup_open {
@@ -514,11 +519,13 @@ impl Widget for DatePickerField {
     }
 
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
+        self.in_capture = true;
         self.popup_open = true;
         self.picker.on_capture_enter(cx);
     }
 
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
+        self.in_capture = false;
         self.popup_open = false;
         self.picker.on_capture_leave(cx);
     }

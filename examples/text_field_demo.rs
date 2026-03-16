@@ -4,7 +4,7 @@
 // RFC-HAL-018: Migrated to App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 
@@ -16,7 +16,6 @@ fn main() {
     println!("=== TextField Stage-4 Demo ===");
     println!("Click the TextField to focus it (caret visible, blinking)");
     println!("Caret blink driven by EngineTicker, not Instant in paint");
-    println!("Press Escape to exit");
     println!("==============================\n");
 
     let app = App::new(AppConfig::new("TextField Demo").with_size(600.0, 200.0));
@@ -82,9 +81,7 @@ impl Screen for TextFieldDemoScreen {
         // Info label at bottom
         cx.tree.add_child(
             root,
-            Box::new(Label::new(
-                "Stage-4: Caret via EngineTicker | Escape to exit",
-            )),
+            Box::new(Label::new("Stage-4: Caret via EngineTicker")),
             None,
             3,
         );
@@ -96,15 +93,7 @@ impl Screen for TextFieldDemoScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        // Exit on Escape
-        if let FusedInputEvent::KeyDown { key_code, .. } = event {
-            if matches!(key_code, KeyCode::Escape) {
-                println!("Escape pressed, exiting...");
-                cx.request_exit();
-                return true;
-            }
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 

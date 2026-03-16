@@ -6,8 +6,7 @@ use std::cell::Cell;
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::Color;
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
+use crate::core::paint::{Color, RoundedCorners};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -20,6 +19,7 @@ pub struct ColorPickerField {
     popup_open: bool,
     focused: bool,
     hovered: bool,
+    in_capture: bool,
     cached_trigger_rect: Cell<RectF>,
     placement: PopupPlacement,
     window_height: f32,
@@ -39,6 +39,7 @@ impl ColorPickerField {
             popup_open: false,
             focused: false,
             hovered: false,
+            in_capture: false,
             cached_trigger_rect: Cell::new(RectF::zero()),
             placement: PopupPlacement::Below,
             window_height: 0.0,
@@ -154,23 +155,26 @@ impl Widget for ColorPickerField {
         let fill_color = self.picker.color();
 
         // Border
-        let border_color = if self.focused {
-            t.colors.borders.focus
-        } else {
-            t.colors.borders.default
-        };
+        let (border_color, border_width) = t.control_border(self.focused, self.in_capture);
 
-        // Swatch rect with border — same DecorationStack pattern as DatePickerField
-        let stack = DecorationStack::background(fill_color, geom.swatch_radius).with_border(
-            BorderStyle::new(t.borders.b1, border_color, geom.swatch_radius),
+        // Swatch fill
+        cx.scene.push_rounded_rect(
+            rect,
+            fill_color,
+            RoundedCorners::uniform(geom.swatch_radius),
+            0,
+            cx.scene_key,
         );
-        let deco_state = DecorationState {
-            focused: false,
-            focus_t: 0.0,
-            hover_t: 0.0,
-            draw_hover: false,
-        };
-        stack.paint(cx.scene, rect, deco_state, 0);
+
+        // Border stroke
+        cx.scene.push_border_rounded_rect(
+            rect,
+            border_color,
+            border_width,
+            RoundedCorners::uniform(geom.swatch_radius),
+            1,
+            None,
+        );
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
@@ -403,10 +407,12 @@ impl Widget for ColorPickerField {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        self.in_capture = true;
         self.popup_open = true;
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        self.in_capture = false;
         self.popup_open = false;
     }
 
