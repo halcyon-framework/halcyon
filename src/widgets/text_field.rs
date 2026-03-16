@@ -253,6 +253,16 @@ impl TextField {
         self.state.document.text()
     }
 
+    /// Selection state (for embedded hosts that render manually).
+    pub(crate) fn selection(&self) -> &Selection {
+        &self.state.selection
+    }
+
+    /// Cursor position in bytes (for embedded hosts that render manually).
+    pub(crate) fn cursor_pos(&self) -> usize {
+        self.state.cursor.pos
+    }
+
     /// Set the text content.
     ///
     /// RFC-HAL-158B INV-DIRTY-TEXT-1: This setter MUST propagate dirty to the widget tree.

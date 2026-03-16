@@ -830,30 +830,128 @@ impl Widget for MultiSelect {
             None,
         );
 
-        // Filter field (embedded TextField)
+        // Filter field — manual rendering at popup z-layer
+        // (TextField.paint() uses z=0, buried under popup background)
         if has_filter {
-            let filter_rect = RectF::new(
-                popup_rect.x + 1.0,
-                popup_rect.y,
-                popup_rect.width - 2.0,
-                FILTER_ROW_HEIGHT,
-            );
-            self.filter_field.paint(cx, filter_rect, &[]);
+            let filter_y = popup_rect.y;
+            let filter_text = self.filter_field.text();
+            let display_text = if filter_text.is_empty() {
+                "Type to filter..."
+            } else {
+                filter_text
+            };
+            let text_color = if filter_text.is_empty() {
+                t.colors.typography.muted
+            } else {
+                t.colors.typography.primary
+            };
+            let run = cx.text_engine.shape(display_text, font_size);
+            let baseline_y = filter_y
+                + crate::core::text_engine::compute_control_text_baseline_y(
+                    FILTER_ROW_HEIGHT,
+                    run.ascent,
+                    run.descent,
+                    t.typography.baseline_offset,
+                );
+            let text_y = baseline_y - run.ascent;
+
+            // Filter row background
+            let mut bgs = vec![TextBackgroundSpan {
+                x_offset: -text_padding,
+                y_offset: -(text_y - filter_y),
+                width: popup_rect.width,
+                height: FILTER_ROW_HEIGHT,
+                color: t.colors.surfaces.level1,
+            }];
+
+            // Selection highlight
+            let sel = self.filter_field.selection();
+            let filter_text = self.filter_field.text();
+            if sel.anchor != sel.head && !filter_text.is_empty() {
+                let sel_start = sel.anchor.min(sel.head);
+                let sel_end = sel.anchor.max(sel.head);
+                // Clamp to text length
+                let sel_start = sel_start.min(filter_text.len());
+                let sel_end = sel_end.min(filter_text.len());
+
+                if sel_start < sel_end
+                    && filter_text.is_char_boundary(sel_start)
+                    && filter_text.is_char_boundary(sel_end)
+                {
+                    let prefix_width = if sel_start > 0 {
+                        cx.text_engine
+                            .shape(&filter_text[..sel_start], font_size)
+                            .width
+                    } else {
+                        0.0
+                    };
+                    let sel_width = cx
+                        .text_engine
+                        .shape(&filter_text[sel_start..sel_end], font_size)
+                        .width;
+
+                    let mut sel_color = t.colors.accents.muted;
+                    sel_color.a = t.typography.selection_alpha;
+
+                    bgs.push(TextBackgroundSpan {
+                        x_offset: prefix_width,
+                        y_offset: 0.0,
+                        width: sel_width,
+                        height: run.ascent + run.descent,
+                        color: sel_color,
+                    });
+                }
+            }
+
+            // Caret (only when filter has real text or always to show editability)
+            if !filter_text.is_empty() {
+                let blink = (cx.frame_time_ms() / 500) % 2 == 0;
+                if blink {
+                    let cursor_pos = self.filter_field.cursor_pos().min(filter_text.len());
+                    let caret_x = if cursor_pos > 0 && filter_text.is_char_boundary(cursor_pos) {
+                        cx.text_engine
+                            .shape(&filter_text[..cursor_pos], font_size)
+                            .width
+                    } else {
+                        0.0
+                    };
+                    bgs.push(TextBackgroundSpan {
+                        x_offset: caret_x,
+                        y_offset: 0.0,
+                        width: t.typography.caret_thickness,
+                        height: run.ascent + run.descent,
+                        color: t.colors.accents.primary,
+                    });
+                }
+            } else {
+                // Always show caret at position 0 when filter is empty (indicates editability)
+                let blink = (cx.frame_time_ms() / 500) % 2 == 0;
+                if blink {
+                    bgs.push(TextBackgroundSpan {
+                        x_offset: 0.0,
+                        y_offset: 0.0,
+                        width: t.typography.caret_thickness,
+                        height: run.ascent + run.descent,
+                        color: t.colors.accents.primary,
+                    });
+                }
+            }
 
             // Separator line below filter
-            let sep_run = cx.text_engine.shape(" ", font_size);
+            bgs.push(TextBackgroundSpan {
+                x_offset: -text_padding,
+                y_offset: -(text_y - filter_y) + FILTER_ROW_HEIGHT - 1.0,
+                width: popup_rect.width,
+                height: 1.0,
+                color: t.colors.borders.subtle,
+            });
+
             cx.scene.push_text_with_backgrounds(
-                &sep_run,
-                popup_rect.x,
-                popup_rect.y + FILTER_ROW_HEIGHT - 1.0,
-                crate::core::paint::Color::TRANSPARENT,
-                vec![TextBackgroundSpan {
-                    x_offset: 0.0,
-                    y_offset: 0.0,
-                    width: popup_rect.width,
-                    height: 1.0,
-                    color: t.colors.borders.subtle,
-                }],
+                &run,
+                popup_rect.x + text_padding,
+                text_y,
+                text_color,
+                bgs,
                 POPUP_TEXT_LAYER,
                 None,
             );
