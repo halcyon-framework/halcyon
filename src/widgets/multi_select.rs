@@ -270,12 +270,6 @@ impl MultiSelect {
         self.fire_on_change();
     }
 
-    fn remove_last_chip(&mut self) {
-        if let Some(id) = self.committed_order.last().copied() {
-            self.remove_chip(id);
-        }
-    }
-
     fn fire_on_change(&mut self) {
         if let Some(ref mut cb) = self.on_change {
             cb(&self.committed_order);
@@ -479,7 +473,14 @@ impl Widget for MultiSelect {
             // ── Placeholder ──
             if !self.placeholder.is_empty() {
                 let run = cx.text_engine.shape(&self.placeholder, font_size);
-                let text_y = rect.y + (rect.height - run.height) / 2.0;
+                let baseline_y = rect.y
+                    + crate::core::text_engine::compute_control_text_baseline_y(
+                        rect.height,
+                        run.ascent,
+                        run.descent,
+                        t.typography.baseline_offset,
+                    );
+                let text_y = baseline_y - run.ascent;
                 cx.scene.push_text_with_backgrounds(
                     &run,
                     rect.x + text_padding,
@@ -516,7 +517,7 @@ impl Widget for MultiSelect {
                         // Chip background
                         cx.scene.push_rounded_rect(
                             chip_rect,
-                            t.colors.surfaces.level3,
+                            t.colors.controls.background,
                             RoundedCorners::uniform(ms.chip_radius),
                             LAYER_CONTENT,
                             None,
@@ -532,7 +533,14 @@ impl Widget for MultiSelect {
                         );
 
                         // Chip label
-                        let label_y = chip_y + (chip_h - label_run.height) / 2.0;
+                        let baseline_y = chip_y
+                            + crate::core::text_engine::compute_control_text_baseline_y(
+                                chip_h,
+                                label_run.ascent,
+                                label_run.descent,
+                                t.typography.baseline_offset,
+                            );
+                        let label_y = baseline_y - label_run.ascent;
                         cx.scene.push_text_with_backgrounds(
                             &label_run,
                             chip_x + ms.chip_padding_x,
@@ -547,7 +555,14 @@ impl Widget for MultiSelect {
                         let close_x = chip_x + chip_w - close_w;
                         let close_rect = RectF::new(close_x, chip_y, close_w, chip_h);
                         let x_run = cx.text_engine.shape("\u{00D7}", font_size); // ×
-                        let x_text_y = chip_y + (chip_h - x_run.height) / 2.0;
+                        let baseline_y = chip_y
+                            + crate::core::text_engine::compute_control_text_baseline_y(
+                                chip_h,
+                                x_run.ascent,
+                                x_run.descent,
+                                t.typography.baseline_offset,
+                            );
+                        let x_text_y = baseline_y - x_run.ascent;
                         let x_text_x = close_x + (close_w - x_run.width) / 2.0;
                         cx.scene.push_text_with_backgrounds(
                             &x_run,
@@ -576,7 +591,14 @@ impl Widget for MultiSelect {
                     if overflow_count > 0 {
                         let badge_text = format!("+{}", overflow_count);
                         let badge_run = cx.text_engine.shape(&badge_text, font_size);
-                        let badge_y = chip_y + (chip_h - badge_run.height) / 2.0;
+                        let baseline_y = chip_y
+                            + crate::core::text_engine::compute_control_text_baseline_y(
+                                chip_h,
+                                badge_run.ascent,
+                                badge_run.descent,
+                                t.typography.baseline_offset,
+                            );
+                        let badge_y = baseline_y - badge_run.ascent;
                         cx.scene.push_text_with_backgrounds(
                             &badge_run,
                             chip_x,
@@ -591,7 +613,14 @@ impl Widget for MultiSelect {
                 MultiSelectDisplayMode::CountBadge => {
                     let text = format!("{} selected", selection_ref.len());
                     let run = cx.text_engine.shape(&text, font_size);
-                    let text_y = rect.y + (rect.height - run.height) / 2.0;
+                    let baseline_y = rect.y
+                        + crate::core::text_engine::compute_control_text_baseline_y(
+                            rect.height,
+                            run.ascent,
+                            run.descent,
+                            t.typography.baseline_offset,
+                        );
+                    let text_y = baseline_y - run.ascent;
                     cx.scene.push_text_with_backgrounds(
                         &run,
                         rect.x + text_padding,
@@ -616,7 +645,14 @@ impl Widget for MultiSelect {
                         labels.join(", ")
                     };
                     let run = cx.text_engine.shape(&text, font_size);
-                    let text_y = rect.y + (rect.height - run.height) / 2.0;
+                    let baseline_y = rect.y
+                        + crate::core::text_engine::compute_control_text_baseline_y(
+                            rect.height,
+                            run.ascent,
+                            run.descent,
+                            t.typography.baseline_offset,
+                        );
+                    let text_y = baseline_y - run.ascent;
                     cx.scene.push_text_with_backgrounds(
                         &run,
                         rect.x + text_padding,
@@ -792,6 +828,27 @@ impl Widget for MultiSelect {
                 POPUP_TEXT_LAYER,
                 None,
             );
+
+            // Caret after filter text
+            let filter_run_width = if self.filter_text.is_empty() {
+                0.0
+            } else {
+                cx.text_engine.shape(&self.filter_text, font_size).width
+            };
+            let caret_x = popup_rect.x + text_padding + filter_run_width;
+            let blink = (cx.frame_time_ms() / 500) % 2 == 0;
+            if blink {
+                let caret_run = cx.text_engine.shape("|", font_size);
+                cx.scene.push_text_with_backgrounds(
+                    &caret_run,
+                    caret_x,
+                    filter_y + (FILTER_ROW_HEIGHT - caret_run.height) / 2.0,
+                    t.colors.typography.primary,
+                    vec![],
+                    POPUP_TEXT_LAYER + 1,
+                    None,
+                );
+            }
         }
 
         // Item rows
@@ -1000,20 +1057,9 @@ impl Widget for MultiSelect {
                     }
                 }
                 KeyCode::Backspace => {
-                    if self.popup_open {
-                        if !self.filter_text.is_empty() {
-                            self.filter_text.pop();
-                            self.refilter();
-                        } else {
-                            // Remove last from working
-                            if let Some(id) = self.working_order.last().copied() {
-                                self.working_set.remove(&id);
-                                self.working_order.retain(|x| *x != id);
-                            }
-                        }
-                        true
-                    } else if !self.committed_order.is_empty() && self.can_interact() {
-                        self.remove_last_chip();
+                    if self.popup_open && !self.filter_text.is_empty() {
+                        self.filter_text.pop();
+                        self.refilter();
                         true
                     } else {
                         false
