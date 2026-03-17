@@ -1684,6 +1684,14 @@ impl Widget for TextArea {
         // S1.INV5: Horizontal scroll offset
         let scroll_x = raw_scroll_x;
 
+        // Pixel-snap scroll offset to prevent per-line settling twitch.
+        // Without this, each line's y position has a different fractional part,
+        // causing independent floor() rounding in the renderer — lines snap
+        // to physical pixels at different frames during smooth scroll.
+        let scale_factor = cx.scene.scale_factor();
+        let scroll_y = (scroll_y * scale_factor).round() / scale_factor;
+        let scroll_x = (scroll_x * scale_factor).round() / scale_factor;
+
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
 
