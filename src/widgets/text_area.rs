@@ -758,6 +758,11 @@ impl TextArea {
                 final_scroll_y = new_scroll_y.clamp(0.0, max_scroll_y);
             }
 
+            // Unconditional clamp: scroll_y_before may exceed max_scroll_y
+            // after a resize even when the caret is still visible.
+            let max_scroll_y = (content_height - viewport_height).max(0.0);
+            final_scroll_y = final_scroll_y.clamp(0.0, max_scroll_y);
+
             // Debug assertions for Stage G invariants
             #[cfg(debug_assertions)]
             {
@@ -1779,6 +1784,34 @@ impl Widget for TextArea {
                     run_x += run.width;
                 }
 
+                // S1.INV2: Empty line selection marker.
+                // If this line is within the selection but had no visible runs,
+                // emit a small rect so blank lines show selection highlight.
+                if has_selection && run_x < 0.01 {
+                    // Compute line byte range from runs
+                    let line_byte_start = line.runs.first().map(|r| r.range.start).unwrap_or(0);
+                    let line_byte_end = line.runs.last().map(|r| r.range.end).unwrap_or(0);
+
+                    // Check if this empty line overlaps with selection
+                    // For empty lines, byte_start == byte_end, so check >= sel_start && < sel_end
+                    let in_selection = if line_byte_start == line_byte_end {
+                        line_byte_start >= sel_start && line_byte_start < sel_end
+                    } else {
+                        line_byte_end > sel_start && line_byte_start < sel_end
+                    };
+
+                    if in_selection {
+                        let marker_rect = RectF::new(
+                            text_viewport.x - scroll_x,
+                            text_viewport.y + line_top + self.selection_y_offset,
+                            self.empty_line_selection_width,
+                            line.height,
+                        );
+                        cx.scene.push_rect(marker_rect, sel_color, 3, cx.scene_key);
+                        emit_rect_count += 1;
+                    }
+                }
+
                 y_offset += line.height;
             }
         } else if let Some(ref placeholder) = self.config.placeholder {
@@ -2622,6 +2655,9 @@ impl Widget for TextArea {
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
+                        // Typing MUST trigger focus visibility (caret follow)
+                        self.needs_focus_visibility_update.set(true);
+                        self.reset_caret_blink(cx);
                         return true;
                     }
                     _ => {}
