@@ -240,6 +240,9 @@ pub struct TextArea {
     // Cached geometry from theme (synced in layout for use in event handler and text_viewport)
     padding: f32,
     caret_margin: f32,
+    /// Scroll margin: minimum distance (in pixels) from caret to viewport edge.
+    /// Ensures context lines remain visible when editing near top/bottom.
+    scroll_margin: f32,
     gutter_gap: f32,
     caret_thickness: f32,
     selection_y_offset: f32,
@@ -303,6 +306,7 @@ impl TextArea {
             // Defaults synced from theme in layout()
             padding: 8.0,
             caret_margin: 4.0,
+            scroll_margin: 0.0,
             gutter_gap: 2.0,
             caret_thickness: 2.0,
             selection_y_offset: 1.5,
@@ -748,11 +752,22 @@ impl TextArea {
             let target_viewport_bottom = target_viewport_top + target_h;
 
             // Compute new scroll position if not visible
-            if !(target_viewport_top >= 0.0 && target_viewport_bottom <= viewport_height) {
-                let new_scroll_y = if target_viewport_top < 0.0 {
-                    target_y
+            // Scroll margin: trigger scroll when caret enters margin zone.
+            // Only apply margin if viewport is tall enough (at least 4x caret height).
+            let margin = if viewport_height > self.scroll_margin * 2.0 + target_h {
+                self.scroll_margin
+            } else {
+                0.0
+            };
+            if !(target_viewport_top >= margin
+                && target_viewport_bottom <= viewport_height - margin)
+            {
+                let new_scroll_y = if target_viewport_top < margin {
+                    // Caret above margin zone — scroll up to place caret at margin
+                    (target_y - margin).max(0.0)
                 } else {
-                    target_y + target_h - viewport_height
+                    // Caret below margin zone — scroll down to place caret at margin from bottom
+                    target_y + target_h + margin - viewport_height
                 };
                 let max_scroll_y = (content_height - viewport_height).max(0.0);
                 final_scroll_y = new_scroll_y.clamp(0.0, max_scroll_y);
@@ -1443,6 +1458,8 @@ impl Widget for TextArea {
         let metrics = cx.text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
         self.descent = metrics.descent;
+        // Scroll margin: 2 lines of context above/below caret
+        self.scroll_margin = (self.ascent + self.descent) * 2.0;
 
         // Text viewport width (inside padding)
         let max_width = constraints.max_width;
