@@ -24,9 +24,9 @@ use crate::core::widget_tree::NodeId;
 use crate::model::tooltip::TooltipPayload;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 
-const TOOLTIP_PADDING_X: f32 = 8.0;
-const TOOLTIP_PADDING_Y: f32 = 4.0;
-const TOOLTIP_BORDER_WIDTH: f32 = 1.0;
+pub(crate) const TOOLTIP_PADDING_X: f32 = 8.0;
+pub(crate) const TOOLTIP_PADDING_Y: f32 = 4.0;
+pub(crate) const TOOLTIP_BORDER_WIDTH: f32 = 1.0;
 
 pub struct TooltipSurface {
     id: WidgetInternalId,
@@ -58,6 +58,72 @@ impl TooltipSurface {
     /// INV-226-A3: Explicit content injection.
     pub fn set_content(&mut self, payload: TooltipPayload) {
         self.payload = Some(payload);
+    }
+
+    /// RFC-HAL-226A: Paint a tooltip overlay without requiring a widget instance.
+    /// Used by the framework tooltip manager to paint directly into the scene.
+    pub fn paint_standalone(cx: &mut PaintContext, anchor: Point, content: &TooltipPayload) {
+        let text = match content {
+            TooltipPayload::Text(s) => s.as_str(),
+        };
+
+        let font_size = cx.theme.typography.font_size;
+        let bg_color = cx.theme.colors.surfaces.level3;
+        let border_color = cx.theme.colors.borders.default;
+        let text_color = cx.theme.colors.typography.primary;
+
+        let run = cx.text_engine.shape(text, font_size);
+        let tooltip_width = run.width + TOOLTIP_PADDING_X * 2.0;
+        let tooltip_height = run.height + TOOLTIP_PADDING_Y * 2.0;
+
+        let tooltip_rect = RectF {
+            x: anchor.x,
+            y: anchor.y,
+            width: tooltip_width,
+            height: tooltip_height,
+        };
+
+        // Shadow
+        let s = &cx.theme.shadows;
+        cx.scene.push_shadow(
+            tooltip_rect,
+            0.0,
+            crate::core::paint::ShadowMode::Drop,
+            (0.0, s.tooltip_offset_y),
+            0.0,
+            s.tooltip_blur,
+            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, s.tooltip_alpha),
+            LAYER_OVERLAY,
+            None,
+        );
+
+        // Border
+        cx.scene.push_border_rect(
+            tooltip_rect,
+            border_color,
+            TOOLTIP_BORDER_WIDTH,
+            LAYER_OVERLAY,
+            None,
+        );
+
+        // Background + text
+        let text_x = tooltip_rect.x + TOOLTIP_PADDING_X;
+        let text_y = tooltip_rect.y + TOOLTIP_PADDING_Y;
+        cx.scene.push_text_with_backgrounds(
+            &run,
+            text_x,
+            text_y,
+            text_color,
+            vec![TextBackgroundSpan {
+                x_offset: -TOOLTIP_PADDING_X,
+                y_offset: -TOOLTIP_PADDING_Y,
+                width: tooltip_width,
+                height: tooltip_height,
+                color: bg_color,
+            }],
+            LAYER_OVERLAY + 1,
+            None,
+        );
     }
 }
 

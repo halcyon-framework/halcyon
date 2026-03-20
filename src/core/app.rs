@@ -1428,6 +1428,12 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
 /// RFC-HAL-078 Stage 3: Added active_layout_transitions for paint-time interpolation.
 /// RFC-HAL-145: Pre-computes interpolated rects under TransitionAuthority before paint.
 /// RFC-HAL-078 FIX: Candidate collection/binding now happens AFTER layout (inside this function).
+/// RFC-HAL-226A: Tooltip render state passed from the frame loop into paint_tree.
+pub(crate) struct TooltipRenderState {
+    pub anchor: crate::core::math::Point,
+    pub content: crate::model::tooltip::TooltipPayload,
+}
+
 pub fn build_scene(
     widget_tree: &mut WidgetTree,
     root: NodeId,
@@ -1444,6 +1450,7 @@ pub fn build_scene(
     signals: Option<&mut SignalStore>,
     active_drag: Option<&crate::core::drag_drop::DragSession>,
     tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_render: Option<&TooltipRenderState>,
 ) -> SceneGraph {
     // =========================================================================
     // RFC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
@@ -1627,6 +1634,7 @@ pub fn build_scene(
             scale_factor,
             active_drag,
             tooltip_triggers,
+            tooltip_render,
         )
     };
 
@@ -1700,6 +1708,7 @@ pub fn run_single_frame(
             None, // No signals in single-frame render
             None, // No active drag in single-frame render
             &mut tooltip_triggers,
+            None, // No tooltip in single-frame render
         )
     };
 
@@ -2139,6 +2148,7 @@ pub fn paint_tree(
     scale_factor: f32,
     active_drag: Option<&crate::core::drag_drop::DragSession>,
     tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_render: Option<&TooltipRenderState>,
 ) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
     let mut scene_builder = SceneBuilder::with_scale_factor(scale_factor);
 
@@ -2182,6 +2192,15 @@ pub fn paint_tree(
                     }
                 }
             }
+        }
+
+        // RFC-HAL-226A: Paint tooltip overlay from manager state.
+        if let Some(tooltip) = tooltip_render {
+            crate::widgets::tooltip_surface::TooltipSurface::paint_standalone(
+                &mut cx,
+                tooltip.anchor,
+                &tooltip.content,
+            );
         }
     }
 
@@ -3020,39 +3039,9 @@ pub fn run_ui_loop<F>(
         // Take pending focus reveal for post-layout scroll adjustment
         let pending_focus_reveal = event_router.take_pending_focus_reveal();
         let active_drag = interaction_domains.primary_state().drag_drop.session();
-        let mut tooltip_triggers = Vec::new();
-        let scene = build_scene(
-            &mut widget_tree,
-            active_root,
-            constraints,
-            &theme,
-            text_engine.as_mut(),
-            &icon_registry,
-            frame_time_ms,
-            frame_dt,
-            &mut transition_layer,
-            &mut active_layout_transitions,
-            pending_focus_reveal,
-            scale_factor,
-            Some(&mut app_root.context.signals),
-            active_drag,
-            &mut tooltip_triggers,
-        );
-
-        // RFC-HAL-226A: Update tooltip manager from this frame's triggers.
-        {
-            let triggers = std::mem::take(&mut tooltip_triggers);
-            *tooltip_manager.triggers_mut() = triggers;
-            tooltip_manager.update_from_pointer(
-                last_pointer_pos.x,
-                last_pointer_pos.y,
-                frame_time_ms,
-            );
-        }
-
-        // RFC-HAL-226A: Tick tooltip timer and drive TooltipSurface.
+        // RFC-HAL-226A: Tick tooltip timer BEFORE build_scene so paint can render the tooltip.
         tooltip_manager.tick(frame_dt, frame_time_ms);
-        if tooltip_manager.is_visible() {
+        let tooltip_render = if tooltip_manager.is_visible() {
             if let (Some(content), Some(trigger_rect)) = (
                 tooltip_manager.content().cloned(),
                 tooltip_manager.trigger_rect(),
@@ -3072,7 +3061,43 @@ pub fn run_ui_loop<F>(
                     crate::model::tooltip::TooltipPlacement::Auto,
                 );
                 tooltip_manager.set_anchor(anchor);
+                Some(TooltipRenderState { anchor, content })
+            } else {
+                None
             }
+        } else {
+            None
+        };
+
+        let mut tooltip_triggers = Vec::new();
+        let scene = build_scene(
+            &mut widget_tree,
+            active_root,
+            constraints,
+            &theme,
+            text_engine.as_mut(),
+            &icon_registry,
+            frame_time_ms,
+            frame_dt,
+            &mut transition_layer,
+            &mut active_layout_transitions,
+            pending_focus_reveal,
+            scale_factor,
+            Some(&mut app_root.context.signals),
+            active_drag,
+            &mut tooltip_triggers,
+            tooltip_render.as_ref(),
+        );
+
+        // RFC-HAL-226A: Update tooltip manager from this frame's triggers (for NEXT frame).
+        {
+            let triggers = std::mem::take(&mut tooltip_triggers);
+            *tooltip_manager.triggers_mut() = triggers;
+            tooltip_manager.update_from_pointer(
+                last_pointer_pos.x,
+                last_pointer_pos.y,
+                frame_time_ms,
+            );
         }
 
         // RFC-HAL-226A: Request continuous frames while tooltip timer is running
@@ -5581,6 +5606,7 @@ impl App {
                                     Some(&mut app_root.context.signals),
                                     active_drag,
                                     &mut tooltip_triggers,
+                                    None, // No tooltip in App::run path
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
 

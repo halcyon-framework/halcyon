@@ -3200,6 +3200,7 @@ mod tests {
             1.0,
             None,
             &mut Vec::new(),
+            None,
         );
 
         // Should have at least 1 clip node for the scroll container
@@ -3261,6 +3262,7 @@ mod tests {
             1.0,
             None,
             &mut Vec::new(),
+            None,
         );
 
         // Should have at least 1 clip node for the overflow=Clip container
@@ -3335,6 +3337,7 @@ mod tests {
             1.0,
             None,
             &mut Vec::new(),
+            None,
         );
 
         // Should have at least 2 clip nodes (outer and inner scroll containers)
@@ -3406,6 +3409,7 @@ mod tests {
             1.0,
             None,
             &mut Vec::new(),
+            None,
         );
 
         // The condition (overflow==Clip OR layout_scroll_offset.is_some()) should

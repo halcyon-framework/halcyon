@@ -2,21 +2,22 @@
 // RFC-HAL-018: Uses App + Screen pattern
 //
 // Demonstrates:
-// - Hover-based tooltip with framework-managed delay (500ms)
+// - Hover-based tooltips with framework-managed delay (500ms)
 // - Instant dismiss on pointer leave
 // - Reshow shortcut (quick hover across adjacent controls)
-// - Underlying UI remains interactive (Space increments counter through tooltip)
-// - Tooltip never captures input or focus
-// - Manual T-key toggle still works for testing
+// - Dismiss on click and Escape
+// - Auto-placement (below by default)
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
-use halcyon::core::math::Point;
-use halcyon::core::widget::Widget;
+use halcyon::core::event::{Event, EventPhase};
+use halcyon::core::layout::{Constraints, LayoutResult};
+use halcyon::core::math::{RectF, Size};
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use halcyon::core::widget_tree::NodeId;
 use halcyon::model::tooltip::TooltipPayload;
 use halcyon::prelude::*;
+use halcyon::utils::id::WidgetInternalId;
 use halcyon::widgets::divider::Divider;
-use halcyon::widgets::tooltip_surface::TooltipSurface;
 
 fn main() {
     tracing_subscriber::fmt()
@@ -24,21 +25,77 @@ fn main() {
         .init();
 
     println!("=== Tooltip Demo (RFC-HAL-226A) ===");
-    println!("Hover over buttons to see tooltips");
-    println!("T     — toggle manual tooltip");
-    println!("Space — increment counter");
-    println!("Escape to exit");
+    println!("Hover over labels to see tooltips");
+    println!("Click or press Escape to dismiss");
     println!("===================================\n");
 
-    let app = App::new(AppConfig::new("Tooltip Demo").with_size(500.0, 300.0));
+    let app = App::new(AppConfig::new("Tooltip Demo (RFC-HAL-226A)").with_size(500.0, 300.0));
     app.run(TooltipDemoScreen::new());
+}
+
+/// A label that registers a tooltip trigger during paint.
+struct TooltipLabel {
+    id: WidgetInternalId,
+    text: String,
+    tooltip_text: String,
+}
+
+impl TooltipLabel {
+    fn new(text: &str, tooltip_text: &str) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            text: text.to_string(),
+            tooltip_text: tooltip_text.to_string(),
+        }
+    }
+}
+
+impl Widget for TooltipLabel {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let font_size = cx.theme.typography.font_size;
+        let run = cx.text_engine.shape(&self.text, font_size);
+        let w = run.width.min(constraints.max_width);
+        let h = run.height.min(constraints.max_height);
+        LayoutResult::fit(Size::new(w, h))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let font_size = cx.theme.typography.font_size;
+        let run = cx.text_engine.shape(&self.text, font_size);
+        let y = rect.y + (rect.height - run.height) / 2.0;
+        cx.text_engine.draw(
+            &run,
+            rect.x,
+            y,
+            cx.theme.colors.typography.primary,
+            cx.scene,
+        );
+
+        // Register tooltip trigger for this label's bounds
+        cx.register_tooltip(rect, TooltipPayload::Text(self.tooltip_text.clone()));
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        false
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
 }
 
 struct TooltipDemoScreen {
     needs_rebuild: bool,
     placeholder: Label,
-    tooltip_visible: bool,
-    counter: u32,
 }
 
 impl TooltipDemoScreen {
@@ -46,8 +103,6 @@ impl TooltipDemoScreen {
         Self {
             needs_rebuild: true,
             placeholder: Label::new(""),
-            tooltip_visible: false,
-            counter: 0,
         }
     }
 }
@@ -71,68 +126,59 @@ impl Screen for TooltipDemoScreen {
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 4);
 
-        // Status labels
-        let visible_label = if self.tooltip_visible {
-            "Manual tooltip: VISIBLE"
-        } else {
-            "Manual tooltip: HIDDEN"
-        };
-        cx.tree
-            .add_child(root, Box::new(Label::new(visible_label)), None, 5);
+        // Labels with tooltips
+        cx.tree.add_child(
+            root,
+            Box::new(TooltipLabel::new(
+                "Hover me for tooltip #1",
+                "This is the first tooltip — appears after 500ms delay",
+            )),
+            None,
+            5,
+        );
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 6);
 
-        let counter_label = format!("Counter: {} (press Space to increment)", self.counter);
-        cx.tree
-            .add_child(root, Box::new(Label::new(&counter_label)), None, 7);
+        cx.tree.add_child(
+            root,
+            Box::new(TooltipLabel::new(
+                "Hover me for tooltip #2",
+                "Second tooltip — move quickly from #1 for instant reshow",
+            )),
+            None,
+            7,
+        );
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 8);
 
         cx.tree.add_child(
             root,
-            Box::new(Label::new(
-                "T = toggle manual tooltip, Space = increment, Escape = exit",
+            Box::new(TooltipLabel::new(
+                "Hover me for tooltip #3",
+                "Third tooltip — click anywhere or press Escape to dismiss",
             )),
             None,
             9,
         );
+        cx.tree
+            .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 10);
 
-        // Manual tooltip surface — overlay-only, zero layout footprint
-        let mut tooltip = TooltipSurface::new();
-        tooltip.set_visible(self.tooltip_visible);
-        tooltip.set_anchor(Point::new(50.0, 140.0));
-        tooltip.set_content(TooltipPayload::Text(
-            "This is a manual tooltip — toggled with T key".to_string(),
-        ));
-        cx.tree.add_child(root, Box::new(tooltip), None, 10);
+        cx.tree.add_child(
+            root,
+            Box::new(Label::new("(Regular label — no tooltip)")),
+            None,
+            11,
+        );
 
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        match event {
-            FusedInputEvent::KeyDown {
-                key_code: KeyCode::Escape,
-                ..
-            } => {
-                cx.request_exit();
-                true
-            }
-            FusedInputEvent::TextInput { text, .. } if text == "t" || text == "T" => {
-                self.tooltip_visible = !self.tooltip_visible;
-                self.needs_rebuild = true;
-                true
-            }
-            FusedInputEvent::KeyDown {
-                key_code: KeyCode::Space,
-                ..
-            } => {
-                self.counter += 1;
-                self.needs_rebuild = true;
-                true
-            }
-            _ => false,
-        }
+    fn handle_input(
+        &mut self,
+        _event: &halcyon::core::event::FusedInputEvent,
+        _cx: &mut ScreenContext<'_>,
+    ) -> bool {
+        false
     }
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
