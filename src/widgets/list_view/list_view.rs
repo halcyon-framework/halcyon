@@ -1251,8 +1251,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
-        let base_x = (rect.x + root_inset).floor();
         let sf = cx.scene.scale_factor();
+        let base_x = snap_to_physical(rect.x + root_inset, sf);
 
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let all_header_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
@@ -1739,8 +1739,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
-        let base_x = (rect.x + root_inset).floor();
         let sf = cx.scene.scale_factor();
+        let base_x = snap_to_physical(rect.x + root_inset, sf);
 
         // =====================================================================
         // INV-SEP-Z-PRIORITY: Phase 3 - Hovered/Active separators (above border)

@@ -85,6 +85,9 @@ pub(crate) struct TreeViewCore {
     /// Set by TreeViewBody on first event dispatch. Used by TreeView to mark
     /// Body dirty when column widths change (Body must re-resolve geometry).
     pub(crate) body_widget_id: Option<TreeWidgetId>,
+    /// Requested scroll Y for focus reveal after keyboard navigation.
+    /// Set by TreeView::handle_keyboard, consumed by TreeViewBody::take_requested_scroll_y.
+    pub(super) requested_scroll_y: Option<f32>,
 }
 
 // =============================================================================
@@ -418,17 +421,18 @@ impl Widget for TreeViewBody {
 
         let first_sorted = self.first_sorted;
 
-        // INV-TV-PAINT-CONTENT-COORDS: Canonical Y for every per-row primitive.
-        // All passes use this — no per-pass drift, no visible-index-only variant.
-        let row_y_abs = |vi: usize| -> f32 { rect.y + (first_sorted + vi) as f32 * row_height };
-
         // INV-CLIP-EDGE-ON-SEPARATOR: Canonical base_x for separator + clip alignment.
         // ScrollArea positions body at root_inset within the viewport, so
         // rect.x = TreeView.x + root_inset. Header uses TreeView.x directly.
         // Subtract root_inset to get header-aligned coordinate origin.
         let root_inset = cx.theme.geometry.root_inset;
-        let base_x = rect.x - root_inset;
         let sf = cx.scene.scale_factor();
+        let base_x = snap_to_physical(rect.x - root_inset, sf);
+        let snapped_y = snap_to_physical(rect.y, sf);
+
+        // INV-TV-PAINT-CONTENT-COORDS: Canonical Y for every per-row primitive.
+        // All passes use this — no per-pass drift, no visible-index-only variant.
+        let row_y_abs = |vi: usize| -> f32 { snapped_y + (first_sorted + vi) as f32 * row_height };
 
         // Precompute column slot lookups — deterministic, no per-row iteration dependence.
         let tree_slot =
@@ -442,7 +446,7 @@ impl Widget for TreeViewBody {
             let is_focused = core.selection.is_focused(vr.node_id);
             if is_selected || is_focused {
                 let row_y = row_y_abs(i);
-                let row_rect = RectF::new(rect.x, row_y, row_bg_width, row_height);
+                let row_rect = RectF::new(base_x + root_inset, row_y, row_bg_width, row_height);
                 if is_selected {
                     let sel_color = if core.focused {
                         list_colors.row_selected
@@ -466,7 +470,7 @@ impl Widget for TreeViewBody {
 
         // --- Guide lines (clipped to tree column) ---
         if let Some(ts) = tree_slot {
-            let tree_col_x = rect.x + ts.x;
+            let tree_col_x = base_x + root_inset + ts.x;
 
             let row_projections: Vec<_> = self
                 .visible_rows
@@ -510,7 +514,6 @@ impl Widget for TreeViewBody {
                 TREE_INDENT_STEP,
                 GUIDE_LINE_WIDTH,
                 rect.y,
-                sf,
             );
             // Guide mesh at LAYER_CONTENT - 1: above background, below disclosure
             // toggles and icons (LAYER_CONTENT). Toggles must render above guides.
@@ -541,7 +544,7 @@ impl Widget for TreeViewBody {
             self.paint_query_count.set(self.paint_query_count.get() + 4);
 
             for slot in &slots {
-                let cell_x = rect.x + slot.x;
+                let cell_x = base_x + root_inset + slot.x;
                 // INV-CLIP-EDGE-ON-SEPARATOR: Clip right edge matches separator X.
                 let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
                 let cell_clip_w = (col_sep_x - cell_x).max(0.0);
@@ -938,6 +941,10 @@ impl Widget for TreeViewBody {
     ///
     /// Positions are in content-local coordinates (all scrollable in TreeView).
     /// Called by app.rs Phase 5 (separator_hit_bands sync).
+    fn take_requested_scroll_y(&mut self) -> Option<f32> {
+        self.core.borrow_mut().requested_scroll_y.take()
+    }
+
     fn separator_hit_bands(&self) -> Option<Vec<f32>> {
         let core = self.core.borrow();
         let layout = core.hts.try_column_layout()?;

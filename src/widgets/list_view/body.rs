@@ -231,8 +231,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
-        let base_x = rect.x.floor();
         let sf = cx.scene.scale_factor();
+        let base_x = snap_to_physical(rect.x, sf);
 
         // =====================================================================
         // Pass 1: Row backgrounds and focus outlines (full width, no domain clip)

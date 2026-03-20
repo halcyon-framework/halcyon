@@ -24,7 +24,8 @@ use crate::core::event::{
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::ordered_selection::{
-    OrderedSelectionAction, OrderedSelectionState, SelectionMode, reduce_ordered_selection,
+    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode,
+    reduce_ordered_selection,
 };
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
@@ -164,6 +165,7 @@ impl TreeView {
                 horizontal_scroll_link: Some(link),
                 focused: false,
                 body_widget_id: None,
+                requested_scroll_y: None,
             })),
             header_height: 24.0,
             footer_height: 0.0,
@@ -695,6 +697,28 @@ impl TreeView {
         let mut core = self.core.borrow_mut();
         let core_ref = &mut *core;
         reduce_ordered_selection(&mut core_ref.selection, action, &core_ref.hts);
+
+        // Compute scroll target to reveal focused row.
+        if let Some(focus_id) = core_ref.selection.focus_key {
+            let rh = core_ref.hts.row_height();
+            if rh > 0.0 {
+                if let Some(sorted_index) = core_ref.hts.index_of(focus_id) {
+                    let row_top = sorted_index as f32 * rh;
+                    let row_bottom = row_top + rh;
+                    let scroll_y = core_ref.hts.scroll_offset();
+                    let viewport_h = core_ref.hts.viewport_height();
+
+                    if row_top < scroll_y {
+                        // Row above viewport: scroll up to top-align
+                        core_ref.requested_scroll_y = Some(row_top);
+                    } else if row_bottom > scroll_y + viewport_h {
+                        // Row below viewport: scroll down to bottom-align
+                        core_ref.requested_scroll_y = Some(row_bottom - viewport_h);
+                    }
+                }
+            }
+        }
+
         drop(core);
         cx.invalidate_layout();
         true
@@ -794,14 +818,15 @@ impl Widget for TreeView {
         // Clip header content (matches ListView header clip).
         cx.scene.begin_clip(header_rect, None);
         let sf = cx.scene.scale_factor();
+        let snapped_x = snap_to_physical(rect.x, sf);
 
         let slot_count = slots.len();
         for (i, (slot, title)) in slots.iter().zip(titles.iter()).enumerate() {
             // Scroll-domain-aware X: subtract scroll_x for scrollable columns.
             let visual_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
-                rect.x + slot.x - scroll_x
+                snapped_x + slot.x - scroll_x
             } else {
-                rect.x + slot.x
+                snapped_x + slot.x
             };
 
             // Per-slot separator X (same formula used for separator paint below).

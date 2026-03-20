@@ -103,6 +103,7 @@ impl Widget for TreeViewFooter {
         let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
         let inter_column_slots = &slots[..slots.len().saturating_sub(1)];
         let sf = cx.scene.scale_factor();
+        let snapped_x = snap_to_physical(rect.x, sf);
 
         // ---- Normal separators ----
         for slot in inter_column_slots {
@@ -112,9 +113,9 @@ impl Widget for TreeViewFooter {
                 continue;
             }
             let visual_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
-                rect.x + slot.x - scroll_x
+                snapped_x + slot.x - scroll_x
             } else {
-                rect.x + slot.x
+                snapped_x + slot.x
             };
             let sep_x = snap_to_physical(visual_x + slot.width - 1.0, sf);
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
@@ -139,9 +140,9 @@ impl Widget for TreeViewFooter {
                 continue;
             }
             let visual_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
-                rect.x + slot.x - scroll_x
+                snapped_x + slot.x - scroll_x
             } else {
-                rect.x + slot.x
+                snapped_x + slot.x
             };
             let sep_x = snap_to_physical(visual_x + slot.width - 1.0, sf);
             let (sep_w, sep_color) = if is_active {

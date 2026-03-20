@@ -294,6 +294,11 @@ impl HierarchicalTabularSubstrate {
         self.revision_counter += 1;
     }
 
+    /// Query viewport height.
+    pub fn viewport_height(&self) -> f32 {
+        self.viewport_height
+    }
+
     /// Set viewport height (required for virtualization).
     pub fn set_viewport_height(&mut self, height: f32) {
         self.viewport_height = height;
