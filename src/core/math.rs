@@ -176,6 +176,13 @@ impl RectF {
     }
 }
 
+/// Snap a logical coordinate to the nearest physical pixel boundary.
+/// At 1x: round to integer. At 2x: round to nearest 0.5. At 1.5x: round to nearest 0.667.
+#[inline]
+pub fn snap_to_physical(v: f32, scale_factor: f32) -> f32 {
+    (v * scale_factor).round() / scale_factor
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

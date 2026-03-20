@@ -28,7 +28,7 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::ordered_selection::{
     OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection,
 };
@@ -52,12 +52,6 @@ pub(super) const TREE_CONTROL_WIDTH: f32 = 16.0;
 
 /// Width of guide lines (pixels).
 const GUIDE_LINE_WIDTH: f32 = 1.0;
-
-/// Pixel-snap for 1px stroke rects/lines (centers on half-pixel).
-#[inline]
-fn snap_half(v: f32) -> f32 {
-    v.floor() + 0.5
-}
 
 // =============================================================================
 // Shared state between TreeView (composite) and TreeViewBody (content widget).
@@ -434,6 +428,7 @@ impl Widget for TreeViewBody {
         // Subtract root_inset to get header-aligned coordinate origin.
         let root_inset = cx.theme.geometry.root_inset;
         let base_x = rect.x - root_inset;
+        let sf = cx.scene.scale_factor();
 
         // Precompute column slot lookups — deterministic, no per-row iteration dependence.
         let tree_slot =
@@ -495,7 +490,7 @@ impl Widget for TreeViewBody {
             // separator X used by the separator paint pass (base_x + slot.x + slot.width - 1.0).
             let content_top = row_y_abs(0);
             let content_h = self.visible_rows.len() as f32 * row_height;
-            let tree_col_sep_x = (base_x + ts.x + ts.width - 1.0).round();
+            let tree_col_sep_x = snap_to_physical(base_x + ts.x + ts.width - 1.0, sf);
             let tree_clip_w = (tree_col_sep_x - tree_col_x).max(0.0);
             let clip = RectF::new(tree_col_x, content_top, tree_clip_w, content_h);
             cx.scene.begin_clip(clip, None);
@@ -515,10 +510,8 @@ impl Widget for TreeViewBody {
                 TREE_INDENT_STEP,
                 GUIDE_LINE_WIDTH,
                 rect.y,
-            )
-            .into_iter()
-            .map(|r| RectF::new(snap_half(r.x), r.y, r.width, r.height))
-            .collect();
+                sf,
+            );
             // Guide mesh at LAYER_CONTENT - 1: above background, below disclosure
             // toggles and icons (LAYER_CONTENT). Toggles must render above guides.
             cx.scene
@@ -550,7 +543,7 @@ impl Widget for TreeViewBody {
             for slot in &slots {
                 let cell_x = rect.x + slot.x;
                 // INV-CLIP-EDGE-ON-SEPARATOR: Clip right edge matches separator X.
-                let col_sep_x = (base_x + slot.x + slot.width - 1.0).round();
+                let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
                 let cell_clip_w = (col_sep_x - cell_x).max(0.0);
                 let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
                 cx.scene.begin_clip(cell_rect, None);
@@ -652,7 +645,8 @@ impl Widget for TreeViewBody {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = (base_x + slot.x - scroll_x + slot.width - 1.0).round() + scroll_x;
+                let sep_x =
+                    snap_to_physical(base_x + slot.x - scroll_x + slot.width - 1.0, sf) + scroll_x;
                 let sep_rect = RectF::new(sep_x, rect.y + scroll_y, 1.0, rect.height);
                 cx.scene.push_rect(
                     sep_rect,
@@ -669,7 +663,8 @@ impl Widget for TreeViewBody {
                 if !is_active && !is_hovered {
                     continue;
                 }
-                let sep_x = (base_x + slot.x - scroll_x + slot.width - 1.0).round() + scroll_x;
+                let sep_x =
+                    snap_to_physical(base_x + slot.x - scroll_x + slot.width - 1.0, sf) + scroll_x;
                 let (sep_w, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
                 } else {

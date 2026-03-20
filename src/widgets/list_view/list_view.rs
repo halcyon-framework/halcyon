@@ -24,7 +24,7 @@ use std::rc::Rc;
 use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::LAYER_OVERLAY;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -1252,6 +1252,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
         let base_x = (rect.x + root_inset).floor();
+        let sf = cx.scene.scale_factor();
 
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let all_header_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
@@ -1359,9 +1360,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 }
                 let sep_x = if let Some(offsets) = drag_visual_offsets {
                     let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
-                    (base_x + visual_x + slot.width - 1.0 - scroll_x).round()
+                    snap_to_physical(base_x + visual_x + slot.width - 1.0 - scroll_x, sf)
                 } else {
-                    (base_x + slot.x + slot.width - 1.0 - scroll_x).round()
+                    snap_to_physical(base_x + slot.x + slot.width - 1.0 - scroll_x, sf)
                 };
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
                 cx.scene
@@ -1452,9 +1453,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 }
                 let sep_x = if let Some(offsets) = drag_visual_offsets {
                     let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
-                    (base_x + visual_x + slot.width - 1.0).round()
+                    snap_to_physical(base_x + visual_x + slot.width - 1.0, sf)
                 } else {
-                    (base_x + slot.x + slot.width - 1.0).round()
+                    snap_to_physical(base_x + slot.x + slot.width - 1.0, sf)
                 };
                 let is_boundary = boundary_left_column_id == Some(slot.column_id)
                     || boundary_right_column_id == Some(slot.column_id);
@@ -1739,6 +1740,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
         let base_x = (rect.x + root_inset).floor();
+        let sf = cx.scene.scale_factor();
 
         // =====================================================================
         // INV-SEP-Z-PRIORITY: Phase 3 - Hovered/Active separators (above border)
@@ -1766,9 +1768,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     return;
                 }
                 let sep_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
-                    (base_x + slot.x + slot.width - 1.0).round()
+                    snap_to_physical(base_x + slot.x + slot.width - 1.0, sf)
                 } else {
-                    (base_x + slot.x + slot.width - 1.0 - scroll_x).round()
+                    snap_to_physical(base_x + slot.x + slot.width - 1.0 - scroll_x, sf)
                 };
                 let (sep_width, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)

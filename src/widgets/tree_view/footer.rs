@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -102,6 +102,7 @@ impl Widget for TreeViewFooter {
 
         let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
         let inter_column_slots = &slots[..slots.len().saturating_sub(1)];
+        let sf = cx.scene.scale_factor();
 
         // ---- Normal separators ----
         for slot in inter_column_slots {
@@ -115,7 +116,7 @@ impl Widget for TreeViewFooter {
             } else {
                 rect.x + slot.x
             };
-            let sep_x = (visual_x + slot.width - 1.0).round();
+            let sep_x = snap_to_physical(visual_x + slot.width - 1.0, sf);
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
             cx.scene
                 .push_rect(sep_rect, theme.colors.borders.default, LAYER_CONTENT, None);
@@ -142,7 +143,7 @@ impl Widget for TreeViewFooter {
             } else {
                 rect.x + slot.x
             };
-            let sep_x = (visual_x + slot.width - 1.0).round();
+            let sep_x = snap_to_physical(visual_x + slot.width - 1.0, sf);
             let (sep_w, sep_color) = if is_active {
                 (2.0, theme.colors.borders.focus)
             } else {

@@ -22,7 +22,7 @@ use crate::core::event::{
     CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind,
 };
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::ordered_selection::{
     OrderedSelectionAction, OrderedSelectionState, SelectionMode, reduce_ordered_selection,
 };
@@ -793,6 +793,7 @@ impl Widget for TreeView {
 
         // Clip header content (matches ListView header clip).
         cx.scene.begin_clip(header_rect, None);
+        let sf = cx.scene.scale_factor();
 
         let slot_count = slots.len();
         for (i, (slot, title)) in slots.iter().zip(titles.iter()).enumerate() {
@@ -804,7 +805,7 @@ impl Widget for TreeView {
             };
 
             // Per-slot separator X (same formula used for separator paint below).
-            let sep_x = (visual_x + slot.width - 1.0).round();
+            let sep_x = snap_to_physical(visual_x + slot.width - 1.0, sf);
 
             // Per-slot clip: constrain title text to column boundary.
             // Clip right edge = separator X, ensuring consistent rounding.

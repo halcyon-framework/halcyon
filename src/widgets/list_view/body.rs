@@ -23,7 +23,7 @@ use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -232,6 +232,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
         let base_x = rect.x.floor();
+        let sf = cx.scene.scale_factor();
 
         // =====================================================================
         // Pass 1: Row backgrounds and focus outlines (full width, no domain clip)
@@ -485,7 +486,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .as_ref()
                     .and_then(|o| o.get(&slot.column_id).copied())
                     .unwrap_or(slot.x);
-                let sep_x = (base_x + visual_x + slot.width - 1.0).round();
+                let sep_x = snap_to_physical(base_x + visual_x + slot.width - 1.0, sf);
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
                 cx.scene
                     .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -507,7 +508,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .as_ref()
                     .and_then(|o| o.get(&slot.column_id).copied())
                     .unwrap_or(slot.x);
-                let sep_x = (base_x + visual_x + slot.width - 1.0).round();
+                let sep_x = snap_to_physical(base_x + visual_x + slot.width - 1.0, sf);
                 let (sep_width, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
                 } else {
@@ -538,7 +539,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .as_ref()
                 .and_then(|o| o.get(&slot.column_id).copied())
                 .unwrap_or(slot.x);
-            let sep_x = (base_x + visual_x + slot.width - 1.0 + scroll_x).round();
+            let sep_x = snap_to_physical(base_x + visual_x + slot.width - 1.0 + scroll_x, sf);
             let is_boundary = boundary_left_column_id == Some(slot.column_id)
                 || boundary_right_column_id == Some(slot.column_id);
             let sep_color = if is_boundary {
@@ -566,7 +567,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .as_ref()
                 .and_then(|o| o.get(&slot.column_id).copied())
                 .unwrap_or(slot.x);
-            let sep_x = (base_x + visual_x + slot.width - 1.0 + scroll_x).round();
+            let sep_x = snap_to_physical(base_x + visual_x + slot.width - 1.0 + scroll_x, sf);
             let (sep_width, sep_color) = if is_active {
                 (2.0, cx.theme.colors.borders.focus)
             } else {

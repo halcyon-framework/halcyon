@@ -19,7 +19,7 @@ use std::cell::Cell;
 use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::utils::id::WidgetInternalId;
@@ -132,8 +132,9 @@ impl Widget for DisclosureToggle {
         let box_size = if raw as i32 % 2 == 0 { raw - 1.0 } else { raw };
 
         // Center box in widget rect, snap to integer grid for crisp 1px borders.
-        let bx = (rect.x + (rect.width - box_size) * 0.5).floor();
-        let by = (rect.y + (rect.height - box_size) * 0.5).floor();
+        let sf = cx.scene.scale_factor();
+        let bx = snap_to_physical(rect.x + (rect.width - box_size) * 0.5, sf);
+        let by = snap_to_physical(rect.y + (rect.height - box_size) * 0.5, sf);
 
         // --- Micro-rounded background fill (guide mask) ---
         // Cross-shape: center horizontal band + left/right strips, omitting 4 corner pixels.
