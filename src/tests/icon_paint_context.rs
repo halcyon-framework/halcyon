@@ -244,6 +244,7 @@ fn test_paint_context_has_icon_registry() {
     let timeline = crate::core::animation::Timeline::new();
     let interpolated_rects: HashMap<_, _> = HashMap::new();
     let mut overlay_regions = Vec::new();
+    let mut tooltip_triggers = Vec::new();
 
     let cx = PaintContext::new(
         &tree,
@@ -255,6 +256,7 @@ fn test_paint_context_has_icon_registry() {
         &timeline,
         &interpolated_rects,
         &mut overlay_regions,
+        &mut tooltip_triggers,
     );
 
     assert!(
@@ -273,6 +275,7 @@ fn test_push_icon_through_paint_context() {
     let timeline = crate::core::animation::Timeline::new();
     let interpolated_rects: HashMap<_, _> = HashMap::new();
     let mut overlay_regions = Vec::new();
+    let mut tooltip_triggers = Vec::new();
 
     let mut cx = PaintContext::new(
         &tree,
@@ -284,6 +287,7 @@ fn test_push_icon_through_paint_context() {
         &timeline,
         &interpolated_rects,
         &mut overlay_regions,
+        &mut tooltip_triggers,
     );
 
     // Push folder icon through the PaintContext scene sink
@@ -308,6 +312,7 @@ fn test_all_builtins_accessible() {
     let timeline = crate::core::animation::Timeline::new();
     let interpolated_rects: HashMap<_, _> = HashMap::new();
     let mut overlay_regions = Vec::new();
+    let mut tooltip_triggers = Vec::new();
 
     let cx = PaintContext::new(
         &tree,
@@ -319,6 +324,7 @@ fn test_all_builtins_accessible() {
         &timeline,
         &interpolated_rects,
         &mut overlay_regions,
+        &mut tooltip_triggers,
     );
 
     let all_ids = [

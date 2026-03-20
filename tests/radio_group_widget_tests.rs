@@ -203,6 +203,7 @@ fn paint_uses_shared_state() {
         &timeline,
         &interpolated_rects,
         &mut overlay_hit_regions,
+        &mut tooltip_triggers,
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
@@ -247,6 +248,7 @@ fn paint_does_not_mutate_state() {
         &timeline,
         &interpolated_rects,
         &mut overlay_hit_regions,
+        &mut tooltip_triggers,
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
@@ -284,6 +286,7 @@ fn paint_does_not_mutate_members() {
         &timeline,
         &interpolated_rects,
         &mut overlay_hit_regions,
+        &mut tooltip_triggers,
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 

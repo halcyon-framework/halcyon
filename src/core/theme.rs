@@ -1522,6 +1522,26 @@ pub struct ShadowSpec {
     pub tooltip_alpha: f32,
 }
 
+/// RFC-HAL-226A: Tooltip timing and gap configuration.
+#[derive(Debug, Clone, Copy)]
+pub struct TooltipSpec {
+    pub show_delay_ms: u32,
+    pub hide_delay_ms: u32,
+    pub reshow_window_ms: u32,
+    pub gap: f32,
+}
+
+impl Default for TooltipSpec {
+    fn default() -> Self {
+        Self {
+            show_delay_ms: 500,
+            hide_delay_ms: 0,
+            reshow_window_ms: 100,
+            gap: 4.0,
+        }
+    }
+}
+
 impl Default for ShadowSpec {
     fn default() -> Self {
         Self {
@@ -1637,6 +1657,8 @@ pub struct Theme {
     pub shadows: ShadowSpec,
     /// RFC-R-015-v2: Focus ring parameters
     pub focus_ring: FocusRingSpec,
+    /// RFC-HAL-226A: Tooltip timing and gap
+    pub tooltip: TooltipSpec,
     /// Track whether this is a dark theme (for toggle logic)
     is_dark: bool,
 }
@@ -1665,6 +1687,7 @@ impl Theme {
             list_geom: ListGeometrySpec::for_density(density),
             shadows: ShadowSpec::default(),
             focus_ring: FocusRingSpec::default(),
+            tooltip: TooltipSpec::default(),
             is_dark: true,
         }
     }
@@ -1695,6 +1718,7 @@ impl Theme {
                 capture_color: Color::from_hex(0xE8700A),
                 ..FocusRingSpec::default()
             },
+            tooltip: TooltipSpec::default(),
             is_dark: false,
         }
     }

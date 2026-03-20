@@ -302,6 +302,7 @@ fn paint_emits_nothing() {
     let interpolated_rects: std::collections::HashMap<halcyon::utils::id::TreeWidgetId, RectF> =
         std::collections::HashMap::new();
     let mut overlay_hit_regions = Vec::new();
+    let mut tooltip_triggers = Vec::new();
     let icon_registry = halcyon::core::icons::builtin_registry();
     let mut paint_cx = PaintContext::new(
         &tree,
@@ -313,6 +314,7 @@ fn paint_emits_nothing() {
         &timeline,
         &interpolated_rects,
         &mut overlay_hit_regions,
+        &mut tooltip_triggers,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 60.0);
     group.paint(&mut paint_cx, rect, &[]);

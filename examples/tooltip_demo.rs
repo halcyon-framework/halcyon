@@ -1,12 +1,13 @@
-// RFC-HAL-226: Tooltip Demo
+// RFC-HAL-226A: Tooltip Demo
 // RFC-HAL-018: Uses App + Screen pattern
 //
 // Demonstrates:
-// - Explicit show / hide (T key toggles)
-// - Explicit anchor (fixed position below label)
+// - Hover-based tooltip with framework-managed delay (500ms)
+// - Instant dismiss on pointer leave
+// - Reshow shortcut (quick hover across adjacent controls)
 // - Underlying UI remains interactive (Space increments counter through tooltip)
 // - Tooltip never captures input or focus
-// - No timing behavior exists anywhere in tooltip code
+// - Manual T-key toggle still works for testing
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
@@ -22,11 +23,12 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== Tooltip Demo (RFC-HAL-226) ===");
-    println!("T     — toggle tooltip visibility");
-    println!("Space — increment counter (works through tooltip)");
+    println!("=== Tooltip Demo (RFC-HAL-226A) ===");
+    println!("Hover over buttons to see tooltips");
+    println!("T     — toggle manual tooltip");
+    println!("Space — increment counter");
     println!("Escape to exit");
-    println!("==================================\n");
+    println!("===================================\n");
 
     let app = App::new(AppConfig::new("Tooltip Demo").with_size(500.0, 300.0));
     app.run(TooltipDemoScreen::new());
@@ -58,7 +60,7 @@ impl Screen for TooltipDemoScreen {
             .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
         cx.tree.add_child(
             root,
-            Box::new(Label::new("Tooltip Demo (RFC-HAL-226)")),
+            Box::new(Label::new("Tooltip Demo (RFC-HAL-226A)")),
             None,
             1,
         );
@@ -71,9 +73,9 @@ impl Screen for TooltipDemoScreen {
 
         // Status labels
         let visible_label = if self.tooltip_visible {
-            "Tooltip: VISIBLE"
+            "Manual tooltip: VISIBLE"
         } else {
-            "Tooltip: HIDDEN"
+            "Manual tooltip: HIDDEN"
         };
         cx.tree
             .add_child(root, Box::new(Label::new(visible_label)), None, 5);
@@ -89,18 +91,18 @@ impl Screen for TooltipDemoScreen {
         cx.tree.add_child(
             root,
             Box::new(Label::new(
-                "T = toggle tooltip, Space = increment, Escape = exit",
+                "T = toggle manual tooltip, Space = increment, Escape = exit",
             )),
             None,
             9,
         );
 
-        // Tooltip surface — overlay-only, zero layout footprint
+        // Manual tooltip surface — overlay-only, zero layout footprint
         let mut tooltip = TooltipSurface::new();
         tooltip.set_visible(self.tooltip_visible);
         tooltip.set_anchor(Point::new(50.0, 140.0));
         tooltip.set_content(TooltipPayload::Text(
-            "This is a tooltip — purely informational".to_string(),
+            "This is a manual tooltip — toggled with T key".to_string(),
         ));
         cx.tree.add_child(root, Box::new(tooltip), None, 10);
 
@@ -118,12 +120,6 @@ impl Screen for TooltipDemoScreen {
             }
             FusedInputEvent::TextInput { text, .. } if text == "t" || text == "T" => {
                 self.tooltip_visible = !self.tooltip_visible;
-                let state = if self.tooltip_visible {
-                    "VISIBLE"
-                } else {
-                    "HIDDEN"
-                };
-                println!("Tooltip: {}", state);
                 self.needs_rebuild = true;
                 true
             }
@@ -132,7 +128,6 @@ impl Screen for TooltipDemoScreen {
                 ..
             } => {
                 self.counter += 1;
-                println!("Counter: {}", self.counter);
                 self.needs_rebuild = true;
                 true
             }

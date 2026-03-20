@@ -530,6 +530,7 @@ fn test_authority_lookup_in_paint() {
     let timeline = crate::core::animation::Timeline::new();
     let interpolated_rects: HashMap<_, _> = HashMap::new();
     let mut overlay_regions = Vec::new();
+    let mut tooltip_triggers = Vec::new();
     let icon_registry = crate::core::icons::builtin_registry();
     let mut cx = PaintContext::new(
         &tree,
@@ -541,6 +542,7 @@ fn test_authority_lookup_in_paint() {
         &timeline,
         &interpolated_rects,
         &mut overlay_regions,
+        &mut tooltip_triggers,
     );
     cx.set_current_node(footer_id);
 
@@ -714,6 +716,7 @@ fn test_full_phase_sequence() {
         let timeline = crate::core::animation::Timeline::new();
         let interpolated_rects: HashMap<_, _> = HashMap::new();
         let mut overlay_regions = Vec::new();
+        let mut tooltip_triggers = Vec::new();
         let icon_registry = crate::core::icons::builtin_registry();
         let mut cx = PaintContext::new(
             &tree,
@@ -725,6 +728,7 @@ fn test_full_phase_sequence() {
             &timeline,
             &interpolated_rects,
             &mut overlay_regions,
+            &mut tooltip_triggers,
         );
         cx.set_current_node(footer_id);
 

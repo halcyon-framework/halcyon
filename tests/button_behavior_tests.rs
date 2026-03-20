@@ -599,6 +599,7 @@ fn test_paint_does_not_emit_callback() {
         &timeline,
         &interpolated_rects,
         &mut overlay_hit_regions,
+        &mut tooltip_triggers,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 40.0);
 

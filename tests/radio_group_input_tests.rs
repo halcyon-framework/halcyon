@@ -408,6 +408,7 @@ fn paint_unaffected_by_input() {
         &timeline,
         &interpolated_rects,
         &mut overlay_hit_regions,
+        &mut tooltip_triggers,
     );
     group.paint(&mut paint_cx, rect, &[]);
 

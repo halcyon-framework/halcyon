@@ -1443,6 +1443,7 @@ pub fn build_scene(
     scale_factor: f32,
     signals: Option<&mut SignalStore>,
     active_drag: Option<&crate::core::drag_drop::DragSession>,
+    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
 ) -> SceneGraph {
     // =========================================================================
     // RFC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
@@ -1625,6 +1626,7 @@ pub fn build_scene(
             &interpolated_rects,
             scale_factor,
             active_drag,
+            tooltip_triggers,
         )
     };
 
@@ -1681,6 +1683,7 @@ pub fn run_single_frame(
     let mut active_layout_transitions = ActiveLayoutTransitions::new();
     let scene = {
         let text_engine = renderer.text_engine_mut();
+        let mut tooltip_triggers = Vec::new();
         build_scene(
             widget_tree,
             root,
@@ -1696,6 +1699,7 @@ pub fn run_single_frame(
             1.0,  // Default DPR for single-frame render
             None, // No signals in single-frame render
             None, // No active drag in single-frame render
+            &mut tooltip_triggers,
         )
     };
 
@@ -2134,6 +2138,7 @@ pub fn paint_tree(
     interpolated_rects: &InterpolatedVisualRects,
     scale_factor: f32,
     active_drag: Option<&crate::core::drag_drop::DragSession>,
+    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
 ) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
     let mut scene_builder = SceneBuilder::with_scale_factor(scale_factor);
 
@@ -2154,6 +2159,7 @@ pub fn paint_tree(
             timeline,
             interpolated_rects,
             &mut overlay_hit_regions,
+            tooltip_triggers,
         );
 
         // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
@@ -2654,6 +2660,15 @@ pub fn run_ui_loop<F>(
     // When Some, projection is pulled each frame and stored in ScreenHost.
     let nav_orchestrator: Option<NavigationSurfaceOrchestrator> = None;
 
+    // RFC-HAL-226A: Framework-level tooltip manager
+    let mut tooltip_manager =
+        crate::model::tooltip::TooltipManager::new(crate::model::tooltip::TooltipTiming {
+            show_delay_ms: theme.tooltip.show_delay_ms,
+            hide_delay_ms: theme.tooltip.hide_delay_ms,
+            reshow_window_ms: theme.tooltip.reshow_window_ms,
+        });
+    let mut last_pointer_pos = crate::core::math::Point::zero();
+
     loop {
         // 1. Drain all available RawInputEvents, handle resize
         let mut had_input = false;
@@ -2788,6 +2803,25 @@ pub fn run_ui_loop<F>(
         event_router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
 
         for event in fused_events.drain(..) {
+            // RFC-HAL-226A: Track pointer position for tooltip hover detection
+            match &event {
+                FusedInputEvent::PointerMove { pos, .. }
+                | FusedInputEvent::PointerDown { pos, .. }
+                | FusedInputEvent::PointerUp { pos, .. } => {
+                    last_pointer_pos = *pos;
+                }
+                _ => {}
+            }
+            // RFC-HAL-226A: Dismiss tooltip on pointer-down or Escape
+            if matches!(&event, FusedInputEvent::PointerDown { .. }) {
+                tooltip_manager.pointer_down();
+            }
+            if let FusedInputEvent::KeyDown { key_code, .. } = &event {
+                if *key_code == crate::core::event::KeyCode::Escape {
+                    tooltip_manager.escape_pressed();
+                }
+            }
+
             // RFC-HAL-151: Active-window gate - drop events from non-active windows
             // except FocusChanged, Resize, and Tick which are always routed
             if !interaction_domains.should_route_event(&event) {
@@ -2986,6 +3020,7 @@ pub fn run_ui_loop<F>(
         // Take pending focus reveal for post-layout scroll adjustment
         let pending_focus_reveal = event_router.take_pending_focus_reveal();
         let active_drag = interaction_domains.primary_state().drag_drop.session();
+        let mut tooltip_triggers = Vec::new();
         let scene = build_scene(
             &mut widget_tree,
             active_root,
@@ -3001,7 +3036,49 @@ pub fn run_ui_loop<F>(
             scale_factor,
             Some(&mut app_root.context.signals),
             active_drag,
+            &mut tooltip_triggers,
         );
+
+        // RFC-HAL-226A: Update tooltip manager from this frame's triggers.
+        {
+            let triggers = std::mem::take(&mut tooltip_triggers);
+            *tooltip_manager.triggers_mut() = triggers;
+            tooltip_manager.update_from_pointer(
+                last_pointer_pos.x,
+                last_pointer_pos.y,
+                frame_time_ms,
+            );
+        }
+
+        // RFC-HAL-226A: Tick tooltip timer and drive TooltipSurface.
+        tooltip_manager.tick(frame_dt, frame_time_ms);
+        if tooltip_manager.is_visible() {
+            if let (Some(content), Some(trigger_rect)) = (
+                tooltip_manager.content().cloned(),
+                tooltip_manager.trigger_rect(),
+            ) {
+                let text = match &content {
+                    crate::model::tooltip::TooltipPayload::Text(s) => s.as_str(),
+                };
+                let run = text_engine.as_mut().shape(text, theme.typography.font_size);
+                let tooltip_w = run.width + 16.0;
+                let tooltip_h = run.height + 8.0;
+                let viewport = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
+                let anchor = crate::model::tooltip::compute_tooltip_anchor(
+                    trigger_rect,
+                    Size::new(tooltip_w, tooltip_h),
+                    viewport,
+                    theme.tooltip.gap,
+                    crate::model::tooltip::TooltipPlacement::Auto,
+                );
+                tooltip_manager.set_anchor(anchor);
+            }
+        }
+
+        // RFC-HAL-226A: Request continuous frames while tooltip timer is running
+        if tooltip_manager.needs_tick() {
+            ticker.notify_reason(FrameReason::Timer);
+        }
 
         // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
         // RFC-HAL-041: Use frame_time.now for scene timestamp
@@ -5487,6 +5564,7 @@ impl App {
                                 let pending_focus_reveal = event_router.take_pending_focus_reveal();
                                 let build_scene_start = Instant::now();
                                 let active_drag = interaction_domains.primary_state().drag_drop.session();
+                                let mut tooltip_triggers = Vec::new();
                                 let scene = build_scene(
                                     &mut widget_tree,
                                     active_root,
@@ -5502,6 +5580,7 @@ impl App {
                                     scale_factor,
                                     Some(&mut app_root.context.signals),
                                     active_drag,
+                                    &mut tooltip_triggers,
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
 
