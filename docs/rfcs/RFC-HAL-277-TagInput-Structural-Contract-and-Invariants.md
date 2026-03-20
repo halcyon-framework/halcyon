@@ -1,3 +1,49 @@
+# RFC-HAL-277: **DEPRECATED — Absorbed into RFC-HAL-276A**
+
+### ~~Free-Form Tag/Chip Input Widget~~
+
+**Author:** Daedalus
+**Status:** DEPRECATED
+**Superseded by:** RFC-HAL-276 Amendment A (Tag Creation Mode)
+
+---
+
+# Deprecation Notice
+
+This RFC has been retired. All TagInput capability is now specified in
+**RFC-HAL-276A (Tag Creation Mode)**, which extends MultiSelect with a
+policy-controlled tag creation mode.
+
+The rationale: MultiSelect and TagInput share the chip substrate (display,
+layout, × removal, ordering, max limits, capture model, keyboard routing).
+The only difference is the input source — predefined list vs. free-form text.
+Real-world use cases overwhelmingly require the hybrid ("select from known
+options OR type a new one"). Maintaining separate widgets forces duplication
+of the shared infrastructure and requires a third widget for the hybrid case.
+
+## Migration
+
+| RFC-277 Concept | RFC-276A Equivalent |
+|-----------------|---------------------|
+| `TagInput::new()` | `MultiSelect::new().with_tag_creation(TagCreationMode::FreeFormOnly)` |
+| `TagValue = Vec<String>` | `Vec<TagEntry>` where all entries are `TagEntry::Custom(String)` |
+| `trigger_keys` | `MultiSelect::with_trigger_keys(TagTriggerKeys { ... })` |
+| `validator` | `MultiSelect::with_tag_validator(fn)` |
+| `allow_duplicates` | `MultiSelect::with_allow_duplicate_tags(bool)` |
+| `max_tags` | `MultiSelect::with_max_selections(usize)` |
+| Backspace removes last tag | Same behavior via INV-276A-CR7 |
+| Paste splitting | Same behavior via INV-276A-CR8 |
+| Hybrid (select + create) | `MultiSelect::new().with_items(items).with_tag_creation(TagCreationMode::SuggestOrCreate)` |
+
+## Original RFC Text
+
+The original RFC-277 text is preserved below for historical reference only.
+It is not binding.
+
+---
+
+*[Original RFC-277 content follows unchanged for archive purposes]*
+
 # RFC-HAL-277: **TagInput — Structural Contract and Invariants**
 
 ### *Free-Form Tag/Chip Input Widget*
