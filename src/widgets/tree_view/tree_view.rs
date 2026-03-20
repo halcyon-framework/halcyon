@@ -44,6 +44,31 @@ use super::footer::TreeViewFooter;
 /// is found and moves focus there. Falls back to the first visible row.
 ///
 /// INV-NO-SELECTION-MUTATION: Only dispatches FocusTo (no selection change).
+/// Compute scroll target to reveal the currently focused row.
+/// Sets `core.requested_scroll_y` if the focused row is outside the viewport.
+pub(crate) fn request_scroll_to_focus(core: &mut TreeViewCore) {
+    let Some(focus_id) = core.selection.focus_key else {
+        return;
+    };
+    let rh = core.hts.row_height();
+    if rh <= 0.0 {
+        return;
+    }
+    let Some(sorted_index) = core.hts.index_of(focus_id) else {
+        return;
+    };
+    let row_top = sorted_index as f32 * rh;
+    let row_bottom = row_top + rh;
+    let scroll_y = core.hts.scroll_offset();
+    let viewport_h = core.hts.viewport_height();
+
+    if row_top < scroll_y {
+        core.requested_scroll_y = Some(row_top);
+    } else if row_bottom > scroll_y + viewport_h {
+        core.requested_scroll_y = Some(row_bottom - viewport_h);
+    }
+}
+
 pub(crate) fn ensure_focus_visible(core: &mut TreeViewCore, visible_rows: &[VisibleRow]) {
     let focus_id = match core.selection.focus_key {
         Some(id) => id,
@@ -475,7 +500,6 @@ impl TreeView {
     // =========================================================================
 
     fn handle_keyboard(&mut self, cx: &mut EventContext, event: &KeyEvent) -> bool {
-        eprintln!("KEY: {:?}", event.key_code);
         if !event.is_down {
             return false;
         }
@@ -509,6 +533,7 @@ impl TreeView {
                 if core.hts.expand_subtree_by_id(focus_id) {
                     let fresh = core.hts.visible_rows();
                     ensure_focus_visible(&mut core, &fresh);
+                    request_scroll_to_focus(&mut core);
                     let body_id = core.body_widget_id;
                     drop(core);
                     cx.invalidate_layout();
@@ -524,28 +549,20 @@ impl TreeView {
 
         // Right arrow: expand or descend into first child.
         if event.key_code == KeyCode::Right {
-            eprintln!("RIGHT branch entered");
             let mut core = self.core.borrow_mut();
             let visible = core.hts.visible_rows();
-            eprintln!("focus_key = {:?}", core.selection.focus_key);
-            eprintln!("visible count = {}", visible.len());
             let vi = visible
                 .iter()
                 .position(|vr| Some(vr.node_id) == core.selection.focus_key);
-            eprintln!("vi = {:?}", vi);
             if let Some(vi) = vi {
                 let vr = &visible[vi];
                 let node_id = vr.node_id;
-                eprintln!(
-                    "has_children = {}, expanded = {}",
-                    vr.has_children, vr.expanded
-                );
                 if vr.has_children && !vr.expanded {
                     // Expand collapsed parent.
                     core.hts.expand_by_id(node_id);
                     let fresh = core.hts.visible_rows();
-                    eprintln!("after expand, visible count = {}", fresh.len());
                     ensure_focus_visible(&mut core, &fresh);
+                    request_scroll_to_focus(&mut core);
                     let body_id = core.body_widget_id;
                     drop(core);
                     cx.invalidate_layout();
@@ -563,6 +580,7 @@ impl TreeView {
                     };
                     let core_ref = &mut *core;
                     reduce_ordered_selection(&mut core_ref.selection, action, &core_ref.hts);
+                    request_scroll_to_focus(core_ref);
                     drop(core);
                     cx.invalidate_layout();
                     return true;
@@ -579,6 +597,7 @@ impl TreeView {
                 if core.hts.collapse_subtree_by_id(focus_id) {
                     let fresh = core.hts.visible_rows();
                     ensure_focus_visible(&mut core, &fresh);
+                    request_scroll_to_focus(&mut core);
                     let body_id = core.body_widget_id;
                     drop(core);
                     cx.invalidate_layout();
@@ -594,7 +613,6 @@ impl TreeView {
 
         // Left arrow: collapse or ascend to parent.
         if event.key_code == KeyCode::Left {
-            eprintln!("LEFT branch entered");
             let mut core = self.core.borrow_mut();
             let visible = core.hts.visible_rows();
             let vi = visible
@@ -608,6 +626,7 @@ impl TreeView {
                     core.hts.collapse_by_id(node_id);
                     let fresh = core.hts.visible_rows();
                     ensure_focus_visible(&mut core, &fresh);
+                    request_scroll_to_focus(&mut core);
                     let body_id = core.body_widget_id;
                     drop(core);
                     cx.invalidate_layout();
@@ -629,6 +648,7 @@ impl TreeView {
                         };
                         let core_ref = &mut *core;
                         reduce_ordered_selection(&mut core_ref.selection, action, &core_ref.hts);
+                        request_scroll_to_focus(core_ref);
                         drop(core);
                         cx.invalidate_layout();
                         return true;
@@ -697,28 +717,7 @@ impl TreeView {
         let mut core = self.core.borrow_mut();
         let core_ref = &mut *core;
         reduce_ordered_selection(&mut core_ref.selection, action, &core_ref.hts);
-
-        // Compute scroll target to reveal focused row.
-        if let Some(focus_id) = core_ref.selection.focus_key {
-            let rh = core_ref.hts.row_height();
-            if rh > 0.0 {
-                if let Some(sorted_index) = core_ref.hts.index_of(focus_id) {
-                    let row_top = sorted_index as f32 * rh;
-                    let row_bottom = row_top + rh;
-                    let scroll_y = core_ref.hts.scroll_offset();
-                    let viewport_h = core_ref.hts.viewport_height();
-
-                    if row_top < scroll_y {
-                        // Row above viewport: scroll up to top-align
-                        core_ref.requested_scroll_y = Some(row_top);
-                    } else if row_bottom > scroll_y + viewport_h {
-                        // Row below viewport: scroll down to bottom-align
-                        core_ref.requested_scroll_y = Some(row_bottom - viewport_h);
-                    }
-                }
-            }
-        }
-
+        request_scroll_to_focus(core_ref);
         drop(core);
         cx.invalidate_layout();
         true
