@@ -1641,7 +1641,9 @@ impl Widget for TextArea {
         // Blink state is now updated in update() via dt-based timing, not here.
 
         // HAL_TEXTAREA_PAINT_DIAG: Diagnostic counters for primitive emission
-        let diag_enabled = std::env::var("HAL_TEXTAREA_PAINT_DIAG").is_ok();
+        static PAINT_DIAG_ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let diag_enabled = *PAINT_DIAG_ENABLED
+            .get_or_init(|| std::env::var_os("HAL_TEXTAREA_PAINT_DIAG").is_some());
         let mut emit_rect_count: u32 = 0;
         let mut emit_text_count: u32 = 0;
 
@@ -2263,15 +2265,58 @@ impl Widget for TextArea {
                 modifiers,
                 ..
             }) if self.in_capture => {
-                // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
-                if self.layout_dirty.get() {
+                // PERF: Early exit for key codes not handled by this match.
+                // During key repeat, the OS sends both KeyDown and Text events.
+                // Printable character KeyDown events fall through to `_ => {}`
+                // and never use boundaries — but without this guard, each one
+                // triggers a full O(n) cache rebuild that is immediately wasted.
+                let handled_key = matches!(
+                    key_code,
+                    KeyCode::Up
+                        | KeyCode::Down
+                        | KeyCode::Left
+                        | KeyCode::Right
+                        | KeyCode::Home
+                        | KeyCode::End
+                        | KeyCode::PageUp
+                        | KeyCode::PageDown
+                        | KeyCode::Enter
+                        | KeyCode::Backspace
+                        | KeyCode::Delete
+                        | KeyCode::Space
+                );
+                if !handled_key {
+                    return false;
+                }
+
+                // PERF: Only rebuild cache for keys that use boundaries.
+                // Space, Enter, Ctrl+Home/End, Shift+Ctrl+Home/End operate on
+                // cursor.pos directly and never read cluster boundaries.
+                let needs_boundaries = matches!(
+                    key_code,
+                    KeyCode::Up
+                        | KeyCode::Down
+                        | KeyCode::Left
+                        | KeyCode::Right
+                        | KeyCode::Home
+                        | KeyCode::End
+                        | KeyCode::PageUp
+                        | KeyCode::PageDown
+                        | KeyCode::Backspace
+                        | KeyCode::Delete
+                );
+                if needs_boundaries && self.layout_dirty.get() {
                     self.rebuild_layout_cache_now(cx.text_engine());
                 }
-                let boundaries = self.state.layout_cache.boundaries();
+                let boundaries = if needs_boundaries {
+                    self.state.layout_cache.boundaries()
+                } else {
+                    &[]
+                };
 
                 // DEBUG: Epoch validation - assert boundaries are fresh
                 #[cfg(debug_assertions)]
-                {
+                if needs_boundaries {
                     let doc_len = self.state.document.len();
                     let boundary_count = boundaries.len();
                     let cursor_in_bounds = boundaries
@@ -2834,16 +2879,15 @@ impl Widget for TextArea {
                 let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
                 let before = self.capture_snapshot();
                 let timestamp = cx.frame_time_ms();
-                // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
-                if self.layout_dirty.get() {
-                    self.rebuild_layout_cache_now(cx.text_engine());
-                }
-                let boundaries = self.state.layout_cache.boundaries();
+                // PERF: apply_insert_op does NOT use boundaries (documented as "unused,
+                // for API consistency" in editing.rs). Skip cache rebuild to avoid O(n)
+                // full reshaping on each char during key repeat. The single layout()
+                // pass after event handling will do the necessary reshaping.
                 delegate::perform_text_insert(
                     self.state.document.content_mut(),
                     &mut self.state.selection,
                     &mut self.state.cursor,
-                    boundaries,
+                    &[],
                     &text_event.text,
                 );
                 self.record_edit(before, edit_kind, timestamp);
