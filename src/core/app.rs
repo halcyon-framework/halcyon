@@ -3090,9 +3090,16 @@ pub fn run_ui_loop<F>(
         );
 
         // RFC-HAL-226A: Update tooltip manager from this frame's triggers (for NEXT frame).
+        // Only replace triggers when new ones were collected (widgets painted).
+        // Paint-skip optimization (RFC-HAL-035) may skip clean widgets, leaving
+        // tooltip_triggers empty even though valid triggers exist from a prior frame.
+        // Stale triggers are safe: if layout hasn't changed, positions are valid.
+        // When the tree rebuilds (screen push, widget mutation), all widgets repaint
+        // and triggers are fully refreshed.
         {
-            let triggers = std::mem::take(&mut tooltip_triggers);
-            *tooltip_manager.triggers_mut() = triggers;
+            if !tooltip_triggers.is_empty() {
+                *tooltip_manager.triggers_mut() = tooltip_triggers;
+            }
             tooltip_manager.update_from_pointer(
                 last_pointer_pos.x,
                 last_pointer_pos.y,
@@ -5037,6 +5044,15 @@ impl App {
         // Latch: any widget/scroll/transition needs continuous animation frames (survives to AboutToWait)
         let mut animation_needed: bool = false;
 
+        // RFC-HAL-226A: Framework-level tooltip manager
+        let mut tooltip_manager =
+            crate::model::tooltip::TooltipManager::new(crate::model::tooltip::TooltipTiming {
+                show_delay_ms: theme.tooltip.show_delay_ms,
+                hide_delay_ms: theme.tooltip.hide_delay_ms,
+                reshow_window_ms: theme.tooltip.reshow_window_ms,
+            });
+        let mut last_pointer_pos = Point::zero();
+
         #[cfg(target_os = "linux")]
         let mut linux_continuous_redraw_latch: bool = false;
         #[cfg(target_os = "linux")]
@@ -5354,6 +5370,25 @@ impl App {
 
                                 // Route events through AppRoot first
                                 for event in fused_events.drain(..) {
+                                    // RFC-HAL-226A: Track pointer position for tooltip hover detection
+                                    match &event {
+                                        FusedInputEvent::PointerMove { pos, .. }
+                                        | FusedInputEvent::PointerDown { pos, .. }
+                                        | FusedInputEvent::PointerUp { pos, .. } => {
+                                            last_pointer_pos = *pos;
+                                        }
+                                        _ => {}
+                                    }
+                                    // RFC-HAL-226A: Dismiss tooltip on pointer-down or Escape
+                                    if matches!(&event, FusedInputEvent::PointerDown { .. }) {
+                                        tooltip_manager.pointer_down();
+                                    }
+                                    if let FusedInputEvent::KeyDown { key_code, .. } = &event {
+                                        if *key_code == crate::core::event::KeyCode::Escape {
+                                            tooltip_manager.escape_pressed();
+                                        }
+                                    }
+
                                     // RFC-HAL-151: Active-window gate - drop events from non-active windows
                                     // except FocusChanged, Resize, and Tick which are always routed
                                     if !interaction_domains.should_route_event(&event) {
@@ -5553,6 +5588,15 @@ impl App {
                                 event_router
                                     .sync_focus_scopes(&mut widget_tree, &modal_nodes, interaction_domains.primary_state_mut());
 
+                                // RFC-HAL-226A: Keep engine active while tooltip timer runs.
+                                // notify_reason prevents throttle-skipping the frame.
+                                // animation_needed drives AboutToWait → request_redraw → next frame.
+                                // Both are required: one prevents skipping, the other causes delivery.
+                                if tooltip_manager.needs_tick() {
+                                    ticker.notify_reason(FrameReason::Timer);
+                                    animation_needed = true;
+                                }
+
                                 // Check throttling
                                 if ticker.should_throttle(frame_time.now) {
                                     return;
@@ -5589,6 +5633,37 @@ impl App {
                                 let pending_focus_reveal = event_router.take_pending_focus_reveal();
                                 let build_scene_start = Instant::now();
                                 let active_drag = interaction_domains.primary_state().drag_drop.session();
+
+                                // RFC-HAL-226A: Tick tooltip timer BEFORE build_scene.
+                                tooltip_manager.tick(frame_dt, frame_time_ms);
+                                let tooltip_render = if tooltip_manager.is_visible() {
+                                    if let (Some(content), Some(trigger_rect)) = (
+                                        tooltip_manager.content().cloned(),
+                                        tooltip_manager.trigger_rect(),
+                                    ) {
+                                        let text = match &content {
+                                            crate::model::tooltip::TooltipPayload::Text(s) => s.as_str(),
+                                        };
+                                        let run = renderer.text_engine_mut().shape(text, theme.typography.font_size);
+                                        let tooltip_w = run.width + 16.0;
+                                        let tooltip_h = run.height + 8.0;
+                                        let viewport = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
+                                        let anchor = crate::model::tooltip::compute_tooltip_anchor(
+                                            trigger_rect,
+                                            Size::new(tooltip_w, tooltip_h),
+                                            viewport,
+                                            theme.tooltip.gap,
+                                            crate::model::tooltip::TooltipPlacement::Auto,
+                                        );
+                                        tooltip_manager.set_anchor(anchor);
+                                        Some(TooltipRenderState { anchor, content })
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    None
+                                };
+
                                 let mut tooltip_triggers = Vec::new();
                                 let scene = build_scene(
                                     &mut widget_tree,
@@ -5606,9 +5681,21 @@ impl App {
                                     Some(&mut app_root.context.signals),
                                     active_drag,
                                     &mut tooltip_triggers,
-                                    None, // No tooltip in App::run path
+                                    tooltip_render.as_ref(),
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
+
+                                // RFC-HAL-226A: Update tooltip manager from this frame's triggers.
+                                {
+                                    if !tooltip_triggers.is_empty() {
+                                        *tooltip_manager.triggers_mut() = tooltip_triggers;
+                                    }
+                                    tooltip_manager.update_from_pointer(
+                                        last_pointer_pos.x,
+                                        last_pointer_pos.y,
+                                        frame_time_ms,
+                                    );
+                                }
 
                                 // HAL_DEBUG_RESIZE_LAYOUT: Log frame stats after build_scene
                                 if hal_dbg_enabled("HAL_DEBUG_RESIZE_LAYOUT") {

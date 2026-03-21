@@ -12,7 +12,7 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::event::{Event, EventPhase};
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::tooltip::TooltipPayload;
 use halcyon::prelude::*;
@@ -47,6 +47,15 @@ impl TooltipLabel {
             text: text.to_string(),
             tooltip_text: tooltip_text.to_string(),
         }
+    }
+}
+
+impl WidgetDowncast for TooltipLabel {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
     }
 }
 
