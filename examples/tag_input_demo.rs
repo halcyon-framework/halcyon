@@ -5,7 +5,9 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
-use halcyon::widgets::tag_input::{TagDisplayMode, TagInput, TagInputPolicy, TagItem};
+use halcyon::widgets::tag_input::{
+    TagCreationMode, TagDisplayMode, TagInput, TagInputPolicy, TagItem,
+};
 
 fn main() {
     tracing_subscriber::fmt()
@@ -148,10 +150,29 @@ impl Screen for TagInputDemoScreen {
             2,
         );
 
+        // 4. FreeFormOnly — inline text input, no popup
+        let row4 = cx
+            .tree
+            .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 4);
+        cx.tree
+            .add_child(row4, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
+        cx.tree
+            .add_child(row4, Box::new(Label::new("Free-form:")), None, 1);
+        cx.tree.add_child(
+            row4,
+            Box::new(
+                TagInput::new()
+                    .with_tag_creation(TagCreationMode::FreeFormOnly)
+                    .with_placeholder("Type and press Enter..."),
+            ),
+            None,
+            2,
+        );
+
         // Help text
         let help_row = cx
             .tree
-            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 4);
+            .add_child(root, Box::new(Flex::row().with_spacing(0.0)), None, 5);
         cx.tree
             .add_child(help_row, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
         cx.tree.add_child(

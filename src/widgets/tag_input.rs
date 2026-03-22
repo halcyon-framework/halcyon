@@ -154,6 +154,8 @@ pub struct TagInput {
     scrollbar_v: ScrollbarV,
     // Chip rects for × hit-testing (rebuilt each paint)
     chip_rects: Cell<Vec<ChipRect>>,
+    /// Inline text field for FreeFormOnly mode.
+    inline_input: TextField,
 }
 
 impl TagInput {
@@ -191,6 +193,7 @@ impl TagInput {
             affordance_width: 20.0,
             scrollbar_v: ScrollbarV::new(),
             chip_rects: Cell::new(Vec::new()),
+            inline_input: Self::make_inline_input(),
         }
     }
 
@@ -295,6 +298,12 @@ impl TagInput {
     }
 
     // ── Internal ──
+
+    fn make_inline_input() -> TextField {
+        let mut tf = TextField::new().with_placeholder("Add tag...");
+        tf.set_embedded(true);
+        tf
+    }
 
     fn make_filter_field() -> TextField {
         let mut tf = TextField::new().with_placeholder("Type to filter...");
@@ -410,6 +419,9 @@ impl TagInput {
     }
 
     fn open_popup(&mut self) {
+        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+            return;
+        }
         if matches!(
             self.policy,
             TagInputPolicy::Locked | TagInputPolicy::ReadOnly
@@ -555,6 +567,41 @@ impl TagInput {
         }
     }
 
+    /// Attempt to create a Custom tag from the inline input text.
+    fn try_create_tag(&mut self) -> bool {
+        let text = self.inline_input.text().trim().to_string();
+        if text.is_empty() {
+            return false;
+        }
+        if let Some(validator) = self.tag_validator {
+            if !validator(&text) {
+                return false;
+            }
+        }
+        let entry = TagEntry::Custom(text);
+        if !self.allow_duplicate_tags && self.committed_set.contains(&entry) {
+            return false;
+        }
+        if let Some(max) = self.max_selections {
+            if self.committed_set.len() >= max {
+                return false;
+            }
+        }
+        self.committed_set.insert(entry.clone());
+        self.committed_order.push(entry);
+        self.fire_on_change();
+        self.inline_input = Self::make_inline_input();
+        true
+    }
+
+    /// Remove the last tag (for Backspace-on-empty behavior).
+    fn remove_last_tag(&mut self) {
+        if let Some(entry) = self.committed_order.pop() {
+            self.committed_set.remove(&entry);
+            self.fire_on_change();
+        }
+    }
+
     fn can_interact(&self) -> bool {
         matches!(
             self.policy,
@@ -582,7 +629,18 @@ impl Widget for TagInput {
         let tf = &cx.theme.geometry.text_field;
         self.control_height = tf.height;
         self.last_layout_width = constraints.max_width;
-        self.affordance_width = cx.theme.geometry.combo_box.affordance_width;
+        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+            self.affordance_width = 0.0;
+            let inline_constraints = Constraints {
+                min_width: 0.0,
+                max_width: constraints.max_width,
+                min_height: 0.0,
+                max_height: self.control_height,
+            };
+            self.inline_input.layout(cx, inline_constraints, &[]);
+        } else {
+            self.affordance_width = cx.theme.geometry.combo_box.affordance_width;
+        }
         // Sync scrollbar config from theme
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
         self.scrollbar_v.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
@@ -784,6 +842,84 @@ impl Widget for TagInput {
                             None,
                         );
                     }
+
+                    // FreeFormOnly: render inline input after last chip
+                    if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+                        let remaining_w = (max_x - chip_x).max(60.0);
+                        let input_text = self.inline_input.text();
+                        let display_text = if input_text.is_empty() && !self.in_capture {
+                            "Add tag..."
+                        } else {
+                            input_text
+                        };
+                        let text_color = if input_text.is_empty() && !self.in_capture {
+                            t.colors.typography.muted
+                        } else {
+                            t.colors.typography.primary
+                        };
+
+                        if !display_text.is_empty() {
+                            let run = cx.text_engine.shape(display_text, font_size);
+                            let baseline_y = rect.y
+                                + crate::core::text_engine::compute_control_text_baseline_y(
+                                    rect.height,
+                                    run.ascent,
+                                    run.descent,
+                                    t.typography.baseline_offset,
+                                );
+                            let text_y = baseline_y - run.ascent;
+                            cx.scene.push_text_with_backgrounds(
+                                &run,
+                                chip_x,
+                                text_y,
+                                text_color,
+                                vec![],
+                                LAYER_CONTENT,
+                                None,
+                            );
+                        }
+
+                        // Caret
+                        if self.in_capture {
+                            let blink = (cx.frame_time_ms() / 500) % 2 == 0;
+                            if blink {
+                                let cursor_pos =
+                                    self.inline_input.cursor_pos().min(input_text.len());
+                                let caret_x = if cursor_pos > 0 && !input_text.is_empty() {
+                                    cx.text_engine
+                                        .shape(&input_text[..cursor_pos], font_size)
+                                        .width
+                                } else {
+                                    0.0
+                                };
+                                let measure_text = if input_text.is_empty() {
+                                    "I"
+                                } else {
+                                    input_text
+                                };
+                                let run = cx.text_engine.shape(measure_text, font_size);
+                                let baseline_y = rect.y
+                                    + crate::core::text_engine::compute_control_text_baseline_y(
+                                        rect.height,
+                                        run.ascent,
+                                        run.descent,
+                                        t.typography.baseline_offset,
+                                    );
+                                let text_y = baseline_y - run.ascent;
+                                cx.scene.push_rect(
+                                    RectF::new(
+                                        chip_x + caret_x,
+                                        text_y,
+                                        t.typography.caret_thickness,
+                                        run.ascent + run.descent,
+                                    ),
+                                    t.colors.accents.primary,
+                                    LAYER_CONTENT + 1,
+                                    None,
+                                );
+                            }
+                        }
+                    }
                 }
                 TagDisplayMode::CountBadge => {
                     let text = format!("{} selected", selection_ref.len());
@@ -843,7 +979,10 @@ impl Widget for TagInput {
 
         self.chip_rects.set(chip_rects_out);
 
-        // ── Affordance (▼) ──
+        // ── Affordance (▼) ── (hidden in FreeFormOnly)
+        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+            return;
+        }
         let aff_rect = RectF {
             x: rect.x + rect.width - aw,
             y: rect.y,
@@ -1252,6 +1391,54 @@ impl Widget for TagInput {
             return false;
         }
 
+        // ── FreeFormOnly mode: inline input routing ──
+        if self.tag_creation_mode == TagCreationMode::FreeFormOnly && self.in_capture {
+            match event {
+                Event::Key(ke) if ke.is_down => match ke.key_code {
+                    KeyCode::Enter if self.trigger_keys.enter => {
+                        self.try_create_tag();
+                        return true;
+                    }
+                    KeyCode::Tab if self.trigger_keys.tab => {
+                        self.try_create_tag();
+                        return true;
+                    }
+                    KeyCode::Tab => {
+                        return false;
+                    }
+                    KeyCode::Backspace => {
+                        if self.inline_input.text().is_empty() {
+                            self.remove_last_tag();
+                            return true;
+                        }
+                        self.inline_input.handle_event(cx, event, phase);
+                        return true;
+                    }
+                    _ => {
+                        self.inline_input.handle_event(cx, event, phase);
+                        return true;
+                    }
+                },
+                Event::Text(te) => {
+                    if self.trigger_keys.comma && te.text == "," {
+                        self.try_create_tag();
+                        return true;
+                    }
+                    self.inline_input.handle_event(cx, event, phase);
+                    return true;
+                }
+                Event::Pointer(pe) => match pe.kind {
+                    PointerEventKind::Down => {
+                        cx.request_keyboard_capture();
+                        cx.request_focus();
+                        return true;
+                    }
+                    _ => return false,
+                },
+                _ => return false,
+            }
+        }
+
         match event {
             Event::Key(ke) if ke.is_down => match ke.key_code {
                 // ── Popup Closed ──
@@ -1604,12 +1791,17 @@ impl Widget for TagInput {
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
+        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+            self.inline_input.on_focus(_cx);
+        }
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
         self.in_capture = false;
-        if self.popup_open {
+        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+            self.inline_input.on_blur(_cx);
+        } else if self.popup_open {
             self.close_popup_commit();
         }
     }
@@ -1632,13 +1824,18 @@ impl Widget for TagInput {
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         self.in_capture = true;
-        if !self.popup_open {
+        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+            self.inline_input.on_capture_enter(_cx);
+        } else if !self.popup_open {
             self.open_popup();
         }
     }
 
     fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
-        if self.popup_open && self.active_zone == InternalZone::Filter {
+        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+            self.inline_input.on_capture_leave(_cx);
+            false // release capture
+        } else if self.popup_open && self.active_zone == InternalZone::Filter {
             self.filter_field.on_capture_leave(_cx);
             self.active_zone = InternalZone::List;
             true // stay in capture
@@ -1649,7 +1846,9 @@ impl Widget for TagInput {
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
-        if self.popup_open {
+        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+            self.inline_input.on_capture_leave(_cx);
+        } else if self.popup_open {
             self.close_popup_commit();
         }
     }
