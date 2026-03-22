@@ -1492,7 +1492,18 @@ impl Widget for TagInput {
                         } else if let Some(idx) = self.highlighted_index {
                             if idx < self.filtered_ids.len() {
                                 let id = self.filtered_ids[idx];
-                                self.toggle_item(id);
+                                let label = self.label_for_id(id);
+                                if label.eq_ignore_ascii_case(&filter_text) {
+                                    // Exact match → toggle the item
+                                    self.toggle_item(id);
+                                    self.filter_field.clear_document();
+                                    self.refilter();
+                                } else {
+                                    // Partial match → create custom tag
+                                    self.try_create_tag_from_filter();
+                                }
+                            } else {
+                                self.try_create_tag_from_filter();
                             }
                         } else {
                             self.try_create_tag_from_filter();
