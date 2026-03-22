@@ -104,9 +104,9 @@ enum InternalZone {
 }
 
 /// Cached chip rect for hit-testing × buttons.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct ChipRect {
-    id: u64,
+    entry: TagEntry,
     close_rect: RectF,
 }
 
@@ -403,10 +403,9 @@ impl TagInput {
         self.refilter();
     }
 
-    fn remove_chip(&mut self, id: u64) {
-        let entry = TagEntry::Item(id);
-        self.committed_set.remove(&entry);
-        self.committed_order.retain(|x| *x != entry);
+    fn remove_chip(&mut self, entry: &TagEntry) {
+        self.committed_set.remove(entry);
+        self.committed_order.retain(|x| x != entry);
         self.working_set = self.committed_set.clone();
         self.working_order = self.committed_order.clone();
         self.fire_on_change();
@@ -590,7 +589,8 @@ impl TagInput {
         self.committed_set.insert(entry.clone());
         self.committed_order.push(entry);
         self.fire_on_change();
-        self.inline_input = Self::make_inline_input();
+        // Clear text without replacing the TextField (preserves in_capture state)
+        self.inline_input.clear_document();
         true
     }
 
@@ -698,7 +698,10 @@ impl Widget for TagInput {
             &self.committed_order
         };
 
-        if selection_ref.is_empty() {
+        let show_placeholder =
+            selection_ref.is_empty() && self.tag_creation_mode != TagCreationMode::FreeFormOnly;
+
+        if show_placeholder {
             // ── Placeholder ──
             if !self.placeholder.is_empty() {
                 let run = cx.text_engine.shape(&self.placeholder, font_size);
@@ -731,10 +734,6 @@ impl Widget for TagInput {
 
                     for entry in selection_ref.iter() {
                         let label = self.label_for_entry(entry);
-                        let chip_id = match entry {
-                            TagEntry::Item(id) => *id,
-                            TagEntry::Custom(_) => 0,
-                        };
                         let label_run = cx.text_engine.shape(&label, font_size);
                         let close_w = ms.chip_close_size;
                         let chip_w =
@@ -814,7 +813,7 @@ impl Widget for TagInput {
                             close_rect.height,
                         );
                         chip_rects_out.push(ChipRect {
-                            id: chip_id,
+                            entry: entry.clone(),
                             close_rect: local_close_rect,
                         });
                         chip_x += chip_w + ms.chip_gap;
@@ -1654,16 +1653,18 @@ impl Widget for TagInput {
                             let hit = rects
                                 .iter()
                                 .find(|cr| cr.close_rect.contains(Point::new(local_x, local_y)))
-                                .map(|cr| cr.id);
+                                .map(|cr| cr.entry.clone());
                             self.chip_rects.set(rects);
-                            if let Some(id) = hit {
-                                self.remove_chip(id);
+                            if let Some(entry) = hit {
+                                self.remove_chip(&entry);
                                 return true;
                             }
                         }
-                        // Toggle popup
+                        // Toggle popup / enter capture
                         if self.can_interact() {
-                            if self.popup_open {
+                            if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+                                cx.request_keyboard_capture();
+                            } else if self.popup_open {
                                 self.close_popup_commit();
                             } else {
                                 self.open_popup();

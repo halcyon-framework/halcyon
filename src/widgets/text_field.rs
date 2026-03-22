@@ -264,6 +264,16 @@ impl TextField {
         self.state.cursor.pos
     }
 
+    /// Clear text content without requiring tree context.
+    /// Preserves capture/focus state. For use by embedded hosts (e.g. TagInput).
+    pub(crate) fn clear_document(&mut self) {
+        self.state.document.set_text("");
+        self.state.cursor.pos = 0;
+        self.state.selection.anchor = 0;
+        self.state.selection.head = 0;
+        self.layout_dirty.set(true);
+    }
+
     /// Select all text (for use by embedded hosts on re-entry).
     pub(crate) fn select_all(&mut self) {
         let len = self.state.document.len();
