@@ -142,7 +142,7 @@ A 1px border (`borders.default`) wraps the entire connected bar.
 
 # 9. Non-Goals
 
-- Multi-select (use a different widget — checkbox group or MultiSelect).
+- Multi-select (use a different widget — checkbox group or TagInput).
 - Vertical orientation (horizontal only at this RFC level).
 - Overflow/scroll when too many segments (constrain via segment count).
 - Icon-only segments (label is always required).

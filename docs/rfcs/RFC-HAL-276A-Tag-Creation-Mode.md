@@ -1,13 +1,13 @@
 # RFC-HAL-276 Amendment A: **Tag Creation Mode**
 
-### *Absorbing RFC-HAL-277 (TagInput) into MultiSelect via Policy*
+### *Absorbing RFC-HAL-277 (TagInput) into TagInput via Policy*
 
 **Author:** Daedalus
 **Status:** Draft Amendment to RFC-HAL-276
 **Amendment Type:** B (Extending) per RFC-HAL-002A
 **Depends on:**
 
-* RFC-HAL-276 (MultiSelect — Multi-Value Selection Widget)
+* RFC-HAL-276 (TagInput — Multi-Value Selection Widget)
 * RFC-HAL-002 (Constitution & Architectural Invariants)
 * RFC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
 
@@ -18,7 +18,7 @@
 # 1. Purpose
 
 RFC-HAL-277 defined a standalone TagInput widget for free-form tag creation.
-RFC-HAL-276 defined MultiSelect for selecting from predefined items.
+RFC-HAL-276 defined TagInput for selecting from predefined items.
 
 In practice, the real-world use case that dominates is the **hybrid**: select from
 known options OR type a new one (GitHub labels, email recipients, Jira tags, Slack
@@ -26,7 +26,7 @@ channels). Maintaining separate widgets for "select from list" and "create new"
 forces a third widget for the hybrid case, duplicating the chip substrate, layout,
 hit-testing, keyboard model, and capture lifecycle.
 
-This amendment unifies both into a single MultiSelect widget controlled by policy.
+This amendment unifies both into a single TagInput widget controlled by policy.
 The chip display, × removal, ordering, max limits, and capture model are shared
 infrastructure. The input source (predefined list, free-form text, or both) is
 policy-controlled.
@@ -49,7 +49,7 @@ The following sections are appended after §13 (Non-Goals).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TagCreationMode {
     /// No tag creation. Selection from predefined items only.
-    /// This is the current MultiSelect behavior. Default.
+    /// This is the current TagInput behavior. Default.
     #[default]
     SelectOnly,
 
@@ -69,7 +69,7 @@ pub enum TagCreationMode {
 ### INV-276A-TC2: Builder API
 
 ```rust
-MultiSelect::new()
+TagInput::new()
     .with_tag_creation(TagCreationMode::SuggestOrCreate)
     .with_trigger_keys(TagTriggerKeys { enter: true, comma: true, tab: false })
     .with_tag_validator(|s| s.len() >= 2)
@@ -78,7 +78,7 @@ MultiSelect::new()
 
 ### INV-276A-TC3: Policy Interaction Matrix
 
-| MultiSelectPolicy | TagCreationMode | Behavior |
+| TagInputPolicy | TagCreationMode | Behavior |
 |-------------------|-----------------|----------|
 | Full | SelectOnly | Current behavior (select from list, filter, popup) |
 | Full | FreeFormOnly | No popup. Inline text field. Trigger key creates tags. |
@@ -255,7 +255,7 @@ input for tag creation. No separate text field needed.
 ### INV-276A-TF3: SelectOnly — No Text Input Changes
 
 When `TagCreationMode::SelectOnly` (default), behavior is identical to current
-MultiSelect. The filter field is filter-only. No tag creation capability.
+TagInput. The filter field is filter-only. No tag creation capability.
 
 ---
 
@@ -269,7 +269,7 @@ accommodates one row of chips + input. Maximum height is configurable
 
 ### INV-276A-L2: No Layout Change (SelectOnly, SuggestOrCreate)
 
-Current MultiSelect layout is unchanged for these modes. The popup handles
+Current TagInput layout is unchanged for these modes. The popup handles
 creation in SuggestOrCreate.
 
 ---
@@ -277,7 +277,7 @@ creation in SuggestOrCreate.
 ## §20. Widget State Additions
 
 ```rust
-// Added to MultiSelect struct:
+// Added to TagInput struct:
 
 /// Tag creation mode.
 tag_creation_mode: TagCreationMode,
@@ -297,7 +297,7 @@ validation_error: bool,
 
 ## §21. Migration Path
 
-### Existing MultiSelect Users
+### Existing TagInput Users
 
 No changes required. Default `TagCreationMode::SelectOnly` preserves all
 existing behavior. The `committed_set: HashSet<u64>` and `committed_order: Vec<u64>`
@@ -311,7 +311,7 @@ to `Item` entries only, preserving the old signature for pure-selection use case
 ### RFC-HAL-277 TagInput Users
 
 TagInput was never implemented. No migration needed. All TagInput use cases are
-served by `MultiSelect::new().with_tag_creation(TagCreationMode::FreeFormOnly)`.
+served by `TagInput::new().with_tag_creation(TagCreationMode::FreeFormOnly)`.
 
 ---
 
@@ -336,7 +336,7 @@ In addition to RFC-276 §12:
 
 | Pillar | Status |
 |--------|--------|
-| A — Retained-Mode Ownership | Preserved. All state in MultiSelect. |
+| A — Retained-Mode Ownership | Preserved. All state in TagInput. |
 | B — Phase Separation | Preserved. Tag creation during event handling only. |
 | C — ID-based Identity | Preserved. TagEntry provides identity for both types. |
 | D — Pure Data | Preserved. TagEntry, TagTriggerKeys are pure data. |

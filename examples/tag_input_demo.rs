@@ -1,28 +1,26 @@
-// RFC-HAL-276: MultiSelect Demo
-// Demonstrates MultiSelect with Full, CountBadge, and ToggleOnly modes.
+// RFC-HAL-276: TagInput Demo
+// Demonstrates TagInput with Full, CountBadge, and ToggleOnly modes.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
-use halcyon::widgets::multi_select::{
-    MultiSelect, MultiSelectDisplayMode, MultiSelectItem, MultiSelectPolicy,
-};
+use halcyon::widgets::tag_input::{TagDisplayMode, TagInput, TagInputPolicy, TagItem};
 
 fn main() {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== MultiSelect Demo ===");
+    println!("=== TagInput Demo ===");
     println!("Click to open popup. Space toggles. Enter commits.");
-    println!("========================\n");
+    println!("=====================\n");
 
-    let app = App::new(AppConfig::new("MultiSelect Demo").with_size(500.0, 400.0));
-    app.run(MultiSelectDemoScreen::new());
+    let app = App::new(AppConfig::new("TagInput Demo").with_size(500.0, 400.0));
+    app.run(TagInputDemoScreen::new());
 }
 
-fn language_items() -> Vec<MultiSelectItem> {
+fn language_items() -> Vec<TagItem> {
     let names = [
         "Rust",
         "Python",
@@ -41,7 +39,7 @@ fn language_items() -> Vec<MultiSelectItem> {
     names
         .iter()
         .enumerate()
-        .map(|(i, name)| MultiSelectItem {
+        .map(|(i, name)| TagItem {
             id: i as u64 + 1,
             label: name.to_string(),
             group: None,
@@ -50,12 +48,12 @@ fn language_items() -> Vec<MultiSelectItem> {
         .collect()
 }
 
-fn priority_items() -> Vec<MultiSelectItem> {
+fn priority_items() -> Vec<TagItem> {
     let names = ["Low", "Medium", "High", "Critical", "Blocker"];
     names
         .iter()
         .enumerate()
-        .map(|(i, name)| MultiSelectItem {
+        .map(|(i, name)| TagItem {
             id: 100 + i as u64,
             label: name.to_string(),
             group: None,
@@ -64,12 +62,12 @@ fn priority_items() -> Vec<MultiSelectItem> {
         .collect()
 }
 
-struct MultiSelectDemoScreen {
+struct TagInputDemoScreen {
     needs_rebuild: bool,
     placeholder: Label,
 }
 
-impl MultiSelectDemoScreen {
+impl TagInputDemoScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
@@ -78,7 +76,7 @@ impl MultiSelectDemoScreen {
     }
 }
 
-impl Screen for MultiSelectDemoScreen {
+impl Screen for TagInputDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(16.0)));
 
@@ -97,7 +95,7 @@ impl Screen for MultiSelectDemoScreen {
         cx.tree.add_child(
             row1,
             Box::new(
-                MultiSelect::new()
+                TagInput::new()
                     .with_items(language_items())
                     .with_selection(&[1, 3, 5])
                     .with_placeholder("Select languages...")
@@ -120,10 +118,10 @@ impl Screen for MultiSelectDemoScreen {
         cx.tree.add_child(
             row2,
             Box::new(
-                MultiSelect::new()
+                TagInput::new()
                     .with_items(language_items())
                     .with_selection(&[2, 4, 6, 8])
-                    .with_display_mode(MultiSelectDisplayMode::CountBadge)
+                    .with_display_mode(TagDisplayMode::CountBadge)
                     .with_placeholder("Select languages..."),
             ),
             None,
@@ -141,9 +139,9 @@ impl Screen for MultiSelectDemoScreen {
         cx.tree.add_child(
             row3,
             Box::new(
-                MultiSelect::new()
+                TagInput::new()
                     .with_items(priority_items())
-                    .with_policy(MultiSelectPolicy::ToggleOnly)
+                    .with_policy(TagInputPolicy::ToggleOnly)
                     .with_placeholder("Select priority..."),
             ),
             None,

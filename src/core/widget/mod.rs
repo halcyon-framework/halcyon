@@ -1757,7 +1757,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// releases capture. Return `true` to consume the Escape (stay in capture).
     /// Return `false` to let the framework release capture normally.
     ///
-    /// Use case: widgets with internal zones (e.g. MultiSelect has List/Filter).
+    /// Use case: widgets with internal zones (e.g. TagInput has List/Filter).
     /// Escape from an inner zone returns to the default zone without exiting capture.
     ///
     /// Default: `false` — Escape always releases capture (preserves INV-176-ESC-1

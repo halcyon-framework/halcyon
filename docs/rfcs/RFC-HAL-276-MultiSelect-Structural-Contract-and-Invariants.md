@@ -1,4 +1,4 @@
-# RFC-HAL-276: **MultiSelect — Multi-Value Selection Widget**
+# RFC-HAL-276: **TagInput — Multi-Value Selection Widget**
 
 ### *Toggle-Based Selection of Multiple Items from a Filterable List*
 
@@ -16,17 +16,17 @@
 
 # 1. Purpose
 
-Define a widget for selecting zero or more items from a list. The MultiSelect is the multi-value counterpart to ComboBox (single-value). It is a core form control needed for: filters, permissions, category assignment, tag selection, feature toggles, role assignment, and any "pick several from many" interaction.
+Define a widget for selecting zero or more items from a list. The TagInput is the multi-value counterpart to ComboBox (single-value). It is a core form control needed for: filters, permissions, category assignment, tag selection, feature toggles, role assignment, and any "pick several from many" interaction.
 
-This widget is also the foundation that TagInput (RFC-277) builds on — TagInput adds free-text tag creation on top of MultiSelect's selection model.
+This widget is also the foundation that TagInput (RFC-277) builds on — TagInput adds free-text tag creation on top of TagInput's selection model.
 
 ---
 
 # 2. Architectural Decision: New Widget, Not ComboBox Mode
 
-ComboBox is fundamentally single-select. Its commit model, display logic, and interaction flow all assume one selected value. MultiSelect differs in every dimension:
+ComboBox is fundamentally single-select. Its commit model, display logic, and interaction flow all assume one selected value. TagInput differs in every dimension:
 
-| Aspect | ComboBox | MultiSelect |
+| Aspect | ComboBox | TagInput |
 |--------|----------|-------------|
 | Selection | One item | Zero to many |
 | Display (closed) | Single text value | Tag chips / count badge |
@@ -42,9 +42,9 @@ Shared infrastructure to reference (not duplicate): `OptionSnapshot` pattern, po
 # 3. Data Model
 
 ```rust
-/// Option item for MultiSelect.
+/// Option item for TagInput.
 #[derive(Debug, Clone)]
-pub struct MultiSelectItem {
+pub struct TagInputItem {
     pub id: u64,
     pub label: String,
     pub group: Option<String>,   // optional grouping header
@@ -58,13 +58,13 @@ pub type SelectionSet = HashSet<u64>;
 ### Invariants
 
 **INV-276-D1: External Item List**
-Items are provided by the application via `set_items(Vec<MultiSelectItem>)`. The widget does not generate items.
+Items are provided by the application via `set_items(Vec<TagInputItem>)`. The widget does not generate items.
 
 **INV-276-D2: Selection Is a Set**
 Selection is a `HashSet<u64>` of item IDs. No duplicates. An item ID appears at most once.
 
 **INV-276-D3: Working Selection**
-Like TimePicker's working value, the MultiSelect has a working selection that can diverge from the committed selection during editing. Escape reverts to committed. Close/Enter commits working → committed.
+Like TimePicker's working value, the TagInput has a working selection that can diverge from the committed selection during editing. Escape reverts to committed. Close/Enter commits working → committed.
 
 **INV-276-D4: Selection Order**
 The committed selection also maintains insertion order via a parallel `Vec<u64>`. Chips display in the order items were selected.
@@ -77,10 +77,10 @@ Disabled items (`enabled: false`) are visible in the list but cannot be toggled.
 # 4. Widget Architecture
 
 ```rust
-pub struct MultiSelect {
+pub struct TagInput {
     id: WidgetInternalId,
     /// All available items.
-    items: Vec<MultiSelectItem>,
+    items: Vec<TagInputItem>,
     /// Committed selection (set + ordered vec).
     committed_set: SelectionSet,
     committed_order: Vec<u64>,
@@ -95,9 +95,9 @@ pub struct MultiSelect {
     highlighted_index: Option<usize>,  // index into filtered_ids
     popup_scroll_row: usize,
     /// Display mode.
-    display_mode: MultiSelectDisplayMode,
+    display_mode: TagInputDisplayMode,
     /// Interaction policy.
-    policy: MultiSelectPolicy,
+    policy: TagInputPolicy,
     /// Widget state.
     focused: bool,
     in_capture: bool,
@@ -110,7 +110,7 @@ pub struct MultiSelect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MultiSelectDisplayMode {
+pub enum TagInputDisplayMode {
     #[default]
     Chips,       // show selected items as tag chips in the control
     CountBadge,  // show "N selected" text
@@ -121,11 +121,11 @@ pub enum MultiSelectDisplayMode {
 ### Builders
 
 ```rust
-MultiSelect::new()
+TagInput::new()
     .with_items(items)
     .with_selection(&[id1, id2])
-    .with_display_mode(MultiSelectDisplayMode::Chips)
-    .with_policy(MultiSelectPolicy::Full)
+    .with_display_mode(TagInputDisplayMode::Chips)
+    .with_policy(TagInputPolicy::Full)
     .with_max_selections(5)
     .with_placeholder("Select items...")
     .on_change(|ordered_ids| { ... })
@@ -137,7 +137,7 @@ MultiSelect::new()
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MultiSelectPolicy {
+pub enum TagInputPolicy {
     /// Full interaction: open popup, toggle items, remove chips, filter, Select All/Clear All.
     #[default]
     Full,
@@ -167,7 +167,7 @@ Chips render without × buttons. Clicking the control does nothing. Not capture-
 Renders as plain text (comma-separated labels or count badge). No chips, no affordance, no border change on focus. Not focusable. Pure display.
 
 **INV-276-POL5: Policy Is Construction-Time**
-Set via `.with_policy(MultiSelectPolicy::Full)`. Can be changed at runtime via `set_policy()`, but the widget resets its interaction state (closes popup, clears filter) on policy change.
+Set via `.with_policy(TagInputPolicy::Full)`. Can be changed at runtime via `set_policy()`, but the widget resets its interaction state (closes popup, clears filter) on policy change.
 
 ---
 
@@ -284,7 +284,7 @@ The active zone determines keyboard routing. Only one zone is active at a time. 
 - Tab pressed in either zone → commit, close popup, release capture, propagate Tab.
 
 **INV-276-I5: Framework Dependency — on_capture_escape**
-The framework (app.rs) currently intercepts Escape during Capture mode before the widget sees it. MultiSelect requires a Widget trait method `on_capture_escape(&mut self, cx) -> bool` that the framework calls first. If the widget returns `true`, capture continues. If `false`, the framework releases capture normally. This is a Type B extending amendment to RFC-HAL-176 (INV-176-ESC-1).
+The framework (app.rs) currently intercepts Escape during Capture mode before the widget sees it. TagInput requires a Widget trait method `on_capture_escape(&mut self, cx) -> bool` that the framework calls first. If the widget returns `true`, capture continues. If `false`, the framework releases capture normally. This is a Type B extending amendment to RFC-HAL-176 (INV-176-ESC-1).
 
 ### Keyboard — List Zone (Popup Open, List Active)
 
@@ -384,7 +384,7 @@ Anchored below control. Scrollable. Same overlay approach as ComboBox.
 # 11. Theme Geometry
 
 ```rust
-pub struct MultiSelectGeometry {
+pub struct TagInputGeometry {
     pub chip_height: f32,
     pub chip_padding_x: f32,
     pub chip_gap: f32,

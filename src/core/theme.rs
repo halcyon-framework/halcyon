@@ -261,9 +261,9 @@ pub struct TrackBarGeometry {
     pub radius: f32,
 }
 
-/// RFC-HAL-276: MultiSelect widget geometry.
+/// RFC-HAL-276: TagInput widget geometry.
 #[derive(Debug, Clone, Copy)]
-pub struct MultiSelectGeometry {
+pub struct TagInputGeometry {
     pub chip_height: f32,
     pub chip_padding_x: f32,
     pub chip_gap: f32,
@@ -294,7 +294,7 @@ pub struct GeometrySpec {
     pub color_picker: ColorPickerGeometry,
     pub segmented_control: SegmentedControlGeometry,
     pub time_picker: TimePickerGeometry,
-    pub multi_select: MultiSelectGeometry,
+    pub tag_input: TagInputGeometry,
     pub track_bar: TrackBarGeometry,
     // =========================================================================
     // INV-ROOT-INSET-CONTRACT: Root Content Inset Ownership Rules
@@ -482,7 +482,7 @@ impl GeometrySpec {
                         field_padding_x: 6.0,
                         popup_padding: 6.0,
                     },
-                    multi_select: MultiSelectGeometry {
+                    tag_input: TagInputGeometry {
                         chip_height: 18.0,
                         chip_padding_x: 4.0,
                         chip_gap: 3.0,
@@ -613,7 +613,7 @@ impl GeometrySpec {
                         field_padding_x: 8.0,
                         popup_padding: 8.0,
                     },
-                    multi_select: MultiSelectGeometry {
+                    tag_input: TagInputGeometry {
                         chip_height: 22.0,
                         chip_padding_x: 6.0,
                         chip_gap: 4.0,
@@ -744,7 +744,7 @@ impl GeometrySpec {
                         field_padding_x: 10.0,
                         popup_padding: 8.0,
                     },
-                    multi_select: MultiSelectGeometry {
+                    tag_input: TagInputGeometry {
                         chip_height: 24.0,
                         chip_padding_x: 8.0,
                         chip_gap: 5.0,

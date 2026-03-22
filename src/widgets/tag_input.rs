@@ -1,4 +1,4 @@
-//! RFC-HAL-276: MultiSelect — Multi-Value Selection Widget
+//! RFC-HAL-276: TagInput — Tag Selection Widget
 //!
 //! Toggle-based selection of multiple items from a filterable popup list.
 //! Closed state displays chips (or count badge / summary). Popup stays open
@@ -31,7 +31,7 @@ const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
-pub struct MultiSelectItem {
+pub struct TagItem {
     pub id: u64,
     pub label: String,
     pub group: Option<String>,
@@ -39,7 +39,7 @@ pub struct MultiSelectItem {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MultiSelectPolicy {
+pub enum TagInputPolicy {
     #[default]
     Full,
     ToggleOnly,
@@ -48,7 +48,7 @@ pub enum MultiSelectPolicy {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MultiSelectDisplayMode {
+pub enum TagDisplayMode {
     #[default]
     Chips,
     CountBadge,
@@ -75,9 +75,9 @@ struct ChipRect {
 // Widget
 // ─────────────────────────────────────────────────────────────────────────────
 
-pub struct MultiSelect {
+pub struct TagInput {
     id: WidgetInternalId,
-    items: Vec<MultiSelectItem>,
+    items: Vec<TagItem>,
     // Committed selection (the "real" value)
     committed_set: HashSet<u64>,
     committed_order: Vec<u64>,
@@ -92,8 +92,8 @@ pub struct MultiSelect {
     highlighted_index: Option<usize>, // index into filtered_ids
     popup_scroll_row: usize,
     // Config
-    display_mode: MultiSelectDisplayMode,
-    policy: MultiSelectPolicy,
+    display_mode: TagDisplayMode,
+    policy: TagInputPolicy,
     max_selections: Option<usize>,
     placeholder: String,
     // Widget state
@@ -112,7 +112,7 @@ pub struct MultiSelect {
     chip_rects: Cell<Vec<ChipRect>>,
 }
 
-impl MultiSelect {
+impl TagInput {
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -130,8 +130,8 @@ impl MultiSelect {
             popup_open: false,
             highlighted_index: None,
             popup_scroll_row: 0,
-            display_mode: MultiSelectDisplayMode::default(),
-            policy: MultiSelectPolicy::default(),
+            display_mode: TagDisplayMode::default(),
+            policy: TagInputPolicy::default(),
             max_selections: None,
             placeholder: String::new(),
             focused: false,
@@ -148,7 +148,7 @@ impl MultiSelect {
 
     // ── Builders ──
 
-    pub fn with_items(mut self, items: Vec<MultiSelectItem>) -> Self {
+    pub fn with_items(mut self, items: Vec<TagItem>) -> Self {
         self.items = items;
         self.refilter();
         self
@@ -167,12 +167,12 @@ impl MultiSelect {
         self
     }
 
-    pub fn with_policy(mut self, policy: MultiSelectPolicy) -> Self {
+    pub fn with_policy(mut self, policy: TagInputPolicy) -> Self {
         self.policy = policy;
         self
     }
 
-    pub fn with_display_mode(mut self, mode: MultiSelectDisplayMode) -> Self {
+    pub fn with_display_mode(mut self, mode: TagDisplayMode) -> Self {
         self.display_mode = mode;
         self
     }
@@ -194,12 +194,12 @@ impl MultiSelect {
 
     // ── Setters ──
 
-    pub fn set_items(&mut self, items: Vec<MultiSelectItem>) {
+    pub fn set_items(&mut self, items: Vec<TagItem>) {
         self.items = items;
         self.refilter();
     }
 
-    pub fn set_policy(&mut self, policy: MultiSelectPolicy) {
+    pub fn set_policy(&mut self, policy: TagInputPolicy) {
         self.policy = policy;
         self.popup_open = false;
         self.filter_field = Self::make_filter_field();
@@ -329,7 +329,7 @@ impl MultiSelect {
     fn open_popup(&mut self) {
         if matches!(
             self.policy,
-            MultiSelectPolicy::Locked | MultiSelectPolicy::ReadOnly
+            TagInputPolicy::Locked | TagInputPolicy::ReadOnly
         ) {
             return;
         }
@@ -427,7 +427,7 @@ impl MultiSelect {
     }
 
     fn popup_row_hit(&self, local_y: f32) -> Option<usize> {
-        let filter_offset = if matches!(self.policy, MultiSelectPolicy::Full) {
+        let filter_offset = if matches!(self.policy, TagInputPolicy::Full) {
             FILTER_ROW_HEIGHT
         } else {
             0.0
@@ -463,12 +463,12 @@ impl MultiSelect {
     fn can_interact(&self) -> bool {
         matches!(
             self.policy,
-            MultiSelectPolicy::Full | MultiSelectPolicy::ToggleOnly
+            TagInputPolicy::Full | TagInputPolicy::ToggleOnly
         )
     }
 }
 
-impl WidgetDowncast for MultiSelect {
+impl WidgetDowncast for TagInput {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -477,7 +477,7 @@ impl WidgetDowncast for MultiSelect {
     }
 }
 
-impl Widget for MultiSelect {
+impl Widget for TagInput {
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
@@ -506,7 +506,7 @@ impl Widget for MultiSelect {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let t = cx.theme;
-        let ms = &t.geometry.multi_select;
+        let ms = &t.geometry.tag_input;
         let aw = self.affordance_width;
         let font_size = t.typography.font_size;
         let text_padding = t.geometry.text_field.padding_x;
@@ -569,7 +569,7 @@ impl Widget for MultiSelect {
             }
         } else {
             match self.display_mode {
-                MultiSelectDisplayMode::Chips => {
+                TagDisplayMode::Chips => {
                     let chip_h = ms.chip_height;
                     let chip_y = rect.y + (rect.height - chip_h) / 2.0;
                     let mut chip_x = rect.x + text_padding;
@@ -686,7 +686,7 @@ impl Widget for MultiSelect {
                         );
                     }
                 }
-                MultiSelectDisplayMode::CountBadge => {
+                TagDisplayMode::CountBadge => {
                     let text = format!("{} selected", selection_ref.len());
                     let run = cx.text_engine.shape(&text, font_size);
                     let baseline_y = rect.y
@@ -707,7 +707,7 @@ impl Widget for MultiSelect {
                         None,
                     );
                 }
-                MultiSelectDisplayMode::Summary => {
+                TagDisplayMode::Summary => {
                     let max_show = 2;
                     let labels: Vec<&str> = selection_ref
                         .iter()
@@ -753,7 +753,7 @@ impl Widget for MultiSelect {
         };
         let indicator_color = if matches!(
             self.policy,
-            MultiSelectPolicy::Locked | MultiSelectPolicy::ReadOnly
+            TagInputPolicy::Locked | TagInputPolicy::ReadOnly
         ) {
             t.colors.typography.muted
         } else {
@@ -808,7 +808,7 @@ impl Widget for MultiSelect {
         let text_padding = t.geometry.text_field.padding_x;
         let list_colors = &t.colors.list;
 
-        let has_filter = matches!(self.policy, MultiSelectPolicy::Full);
+        let has_filter = matches!(self.policy, TagInputPolicy::Full);
         let filter_height = if has_filter { FILTER_ROW_HEIGHT } else { 0.0 };
         let popup_body_height = visible_rows as f32 * ROW_HEIGHT;
         let popup_height = filter_height + popup_body_height;
@@ -1313,7 +1313,7 @@ impl Widget for MultiSelect {
                             self.ensure_highlight_visible();
                             true
                         }
-                        "f" | "F" if matches!(self.policy, MultiSelectPolicy::Full) => {
+                        "f" | "F" if matches!(self.policy, TagInputPolicy::Full) => {
                             self.active_zone = InternalZone::Filter;
                             self.filter_field.on_focus(cx);
                             self.filter_field.select_all();
@@ -1339,7 +1339,7 @@ impl Widget for MultiSelect {
 
                     // Dismiss popup on outside click (backdrop hit region)
                     if self.popup_open {
-                        let filter_offset = if matches!(self.policy, MultiSelectPolicy::Full) {
+                        let filter_offset = if matches!(self.policy, TagInputPolicy::Full) {
                             FILTER_ROW_HEIGHT
                         } else {
                             0.0
@@ -1360,8 +1360,7 @@ impl Widget for MultiSelect {
                     if local_y < self.control_height {
                         // Click on control area
                         // Check chip × hit
-                        if self.can_interact()
-                            && matches!(self.display_mode, MultiSelectDisplayMode::Chips)
+                        if self.can_interact() && matches!(self.display_mode, TagDisplayMode::Chips)
                         {
                             let rects = self.chip_rects.take();
                             let hit = rects
@@ -1388,7 +1387,7 @@ impl Widget for MultiSelect {
                         // Click in popup area
                         // Scrollbar hit check
                         if self.needs_scrollbar() {
-                            let filter_offset = if matches!(self.policy, MultiSelectPolicy::Full) {
+                            let filter_offset = if matches!(self.policy, TagInputPolicy::Full) {
                                 FILTER_ROW_HEIGHT
                             } else {
                                 0.0
@@ -1515,7 +1514,7 @@ impl Widget for MultiSelect {
     }
 
     fn focusable(&self) -> bool {
-        !matches!(self.policy, MultiSelectPolicy::ReadOnly)
+        !matches!(self.policy, TagInputPolicy::ReadOnly)
     }
 
     fn hit_testable(&self) -> bool {
