@@ -1265,6 +1265,7 @@ impl Widget for TagInput {
                 }
                 KeyCode::Down if self.popup_open && self.active_zone == InternalZone::Filter => {
                     // Implicit zone switch to List + navigate
+                    self.filter_field.on_capture_leave(cx);
                     self.active_zone = InternalZone::List;
                     self.highlight_next_enabled();
                     self.ensure_highlight_visible();
@@ -1272,6 +1273,7 @@ impl Widget for TagInput {
                 }
                 KeyCode::Up if self.popup_open && self.active_zone == InternalZone::Filter => {
                     // Implicit zone switch to List + navigate
+                    self.filter_field.on_capture_leave(cx);
                     self.active_zone = InternalZone::List;
                     self.highlight_prev_enabled();
                     self.ensure_highlight_visible();
@@ -1293,10 +1295,10 @@ impl Widget for TagInput {
                     if handled {
                         self.refilter_from_field();
                     }
-                    handled
+                    true // Filter zone owns all keyboard input
                 }
                 // ── Popup Open — List Zone — remaining keys are no-op ──
-                _ if self.popup_open && self.active_zone == InternalZone::List => false,
+                _ if self.popup_open && self.active_zone == InternalZone::List => true,
                 _ => false,
             },
             // ── Event::Text — zone-aware routing ──
@@ -1315,7 +1317,7 @@ impl Widget for TagInput {
                         }
                         "f" | "F" if matches!(self.policy, TagInputPolicy::Full) => {
                             self.active_zone = InternalZone::Filter;
-                            self.filter_field.on_focus(cx);
+                            self.filter_field.on_capture_enter(cx);
                             self.filter_field.select_all();
                             true
                         }
@@ -1538,6 +1540,7 @@ impl Widget for TagInput {
 
     fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
         if self.popup_open && self.active_zone == InternalZone::Filter {
+            self.filter_field.on_capture_leave(_cx);
             self.active_zone = InternalZone::List;
             true // stay in capture
         } else {
