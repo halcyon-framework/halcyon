@@ -55,6 +55,45 @@ pub enum TagDisplayMode {
     Summary,
 }
 
+/// RFC-HAL-276A §14: Controls whether users can create new tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TagCreationMode {
+    /// Selection from predefined items only. Default. Current behavior.
+    #[default]
+    SelectOnly,
+    /// Free-form text input only. No popup, no predefined list.
+    FreeFormOnly,
+    /// Hybrid: filter predefined items AND create new tags from unmatched text.
+    SuggestOrCreate,
+}
+
+/// RFC-HAL-276A §15: A selected tag — predefined item or user-created.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TagEntry {
+    /// Selected from the predefined item list.
+    Item(u64),
+    /// User-created free-form tag.
+    Custom(String),
+}
+
+/// RFC-HAL-276A §17: Which keys trigger tag creation.
+#[derive(Debug, Clone, Copy)]
+pub struct TagTriggerKeys {
+    pub enter: bool,
+    pub comma: bool,
+    pub tab: bool,
+}
+
+impl Default for TagTriggerKeys {
+    fn default() -> Self {
+        Self {
+            enter: true,
+            comma: false,
+            tab: false,
+        }
+    }
+}
+
 /// Internal keyboard routing zone when popup is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InternalZone {
@@ -79,11 +118,11 @@ pub struct TagInput {
     id: WidgetInternalId,
     items: Vec<TagItem>,
     // Committed selection (the "real" value)
-    committed_set: HashSet<u64>,
-    committed_order: Vec<u64>,
+    committed_set: HashSet<TagEntry>,
+    committed_order: Vec<TagEntry>,
     // Working selection (diverges during popup open)
-    working_set: HashSet<u64>,
-    working_order: Vec<u64>,
+    working_set: HashSet<TagEntry>,
+    working_order: Vec<TagEntry>,
     // Filter
     filter_field: TextField,
     filtered_ids: Vec<u64>,
@@ -100,8 +139,13 @@ pub struct TagInput {
     focused: bool,
     in_capture: bool,
     active_zone: InternalZone,
+    // RFC-HAL-276A
+    tag_creation_mode: TagCreationMode,
+    trigger_keys: TagTriggerKeys,
+    tag_validator: Option<fn(&str) -> bool>,
+    allow_duplicate_tags: bool,
     // Callbacks
-    on_change: Option<Box<dyn FnMut(&[u64])>>,
+    on_change: Option<Box<dyn FnMut(&[TagEntry])>>,
     // Cached layout
     control_height: f32,
     last_layout_width: f32,
@@ -137,6 +181,10 @@ impl TagInput {
             focused: false,
             in_capture: false,
             active_zone: InternalZone::List,
+            tag_creation_mode: TagCreationMode::SelectOnly,
+            trigger_keys: TagTriggerKeys::default(),
+            tag_validator: None,
+            allow_duplicate_tags: false,
             on_change: None,
             control_height: 0.0,
             last_layout_width: 0.0,
@@ -158,8 +206,9 @@ impl TagInput {
         self.committed_set.clear();
         self.committed_order.clear();
         for &id in ids {
-            if self.items.iter().any(|it| it.id == id) && self.committed_set.insert(id) {
-                self.committed_order.push(id);
+            let entry = TagEntry::Item(id);
+            if self.items.iter().any(|it| it.id == id) && self.committed_set.insert(entry.clone()) {
+                self.committed_order.push(entry);
             }
         }
         self.working_set = self.committed_set.clone();
@@ -187,8 +236,28 @@ impl TagInput {
         self
     }
 
-    pub fn on_change(mut self, cb: impl FnMut(&[u64]) + 'static) -> Self {
+    pub fn on_change(mut self, cb: impl FnMut(&[TagEntry]) + 'static) -> Self {
         self.on_change = Some(Box::new(cb));
+        self
+    }
+
+    pub fn with_tag_creation(mut self, mode: TagCreationMode) -> Self {
+        self.tag_creation_mode = mode;
+        self
+    }
+
+    pub fn with_trigger_keys(mut self, keys: TagTriggerKeys) -> Self {
+        self.trigger_keys = keys;
+        self
+    }
+
+    pub fn with_tag_validator(mut self, f: fn(&str) -> bool) -> Self {
+        self.tag_validator = Some(f);
+        self
+    }
+
+    pub fn with_allow_duplicate_tags(mut self, allow: bool) -> Self {
+        self.allow_duplicate_tags = allow;
         self
     }
 
@@ -208,7 +277,20 @@ impl TagInput {
 
     // ── Selection API ──
 
-    pub fn committed_ids(&self) -> &[u64] {
+    pub fn committed_ids(&self) -> Vec<u64> {
+        self.committed_order
+            .iter()
+            .filter_map(|e| {
+                if let TagEntry::Item(id) = e {
+                    Some(*id)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    pub fn committed_entries(&self) -> &[TagEntry] {
         &self.committed_order
     }
 
@@ -277,23 +359,23 @@ impl TagInput {
     }
 
     fn toggle_item(&mut self, id: u64) {
-        if self.working_set.contains(&id) {
-            self.working_set.remove(&id);
-            self.working_order.retain(|x| *x != id);
+        let entry = TagEntry::Item(id);
+        if self.working_set.contains(&entry) {
+            self.working_set.remove(&entry);
+            self.working_order.retain(|x| *x != entry);
         } else {
             if let Some(max) = self.max_selections {
                 if self.working_set.len() >= max {
                     return;
                 }
             }
-            // Only toggle enabled items
             if let Some(item) = self.items.iter().find(|it| it.id == id) {
                 if !item.enabled {
                     return;
                 }
             }
-            self.working_set.insert(id);
-            self.working_order.push(id);
+            self.working_set.insert(entry.clone());
+            self.working_order.push(entry);
         }
     }
 
@@ -313,8 +395,9 @@ impl TagInput {
     }
 
     fn remove_chip(&mut self, id: u64) {
-        self.committed_set.remove(&id);
-        self.committed_order.retain(|x| *x != id);
+        let entry = TagEntry::Item(id);
+        self.committed_set.remove(&entry);
+        self.committed_order.retain(|x| *x != entry);
         self.working_set = self.committed_set.clone();
         self.working_order = self.committed_order.clone();
         self.fire_on_change();
@@ -460,6 +543,18 @@ impl TagInput {
             .unwrap_or("?")
     }
 
+    fn label_for_entry(&self, entry: &TagEntry) -> String {
+        match entry {
+            TagEntry::Item(id) => self
+                .items
+                .iter()
+                .find(|it| it.id == *id)
+                .map(|it| it.label.clone())
+                .unwrap_or_else(|| "?".to_string()),
+            TagEntry::Custom(s) => s.clone(),
+        }
+    }
+
     fn can_interact(&self) -> bool {
         matches!(
             self.policy,
@@ -576,9 +671,13 @@ impl Widget for TagInput {
                     let max_x = rect.x + content_width - text_padding;
                     let mut overflow_count = 0usize;
 
-                    for &id in selection_ref.iter() {
-                        let label = self.label_for_id(id);
-                        let label_run = cx.text_engine.shape(label, font_size);
+                    for entry in selection_ref.iter() {
+                        let label = self.label_for_entry(entry);
+                        let chip_id = match entry {
+                            TagEntry::Item(id) => *id,
+                            TagEntry::Custom(_) => 0,
+                        };
+                        let label_run = cx.text_engine.shape(&label, font_size);
                         let close_w = ms.chip_close_size;
                         let chip_w =
                             ms.chip_padding_x + label_run.width + ms.chip_padding_x + close_w;
@@ -657,7 +756,7 @@ impl Widget for TagInput {
                             close_rect.height,
                         );
                         chip_rects_out.push(ChipRect {
-                            id,
+                            id: chip_id,
                             close_rect: local_close_rect,
                         });
                         chip_x += chip_w + ms.chip_gap;
@@ -709,10 +808,10 @@ impl Widget for TagInput {
                 }
                 TagDisplayMode::Summary => {
                     let max_show = 2;
-                    let labels: Vec<&str> = selection_ref
+                    let labels: Vec<String> = selection_ref
                         .iter()
                         .take(max_show)
-                        .map(|&id| self.label_for_id(id))
+                        .map(|entry| self.label_for_entry(entry))
                         .collect();
                     let remaining = selection_ref.len().saturating_sub(max_show);
                     let text = if remaining > 0 {
@@ -1013,7 +1112,7 @@ impl Widget for TagInput {
                 let item = self.items.iter().find(|it| it.id == id);
                 let label = item.map(|it| it.label.as_str()).unwrap_or("?");
                 let enabled = item.map(|it| it.enabled).unwrap_or(false);
-                let checked = self.working_set.contains(&id);
+                let checked = self.working_set.contains(&TagEntry::Item(id));
                 let highlighted = self.highlighted_index == Some(item_index);
 
                 let row_y = row_base_y + i as f32 * ROW_HEIGHT;

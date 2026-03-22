@@ -99,8 +99,8 @@ impl Screen for TagInputDemoScreen {
                     .with_items(language_items())
                     .with_selection(&[1, 3, 5])
                     .with_placeholder("Select languages...")
-                    .on_change(|ids| {
-                        tracing::info!("Languages changed: {:?}", ids);
+                    .on_change(|entries| {
+                        tracing::info!("Languages changed: {:?}", entries);
                     }),
             ),
             None,
