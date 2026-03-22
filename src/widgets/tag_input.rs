@@ -433,7 +433,11 @@ impl TagInput {
         self.refilter();
         self.popup_open = true;
         self.in_capture = true;
-        self.active_zone = InternalZone::List;
+        if self.tag_creation_mode == TagCreationMode::SuggestOrCreate {
+            self.active_zone = InternalZone::Filter;
+        } else {
+            self.active_zone = InternalZone::List;
+        }
         self.popup_scroll_row = 0;
         self.highlighted_index = None;
         // Pre-highlight first enabled item
@@ -600,6 +604,33 @@ impl TagInput {
             self.committed_set.remove(&entry);
             self.fire_on_change();
         }
+    }
+
+    /// Create a Custom tag from filter field text (for SuggestOrCreate mode).
+    fn try_create_tag_from_filter(&mut self) -> bool {
+        let text = self.filter_field.text().trim().to_string();
+        if text.is_empty() {
+            return false;
+        }
+        if let Some(validator) = self.tag_validator {
+            if !validator(&text) {
+                return false;
+            }
+        }
+        let entry = TagEntry::Custom(text);
+        if !self.allow_duplicate_tags && self.working_set.contains(&entry) {
+            return false;
+        }
+        if let Some(max) = self.max_selections {
+            if self.working_set.len() >= max {
+                return false;
+            }
+        }
+        self.working_set.insert(entry.clone());
+        self.working_order.push(entry);
+        self.filter_field.clear_document();
+        self.refilter();
+        true
     }
 
     fn can_interact(&self) -> bool {
@@ -1450,9 +1481,42 @@ impl Widget for TagInput {
                 }
                 // ── Popup Open — shared across zones ──
                 KeyCode::Enter if self.popup_open => {
-                    self.close_popup_commit();
-                    cx.release_keyboard_capture();
-                    true
+                    if self.tag_creation_mode == TagCreationMode::SuggestOrCreate
+                        && self.active_zone == InternalZone::Filter
+                    {
+                        let filter_text = self.filter_field.text().trim().to_string();
+                        if filter_text.is_empty() {
+                            self.filter_field.on_capture_leave(cx);
+                            self.close_popup_commit();
+                            cx.release_keyboard_capture();
+                        } else if let Some(idx) = self.highlighted_index {
+                            if idx < self.filtered_ids.len() {
+                                let id = self.filtered_ids[idx];
+                                self.toggle_item(id);
+                            }
+                        } else {
+                            self.try_create_tag_from_filter();
+                        }
+                        true
+                    } else if self.tag_creation_mode == TagCreationMode::SuggestOrCreate
+                        && self.active_zone == InternalZone::List
+                    {
+                        if let Some(idx) = self.highlighted_index {
+                            if idx < self.filtered_ids.len() {
+                                let id = self.filtered_ids[idx];
+                                self.toggle_item(id);
+                            }
+                            true
+                        } else {
+                            self.close_popup_commit();
+                            cx.release_keyboard_capture();
+                            true
+                        }
+                    } else {
+                        self.close_popup_commit();
+                        cx.release_keyboard_capture();
+                        true
+                    }
                 }
                 KeyCode::Tab => {
                     if self.popup_open {
@@ -1567,12 +1631,22 @@ impl Widget for TagInput {
                 KeyCode::Backspace
                     if self.popup_open && self.active_zone == InternalZone::Filter =>
                 {
-                    // Backspace in filter: delete text. Never removes chips.
-                    let handled = self.filter_field.handle_event(cx, event, phase);
-                    if handled {
-                        self.refilter_from_field();
+                    if self.filter_field.text().is_empty()
+                        && self.tag_creation_mode == TagCreationMode::SuggestOrCreate
+                    {
+                        // Remove last tag from working set
+                        if let Some(entry) = self.working_order.pop() {
+                            self.working_set.remove(&entry);
+                        }
+                        true
+                    } else {
+                        // Non-empty: forward to filter TextField
+                        let handled = self.filter_field.handle_event(cx, event, phase);
+                        if handled {
+                            self.refilter_from_field();
+                        }
+                        true
                     }
-                    handled
                 }
                 _ if self.popup_open && self.active_zone == InternalZone::Filter => {
                     // All other keys in Filter zone: forward to TextField
@@ -1827,19 +1901,35 @@ impl Widget for TagInput {
         self.in_capture = true;
         if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
             self.inline_input.on_capture_enter(_cx);
-        } else if !self.popup_open {
-            self.open_popup();
+        } else {
+            if !self.popup_open {
+                self.open_popup();
+            }
+            if self.tag_creation_mode == TagCreationMode::SuggestOrCreate {
+                self.filter_field.on_capture_enter(_cx);
+            }
         }
     }
 
     fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
         if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+            self.inline_input.clear_document();
             self.inline_input.on_capture_leave(_cx);
             false // release capture
         } else if self.popup_open && self.active_zone == InternalZone::Filter {
-            self.filter_field.on_capture_leave(_cx);
-            self.active_zone = InternalZone::List;
-            true // stay in capture
+            if self.tag_creation_mode == TagCreationMode::SuggestOrCreate
+                && !self.filter_field.text().is_empty()
+            {
+                // Clear filter, stay in capture, stay in filter zone
+                self.filter_field.clear_document();
+                self.refilter();
+                true
+            } else {
+                // Empty filter or SelectOnly: return to List zone
+                self.filter_field.on_capture_leave(_cx);
+                self.active_zone = InternalZone::List;
+                true
+            }
         } else {
             false // release capture
         }
