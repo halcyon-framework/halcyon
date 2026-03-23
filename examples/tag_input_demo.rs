@@ -169,21 +169,25 @@ impl Screen for TagInputDemoScreen {
             2,
         );
 
-        // 5. SuggestOrCreate — hybrid: select from list + create new tags
+        // 5. Hybrid — inline text for custom tags + Down opens item popup
         let row5 = cx
             .tree
             .add_child(root, Box::new(Flex::row().with_spacing(12.0)), None, 5);
         cx.tree
             .add_child(row5, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
-        cx.tree
-            .add_child(row5, Box::new(Label::new("Hybrid:")), None, 1);
+        cx.tree.add_child(
+            row5,
+            Box::new(Label::new("Hybrid (type + browse):")),
+            None,
+            1,
+        );
         cx.tree.add_child(
             row5,
             Box::new(
                 TagInput::new()
                     .with_items(language_items())
-                    .with_tag_creation(TagCreationMode::SuggestOrCreate)
-                    .with_placeholder("Select or type new..."),
+                    .with_tag_creation(TagCreationMode::Hybrid)
+                    .with_placeholder("Type tag or Down for list..."),
             ),
             None,
             2,

@@ -64,7 +64,7 @@ pub enum TagCreationMode {
     /// Free-form text input only. No popup, no predefined list.
     FreeFormOnly,
     /// Hybrid: filter predefined items AND create new tags from unmatched text.
-    SuggestOrCreate,
+    Hybrid,
 }
 
 /// RFC-HAL-276A §15: A selected tag — predefined item or user-created.
@@ -94,12 +94,14 @@ impl Default for TagTriggerKeys {
     }
 }
 
-/// Internal keyboard routing zone when popup is open.
+/// Internal keyboard routing zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InternalZone {
-    /// Arrow keys navigate list, Space toggles, `f` enters Filter.
+    /// Inline text input after chips. Default for Hybrid/FreeFormOnly.
+    Inline,
+    /// Popup list navigation. Arrow keys move, Space toggles, `f` → Filter.
     List,
-    /// All typing goes to filter TextField, Escape returns to List.
+    /// Popup filter. Typing filters items, Down/Up → List, Escape → List.
     Filter,
 }
 
@@ -182,7 +184,7 @@ impl TagInput {
             placeholder: String::new(),
             focused: false,
             in_capture: false,
-            active_zone: InternalZone::List,
+            active_zone: InternalZone::Inline,
             tag_creation_mode: TagCreationMode::SelectOnly,
             trigger_keys: TagTriggerKeys::default(),
             tag_validator: None,
@@ -432,12 +434,6 @@ impl TagInput {
         self.filter_field = Self::make_filter_field();
         self.refilter();
         self.popup_open = true;
-        self.in_capture = true;
-        if self.tag_creation_mode == TagCreationMode::SuggestOrCreate {
-            self.active_zone = InternalZone::Filter;
-        } else {
-            self.active_zone = InternalZone::List;
-        }
         self.popup_scroll_row = 0;
         self.highlighted_index = None;
         // Pre-highlight first enabled item
@@ -454,17 +450,25 @@ impl TagInput {
     fn close_popup_commit(&mut self) {
         self.commit();
         self.popup_open = false;
-        self.in_capture = false;
-        self.active_zone = InternalZone::List;
         self.filter_field = Self::make_filter_field();
         self.refilter();
+        if self.tag_creation_mode == TagCreationMode::Hybrid {
+            self.active_zone = InternalZone::Inline;
+        } else {
+            self.active_zone = InternalZone::List;
+            self.in_capture = false;
+        }
     }
 
     fn close_popup_revert(&mut self) {
         self.revert();
         self.popup_open = false;
-        self.in_capture = false;
-        self.active_zone = InternalZone::List;
+        if self.tag_creation_mode == TagCreationMode::Hybrid {
+            self.active_zone = InternalZone::Inline;
+        } else {
+            self.active_zone = InternalZone::List;
+            self.in_capture = false;
+        }
     }
 
     fn visible_rows(&self) -> usize {
@@ -606,33 +610,6 @@ impl TagInput {
         }
     }
 
-    /// Create a Custom tag from filter field text (for SuggestOrCreate mode).
-    fn try_create_tag_from_filter(&mut self) -> bool {
-        let text = self.filter_field.text().trim().to_string();
-        if text.is_empty() {
-            return false;
-        }
-        if let Some(validator) = self.tag_validator {
-            if !validator(&text) {
-                return false;
-            }
-        }
-        let entry = TagEntry::Custom(text);
-        if !self.allow_duplicate_tags && self.working_set.contains(&entry) {
-            return false;
-        }
-        if let Some(max) = self.max_selections {
-            if self.working_set.len() >= max {
-                return false;
-            }
-        }
-        self.working_set.insert(entry.clone());
-        self.working_order.push(entry);
-        self.filter_field.clear_document();
-        self.refilter();
-        true
-    }
-
     fn can_interact(&self) -> bool {
         matches!(
             self.policy,
@@ -662,6 +639,14 @@ impl Widget for TagInput {
         self.last_layout_width = constraints.max_width;
         if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
             self.affordance_width = 0.0;
+        } else {
+            self.affordance_width = cx.theme.geometry.combo_box.affordance_width;
+        }
+        // Layout inline input for modes that use it
+        if matches!(
+            self.tag_creation_mode,
+            TagCreationMode::FreeFormOnly | TagCreationMode::Hybrid
+        ) {
             let inline_constraints = Constraints {
                 min_width: 0.0,
                 max_width: constraints.max_width,
@@ -669,8 +654,6 @@ impl Widget for TagInput {
                 max_height: self.control_height,
             };
             self.inline_input.layout(cx, inline_constraints, &[]);
-        } else {
-            self.affordance_width = cx.theme.geometry.combo_box.affordance_width;
         }
         // Sync scrollbar config from theme
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
@@ -729,8 +712,11 @@ impl Widget for TagInput {
             &self.committed_order
         };
 
-        let show_placeholder =
-            selection_ref.is_empty() && self.tag_creation_mode != TagCreationMode::FreeFormOnly;
+        let show_placeholder = selection_ref.is_empty()
+            && !matches!(
+                self.tag_creation_mode,
+                TagCreationMode::FreeFormOnly | TagCreationMode::Hybrid
+            );
 
         if show_placeholder {
             // ── Placeholder ──
@@ -873,8 +859,11 @@ impl Widget for TagInput {
                         );
                     }
 
-                    // FreeFormOnly: render inline input after last chip
-                    if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+                    // FreeFormOnly/Hybrid: render inline input after last chip
+                    if matches!(
+                        self.tag_creation_mode,
+                        TagCreationMode::FreeFormOnly | TagCreationMode::Hybrid
+                    ) {
                         let remaining_w = (max_x - chip_x).max(60.0);
                         let input_text = self.inline_input.text();
                         let display_text = if input_text.is_empty() && !self.in_capture {
@@ -1009,7 +998,7 @@ impl Widget for TagInput {
 
         self.chip_rects.set(chip_rects_out);
 
-        // ── Affordance (▼) ── (hidden in FreeFormOnly)
+        // ── Affordance (▼) ── (hidden in FreeFormOnly, shown in Hybrid)
         if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
             return;
         }
@@ -1421,8 +1410,8 @@ impl Widget for TagInput {
             return false;
         }
 
-        // ── FreeFormOnly mode: inline input routing ──
-        if self.tag_creation_mode == TagCreationMode::FreeFormOnly && self.in_capture {
+        // ── Inline zone: inline input routing (FreeFormOnly + Hybrid) ──
+        if self.active_zone == InternalZone::Inline && self.in_capture {
             match event {
                 Event::Key(ke) if ke.is_down => match ke.key_code {
                     KeyCode::Enter if self.trigger_keys.enter => {
@@ -1435,6 +1424,29 @@ impl Widget for TagInput {
                     }
                     KeyCode::Tab => {
                         return false;
+                    }
+                    KeyCode::Down if self.tag_creation_mode == TagCreationMode::Hybrid => {
+                        self.inline_input.on_capture_leave(cx);
+                        self.open_popup();
+                        self.active_zone = InternalZone::List;
+                        return true;
+                    }
+                    KeyCode::Up if self.tag_creation_mode == TagCreationMode::Hybrid => {
+                        self.inline_input.on_capture_leave(cx);
+                        self.open_popup();
+                        self.active_zone = InternalZone::List;
+                        if !self.filtered_ids.is_empty() {
+                            for (i, &id) in self.filtered_ids.iter().enumerate().rev() {
+                                if let Some(item) = self.items.iter().find(|it| it.id == id) {
+                                    if item.enabled {
+                                        self.highlighted_index = Some(i);
+                                        break;
+                                    }
+                                }
+                            }
+                            self.ensure_highlight_visible();
+                        }
+                        return true;
                     }
                     KeyCode::Backspace => {
                         if self.inline_input.text().is_empty() {
@@ -1480,54 +1492,30 @@ impl Widget for TagInput {
                     true
                 }
                 // ── Popup Open — shared across zones ──
+                // INV-276B-NO-CREATE-IN-POPUP: Enter in popup toggles item, never creates tag.
                 KeyCode::Enter if self.popup_open => {
-                    if self.tag_creation_mode == TagCreationMode::SuggestOrCreate
-                        && self.active_zone == InternalZone::Filter
-                    {
-                        let filter_text = self.filter_field.text().trim().to_string();
-                        if filter_text.is_empty() {
-                            self.filter_field.on_capture_leave(cx);
-                            self.close_popup_commit();
-                            cx.release_keyboard_capture();
-                        } else if let Some(idx) = self.highlighted_index {
-                            if idx < self.filtered_ids.len() {
-                                let id = self.filtered_ids[idx];
-                                let label = self.label_for_id(id);
-                                if label.eq_ignore_ascii_case(&filter_text) {
-                                    // Exact match → toggle the item
-                                    self.toggle_item(id);
-                                    self.filter_field.clear_document();
-                                    self.refilter();
-                                } else {
-                                    // Partial match → create custom tag
-                                    self.try_create_tag_from_filter();
-                                }
-                            } else {
-                                self.try_create_tag_from_filter();
-                            }
-                        } else {
-                            self.try_create_tag_from_filter();
-                        }
-                        true
-                    } else if self.tag_creation_mode == TagCreationMode::SuggestOrCreate
-                        && self.active_zone == InternalZone::List
-                    {
+                    if self.active_zone == InternalZone::List {
                         if let Some(idx) = self.highlighted_index {
                             if idx < self.filtered_ids.len() {
                                 let id = self.filtered_ids[idx];
                                 self.toggle_item(id);
                             }
-                            true
-                        } else {
+                        }
+                        if self.highlighted_index.is_none() {
                             self.close_popup_commit();
-                            cx.release_keyboard_capture();
-                            true
+                            if self.tag_creation_mode != TagCreationMode::Hybrid {
+                                cx.release_keyboard_capture();
+                            }
                         }
                     } else {
+                        // Filter zone: close and commit
+                        self.filter_field.on_capture_leave(cx);
                         self.close_popup_commit();
-                        cx.release_keyboard_capture();
-                        true
+                        if self.tag_creation_mode != TagCreationMode::Hybrid {
+                            cx.release_keyboard_capture();
+                        }
                     }
+                    true
                 }
                 KeyCode::Tab => {
                     if self.popup_open {
@@ -1643,7 +1631,7 @@ impl Widget for TagInput {
                     if self.popup_open && self.active_zone == InternalZone::Filter =>
                 {
                     if self.filter_field.text().is_empty()
-                        && self.tag_creation_mode == TagCreationMode::SuggestOrCreate
+                        && self.tag_creation_mode == TagCreationMode::Hybrid
                     {
                         // Remove last tag from working set
                         if let Some(entry) = self.working_order.pop() {
@@ -1724,7 +1712,9 @@ impl Widget for TagInput {
                             && local_y < self.control_height + popup_height;
                         if !in_bounds {
                             self.close_popup_commit();
-                            cx.release_keyboard_capture();
+                            if self.tag_creation_mode != TagCreationMode::Hybrid {
+                                cx.release_keyboard_capture();
+                            }
                             return true;
                         }
                     }
@@ -1747,7 +1737,10 @@ impl Widget for TagInput {
                         }
                         // Toggle popup / enter capture
                         if self.can_interact() {
-                            if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+                            if matches!(
+                                self.tag_creation_mode,
+                                TagCreationMode::FreeFormOnly | TagCreationMode::Hybrid
+                            ) {
                                 cx.request_keyboard_capture();
                             } else if self.popup_open {
                                 self.close_popup_commit();
@@ -1877,7 +1870,10 @@ impl Widget for TagInput {
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
-        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+        if matches!(
+            self.tag_creation_mode,
+            TagCreationMode::FreeFormOnly | TagCreationMode::Hybrid
+        ) {
             self.inline_input.on_focus(_cx);
         }
     }
@@ -1885,9 +1881,13 @@ impl Widget for TagInput {
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
         self.in_capture = false;
-        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+        if matches!(
+            self.tag_creation_mode,
+            TagCreationMode::FreeFormOnly | TagCreationMode::Hybrid
+        ) {
             self.inline_input.on_blur(_cx);
-        } else if self.popup_open {
+        }
+        if self.popup_open {
             self.close_popup_commit();
         }
     }
@@ -1910,48 +1910,69 @@ impl Widget for TagInput {
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         self.in_capture = true;
-        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
-            self.inline_input.on_capture_enter(_cx);
-        } else {
-            if !self.popup_open {
-                self.open_popup();
+        match self.tag_creation_mode {
+            TagCreationMode::FreeFormOnly => {
+                self.active_zone = InternalZone::Inline;
+                self.inline_input.on_capture_enter(_cx);
             }
-            if self.tag_creation_mode == TagCreationMode::SuggestOrCreate {
-                self.filter_field.on_capture_enter(_cx);
+            TagCreationMode::Hybrid => {
+                self.active_zone = InternalZone::Inline;
+                self.inline_input.on_capture_enter(_cx);
+            }
+            TagCreationMode::SelectOnly => {
+                self.active_zone = InternalZone::List;
+                if !self.popup_open {
+                    self.open_popup();
+                }
             }
         }
     }
 
     fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
-        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
-            self.inline_input.clear_document();
-            self.inline_input.on_capture_leave(_cx);
-            false // release capture
-        } else if self.popup_open && self.active_zone == InternalZone::Filter {
-            if self.tag_creation_mode == TagCreationMode::SuggestOrCreate
-                && !self.filter_field.text().is_empty()
-            {
-                // Clear filter, stay in capture, stay in filter zone
-                self.filter_field.clear_document();
-                self.refilter();
-                true
-            } else {
-                // Empty filter or SelectOnly: return to List zone
-                self.filter_field.on_capture_leave(_cx);
-                self.active_zone = InternalZone::List;
-                true
+        match self.active_zone {
+            InternalZone::Filter => {
+                if !self.filter_field.text().is_empty() {
+                    self.filter_field.clear_document();
+                    self.refilter();
+                    true
+                } else {
+                    self.filter_field.on_capture_leave(_cx);
+                    self.active_zone = InternalZone::List;
+                    true
+                }
             }
-        } else {
-            false // release capture
+            InternalZone::List => {
+                if self.popup_open {
+                    self.close_popup_revert();
+                }
+                if self.tag_creation_mode == TagCreationMode::Hybrid {
+                    true // stay in capture (now in Inline zone)
+                } else {
+                    false // SelectOnly: release capture
+                }
+            }
+            InternalZone::Inline => {
+                if !self.inline_input.text().is_empty() {
+                    self.inline_input.clear_document();
+                    true
+                } else {
+                    self.inline_input.on_capture_leave(_cx);
+                    false // release capture
+                }
+            }
         }
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
-        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
-            self.inline_input.on_capture_leave(_cx);
-        } else if self.popup_open {
+        if self.popup_open {
             self.close_popup_commit();
+        }
+        if matches!(self.active_zone, InternalZone::Inline) {
+            self.inline_input.on_capture_leave(_cx);
+        }
+        if matches!(self.active_zone, InternalZone::Filter) {
+            self.filter_field.on_capture_leave(_cx);
         }
     }
 }
