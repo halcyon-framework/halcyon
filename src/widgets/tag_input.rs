@@ -362,6 +362,10 @@ impl TagInput {
             self.working_set.insert(entry.clone());
             self.working_order.push(entry);
         }
+        // Immediate commit — each toggle is an explicit user action
+        self.committed_set = self.working_set.clone();
+        self.committed_order = self.working_order.clone();
+        self.fire_on_change();
     }
 
     fn commit(&mut self) {
@@ -409,13 +413,13 @@ impl TagInput {
     }
 
     fn close_popup_commit(&mut self) {
-        self.commit();
+        // Toggle/create already committed immediately — nothing extra to commit
         self.popup_open = false;
         self.ghost_completion = None;
     }
 
     fn close_popup_revert(&mut self) {
-        self.revert();
+        // Toggle/create already committed immediately — nothing to revert
         self.popup_open = false;
         self.ghost_completion = None;
     }
@@ -544,6 +548,10 @@ impl TagInput {
         if self.popup_open {
             self.working_set.insert(entry.clone());
             self.working_order.push(entry);
+            // Immediate commit
+            self.committed_set = self.working_set.clone();
+            self.committed_order = self.working_order.clone();
+            self.fire_on_change();
         } else {
             self.committed_set.insert(entry.clone());
             self.committed_order.push(entry);
@@ -1227,95 +1235,100 @@ impl Widget for TagInput {
         // ── Captured: all keyboard input routed here ──
         if self.in_capture {
             match event {
-                Event::Key(ke) if ke.is_down => match ke.key_code {
-                    KeyCode::Enter => {
-                        self.handle_enter(cx);
-                        return true;
-                    }
-                    KeyCode::Tab => {
-                        if self.popup_open {
-                            self.close_popup_commit();
+                Event::Key(ke) if ke.is_down => {
+                    // Reset caret to visible on any user activity
+                    self.inline_input.reset_caret_blink_on_activity(cx);
+                    match ke.key_code {
+                        KeyCode::Enter => {
+                            self.handle_enter(cx);
+                            return true;
                         }
-                        self.inline_input.on_capture_leave(cx);
-                        return false; // propagate Tab
-                    }
-                    KeyCode::Down => {
-                        if self.popup_open {
-                            self.highlight_next_enabled();
-                            self.ensure_highlight_visible();
-                            self.recompute_ghost();
-                        } else if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
-                            self.open_popup();
+                        KeyCode::Tab => {
+                            if self.popup_open {
+                                self.close_popup_commit();
+                            }
+                            self.inline_input.on_capture_leave(cx);
+                            return false; // propagate Tab
                         }
-                        return true;
-                    }
-                    KeyCode::Up => {
-                        if self.popup_open {
-                            self.highlight_prev_enabled();
-                            self.ensure_highlight_visible();
-                            self.recompute_ghost();
-                        } else if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
-                            self.open_popup();
-                            if !self.filtered_ids.is_empty() {
-                                for (i, &id) in self.filtered_ids.iter().enumerate().rev() {
-                                    if let Some(item) = self.items.iter().find(|it| it.id == id) {
-                                        if item.enabled {
-                                            self.highlighted_index = Some(i);
-                                            break;
+                        KeyCode::Down => {
+                            if self.popup_open {
+                                self.highlight_next_enabled();
+                                self.ensure_highlight_visible();
+                                self.recompute_ghost();
+                            } else if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
+                                self.open_popup();
+                            }
+                            return true;
+                        }
+                        KeyCode::Up => {
+                            if self.popup_open {
+                                self.highlight_prev_enabled();
+                                self.ensure_highlight_visible();
+                                self.recompute_ghost();
+                            } else if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
+                                self.open_popup();
+                                if !self.filtered_ids.is_empty() {
+                                    for (i, &id) in self.filtered_ids.iter().enumerate().rev() {
+                                        if let Some(item) = self.items.iter().find(|it| it.id == id)
+                                        {
+                                            if item.enabled {
+                                                self.highlighted_index = Some(i);
+                                                break;
+                                            }
                                         }
                                     }
+                                    self.ensure_highlight_visible();
                                 }
-                                self.ensure_highlight_visible();
                             }
+                            return true;
                         }
-                        return true;
-                    }
-                    KeyCode::Backspace => {
-                        if self.inline_input.text().is_empty() {
-                            if self.popup_open {
-                                if let Some(entry) = self.working_order.pop() {
-                                    self.working_set.remove(&entry);
+                        KeyCode::Backspace => {
+                            if self.inline_input.text().is_empty() {
+                                if self.popup_open {
+                                    if let Some(entry) = self.working_order.pop() {
+                                        self.working_set.remove(&entry);
+                                    }
+                                } else {
+                                    self.remove_last_tag();
                                 }
                             } else {
-                                self.remove_last_tag();
+                                self.inline_input.handle_event(cx, event, phase);
+                                self.refilter_from_input();
                             }
-                        } else {
+                            return true;
+                        }
+                        KeyCode::Delete => {
                             self.inline_input.handle_event(cx, event, phase);
                             self.refilter_from_input();
+                            return true;
                         }
-                        return true;
+                        KeyCode::Home | KeyCode::End | KeyCode::Left | KeyCode::Right => {
+                            self.inline_input.handle_event(cx, event, phase);
+                            return true;
+                        }
+                        KeyCode::PageDown if self.popup_open => {
+                            let visible = self.visible_rows();
+                            let last = self.filtered_ids.len().saturating_sub(1);
+                            let idx = self.highlighted_index.unwrap_or(0);
+                            self.highlighted_index = Some((idx + visible).min(last));
+                            self.ensure_highlight_visible();
+                            self.recompute_ghost();
+                            return true;
+                        }
+                        KeyCode::PageUp if self.popup_open => {
+                            let visible = self.visible_rows();
+                            let idx = self.highlighted_index.unwrap_or(0);
+                            self.highlighted_index = Some(idx.saturating_sub(visible));
+                            self.ensure_highlight_visible();
+                            self.recompute_ghost();
+                            return true;
+                        }
+                        _ => {
+                            self.inline_input.handle_event(cx, event, phase);
+                            return true;
+                        }
                     }
-                    KeyCode::Delete => {
-                        self.inline_input.handle_event(cx, event, phase);
-                        self.refilter_from_input();
-                        return true;
-                    }
-                    KeyCode::Home | KeyCode::End | KeyCode::Left | KeyCode::Right => {
-                        self.inline_input.handle_event(cx, event, phase);
-                        return true;
-                    }
-                    KeyCode::PageDown if self.popup_open => {
-                        let visible = self.visible_rows();
-                        let last = self.filtered_ids.len().saturating_sub(1);
-                        let idx = self.highlighted_index.unwrap_or(0);
-                        self.highlighted_index = Some((idx + visible).min(last));
-                        self.ensure_highlight_visible();
-                        self.recompute_ghost();
-                        return true;
-                    }
-                    KeyCode::PageUp if self.popup_open => {
-                        let visible = self.visible_rows();
-                        let idx = self.highlighted_index.unwrap_or(0);
-                        self.highlighted_index = Some(idx.saturating_sub(visible));
-                        self.ensure_highlight_visible();
-                        self.recompute_ghost();
-                        return true;
-                    }
-                    _ => {
-                        self.inline_input.handle_event(cx, event, phase);
-                        return true;
-                    }
-                },
+                }
                 Event::Text(te) => {
                     if self.trigger_keys.comma && te.text == "," {
                         self.try_create_tag();

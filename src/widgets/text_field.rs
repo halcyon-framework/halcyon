@@ -223,7 +223,7 @@ impl TextField {
 
     /// Reset caret to visible on user activity.
     /// Called from event handlers (NOT paint phase) - no guard needed.
-    fn reset_caret_blink_on_activity(&self, cx: &EventContext) {
+    pub(crate) fn reset_caret_blink_on_activity(&self, cx: &EventContext) {
         if self.focused {
             delegate::reset_caret_blink(
                 &self.blink_last_ms,
