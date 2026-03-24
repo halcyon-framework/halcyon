@@ -282,7 +282,7 @@ impl TagInput {
     // ── Internal ──
 
     fn make_inline_input() -> TextField {
-        let mut tf = TextField::new().with_placeholder("Add tag...");
+        let mut tf = TextField::new();
         tf.set_embedded(true);
         tf
     }
@@ -521,17 +521,34 @@ impl TagInput {
             }
         }
         let entry = TagEntry::Custom(text);
-        if !self.allow_duplicate_tags && self.committed_set.contains(&entry) {
-            return false;
-        }
-        if let Some(max) = self.max_selections {
-            if self.committed_set.len() >= max {
+        if !self.allow_duplicate_tags {
+            let set = if self.popup_open {
+                &self.working_set
+            } else {
+                &self.committed_set
+            };
+            if set.contains(&entry) {
                 return false;
             }
         }
-        self.committed_set.insert(entry.clone());
-        self.committed_order.push(entry);
-        self.fire_on_change();
+        if let Some(max) = self.max_selections {
+            let set = if self.popup_open {
+                &self.working_set
+            } else {
+                &self.committed_set
+            };
+            if set.len() >= max {
+                return false;
+            }
+        }
+        if self.popup_open {
+            self.working_set.insert(entry.clone());
+            self.working_order.push(entry);
+        } else {
+            self.committed_set.insert(entry.clone());
+            self.committed_order.push(entry);
+            self.fire_on_change();
+        }
         self.inline_input.clear_document();
         true
     }
@@ -645,7 +662,15 @@ impl Widget for TagInput {
 
         // ── Control background + border ──
         let (border_color, border_width) = t.control_border(self.focused, self.in_capture);
-        let bg_color = t.colors.surfaces.content;
+        let no_match_creating = self.in_capture
+            && self.tag_creation_mode == TagCreationMode::Hybrid
+            && !self.inline_input.text().is_empty()
+            && self.filtered_ids.is_empty();
+        let bg_color = if no_match_creating {
+            t.colors.accents.background
+        } else {
+            t.colors.surfaces.content
+        };
         let radius = ms.radius;
 
         cx.scene.push_rounded_rect(
@@ -814,44 +839,25 @@ impl Widget for TagInput {
                         );
                     }
 
-                    // ── Inline input + ghost (all modes when captured) ──
+                    // ── Inline input — delegate to TextField (caret, selection, text) ──
                     let show_inline =
                         self.in_capture || self.tag_creation_mode != TagCreationMode::SelectOnly;
+                    let input_text = self.inline_input.text();
 
-                    if show_inline {
-                        let input_text = self.inline_input.text();
+                    if show_inline || !input_text.is_empty() {
+                        // TextField adds its own padding_x internally.
+                        // chip_x already includes text_padding, so subtract it
+                        // to avoid double-padding.
+                        let tf_start = if chip_rects_out.is_empty() {
+                            rect.x // no chips — let TextField handle full padding
+                        } else {
+                            chip_x - text_padding // chips present — strip pre-applied padding
+                        };
+                        let input_rect =
+                            RectF::new(tf_start, rect.y, (max_x - tf_start).max(60.0), rect.height);
+                        self.inline_input.paint(cx, input_rect, &[]);
 
-                        // Typed text
-                        if !input_text.is_empty() {
-                            let has_match = !self.filtered_ids.is_empty();
-                            let text_color = if self.tag_creation_mode == TagCreationMode::Hybrid
-                                && !has_match
-                            {
-                                t.colors.accents.primary
-                            } else {
-                                t.colors.typography.primary
-                            };
-                            let run = cx.text_engine.shape(input_text, font_size);
-                            let baseline_y = rect.y
-                                + crate::core::text_engine::compute_control_text_baseline_y(
-                                    rect.height,
-                                    run.ascent,
-                                    run.descent,
-                                    t.typography.baseline_offset,
-                                );
-                            let text_y = baseline_y - run.ascent;
-                            cx.scene.push_text_with_backgrounds(
-                                &run,
-                                chip_x,
-                                text_y,
-                                text_color,
-                                vec![],
-                                LAYER_CONTENT,
-                                None,
-                            );
-                        }
-
-                        // Ghost completion
+                        // Ghost completion (muted suffix after typed text)
                         if let Some(ref ghost) = self.ghost_completion {
                             let input_width = if input_text.is_empty() {
                                 0.0
@@ -859,94 +865,17 @@ impl Widget for TagInput {
                                 cx.text_engine.shape(input_text, font_size).width
                             };
                             let ghost_run = cx.text_engine.shape(ghost, font_size);
-                            let baseline_y = rect.y
-                                + crate::core::text_engine::compute_control_text_baseline_y(
-                                    rect.height,
-                                    ghost_run.ascent,
-                                    ghost_run.descent,
-                                    t.typography.baseline_offset,
-                                );
-                            let text_y = baseline_y - ghost_run.ascent;
+                            let ghost_x = tf_start + text_padding + input_width;
+                            let ghost_y = rect.y + (rect.height - ghost_run.height) / 2.0;
                             cx.scene.push_text_with_backgrounds(
                                 &ghost_run,
-                                chip_x + input_width,
-                                text_y,
+                                ghost_x,
+                                ghost_y,
                                 t.colors.typography.muted,
                                 vec![],
                                 LAYER_CONTENT,
                                 None,
                             );
-                        }
-
-                        // Placeholder (when empty + not captured + no chips)
-                        if input_text.is_empty() && !self.in_capture && selection_ref.is_empty() {
-                            let placeholder_text =
-                                if self.tag_creation_mode == TagCreationMode::SelectOnly {
-                                    &self.placeholder
-                                } else {
-                                    "Add tag..."
-                                };
-                            if !placeholder_text.is_empty() {
-                                let run = cx.text_engine.shape(placeholder_text, font_size);
-                                let baseline_y = rect.y
-                                    + crate::core::text_engine::compute_control_text_baseline_y(
-                                        rect.height,
-                                        run.ascent,
-                                        run.descent,
-                                        t.typography.baseline_offset,
-                                    );
-                                let text_y = baseline_y - run.ascent;
-                                cx.scene.push_text_with_backgrounds(
-                                    &run,
-                                    chip_x,
-                                    text_y,
-                                    t.colors.typography.muted,
-                                    vec![],
-                                    LAYER_CONTENT,
-                                    None,
-                                );
-                            }
-                        }
-
-                        // Caret
-                        if self.in_capture {
-                            let blink = (cx.frame_time_ms() / 500) % 2 == 0;
-                            if blink {
-                                let cursor_pos =
-                                    self.inline_input.cursor_pos().min(input_text.len());
-                                let caret_x = if cursor_pos > 0 && !input_text.is_empty() {
-                                    cx.text_engine
-                                        .shape(&input_text[..cursor_pos], font_size)
-                                        .width
-                                } else {
-                                    0.0
-                                };
-                                let measure_text = if input_text.is_empty() {
-                                    "I"
-                                } else {
-                                    input_text
-                                };
-                                let run = cx.text_engine.shape(measure_text, font_size);
-                                let baseline_y = rect.y
-                                    + crate::core::text_engine::compute_control_text_baseline_y(
-                                        rect.height,
-                                        run.ascent,
-                                        run.descent,
-                                        t.typography.baseline_offset,
-                                    );
-                                let text_y = baseline_y - run.ascent;
-                                cx.scene.push_rect(
-                                    RectF::new(
-                                        chip_x + caret_x,
-                                        text_y,
-                                        t.typography.caret_thickness,
-                                        run.ascent + run.descent,
-                                    ),
-                                    t.colors.accents.primary,
-                                    LAYER_CONTENT + 1,
-                                    None,
-                                );
-                            }
                         }
                     }
                 }
@@ -1500,13 +1429,11 @@ impl Widget for TagInput {
                             }
                         }
 
-                        // Row hit — toggle item
+                        // Row hit — toggle item (preserve filter + highlight)
                         if let Some(item_index) = self.popup_row_hit(local_y) {
                             let id = self.filtered_ids[item_index];
-                            self.highlighted_index = Some(item_index);
                             self.toggle_item(id);
-                            self.inline_input.clear_document();
-                            self.refilter_from_input();
+                            self.highlighted_index = Some(item_index);
                             return true;
                         }
                         return true;
@@ -1559,12 +1486,13 @@ impl Widget for TagInput {
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
+        self.inline_input.on_focus(_cx);
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
         self.in_capture = false;
-        self.inline_input.on_capture_leave(_cx);
+        self.inline_input.on_blur(_cx);
         if self.popup_open {
             self.close_popup_commit();
         }
@@ -1580,7 +1508,7 @@ impl Widget for TagInput {
     }
 
     fn needs_animation(&self) -> bool {
-        self.in_capture
+        self.in_capture || self.inline_input.needs_animation()
     }
 
     fn wants_scroll(&self) -> bool {

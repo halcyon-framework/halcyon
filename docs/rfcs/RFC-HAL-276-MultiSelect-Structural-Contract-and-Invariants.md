@@ -1,387 +1,367 @@
-# RFC-HAL-276: **TagInput — Multi-Value Selection Widget**
+# RFC-HAL-276 v2: **TagInput — Multi-Value Selection and Tag Creation Widget**
 
-### *Toggle-Based Selection of Multiple Items from a Filterable List*
+### *Unified Specification: Selection, Filtering, Ghost Completion, Custom Tags*
 
 **Author:** Daedalus
 **Status:** Draft (Binding upon adoption)
+**Version:** 2 — consolidates RFC-HAL-276, 276A, 276C
 **Depends on:**
 
 * RFC-HAL-002 (Constitution & Architectural Invariants)
 * RFC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
 * RFC-HAL-199 (Popup & Anchored Selection Controls)
-* RFC-PM-006 (Rendering Pre-Flight Checklist)
-* Existing: ComboBox (shared infrastructure patterns)
+
+**Supersedes:** RFC-HAL-276 v1, RFC-HAL-276A, RFC-HAL-276B, RFC-HAL-276C, RFC-HAL-277
 
 ---
 
 # 1. Purpose
 
-Define a widget for selecting zero or more items from a list. The TagInput is the multi-value counterpart to ComboBox (single-value). It is a core form control needed for: filters, permissions, category assignment, tag selection, feature toggles, role assignment, and any "pick several from many" interaction.
+TagInput is the multi-value selection widget. It is the counterpart to ComboBox
+(single-value). It selects zero or more items from a predefined list, AND/OR
+accepts custom user-created tags, depending on policy.
 
-This widget is also the foundation that TagInput (RFC-277) builds on — TagInput adds free-text tag creation on top of TagInput's selection model.
+Use cases: filters, permissions, category assignment, tag selection, feature
+toggles, role assignment, email recipients, GitHub labels, Jira tags.
 
 ---
 
 # 2. Architectural Decision: New Widget, Not ComboBox Mode
 
-ComboBox is fundamentally single-select. Its commit model, display logic, and interaction flow all assume one selected value. TagInput differs in every dimension:
+ComboBox is single-select. TagInput differs in every dimension:
 
 | Aspect | ComboBox | TagInput |
-|--------|----------|-------------|
+|--------|----------|----------|
 | Selection | One item | Zero to many |
-| Display (closed) | Single text value | Tag chips / count badge |
+| Display (closed) | Single text value | Chips / count / summary |
 | Popup click | Selects + closes | Toggles + stays open |
 | Commit | Implicit on select | Explicit close or Enter |
-| Keyboard Enter | Commits highlighted | Toggles highlighted |
-| Display text | Committed item's label | "N selected" or chip list |
-
-Shared infrastructure to reference (not duplicate): `OptionSnapshot` pattern, popup positioning, overlay paint approach, search/filter logic, scrollbar integration.
+| Enter key | Commits highlighted | Toggles highlighted |
 
 ---
 
-# 3. Data Model
+# 3. Composition Architecture
+
+**INV-276-ARCH1: No Text Reimplementation**
+
+TagInput MUST NOT reimplement text editing. No manual caret rendering, no
+manual text shaping for input, no manual cursor tracking. The framework's
+TextField handles all text editing.
+
+**INV-276-ARCH2: Composition Pattern**
+
+TagInput owns the visual shell (border, background, the full control rect).
+Inside that rect:
+- **Chips** are rendered directly by TagInput (simple painted shapes with
+  hit regions for × removal). Chips are NOT child widgets.
+- **Embedded TextField** (borderless, background-transparent) occupies the
+  remaining rect after chips. TagInput calls `self.inline_input.paint(cx,
+  remaining_rect, &[])` and gets caret, selection, text scroll, undo for
+  free.
+
+This is the ComboBox pattern (line 761: `self.text_field.paint(cx,
+text_rect, &[])`) extended with a variable left inset from chips.
+
+**INV-276-ARCH3: Rect Handoff**
+
+Every paint frame, TagInput computes `chip_x` (X position after last chip).
+The TextField gets `RectF::new(chip_x, rect.y, remaining_width, rect.height)`.
+As chips are added/removed, the TextField's rect shifts. The TextField
+doesn't know or care.
+
+**INV-276-ARCH4: Event Delegation**
+
+Keyboard events are handled by TagInput first. TagInput intercepts keys it
+owns (Enter, Down, Up, Backspace-on-empty, Escape). All other keys
+(characters, Home/End, Left/Right, Delete) are forwarded to
+`self.inline_input.handle_event(cx, event, phase)`. Text events are forwarded
+to the inline input, then `refilter_from_input()` is called.
+
+---
+
+# 4. Data Model
 
 ```rust
-/// Option item for TagInput.
-#[derive(Debug, Clone)]
-pub struct TagInputItem {
+pub struct TagItem {
     pub id: u64,
     pub label: String,
-    pub group: Option<String>,   // optional grouping header
-    pub enabled: bool,           // disabled items visible but not toggleable
+    pub enabled: bool,
 }
 
-/// Selection state.
-pub type SelectionSet = HashSet<u64>;
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TagEntry {
+    Item(u64),
+    Custom(String),
+}
 ```
-
-### Invariants
 
 **INV-276-D1: External Item List**
-Items are provided by the application via `set_items(Vec<TagInputItem>)`. The widget does not generate items.
+Items provided via `set_items(Vec<TagItem>)`. Widget does not generate items.
 
 **INV-276-D2: Selection Is a Set**
-Selection is a `HashSet<u64>` of item IDs. No duplicates. An item ID appears at most once.
+Selection is `HashSet<TagEntry>`. No duplicates within the same variant.
 
 **INV-276-D3: Working Selection**
-Like TimePicker's working value, the TagInput has a working selection that can diverge from the committed selection during editing. Escape reverts to committed. Close/Enter commits working → committed.
+Working selection diverges from committed during popup open. Escape reverts.
+Close/Enter/Tab commits.
 
 **INV-276-D4: Selection Order**
-The committed selection also maintains insertion order via a parallel `Vec<u64>`. Chips display in the order items were selected.
+Parallel `Vec<TagEntry>` preserves insertion order for chip display.
 
 **INV-276-D5: Disabled Items**
-Disabled items (`enabled: false`) are visible in the list but cannot be toggled. They render muted. If a disabled item was previously selected, it remains selected but cannot be deselected through the UI.
+`enabled: false` items are visible but not toggleable. If previously selected,
+they remain selected but cannot be deselected through the UI.
 
 ---
 
-# 4. Widget Architecture
+# 5. Tag Creation Mode
 
 ```rust
-pub struct TagInput {
-    id: WidgetInternalId,
-    /// All available items.
-    items: Vec<TagInputItem>,
-    /// Committed selection (set + ordered vec).
-    committed_set: SelectionSet,
-    committed_order: Vec<u64>,
-    /// Working selection (diverges during popup open).
-    working_set: SelectionSet,
-    working_order: Vec<u64>,
-    /// Search/filter state.
-    filter_text: String,
-    filtered_ids: Vec<u64>,   // item IDs matching current filter
-    /// Popup state.
-    popup_open: bool,
-    highlighted_index: Option<usize>,  // index into filtered_ids
-    popup_scroll_row: usize,
-    /// Display mode.
-    display_mode: TagInputDisplayMode,
-    /// Interaction policy.
-    policy: TagInputPolicy,
-    /// Widget state.
-    focused: bool,
-    in_capture: bool,
-    /// Limits.
-    max_selections: Option<usize>,  // None = unlimited
-    /// Callbacks.
-    on_change: Option<Box<dyn FnMut(&[u64])>>,  // ordered selection
-    /// Placeholder text.
-    placeholder: String,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TagInputDisplayMode {
+pub enum TagCreationMode {
     #[default]
-    Chips,       // show selected items as tag chips in the control
-    CountBadge,  // show "N selected" text
-    Summary,     // show first N labels + "+M more"
+    SelectOnly,    // Select from predefined items only
+    FreeFormOnly,  // Custom tags only, no popup, no predefined list
+    Hybrid,        // Select from list + create custom tags
 }
 ```
 
-### Builders
+**INV-276-TC1: Mode Behavior Matrix**
 
-```rust
-TagInput::new()
-    .with_items(items)
-    .with_selection(&[id1, id2])
-    .with_display_mode(TagInputDisplayMode::Chips)
-    .with_policy(TagInputPolicy::Full)
-    .with_max_selections(5)
-    .with_placeholder("Select items...")
-    .on_change(|ordered_ids| { ... })
-```
+| Mode | Popup on capture | Type-to-filter | Ghost completion | Enter (no match) | Inline input |
+|------|-----------------|----------------|------------------|-----------------|-------------|
+| SelectOnly | Yes | Yes | Yes | No-op | Yes (filter) |
+| FreeFormOnly | No | N/A | No | Create tag | Yes (create) |
+| Hybrid | Yes | Yes | Yes | Create tag | Yes (both) |
 
 ---
 
-# 5. Interaction Policy
+# 6. Interaction Policy
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TagInputPolicy {
-    /// Full interaction: open popup, toggle items, remove chips, filter, Select All/Clear All.
     #[default]
-    Full,
-    /// Toggle only: popup opens, items toggle, but NO chip removal, NO filter, NO Select All.
-    /// Useful for constrained selection (e.g., choose exactly N from a fixed set).
-    ToggleOnly,
-    /// Locked: display selection with chips but no × buttons, no popup, no interaction.
-    /// The selection is externally controlled. Visual indicator (dimmed affordance).
-    Locked,
-    /// ReadOnly: display selection as text (no chips, no affordance). Not capture-eligible.
-    ReadOnly,
+    Full,        // All interactions: popup, toggle, chip ×, filter
+    ToggleOnly,  // Popup + toggle only, no chip ×, no filter
+    Locked,      // Display only, no interaction, chips without ×
+    ReadOnly,    // Plain text display, not focusable
 }
 ```
 
-### Policy Invariants
-
-**INV-276-POL1: Full**
-All interactions active: popup open, toggle, chip ×, filter, keyboard, Select All / Clear All. Default.
-
-**INV-276-POL2: ToggleOnly**
-Popup opens and items can be toggled. Filter field is hidden. Chip × removal is disabled. Select All / Clear All hidden. Useful when the application wants the user to consider each item individually.
-
-**INV-276-POL3: Locked**
-Chips render without × buttons. Clicking the control does nothing. Not capture-eligible. Affordance (▼) renders dimmed. The application controls the selection programmatically. Visually distinct from ReadOnly — the user sees chips (implying "these are set, not by you").
-
-**INV-276-POL4: ReadOnly**
-Renders as plain text (comma-separated labels or count badge). No chips, no affordance, no border change on focus. Not focusable. Pure display.
-
-**INV-276-POL5: Policy Is Construction-Time**
-Set via `.with_policy(TagInputPolicy::Full)`. Can be changed at runtime via `set_policy()`, but the widget resets its interaction state (closes popup, clears filter) on policy change.
+**INV-276-POL1:** Full — all interactions active.
+**INV-276-POL2:** ToggleOnly — popup + toggle, no filter, no chip ×.
+**INV-276-POL3:** Locked — visual chips, no interaction.
+**INV-276-POL4:** ReadOnly — plain text, not focusable.
 
 ---
 
-# 6. Display (Closed State)
+# 7. Display Modes (Closed State)
 
-### Chips Mode (Default)
-
-```
-┌─────────────────────────────────────────┐
-│ [Tag A ×] [Tag B ×] [Tag C ×]   ▼     │
-└─────────────────────────────────────────┘
-```
-
-**INV-276-CH1: Chip Layout**
-Chips flow left-to-right. Each chip shows the item label + a × close button. Chip height: theme-derived. Chip background: `surfaces.level2`. Chip text: `typography.primary`. Chip ×: `typography.muted`, brightens on hover.
-
-**INV-276-CH2: Chip Remove**
-Clicking × on a chip deselects the item immediately (direct commit, no popup needed). Fires `on_change`.
-
-**INV-276-CH3: Overflow**
-Chips that don't fit in the control width: show as many as fit + a "+N more" badge at the end.
-
-**INV-276-CH4: Empty State**
-No items selected → show placeholder text in `typography.muted`.
-
-### Count Badge Mode
-
-```
-┌─────────────────────────────────────────┐
-│ 3 selected                         ▼   │
-└─────────────────────────────────────────┘
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TagDisplayMode {
+    #[default]
+    Chips,       // Tag chips with × buttons
+    CountBadge,  // "N selected"
+    Summary,     // "Tag A, Tag B + 2 more"
+}
 ```
 
-### Summary Mode
-
-```
-┌─────────────────────────────────────────┐
-│ Tag A, Tag B + 2 more              ▼   │
-└─────────────────────────────────────────┘
-```
+**INV-276-CH1:** Chips flow left-to-right. Overflow: "+N more" badge.
+**INV-276-CH2:** Chip × deselects immediately (direct commit, no popup).
+**INV-276-CH3:** Empty + not captured → placeholder text.
 
 ---
 
-# 7. Popup (Open State)
+# 8. Unified Input Model
 
+**INV-276-UI1: One Input, One Popup, Zero Zones**
+
+There is ONE text input field (embedded TextField) positioned after chips.
+It simultaneously: accepts typed text, filters the popup, shows ghost
+completion, and creates custom tags on commit.
+
+The popup is a dumb filtered list. No input elements. No zones. No mode
+switching.
+
+**INV-276-UI2: On Capture Enter**
+
+1. `inline_input` receives `on_capture_enter()` — caret appears
+2. Popup opens (SelectOnly, Hybrid) or stays closed (FreeFormOnly)
+3. All items shown (no filter yet), first enabled item pre-highlighted
+4. User can immediately type or use arrow keys
+
+**INV-276-UI3: Keyboard Routing**
+
+| Input | Action |
+|-------|--------|
+| Character keys | Insert into inline input → popup filters live → ghost recomputed |
+| Down arrow | Highlight next item (opens popup if closed, for Hybrid) |
+| Up arrow | Highlight prev item (opens popup if closed, for Hybrid) |
+| Enter (highlighted item) | Toggle item. Clear input. Refilter. Stay open. |
+| Enter (no highlight, non-empty, Hybrid/FreeFormOnly) | Create custom tag. Clear input. Refilter. Stay open. |
+| Enter (no highlight, non-empty, SelectOnly) | No-op. |
+| Enter (empty, no highlight) | Close popup. Commit. Release capture. |
+| Backspace (non-empty) | Delete character. Refilter. |
+| Backspace (empty, popup open) | Remove last from working_order. |
+| Backspace (empty, popup closed) | Remove last from committed_order. |
+| Escape (non-empty input) | Clear input. Refilter. Stay open. |
+| Escape (empty) | Close popup. Revert. Release capture. |
+| Tab | Close popup. Commit. Release capture. Move focus. |
+| Space | Insert space character. NOT toggle. |
+| Home / End / Left / Right | Cursor movement in inline input. |
+
+**INV-276-UI4: Pointer Routing**
+
+| Input | Action |
+|-------|--------|
+| Click chip × | Remove from committed set directly |
+| Click control area | Enter capture (if not captured) |
+| Click popup item | Toggle item. Preserve filter + highlight. Stay open. |
+| Click outside | Close popup. Commit. Release capture. |
+| Scroll in popup | Scroll item list |
+| Hover popup item | Update highlight + recompute ghost |
+
+---
+
+# 9. Ghost Completion
+
+**INV-276-GH1: Prefix Match**
+
+When inline input text is a case-insensitive prefix of the highlighted item's
+label, a ghost suffix renders after typed text in `typography.muted` color.
+Visual only — never mutates input text.
+
+Example: type "Ru" → highlighted "Rust" → ghost "st" in muted after "Ru".
+
+**INV-276-GH2: Enter with Ghost**
+
+Enter when ghost exists → toggles the highlighted item (properly-cased label
+is what gets selected, not the user's typed text).
+
+**INV-276-GH3: No Match Signal**
+
+When input text doesn't prefix-match any item:
+- No ghost shown
+- Hybrid mode: control background changes to `accents.background` (signals
+  "will create new tag")
+- SelectOnly mode: no visual change (creation not available)
+
+---
+
+# 10. Tag Creation
+
+**INV-276-CR1: Explicit Trigger Only**
+
+Tags created only on explicit action (Enter, configured trigger keys).
+No auto-creation on blur, timeout, or focus loss. Per RFC-HAL-002 §4.11.
+
+**INV-276-CR2: Whitespace Trimming**
+
+Input trimmed before creation. Empty after trim → no tag.
+
+**INV-276-CR3: Validation**
+
+If `tag_validator` is set, trimmed input is validated before creation.
+Failure → no tag created, input NOT cleared (user can correct).
+
+**INV-276-CR4: Duplicate Rejection**
+
+When `allow_duplicate_tags` is false (default) and trimmed input matches
+existing Custom tag, creation rejected.
+
+**INV-276-CR5: Working vs Committed**
+
+During popup open: custom tags added to `working_set/working_order`.
+During popup closed (FreeFormOnly): added to `committed_set/committed_order`
+with immediate `on_change`.
+
+**INV-276-CR6: Input Cleared on Success**
+
+After successful tag creation, inline input cleared.
+
+**INV-276-CR7: Backspace Removal**
+
+Empty input + Backspace → removes last tag (from working or committed
+depending on popup state).
+
+---
+
+# 11. Trigger Key Configuration
+
+```rust
+#[derive(Debug, Clone, Copy)]
+pub struct TagTriggerKeys {
+    pub enter: bool,   // default: true
+    pub comma: bool,   // default: false
+    pub tab: bool,     // default: false
+}
 ```
-┌─────────────────────────────────────────┐
-│ [Tag A ×] [Tag B ×]              ▼     │
-├─────────────────────────────────────────┤
-│ 🔍 [ filter...                       ] │
-├─────────────────────────────────────────┤
-│  Select All          Clear All         │
-├─────────────────────────────────────────┤
-│ ☑ Tag A                                │
-│ ☑ Tag B                                │
-│ ☐ Tag C                                │
-│ ▸ Tag D                     ← highlighted│
-│ ☐ Tag E                                │
-│ ── Group Header ──                     │
-│ ☐ Tag F  (disabled)                    │
-└─────────────────────────────────────────┘
-```
 
-**INV-276-P1: Toggle, Don't Close**
-Clicking an item TOGGLES its selection. Popup stays open.
+**INV-276-TK1: Enter Dual Purpose (Hybrid)**
 
-**INV-276-P2: Checkbox Visual**
-Each row: checkbox indicator (☑/☐) + item label. Checkbox matches existing Checkbox widget visual style but is painted inline (not a child widget).
+Highlighted item exists → toggle it. No highlight + non-empty input →
+case-insensitive exact match check → if match, toggle; if no match, create.
+Empty input → close popup.
 
-**INV-276-P3: Filter**
-Search field at the top filters items by label. Fuzzy matching. Filter does NOT affect selection state — items can be selected even if currently filtered out.
+**INV-276-TK2: Tab Trigger**
 
-**INV-276-P4: Group Headers**
-Items sharing the same `group` value render under a non-interactive header row.
-
-**INV-276-P5: Select All / Clear All**
-Shown when item count exceeds 10. "Select All" selects all enabled, visible (filtered) items. "Clear All" deselects all.
-
-**INV-276-P6: Popup Close**
-Popup closes on: click outside, Escape, Enter, Tab away. Close commits working → committed (except Escape which reverts).
-
-**INV-276-P7: Max Selections**
-When limit reached, unchecked items render disabled. Checked items remain uncheckable.
+When `tab: true`, Tab creates tag (non-empty input) and stays in widget.
+When `tab: false`, Tab commits and moves focus.
 
 ---
 
-# 8. Interaction
+# 12. Escape Cascade
 
-### Focus & Capture
+| State | Action |
+|-------|--------|
+| Input has text | Clear input. Refilter. Stay open. |
+| Input empty, popup open | Close popup. Revert. Release capture. |
+| Input empty, popup closed | Release capture. |
 
-**INV-276-I1: Capture Model**
-Two-tier. Click, Enter, Space, or `i` (RFC-176 ENTER_WIDGET) opens popup and enters Capture mode. The widget maintains two internal zones: **List** (default) and **Filter**. Escape behavior depends on the active zone (see INV-276-I3).
-
-**INV-276-I2: Click Opens Popup**
-Click on control area (not on chip ×) → open popup, enter List zone.
-
-**INV-276-I3: Internal Zones**
-While captured (popup open), the widget routes keyboard events based on the active zone:
-
-| Zone | Purpose | Entered via | Exited via |
-|------|---------|-------------|------------|
-| **List** | Navigate and toggle items | Popup open (default), Escape from Filter | Escape → release capture |
-| **Filter** | Type to narrow items | `f` from List zone | Escape → return to List zone |
-
-The active zone determines keyboard routing. Only one zone is active at a time. The zone indicator is implicit: caret visible = Filter active, no caret = List active.
-
-**INV-276-I4: Zone Transition Rules**
-- Popup opens → active zone is List
-- `f` pressed in List zone (Full policy only) → active zone becomes Filter. If filter already has text, select-all so typing replaces it.
-- Escape pressed in Filter zone → active zone becomes List. Filter text is preserved. Capture is NOT released.
-- Escape pressed in List zone → commit, close popup, release capture.
-- Up/Down pressed in Filter zone → implicit zone switch to List (convenience shortcut).
-- Enter pressed in either zone → commit, close popup, release capture.
-- Tab pressed in either zone → commit, close popup, release capture, propagate Tab.
-
-**INV-276-I5: Framework Dependency — on_capture_escape**
-The framework (app.rs) currently intercepts Escape during Capture mode before the widget sees it. TagInput requires a Widget trait method `on_capture_escape(&mut self, cx) -> bool` that the framework calls first. If the widget returns `true`, capture continues. If `false`, the framework releases capture normally. This is a Type B extending amendment to RFC-HAL-176 (INV-176-ESC-1).
-
-### Keyboard — List Zone (Popup Open, List Active)
-
-**INV-276-K1: Up/Down**
-Navigate highlight. Skip group headers. Skip disabled items.
-
-**INV-276-K2: Space**
-Toggle selection of highlighted item.
-
-**INV-276-K3: Enter**
-Commit working → committed. Close popup. Release capture.
-
-**INV-276-K4: Escape**
-Commit working → committed. Close popup. Release capture. (Widget returns `false` from `on_capture_escape`.)
-
-**INV-276-K5: `f` Key**
-Switch to Filter zone. If filter field already has text, select-all the existing text. Only available when policy is Full.
-
-**INV-276-K6: Tab**
-Commit and close. Release capture. Propagate Tab to next sibling.
-
-**INV-276-K7: Typing (non-`f` characters)**
-No-op in List zone. Characters do not reach the filter field. The user must explicitly press `f` to enter Filter zone.
-
-### Keyboard — Filter Zone (Popup Open, Filter Active)
-
-**INV-276-K8: All Typing**
-Characters go to embedded TextField. Filter narrows visible items in real time.
-
-**INV-276-K9: Backspace**
-Deletes filter text characters. When filter is empty, Backspace is a no-op. Backspace NEVER removes tags/chips.
-
-**INV-276-K10: Escape**
-Return to List zone. Capture is NOT released. Filter text is preserved. (Widget returns `true` from `on_capture_escape`.)
-
-**INV-276-K11: Up/Down**
-Implicit zone switch: return to List zone AND move highlight. Convenience shortcut — user doesn't need to press Escape first.
-
-**INV-276-K12: Space**
-When filter has text: insert space character into filter. When filter is empty: toggle highlighted item (same as List zone behavior).
-
-**INV-276-K13: Enter**
-Commit working → committed. Close popup. Release capture. Same as List zone.
-
-**INV-276-K14: Tab**
-Commit, close, release capture, propagate Tab. Same as List zone.
-
-**INV-276-K15: Left/Right Arrows**
-Move cursor within filter text. Do NOT navigate the item list.
-
-### Keyboard — Popup Closed
-
-**INV-276-K16: Enter/Space/`i`**
-Open popup. Enter capture. Active zone = List.
-
-**INV-276-K17: Tab/Shift+Tab**
-Move focus to next/prev sibling widget. Do NOT open popup.
+Two Escapes worst-case: clear → close.
 
 ---
 
-# 9. Commit Semantics
+# 13. Commit Semantics
 
-**INV-276-C1: Working Selection**
-Opening popup clones `committed → working`. All toggles modify `working`.
-
-**INV-276-C2: Commit on Close**
-Close (Enter, click outside, Tab) → `working → committed`. `on_change` fires only if the set actually changed.
-
-**INV-276-C3: Revert on Escape**
-Escape → discard working, restore committed, close.
-
-**INV-276-C4: Chip Remove Is Immediate**
-Clicking × bypasses working/committed split. Directly modifies committed. Fires `on_change`.
+**INV-276-C1:** Open popup clones committed → working. Toggles modify working.
+**INV-276-C2:** Close (Enter/Tab/click-outside) commits working → committed.
+**INV-276-C3:** Escape reverts working → committed.
+**INV-276-C4:** Chip × bypasses working/committed — direct committed modify.
+**INV-276-C5:** `on_change` fires only when committed set actually changes.
 
 ---
 
-# 10. Rendering
+# 14. Caret and Animation
 
-**INV-276-R1: Pipeline Safety**
-Control area: `push_rect` for background/border/chips. Popup: overlay pass per RFC-PM-006 Rule 5. Text via `push_text_with_backgrounds`.
+**INV-276-AN1:** `needs_animation()` returns true when `in_capture` is true.
+Caret must blink whenever the widget is captured.
 
-**INV-276-R2: Three-State Border (Color-Only Signaling)**
-Border width is always 1px. State is signaled by color only, using `Theme::control_border(focused, captured)`:
-- Unfocused: `borders.default` (gray)
-- Focused (navigation mode): `borders.focus` (slate blue)
-- Captured (popup open): `focus_ring.capture_color` (orange)
-No shadow rings. No width changes. Color IS the indicator.
-
-**INV-276-R3: Dropdown Affordance**
-▼ triangle at right edge. Same as ComboBox.
-
-**INV-276-R4: Popup**
-Anchored below control. Scrollable. Same overlay approach as ComboBox.
+**INV-276-AN2:** The engine's `animation_needed` recheck must run AFTER event
+routing to catch state changes from the current frame.
 
 ---
 
-# 11. Theme Geometry
+# 15. Rendering
+
+**INV-276-R1:** Control: rounded rect background + border. Chips + embedded
+TextField inside. Affordance (▼) on right edge (hidden for FreeFormOnly).
+
+**INV-276-R2:** Three-state border via `Theme::control_border(focused, captured)`.
+Color-only signaling. No width changes.
+
+**INV-276-R3:** Popup: overlay below control. Item rows with checkbox + label.
+Scrollbar when needed. "No matches" row when filter yields zero results.
+No filter field inside popup.
+
+**INV-276-R4:** Ghost completion: separate text run after the TextField's text,
+positioned at `chip_x + text_padding + input_text_width`, in muted color.
+
+---
+
+# 16. Theme Geometry
 
 ```rust
 pub struct TagInputGeometry {
@@ -398,31 +378,107 @@ pub struct TagInputGeometry {
 
 ---
 
-# 12. Acceptance Criteria
+# 17. Widget State
 
-- Open popup, click items to toggle checkboxes, popup stays open
-- Close popup → selection committed, `on_change` fires if changed
-- Escape from List zone → commits and releases capture
-- Escape from Filter zone → returns to List zone, stays captured
-- `f` in List zone → enters Filter zone, select-all if text exists
-- Up/Down in Filter zone → switches to List zone + navigates
-- Chips display in closed state with × remove buttons (insertion order)
-- × on chip deselects immediately without popup
-- Filter field narrows visible items without affecting selection
-- Keyboard: Space toggles (List) or inserts space (Filter with text)
-- Group headers render but are not selectable
-- Max selections: unchecked items dim when limit reached
-- Count badge and summary display modes work
-- Three-state border: color-only signaling via Theme::control_border()
-- `i` key enters capture (RFC-176 ENTER_WIDGET)
+```rust
+pub struct TagInput {
+    id: WidgetInternalId,
+    items: Vec<TagItem>,
+    committed_set: HashSet<TagEntry>,
+    committed_order: Vec<TagEntry>,
+    working_set: HashSet<TagEntry>,
+    working_order: Vec<TagEntry>,
+    filtered_ids: Vec<u64>,
+    popup_open: bool,
+    highlighted_index: Option<usize>,
+    popup_scroll_row: usize,
+    display_mode: TagDisplayMode,
+    policy: TagInputPolicy,
+    max_selections: Option<usize>,
+    placeholder: String,
+    focused: bool,
+    in_capture: bool,
+    tag_creation_mode: TagCreationMode,
+    trigger_keys: TagTriggerKeys,
+    tag_validator: Option<fn(&str) -> bool>,
+    allow_duplicate_tags: bool,
+    on_change: Option<Box<dyn FnMut(&[TagEntry])>>,
+    control_height: f32,
+    last_layout_width: f32,
+    affordance_width: f32,
+    scrollbar_v: ScrollbarV,
+    chip_rects: Cell<Vec<ChipRect>>,
+    inline_input: TextField,           // embedded, borderless
+    ghost_completion: Option<String>,   // visual only
+}
+```
 
 ---
 
-# 13. Non-Goals
+# 18. Builder API
 
-- Free-text tag creation (RFC-277 TagInput adds this)
-- Drag-to-reorder selected items
-- Hierarchical/tree-structured items (use TreeView for that)
-- Async item loading (application pre-loads items)
+```rust
+TagInput::new()
+    .with_items(items)
+    .with_selection(&[id1, id2])
+    .with_display_mode(TagDisplayMode::Chips)
+    .with_policy(TagInputPolicy::Full)
+    .with_tag_creation(TagCreationMode::Hybrid)
+    .with_max_selections(5)
+    .with_placeholder("Select or type...")
+    .with_trigger_keys(TagTriggerKeys { enter: true, comma: true, tab: false })
+    .with_tag_validator(|s| s.len() >= 2)
+    .on_change(|tags: &[TagEntry]| { ... })
+```
+
+---
+
+# 19. Acceptance Criteria
+
+1. Click → popup opens, caret visible in control area after chips
+2. Type → popup filters in real-time, ghost completion appears
+3. Down/Up → navigate filtered list, ghost updates
+4. Enter (highlighted) → toggle item, clear input, stay open
+5. Enter (no match, Hybrid) → create custom tag chip, clear input
+6. Enter (empty) → close popup, commit
+7. Escape (text) → clear text, refilter, stay open
+8. Escape (empty) → close, revert
+9. Backspace (empty) → remove last chip
+10. Chip × → remove immediately
+11. Click popup item → toggle, popup stays open
+12. Ghost renders correctly-cased suffix in muted color
+13. Hybrid no-match → control background changes
+14. FreeFormOnly → no popup, inline input only
+15. SelectOnly → no tag creation, filter only
+16. Caret blinks continuously when captured
+17. No manual text/caret rendering — TextField handles all text
+
+---
+
+# 20. Non-Goals (Future Work)
+
+- Drag-to-reorder chips
+- Hierarchical items
+- Async item loading
 - Multi-column popup
-- Icons per item (future extension)
+- Icons per item
+- Group headers (deferred — simple sorted list for now)
+- Select All / Clear All buttons
+- Paste splitting with trigger delimiters
+- Validation error visual (border flash)
+- Duplicate rejection visual (chip flash)
+
+---
+
+# 21. Consistency Matrix (RFC-HAL-002A Required)
+
+| Pillar | Status |
+|--------|--------|
+| A — Retained-Mode Ownership | Preserved. All state in TagInput. |
+| B — Phase Separation | Preserved. Events → state; paint → render. |
+| C — ID-based Identity | Preserved. TagEntry identity. |
+| D — Pure Data | Preserved. All types pure data. |
+| E — GPU-First | Preserved. No pipeline changes. |
+| F — Sovereignty | Preserved. No OS dependencies. |
+
+No permanent invariants weakened.
