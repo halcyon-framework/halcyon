@@ -1485,16 +1485,17 @@ impl Widget for TagInput {
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
         self.inline_input.on_focus(_cx);
+        // Restore inline capture if we're still in capture mode (window refocus)
+        if self.in_capture {
+            self.inline_input.on_capture_enter(_cx);
+        }
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
-        self.in_capture = false;
         self.inline_input.on_blur(_cx);
-        if self.popup_open {
-            self.close_popup_commit();
-        }
-        self.ghost_completion = None;
+        // Do NOT set in_capture = false or close popup here.
+        // Framework calls on_capture_leave separately for real capture exit.
     }
 
     fn focusable(&self) -> bool {

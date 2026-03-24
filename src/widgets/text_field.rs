@@ -866,7 +866,7 @@ impl Widget for TextField {
                     x_offset: 0.0,
                     y_offset: 0.0,
                     width: t.typography.caret_thickness,
-                    height: caret_height,
+                    height: text_viewport.height,
                     color: t.colors.accents.primary,
                 }];
                 let empty_run = cx.text_engine.shape("\u{200B}", font_size);
@@ -886,7 +886,7 @@ impl Widget for TextField {
                     x_offset: 0.0,
                     y_offset: 0.0,
                     width: t.typography.caret_thickness,
-                    height: caret_height,
+                    height: text_viewport.height,
                     color: t.colors.accents.primary,
                 }];
                 let empty_run = cx.text_engine.shape("\u{200B}", font_size);
