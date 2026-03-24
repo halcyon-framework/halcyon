@@ -831,12 +831,11 @@ impl Widget for TextField {
             // Build caret background span if captured and visible
             if self.in_capture && self.blink_caret_visible.get() {
                 let caret_x_logical = self.caret_x_from_boundaries(caret_idx);
-                let caret_y_offset = (rect.y + padding_y) - text_top_y;
                 backgrounds.push(TextBackgroundSpan {
                     x_offset: caret_x_logical,
-                    y_offset: caret_y_offset,
+                    y_offset: 0.0,
                     width: t.typography.caret_thickness,
-                    height: text_viewport.height,
+                    height: caret_height,
                     color: t.colors.accents.primary,
                 });
             }
@@ -866,7 +865,7 @@ impl Widget for TextField {
                     x_offset: 0.0,
                     y_offset: 0.0,
                     width: t.typography.caret_thickness,
-                    height: text_viewport.height,
+                    height: caret_height,
                     color: t.colors.accents.primary,
                 }];
                 let empty_run = cx.text_engine.shape("\u{200B}", font_size);
@@ -886,7 +885,7 @@ impl Widget for TextField {
                     x_offset: 0.0,
                     y_offset: 0.0,
                     width: t.typography.caret_thickness,
-                    height: text_viewport.height,
+                    height: caret_height,
                     color: t.colors.accents.primary,
                 }];
                 let empty_run = cx.text_engine.shape("\u{200B}", font_size);
