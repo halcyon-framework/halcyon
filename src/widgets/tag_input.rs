@@ -561,14 +561,6 @@ impl TagInput {
         true
     }
 
-    /// Remove the last tag (for Backspace-on-empty behavior).
-    fn remove_last_tag(&mut self) {
-        if let Some(entry) = self.committed_order.pop() {
-            self.committed_set.remove(&entry);
-            self.fire_on_change();
-        }
-    }
-
     /// Handle Enter key — unified for all modes.
     fn handle_enter(&mut self, cx: &mut EventContext) {
         let input_text = self.inline_input.text().trim().to_string();
@@ -1283,18 +1275,11 @@ impl Widget for TagInput {
                             return true;
                         }
                         KeyCode::Backspace => {
-                            if self.inline_input.text().is_empty() {
-                                if self.popup_open {
-                                    if let Some(entry) = self.working_order.pop() {
-                                        self.working_set.remove(&entry);
-                                    }
-                                } else {
-                                    self.remove_last_tag();
-                                }
-                            } else {
+                            if !self.inline_input.text().is_empty() {
                                 self.inline_input.handle_event(cx, event, phase);
                                 self.refilter_from_input();
                             }
+                            // Empty input: backspace is a no-op. Tags removed via × only.
                             return true;
                         }
                         KeyCode::Delete => {

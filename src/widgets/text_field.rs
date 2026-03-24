@@ -860,37 +860,43 @@ impl Widget for TextField {
                     .draw(&run, text_viewport.x, text_top_y, color, cx.scene);
             }
 
-            // Draw caret even when empty (for empty field with capture)
+            // Draw caret via text pipeline for cross-pipeline z-order
             if self.in_capture && self.blink_caret_visible.get() {
-                let caret_rect = RectF::new(
+                let caret_bg = vec![TextBackgroundSpan {
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    width: t.typography.caret_thickness,
+                    height: caret_height,
+                    color: t.colors.accents.primary,
+                }];
+                let empty_run = cx.text_engine.shape("\u{200B}", font_size);
+                cx.text_engine.draw_with_backgrounds(
+                    &empty_run,
                     text_viewport.x,
-                    rect.y + padding_y,
-                    t.typography.caret_thickness,
-                    text_viewport.height,
-                );
-                // Caret must be above background, use LAYER_CONTENT for proper visibility
-                cx.scene.push_rect(
-                    caret_rect,
-                    t.colors.accents.primary,
-                    crate::core::paint::LAYER_CONTENT,
-                    cx.scene_key,
+                    text_top_y,
+                    t.colors.typography.primary,
+                    caret_bg,
+                    cx.scene,
                 );
             }
         } else {
             // No text and no placeholder - just draw caret if captured
             if self.in_capture && self.blink_caret_visible.get() {
-                let caret_rect = RectF::new(
+                let caret_bg = vec![TextBackgroundSpan {
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    width: t.typography.caret_thickness,
+                    height: caret_height,
+                    color: t.colors.accents.primary,
+                }];
+                let empty_run = cx.text_engine.shape("\u{200B}", font_size);
+                cx.text_engine.draw_with_backgrounds(
+                    &empty_run,
                     text_viewport.x,
-                    rect.y + padding_y,
-                    t.typography.caret_thickness,
-                    text_viewport.height,
-                );
-                // Caret must be above background, use LAYER_CONTENT for proper visibility
-                cx.scene.push_rect(
-                    caret_rect,
-                    t.colors.accents.primary,
-                    crate::core::paint::LAYER_CONTENT,
-                    cx.scene_key,
+                    text_top_y,
+                    t.colors.typography.primary,
+                    caret_bg,
+                    cx.scene,
                 );
             }
         }
