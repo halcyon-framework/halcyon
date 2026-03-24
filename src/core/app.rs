@@ -5697,6 +5697,13 @@ impl App {
                                     );
                                 }
 
+                                // Recompute animation_needed AFTER event routing + build_scene.
+                                // Widget state may have changed (e.g. capture entered, zone switched)
+                                // and needs_animation() may now return true when it didn't before.
+                                if widget_tree.any_widget_needs_animation() {
+                                    animation_needed = true;
+                                }
+
                                 // HAL_DEBUG_RESIZE_LAYOUT: Log frame stats after build_scene
                                 if hal_dbg_enabled("HAL_DEBUG_RESIZE_LAYOUT") {
                                     let layout_passes = debug_reset_layout_pass_count();

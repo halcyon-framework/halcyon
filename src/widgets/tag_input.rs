@@ -1,10 +1,9 @@
 //! RFC-HAL-276: TagInput — Tag Selection Widget
+//! RFC-HAL-276C: Unified Input Model — one inline input, no popup filter field.
 //!
 //! Toggle-based selection of multiple items from a filterable popup list.
 //! Closed state displays chips (or count badge / summary). Popup stays open
 //! while toggling items — commit on close (Enter / click-outside / Tab).
-//!
-//! NOT a ComboBox mode — separate widget with different selection semantics.
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -13,7 +12,6 @@ use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEvent
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::TreeWidgetId;
@@ -23,7 +21,6 @@ use crate::widgets::text_field::TextField;
 
 // Popup geometry constants.
 const ROW_HEIGHT: f32 = 24.0;
-const FILTER_ROW_HEIGHT: f32 = 28.0;
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -63,7 +60,7 @@ pub enum TagCreationMode {
     SelectOnly,
     /// Free-form text input only. No popup, no predefined list.
     FreeFormOnly,
-    /// Hybrid: filter predefined items AND create new tags from unmatched text.
+    /// Inline text for custom tag creation + popup for predefined item selection.
     Hybrid,
 }
 
@@ -94,17 +91,6 @@ impl Default for TagTriggerKeys {
     }
 }
 
-/// Internal keyboard routing zone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum InternalZone {
-    /// Inline text input after chips. Default for Hybrid/FreeFormOnly.
-    Inline,
-    /// Popup list navigation. Arrow keys move, Space toggles, `f` → Filter.
-    List,
-    /// Popup filter. Typing filters items, Down/Up → List, Escape → List.
-    Filter,
-}
-
 /// Cached chip rect for hit-testing × buttons.
 #[derive(Debug, Clone)]
 struct ChipRect {
@@ -125,8 +111,7 @@ pub struct TagInput {
     // Working selection (diverges during popup open)
     working_set: HashSet<TagEntry>,
     working_order: Vec<TagEntry>,
-    // Filter
-    filter_field: TextField,
+    // Filtered item IDs (recomputed from inline_input text)
     filtered_ids: Vec<u64>,
     // Popup state
     popup_open: bool,
@@ -140,7 +125,6 @@ pub struct TagInput {
     // Widget state
     focused: bool,
     in_capture: bool,
-    active_zone: InternalZone,
     // RFC-HAL-276A
     tag_creation_mode: TagCreationMode,
     trigger_keys: TagTriggerKeys,
@@ -156,8 +140,10 @@ pub struct TagInput {
     scrollbar_v: ScrollbarV,
     // Chip rects for × hit-testing (rebuilt each paint)
     chip_rects: Cell<Vec<ChipRect>>,
-    /// Inline text field for FreeFormOnly mode.
+    /// Inline text field — used for all modes when captured.
     inline_input: TextField,
+    /// Ghost completion suffix from highlighted item (visual only).
+    ghost_completion: Option<String>,
 }
 
 impl TagInput {
@@ -169,11 +155,6 @@ impl TagInput {
             committed_order: Vec::new(),
             working_set: HashSet::new(),
             working_order: Vec::new(),
-            filter_field: {
-                let mut tf = TextField::new().with_placeholder("Type to filter...");
-                tf.set_embedded(true);
-                tf
-            },
             filtered_ids: Vec::new(),
             popup_open: false,
             highlighted_index: None,
@@ -184,7 +165,6 @@ impl TagInput {
             placeholder: String::new(),
             focused: false,
             in_capture: false,
-            active_zone: InternalZone::Inline,
             tag_creation_mode: TagCreationMode::SelectOnly,
             trigger_keys: TagTriggerKeys::default(),
             tag_validator: None,
@@ -196,6 +176,7 @@ impl TagInput {
             scrollbar_v: ScrollbarV::new(),
             chip_rects: Cell::new(Vec::new()),
             inline_input: Self::make_inline_input(),
+            ghost_completion: None,
         }
     }
 
@@ -203,7 +184,7 @@ impl TagInput {
 
     pub fn with_items(mut self, items: Vec<TagItem>) -> Self {
         self.items = items;
-        self.refilter();
+        self.refilter_from_input();
         self
     }
 
@@ -270,14 +251,13 @@ impl TagInput {
 
     pub fn set_items(&mut self, items: Vec<TagItem>) {
         self.items = items;
-        self.refilter();
+        self.refilter_from_input();
     }
 
     pub fn set_policy(&mut self, policy: TagInputPolicy) {
         self.policy = policy;
         self.popup_open = false;
-        self.filter_field = Self::make_filter_field();
-        self.refilter();
+        self.refilter_from_input();
     }
 
     // ── Selection API ──
@@ -307,14 +287,9 @@ impl TagInput {
         tf
     }
 
-    fn make_filter_field() -> TextField {
-        let mut tf = TextField::new().with_placeholder("Type to filter...");
-        tf.set_embedded(true);
-        tf
-    }
-
-    fn refilter(&mut self) {
-        let query = self.filter_field.text().to_lowercase();
+    /// Refilter popup items based on inline input text.
+    fn refilter_from_input(&mut self) {
+        let query = self.inline_input.text().to_lowercase();
         self.filtered_ids = if query.is_empty() {
             self.items.iter().map(|i| i.id).collect()
         } else {
@@ -324,35 +299,7 @@ impl TagInput {
                 .map(|i| i.id)
                 .collect()
         };
-        // Clamp highlighted_index
-        if let Some(idx) = self.highlighted_index {
-            if idx >= self.filtered_ids.len() {
-                self.highlighted_index = if self.filtered_ids.is_empty() {
-                    None
-                } else {
-                    Some(self.filtered_ids.len() - 1)
-                };
-            }
-        }
-        // Clamp scroll
-        let max_scroll = self.max_scroll_row();
-        if self.popup_scroll_row > max_scroll {
-            self.popup_scroll_row = max_scroll;
-        }
-    }
-
-    fn refilter_from_field(&mut self) {
-        let query = self.filter_field.text().to_lowercase();
-        self.filtered_ids = if query.is_empty() {
-            self.items.iter().map(|i| i.id).collect()
-        } else {
-            self.items
-                .iter()
-                .filter(|i| i.label.to_lowercase().contains(&query))
-                .map(|i| i.id)
-                .collect()
-        };
-        // Reset highlight to first enabled
+        // Reset highlight to first enabled match
         self.highlighted_index = None;
         for (i, &id) in self.filtered_ids.iter().enumerate() {
             if let Some(item) = self.items.iter().find(|it| it.id == id) {
@@ -362,11 +309,38 @@ impl TagInput {
                 }
             }
         }
+        self.recompute_ghost();
         // Clamp scroll
-        let max_scroll = self.max_scroll_row();
-        if self.popup_scroll_row > max_scroll {
-            self.popup_scroll_row = max_scroll;
+        let max = self.max_scroll_row();
+        if self.popup_scroll_row > max {
+            self.popup_scroll_row = max;
         }
+    }
+
+    fn recompute_ghost(&mut self) {
+        let query = self.inline_input.text();
+        if query.is_empty() {
+            self.ghost_completion = None;
+            return;
+        }
+        if let Some(idx) = self.highlighted_index {
+            if idx < self.filtered_ids.len() {
+                let id = self.filtered_ids[idx];
+                if let Some(item) = self.items.iter().find(|it| it.id == id) {
+                    if item.label.to_lowercase().starts_with(&query.to_lowercase()) {
+                        let suffix: String =
+                            item.label.chars().skip(query.chars().count()).collect();
+                        self.ghost_completion = if suffix.is_empty() {
+                            None
+                        } else {
+                            Some(suffix)
+                        };
+                        return;
+                    }
+                }
+            }
+        }
+        self.ghost_completion = None;
     }
 
     fn toggle_item(&mut self, id: u64) {
@@ -401,8 +375,6 @@ impl TagInput {
     fn revert(&mut self) {
         self.working_set = self.committed_set.clone();
         self.working_order = self.committed_order.clone();
-        self.filter_field = Self::make_filter_field();
-        self.refilter();
     }
 
     fn remove_chip(&mut self, entry: &TagEntry) {
@@ -431,48 +403,25 @@ impl TagInput {
         }
         self.working_set = self.committed_set.clone();
         self.working_order = self.committed_order.clone();
-        self.filter_field = Self::make_filter_field();
-        self.refilter();
+        self.refilter_from_input();
         self.popup_open = true;
         self.popup_scroll_row = 0;
-        self.highlighted_index = None;
-        // Pre-highlight first enabled item
-        for (i, &id) in self.filtered_ids.iter().enumerate() {
-            if let Some(item) = self.items.iter().find(|it| it.id == id) {
-                if item.enabled {
-                    self.highlighted_index = Some(i);
-                    break;
-                }
-            }
-        }
     }
 
     fn close_popup_commit(&mut self) {
         self.commit();
         self.popup_open = false;
-        self.filter_field = Self::make_filter_field();
-        self.refilter();
-        if self.tag_creation_mode == TagCreationMode::Hybrid {
-            self.active_zone = InternalZone::Inline;
-        } else {
-            self.active_zone = InternalZone::List;
-            self.in_capture = false;
-        }
+        self.ghost_completion = None;
     }
 
     fn close_popup_revert(&mut self) {
         self.revert();
         self.popup_open = false;
-        if self.tag_creation_mode == TagCreationMode::Hybrid {
-            self.active_zone = InternalZone::Inline;
-        } else {
-            self.active_zone = InternalZone::List;
-            self.in_capture = false;
-        }
+        self.ghost_completion = None;
     }
 
     fn visible_rows(&self) -> usize {
-        let max_rows = 8; // will be read from theme in layout
+        let max_rows = 8;
         self.filtered_ids.len().min(max_rows)
     }
 
@@ -506,7 +455,6 @@ impl TagInput {
                 }
             }
         }
-        // Wrap: if nothing found after start, stay
     }
 
     fn highlight_prev_enabled(&mut self) {
@@ -529,12 +477,7 @@ impl TagInput {
     }
 
     fn popup_row_hit(&self, local_y: f32) -> Option<usize> {
-        let filter_offset = if matches!(self.policy, TagInputPolicy::Full) {
-            FILTER_ROW_HEIGHT
-        } else {
-            0.0
-        };
-        let popup_top = self.control_height + filter_offset;
+        let popup_top = self.control_height;
         if local_y < popup_top {
             return None;
         }
@@ -552,14 +495,6 @@ impl TagInput {
 
     fn needs_scrollbar(&self) -> bool {
         self.filtered_ids.len() > self.visible_rows()
-    }
-
-    fn label_for_id(&self, id: u64) -> &str {
-        self.items
-            .iter()
-            .find(|it| it.id == id)
-            .map(|it| it.label.as_str())
-            .unwrap_or("?")
     }
 
     fn label_for_entry(&self, entry: &TagEntry) -> String {
@@ -597,7 +532,6 @@ impl TagInput {
         self.committed_set.insert(entry.clone());
         self.committed_order.push(entry);
         self.fire_on_change();
-        // Clear text without replacing the TextField (preserves in_capture state)
         self.inline_input.clear_document();
         true
     }
@@ -607,6 +541,46 @@ impl TagInput {
         if let Some(entry) = self.committed_order.pop() {
             self.committed_set.remove(&entry);
             self.fire_on_change();
+        }
+    }
+
+    /// Handle Enter key — unified for all modes.
+    fn handle_enter(&mut self, cx: &mut EventContext) {
+        let input_text = self.inline_input.text().trim().to_string();
+
+        if let Some(idx) = self.highlighted_index {
+            // Highlighted item → toggle it
+            if idx < self.filtered_ids.len() {
+                let id = self.filtered_ids[idx];
+                self.toggle_item(id);
+            }
+            self.inline_input.clear_document();
+            self.refilter_from_input();
+        } else if !input_text.is_empty() {
+            // No highlight — check case-insensitive exact match against items
+            let exact = self
+                .items
+                .iter()
+                .find(|item| item.label.eq_ignore_ascii_case(&input_text) && item.enabled)
+                .map(|item| item.id);
+
+            if let Some(id) = exact {
+                self.toggle_item(id);
+                self.inline_input.clear_document();
+                self.refilter_from_input();
+            } else if matches!(
+                self.tag_creation_mode,
+                TagCreationMode::Hybrid | TagCreationMode::FreeFormOnly
+            ) {
+                self.try_create_tag();
+                self.refilter_from_input();
+            }
+        } else {
+            // Empty input → close and commit
+            if self.popup_open {
+                self.close_popup_commit();
+            }
+            cx.release_keyboard_capture();
         }
     }
 
@@ -637,37 +611,28 @@ impl Widget for TagInput {
         let tf = &cx.theme.geometry.text_field;
         self.control_height = tf.height;
         self.last_layout_width = constraints.max_width;
+
         if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
             self.affordance_width = 0.0;
         } else {
             self.affordance_width = cx.theme.geometry.combo_box.affordance_width;
         }
-        // Layout inline input for modes that use it
-        if matches!(
-            self.tag_creation_mode,
-            TagCreationMode::FreeFormOnly | TagCreationMode::Hybrid
-        ) {
-            let inline_constraints = Constraints {
-                min_width: 0.0,
-                max_width: constraints.max_width,
-                min_height: 0.0,
-                max_height: self.control_height,
-            };
-            self.inline_input.layout(cx, inline_constraints, &[]);
-        }
-        // Sync scrollbar config from theme
+
+        // Always layout inline_input
+        let inline_constraints = Constraints {
+            min_width: 0.0,
+            max_width: constraints.max_width,
+            min_height: 0.0,
+            max_height: self.control_height,
+        };
+        self.inline_input.layout(cx, inline_constraints, &[]);
+
+        // Sync scrollbar config
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
         self.scrollbar_v.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
         self.scrollbar_v.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
         self.scrollbar_v.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
-        // Sync filter field layout metrics
-        let filter_constraints = Constraints {
-            min_width: 0.0,
-            max_width: constraints.max_width,
-            min_height: 0.0,
-            max_height: FILTER_ROW_HEIGHT,
-        };
-        self.filter_field.layout(cx, filter_constraints, &[]);
+
         LayoutResult::fit(Size::new(constraints.max_width, self.control_height))
     }
 
@@ -683,7 +648,6 @@ impl Widget for TagInput {
         let bg_color = t.colors.surfaces.content;
         let radius = ms.radius;
 
-        // Background fill only (no border in DecorationStack)
         cx.scene.push_rounded_rect(
             rect,
             bg_color,
@@ -691,8 +655,6 @@ impl Widget for TagInput {
             LAYER_CONTENT,
             None,
         );
-
-        // Three-state border stroke (thin outline, NOT a fill)
         cx.scene.push_border_rounded_rect(
             rect,
             border_color,
@@ -713,13 +675,10 @@ impl Widget for TagInput {
         };
 
         let show_placeholder = selection_ref.is_empty()
-            && !matches!(
-                self.tag_creation_mode,
-                TagCreationMode::FreeFormOnly | TagCreationMode::Hybrid
-            );
+            && !self.in_capture
+            && self.tag_creation_mode == TagCreationMode::SelectOnly;
 
         if show_placeholder {
-            // ── Placeholder ──
             if !self.placeholder.is_empty() {
                 let run = cx.text_engine.shape(&self.placeholder, font_size);
                 let baseline_y = rect.y
@@ -757,13 +716,11 @@ impl Widget for TagInput {
                             ms.chip_padding_x + label_run.width + ms.chip_padding_x + close_w;
 
                         if chip_x + chip_w > max_x && !chip_rects_out.is_empty() {
-                            // Count remaining as overflow
                             overflow_count = selection_ref.len() - chip_rects_out.len();
                             break;
                         }
 
                         let chip_rect = RectF::new(chip_x, chip_y, chip_w, chip_h);
-                        // Chip background
                         cx.scene.push_rounded_rect(
                             chip_rect,
                             t.colors.controls.background,
@@ -771,7 +728,6 @@ impl Widget for TagInput {
                             LAYER_CONTENT,
                             None,
                         );
-                        // Chip border
                         cx.scene.push_border_rounded_rect(
                             chip_rect,
                             t.colors.borders.subtle,
@@ -781,7 +737,6 @@ impl Widget for TagInput {
                             None,
                         );
 
-                        // Chip label
                         let baseline_y = chip_y
                             + crate::core::text_engine::compute_control_text_baseline_y(
                                 chip_h,
@@ -803,7 +758,7 @@ impl Widget for TagInput {
                         // × close button
                         let close_x = chip_x + chip_w - close_w;
                         let close_rect = RectF::new(close_x, chip_y, close_w, chip_h);
-                        let x_run = cx.text_engine.shape("\u{00D7}", font_size); // ×
+                        let x_run = cx.text_engine.shape("\u{00D7}", font_size);
                         let baseline_y = chip_y
                             + crate::core::text_engine::compute_control_text_baseline_y(
                                 chip_h,
@@ -859,26 +814,24 @@ impl Widget for TagInput {
                         );
                     }
 
-                    // FreeFormOnly/Hybrid: render inline input after last chip
-                    if matches!(
-                        self.tag_creation_mode,
-                        TagCreationMode::FreeFormOnly | TagCreationMode::Hybrid
-                    ) {
-                        let remaining_w = (max_x - chip_x).max(60.0);
-                        let input_text = self.inline_input.text();
-                        let display_text = if input_text.is_empty() && !self.in_capture {
-                            "Add tag..."
-                        } else {
-                            input_text
-                        };
-                        let text_color = if input_text.is_empty() && !self.in_capture {
-                            t.colors.typography.muted
-                        } else {
-                            t.colors.typography.primary
-                        };
+                    // ── Inline input + ghost (all modes when captured) ──
+                    let show_inline =
+                        self.in_capture || self.tag_creation_mode != TagCreationMode::SelectOnly;
 
-                        if !display_text.is_empty() {
-                            let run = cx.text_engine.shape(display_text, font_size);
+                    if show_inline {
+                        let input_text = self.inline_input.text();
+
+                        // Typed text
+                        if !input_text.is_empty() {
+                            let has_match = !self.filtered_ids.is_empty();
+                            let text_color = if self.tag_creation_mode == TagCreationMode::Hybrid
+                                && !has_match
+                            {
+                                t.colors.accents.primary
+                            } else {
+                                t.colors.typography.primary
+                            };
+                            let run = cx.text_engine.shape(input_text, font_size);
                             let baseline_y = rect.y
                                 + crate::core::text_engine::compute_control_text_baseline_y(
                                     rect.height,
@@ -896,6 +849,63 @@ impl Widget for TagInput {
                                 LAYER_CONTENT,
                                 None,
                             );
+                        }
+
+                        // Ghost completion
+                        if let Some(ref ghost) = self.ghost_completion {
+                            let input_width = if input_text.is_empty() {
+                                0.0
+                            } else {
+                                cx.text_engine.shape(input_text, font_size).width
+                            };
+                            let ghost_run = cx.text_engine.shape(ghost, font_size);
+                            let baseline_y = rect.y
+                                + crate::core::text_engine::compute_control_text_baseline_y(
+                                    rect.height,
+                                    ghost_run.ascent,
+                                    ghost_run.descent,
+                                    t.typography.baseline_offset,
+                                );
+                            let text_y = baseline_y - ghost_run.ascent;
+                            cx.scene.push_text_with_backgrounds(
+                                &ghost_run,
+                                chip_x + input_width,
+                                text_y,
+                                t.colors.typography.muted,
+                                vec![],
+                                LAYER_CONTENT,
+                                None,
+                            );
+                        }
+
+                        // Placeholder (when empty + not captured + no chips)
+                        if input_text.is_empty() && !self.in_capture && selection_ref.is_empty() {
+                            let placeholder_text =
+                                if self.tag_creation_mode == TagCreationMode::SelectOnly {
+                                    &self.placeholder
+                                } else {
+                                    "Add tag..."
+                                };
+                            if !placeholder_text.is_empty() {
+                                let run = cx.text_engine.shape(placeholder_text, font_size);
+                                let baseline_y = rect.y
+                                    + crate::core::text_engine::compute_control_text_baseline_y(
+                                        rect.height,
+                                        run.ascent,
+                                        run.descent,
+                                        t.typography.baseline_offset,
+                                    );
+                                let text_y = baseline_y - run.ascent;
+                                cx.scene.push_text_with_backgrounds(
+                                    &run,
+                                    chip_x,
+                                    text_y,
+                                    t.colors.typography.muted,
+                                    vec![],
+                                    LAYER_CONTENT,
+                                    None,
+                                );
+                            }
                         }
 
                         // Caret
@@ -998,7 +1008,7 @@ impl Widget for TagInput {
 
         self.chip_rects.set(chip_rects_out);
 
-        // ── Affordance (▼) ── (hidden in FreeFormOnly, shown in Hybrid)
+        // ── Affordance (▼) ── (hidden in FreeFormOnly)
         if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
             return;
         }
@@ -1055,20 +1065,18 @@ impl Widget for TagInput {
             return;
         }
         let visible_rows = self.visible_rows();
-        if visible_rows == 0 && self.filter_field.text().is_empty() {
+        if visible_rows == 0 && self.inline_input.text().is_empty() {
             return;
         }
-        let visible_rows = visible_rows.max(1); // at least 1 row for "no matches"
+        let visible_rows = visible_rows.max(1);
 
         let t = cx.theme;
         let font_size = t.typography.font_size;
         let text_padding = t.geometry.text_field.padding_x;
         let list_colors = &t.colors.list;
 
-        let has_filter = matches!(self.policy, TagInputPolicy::Full);
-        let filter_height = if has_filter { FILTER_ROW_HEIGHT } else { 0.0 };
         let popup_body_height = visible_rows as f32 * ROW_HEIGHT;
-        let popup_height = filter_height + popup_body_height;
+        let popup_height = popup_body_height;
 
         let popup_rect = RectF {
             x: rect.x,
@@ -1118,128 +1126,9 @@ impl Widget for TagInput {
             None,
         );
 
-        // Filter field — manual rendering at popup z-layer
-        // (TextField.paint() uses z=0, buried under popup background)
-        if has_filter {
-            let filter_y = popup_rect.y;
-            let filter_text = self.filter_field.text();
-            let display_text = if filter_text.is_empty() {
-                "Type to filter..."
-            } else {
-                filter_text
-            };
-            let text_color = if filter_text.is_empty() {
-                t.colors.typography.muted
-            } else {
-                t.colors.typography.primary
-            };
-            let run = cx.text_engine.shape(display_text, font_size);
-            let baseline_y = filter_y
-                + crate::core::text_engine::compute_control_text_baseline_y(
-                    FILTER_ROW_HEIGHT,
-                    run.ascent,
-                    run.descent,
-                    t.typography.baseline_offset,
-                );
-            let text_y = baseline_y - run.ascent;
-
-            // Filter row background
-            let mut bgs = vec![TextBackgroundSpan {
-                x_offset: -text_padding,
-                y_offset: -(text_y - filter_y),
-                width: popup_rect.width,
-                height: FILTER_ROW_HEIGHT,
-                color: t.colors.surfaces.level1,
-            }];
-
-            // Selection highlight
-            let sel = self.filter_field.selection();
-            let filter_text = self.filter_field.text();
-            if sel.anchor != sel.head && !filter_text.is_empty() {
-                let sel_start = sel.anchor.min(sel.head);
-                let sel_end = sel.anchor.max(sel.head);
-                // Clamp to text length
-                let sel_start = sel_start.min(filter_text.len());
-                let sel_end = sel_end.min(filter_text.len());
-
-                if sel_start < sel_end
-                    && filter_text.is_char_boundary(sel_start)
-                    && filter_text.is_char_boundary(sel_end)
-                {
-                    let prefix_width = if sel_start > 0 {
-                        cx.text_engine
-                            .shape(&filter_text[..sel_start], font_size)
-                            .width
-                    } else {
-                        0.0
-                    };
-                    let sel_width = cx
-                        .text_engine
-                        .shape(&filter_text[sel_start..sel_end], font_size)
-                        .width;
-
-                    let mut sel_color = t.colors.accents.muted;
-                    sel_color.a = t.typography.selection_alpha;
-
-                    bgs.push(TextBackgroundSpan {
-                        x_offset: prefix_width,
-                        y_offset: 0.0,
-                        width: sel_width,
-                        height: run.ascent + run.descent,
-                        color: sel_color,
-                    });
-                }
-            }
-
-            // Caret — only in Filter zone
-            if self.active_zone == InternalZone::Filter {
-                let blink = (cx.frame_time_ms() / 500) % 2 == 0;
-                if blink {
-                    let cursor_pos = self.filter_field.cursor_pos().min(filter_text.len());
-                    let caret_x = if cursor_pos > 0
-                        && !filter_text.is_empty()
-                        && filter_text.is_char_boundary(cursor_pos)
-                    {
-                        cx.text_engine
-                            .shape(&filter_text[..cursor_pos], font_size)
-                            .width
-                    } else {
-                        0.0
-                    };
-                    bgs.push(TextBackgroundSpan {
-                        x_offset: caret_x,
-                        y_offset: 0.0,
-                        width: t.typography.caret_thickness,
-                        height: run.ascent + run.descent,
-                        color: t.colors.accents.primary,
-                    });
-                }
-            }
-
-            // Separator line below filter
-            bgs.push(TextBackgroundSpan {
-                x_offset: -text_padding,
-                y_offset: -(text_y - filter_y) + FILTER_ROW_HEIGHT - 1.0,
-                width: popup_rect.width,
-                height: 1.0,
-                color: t.colors.borders.subtle,
-            });
-
-            cx.scene.push_text_with_backgrounds(
-                &run,
-                popup_rect.x + text_padding,
-                text_y,
-                text_color,
-                bgs,
-                POPUP_TEXT_LAYER,
-                None,
-            );
-        }
-
-        // Item rows
-        let row_base_y = popup_rect.y + filter_height;
+        // Item rows (no filter row)
+        let row_base_y = popup_rect.y;
         if self.filtered_ids.is_empty() {
-            // "No matches" row
             let label = "No matches";
             let run = cx.text_engine.shape(label, font_size);
             let text_x = popup_rect.x + text_padding;
@@ -1281,14 +1170,12 @@ impl Widget for TagInput {
                     list_colors.row_background
                 };
 
-                // At max_selections and not checked → muted
                 let at_limit = self
                     .max_selections
                     .map(|m| self.working_set.len() >= m)
                     .unwrap_or(false);
 
-                // Checkbox indicator (separate run for distinct color)
-                let check_char = if checked { "\u{2611} " } else { "\u{2610} " }; // ☑ / ☐
+                let check_char = if checked { "\u{2611} " } else { "\u{2610} " };
                 let check_run = cx.text_engine.shape(check_char, font_size);
                 let text_x = popup_rect.x + text_padding;
                 let text_y = row_y + (ROW_HEIGHT - check_run.height) / 2.0;
@@ -1301,7 +1188,6 @@ impl Widget for TagInput {
                     t.colors.borders.default
                 };
 
-                // Row background via the checkbox run's background span
                 let bgs = vec![TextBackgroundSpan {
                     x_offset: -text_padding,
                     y_offset: -(text_y - row_y),
@@ -1320,7 +1206,6 @@ impl Widget for TagInput {
                     None,
                 );
 
-                // Label (separate run)
                 let label_run = cx.text_engine.shape(label, font_size);
                 let label_x = text_x + check_run.width;
                 let label_color = if !enabled || (at_limit && !checked) {
@@ -1354,7 +1239,7 @@ impl Widget for TagInput {
                 .scrollbar_v
                 .layout(local_rect, inset_h, content, viewport, scroll_px);
 
-            let sb_offset_y = popup_rect.y + filter_height + border;
+            let sb_offset_y = popup_rect.y + border;
             cx.scene.push_rect(
                 RectF::new(
                     popup_rect.x + sb_layout.track.x,
@@ -1410,50 +1295,91 @@ impl Widget for TagInput {
             return false;
         }
 
-        // ── Inline zone: inline input routing (FreeFormOnly + Hybrid) ──
-        if self.active_zone == InternalZone::Inline && self.in_capture {
+        // ── Captured: all keyboard input routed here ──
+        if self.in_capture {
             match event {
                 Event::Key(ke) if ke.is_down => match ke.key_code {
-                    KeyCode::Enter if self.trigger_keys.enter => {
-                        self.try_create_tag();
-                        return true;
-                    }
-                    KeyCode::Tab if self.trigger_keys.tab => {
-                        self.try_create_tag();
+                    KeyCode::Enter => {
+                        self.handle_enter(cx);
                         return true;
                     }
                     KeyCode::Tab => {
-                        return false;
-                    }
-                    KeyCode::Down if self.tag_creation_mode == TagCreationMode::Hybrid => {
+                        if self.popup_open {
+                            self.close_popup_commit();
+                        }
                         self.inline_input.on_capture_leave(cx);
-                        self.open_popup();
-                        self.active_zone = InternalZone::List;
+                        return false; // propagate Tab
+                    }
+                    KeyCode::Down => {
+                        if self.popup_open {
+                            self.highlight_next_enabled();
+                            self.ensure_highlight_visible();
+                            self.recompute_ghost();
+                        } else if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
+                            self.open_popup();
+                        }
                         return true;
                     }
-                    KeyCode::Up if self.tag_creation_mode == TagCreationMode::Hybrid => {
-                        self.inline_input.on_capture_leave(cx);
-                        self.open_popup();
-                        self.active_zone = InternalZone::List;
-                        if !self.filtered_ids.is_empty() {
-                            for (i, &id) in self.filtered_ids.iter().enumerate().rev() {
-                                if let Some(item) = self.items.iter().find(|it| it.id == id) {
-                                    if item.enabled {
-                                        self.highlighted_index = Some(i);
-                                        break;
+                    KeyCode::Up => {
+                        if self.popup_open {
+                            self.highlight_prev_enabled();
+                            self.ensure_highlight_visible();
+                            self.recompute_ghost();
+                        } else if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
+                            self.open_popup();
+                            if !self.filtered_ids.is_empty() {
+                                for (i, &id) in self.filtered_ids.iter().enumerate().rev() {
+                                    if let Some(item) = self.items.iter().find(|it| it.id == id) {
+                                        if item.enabled {
+                                            self.highlighted_index = Some(i);
+                                            break;
+                                        }
                                     }
                                 }
+                                self.ensure_highlight_visible();
                             }
-                            self.ensure_highlight_visible();
                         }
                         return true;
                     }
                     KeyCode::Backspace => {
                         if self.inline_input.text().is_empty() {
-                            self.remove_last_tag();
-                            return true;
+                            if self.popup_open {
+                                if let Some(entry) = self.working_order.pop() {
+                                    self.working_set.remove(&entry);
+                                }
+                            } else {
+                                self.remove_last_tag();
+                            }
+                        } else {
+                            self.inline_input.handle_event(cx, event, phase);
+                            self.refilter_from_input();
                         }
+                        return true;
+                    }
+                    KeyCode::Delete => {
                         self.inline_input.handle_event(cx, event, phase);
+                        self.refilter_from_input();
+                        return true;
+                    }
+                    KeyCode::Home | KeyCode::End | KeyCode::Left | KeyCode::Right => {
+                        self.inline_input.handle_event(cx, event, phase);
+                        return true;
+                    }
+                    KeyCode::PageDown if self.popup_open => {
+                        let visible = self.visible_rows();
+                        let last = self.filtered_ids.len().saturating_sub(1);
+                        let idx = self.highlighted_index.unwrap_or(0);
+                        self.highlighted_index = Some((idx + visible).min(last));
+                        self.ensure_highlight_visible();
+                        self.recompute_ghost();
+                        return true;
+                    }
+                    KeyCode::PageUp if self.popup_open => {
+                        let visible = self.visible_rows();
+                        let idx = self.highlighted_index.unwrap_or(0);
+                        self.highlighted_index = Some(idx.saturating_sub(visible));
+                        self.ensure_highlight_visible();
+                        self.recompute_ghost();
                         return true;
                     }
                     _ => {
@@ -1467,229 +1393,15 @@ impl Widget for TagInput {
                         return true;
                     }
                     self.inline_input.handle_event(cx, event, phase);
+                    self.refilter_from_input();
                     return true;
                 }
-                Event::Pointer(pe) => match pe.kind {
-                    PointerEventKind::Down => {
-                        cx.request_keyboard_capture();
-                        cx.request_focus();
-                        return true;
-                    }
-                    _ => return false,
-                },
-                _ => return false,
+                _ => {}
             }
         }
 
+        // ── Pointer events (captured and uncaptured) ──
         match event {
-            Event::Key(ke) if ke.is_down => match ke.key_code {
-                // ── Popup Closed ──
-                KeyCode::Enter | KeyCode::Space if !self.popup_open => {
-                    if self.can_interact() {
-                        self.open_popup();
-                        cx.request_focus();
-                    }
-                    true
-                }
-                // ── Popup Open — shared across zones ──
-                // INV-276B-NO-CREATE-IN-POPUP: Enter in popup toggles item, never creates tag.
-                KeyCode::Enter if self.popup_open => {
-                    if self.active_zone == InternalZone::List {
-                        if let Some(idx) = self.highlighted_index {
-                            if idx < self.filtered_ids.len() {
-                                let id = self.filtered_ids[idx];
-                                self.toggle_item(id);
-                            }
-                        }
-                        if self.highlighted_index.is_none() {
-                            self.close_popup_commit();
-                            if self.tag_creation_mode != TagCreationMode::Hybrid {
-                                cx.release_keyboard_capture();
-                            }
-                        }
-                    } else {
-                        // Filter zone: close and commit
-                        self.filter_field.on_capture_leave(cx);
-                        self.close_popup_commit();
-                        if self.tag_creation_mode != TagCreationMode::Hybrid {
-                            cx.release_keyboard_capture();
-                        }
-                    }
-                    true
-                }
-                KeyCode::Tab => {
-                    if self.popup_open {
-                        self.close_popup_commit();
-                        cx.release_keyboard_capture();
-                    }
-                    false // propagate Tab
-                }
-                // ── Popup Open — List Zone ──
-                KeyCode::Space if self.popup_open && self.active_zone == InternalZone::List => {
-                    if let Some(idx) = self.highlighted_index {
-                        if idx < self.filtered_ids.len() {
-                            let id = self.filtered_ids[idx];
-                            self.toggle_item(id);
-                        }
-                    }
-                    true
-                }
-                KeyCode::Down if self.popup_open && self.active_zone == InternalZone::List => {
-                    self.highlight_next_enabled();
-                    self.ensure_highlight_visible();
-                    true
-                }
-                KeyCode::Up if self.popup_open && self.active_zone == InternalZone::List => {
-                    self.highlight_prev_enabled();
-                    self.ensure_highlight_visible();
-                    true
-                }
-                KeyCode::Home if self.popup_open && self.active_zone == InternalZone::List => {
-                    if !self.filtered_ids.is_empty() {
-                        for (i, &id) in self.filtered_ids.iter().enumerate() {
-                            if let Some(item) = self.items.iter().find(|it| it.id == id) {
-                                if item.enabled {
-                                    self.highlighted_index = Some(i);
-                                    break;
-                                }
-                            }
-                        }
-                        self.ensure_highlight_visible();
-                    }
-                    true
-                }
-                KeyCode::End if self.popup_open && self.active_zone == InternalZone::List => {
-                    if !self.filtered_ids.is_empty() {
-                        for (i, &id) in self.filtered_ids.iter().enumerate().rev() {
-                            if let Some(item) = self.items.iter().find(|it| it.id == id) {
-                                if item.enabled {
-                                    self.highlighted_index = Some(i);
-                                    break;
-                                }
-                            }
-                        }
-                        self.ensure_highlight_visible();
-                    }
-                    true
-                }
-                KeyCode::PageDown if self.popup_open && self.active_zone == InternalZone::List => {
-                    if !self.filtered_ids.is_empty() {
-                        let visible = self.visible_rows();
-                        let last = self.filtered_ids.len() - 1;
-                        let idx = self.highlighted_index.unwrap_or(0);
-                        self.highlighted_index = Some((idx + visible).min(last));
-                        self.ensure_highlight_visible();
-                    }
-                    true
-                }
-                KeyCode::PageUp if self.popup_open && self.active_zone == InternalZone::List => {
-                    if !self.filtered_ids.is_empty() {
-                        let visible = self.visible_rows();
-                        let idx = self.highlighted_index.unwrap_or(0);
-                        self.highlighted_index = Some(idx.saturating_sub(visible));
-                        self.ensure_highlight_visible();
-                    }
-                    true
-                }
-                // ── Popup Open — Filter Zone ──
-                KeyCode::Space if self.popup_open && self.active_zone == InternalZone::Filter => {
-                    if !self.filter_field.text().is_empty() {
-                        // Insert space character into filter
-                        let handled = self.filter_field.handle_event(cx, event, phase);
-                        if handled {
-                            self.refilter_from_field();
-                        }
-                        handled
-                    } else {
-                        // Filter empty → toggle highlighted item (same as List zone)
-                        if let Some(idx) = self.highlighted_index {
-                            if idx < self.filtered_ids.len() {
-                                let id = self.filtered_ids[idx];
-                                self.toggle_item(id);
-                            }
-                        }
-                        true
-                    }
-                }
-                KeyCode::Down if self.popup_open && self.active_zone == InternalZone::Filter => {
-                    // Implicit zone switch to List + navigate
-                    self.filter_field.on_capture_leave(cx);
-                    self.active_zone = InternalZone::List;
-                    self.highlight_next_enabled();
-                    self.ensure_highlight_visible();
-                    true
-                }
-                KeyCode::Up if self.popup_open && self.active_zone == InternalZone::Filter => {
-                    // Implicit zone switch to List + navigate
-                    self.filter_field.on_capture_leave(cx);
-                    self.active_zone = InternalZone::List;
-                    self.highlight_prev_enabled();
-                    self.ensure_highlight_visible();
-                    true
-                }
-                KeyCode::Backspace
-                    if self.popup_open && self.active_zone == InternalZone::Filter =>
-                {
-                    if self.filter_field.text().is_empty()
-                        && self.tag_creation_mode == TagCreationMode::Hybrid
-                    {
-                        // Remove last tag from working set
-                        if let Some(entry) = self.working_order.pop() {
-                            self.working_set.remove(&entry);
-                        }
-                        true
-                    } else {
-                        // Non-empty: forward to filter TextField
-                        let handled = self.filter_field.handle_event(cx, event, phase);
-                        if handled {
-                            self.refilter_from_field();
-                        }
-                        true
-                    }
-                }
-                _ if self.popup_open && self.active_zone == InternalZone::Filter => {
-                    // All other keys in Filter zone: forward to TextField
-                    let handled = self.filter_field.handle_event(cx, event, phase);
-                    if handled {
-                        self.refilter_from_field();
-                    }
-                    true // Filter zone owns all keyboard input
-                }
-                // ── Popup Open — List Zone — remaining keys are no-op ──
-                _ if self.popup_open && self.active_zone == InternalZone::List => true,
-                _ => false,
-            },
-            // ── Event::Text — zone-aware routing ──
-            Event::Text(te) if self.popup_open => {
-                if self.active_zone == InternalZone::List {
-                    match te.text.as_str() {
-                        "j" | "J" => {
-                            self.highlight_next_enabled();
-                            self.ensure_highlight_visible();
-                            true
-                        }
-                        "k" | "K" => {
-                            self.highlight_prev_enabled();
-                            self.ensure_highlight_visible();
-                            true
-                        }
-                        "f" | "F" if matches!(self.policy, TagInputPolicy::Full) => {
-                            self.active_zone = InternalZone::Filter;
-                            self.filter_field.on_capture_enter(cx);
-                            self.filter_field.select_all();
-                            true
-                        }
-                        _ => false,
-                    }
-                } else {
-                    // Filter zone: forward to TextField
-                    let handled = self.filter_field.handle_event(cx, event, phase);
-                    if handled {
-                        self.refilter_from_field();
-                    }
-                    handled
-                }
-            }
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
                     if pe.button != Some(PointerButton::Primary) {
@@ -1697,22 +1409,16 @@ impl Widget for TagInput {
                     }
                     let (local_x, local_y) = pe.local_pos;
 
-                    // Dismiss popup on outside click (backdrop hit region)
+                    // Dismiss popup on outside click
                     if self.popup_open {
-                        let filter_offset = if matches!(self.policy, TagInputPolicy::Full) {
-                            FILTER_ROW_HEIGHT
-                        } else {
-                            0.0
-                        };
-                        let popup_height =
-                            filter_offset + self.visible_rows().max(1) as f32 * ROW_HEIGHT;
+                        let popup_height = self.visible_rows().max(1) as f32 * ROW_HEIGHT;
                         let in_bounds = local_x >= 0.0
                             && local_x < self.last_layout_width
                             && local_y >= 0.0
                             && local_y < self.control_height + popup_height;
                         if !in_bounds {
                             self.close_popup_commit();
-                            if self.tag_creation_mode != TagCreationMode::Hybrid {
+                            if self.tag_creation_mode == TagCreationMode::SelectOnly {
                                 cx.release_keyboard_capture();
                             }
                             return true;
@@ -1720,7 +1426,6 @@ impl Widget for TagInput {
                     }
 
                     if local_y < self.control_height {
-                        // Click on control area
                         // Check chip × hit
                         if self.can_interact() && matches!(self.display_mode, TagDisplayMode::Chips)
                         {
@@ -1735,30 +1440,15 @@ impl Widget for TagInput {
                                 return true;
                             }
                         }
-                        // Toggle popup / enter capture
+                        // Enter capture
                         if self.can_interact() {
-                            if matches!(
-                                self.tag_creation_mode,
-                                TagCreationMode::FreeFormOnly | TagCreationMode::Hybrid
-                            ) {
-                                cx.request_keyboard_capture();
-                            } else if self.popup_open {
-                                self.close_popup_commit();
-                            } else {
-                                self.open_popup();
-                            }
+                            cx.request_keyboard_capture();
                         }
                         cx.request_focus();
-                        true
+                        return true;
                     } else if self.popup_open {
-                        // Click in popup area
-                        // Scrollbar hit check
+                        // Click in popup area — scrollbar check
                         if self.needs_scrollbar() {
-                            let filter_offset = if matches!(self.policy, TagInputPolicy::Full) {
-                                FILTER_ROW_HEIGHT
-                            } else {
-                                0.0
-                            };
                             let visible = self.visible_rows();
                             let content = self.filtered_ids.len() as f32 * ROW_HEIGHT;
                             let viewport = visible as f32 * ROW_HEIGHT;
@@ -1770,10 +1460,8 @@ impl Widget for TagInput {
                             let sb_layout = self
                                 .scrollbar_v
                                 .layout(local_rect, inset_h, content, viewport, scroll_px);
-                            let popup_local = Point::new(
-                                local_x,
-                                local_y - self.control_height - filter_offset - border,
-                            );
+                            let popup_local =
+                                Point::new(local_x, local_y - self.control_height - border);
 
                             if sb_layout.hit_rect.contains(popup_local) {
                                 let max_scroll_rows =
@@ -1783,10 +1471,8 @@ impl Widget for TagInput {
                                     let global_rect = cx
                                         .widget_global_rect()
                                         .unwrap_or(RectF::new(0.0, 0.0, 0.0, 0.0));
-                                    let popup_global_y = global_rect.y
-                                        + self.control_height
-                                        + filter_offset
-                                        + border;
+                                    let popup_global_y =
+                                        global_rect.y + self.control_height + border;
                                     let track_top = popup_global_y + sb_layout.track.y;
                                     let track_bottom = track_top + sb_layout.track.height;
                                     let (_, global_y) = pe.global_pos;
@@ -1819,32 +1505,26 @@ impl Widget for TagInput {
                             let id = self.filtered_ids[item_index];
                             self.highlighted_index = Some(item_index);
                             self.toggle_item(id);
-                            true
-                        } else {
-                            true // absorb click in filter area
+                            self.inline_input.clear_document();
+                            self.refilter_from_input();
+                            return true;
                         }
-                    } else {
-                        false
+                        return true;
                     }
+                    false
                 }
-                PointerEventKind::Move => {
-                    if !self.popup_open {
-                        return false;
-                    }
+                PointerEventKind::Move if self.popup_open => {
                     let (_, local_y) = pe.local_pos;
                     if let Some(item_index) = self.popup_row_hit(local_y) {
                         if self.highlighted_index != Some(item_index) {
                             self.highlighted_index = Some(item_index);
+                            self.recompute_ghost();
                         }
-                        true
-                    } else {
-                        false
+                        return true;
                     }
+                    false
                 }
-                PointerEventKind::Scroll { delta_y, .. } => {
-                    if !self.popup_open {
-                        return false;
-                    }
+                PointerEventKind::Scroll { delta_y, .. } if self.popup_open => {
                     let max_scroll = self.max_scroll_row();
                     let rows = (-delta_y / ROW_HEIGHT).round() as isize;
                     let rows = if rows == 0 && delta_y != 0.0 {
@@ -1860,6 +1540,15 @@ impl Widget for TagInput {
                 }
                 _ => false,
             },
+            // Not captured, keyboard: Enter/Space enters capture
+            Event::Key(ke) if ke.is_down && !self.in_capture => {
+                if matches!(ke.key_code, KeyCode::Enter | KeyCode::Space) && self.can_interact() {
+                    cx.request_keyboard_capture();
+                    cx.request_focus();
+                    return true;
+                }
+                false
+            }
             _ => false,
         }
     }
@@ -1870,26 +1559,16 @@ impl Widget for TagInput {
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
-        if matches!(
-            self.tag_creation_mode,
-            TagCreationMode::FreeFormOnly | TagCreationMode::Hybrid
-        ) {
-            self.inline_input.on_focus(_cx);
-        }
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
         self.in_capture = false;
-        if matches!(
-            self.tag_creation_mode,
-            TagCreationMode::FreeFormOnly | TagCreationMode::Hybrid
-        ) {
-            self.inline_input.on_blur(_cx);
-        }
+        self.inline_input.on_capture_leave(_cx);
         if self.popup_open {
             self.close_popup_commit();
         }
+        self.ghost_completion = None;
     }
 
     fn focusable(&self) -> bool {
@@ -1898,6 +1577,10 @@ impl Widget for TagInput {
 
     fn hit_testable(&self) -> bool {
         true
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.in_capture
     }
 
     fn wants_scroll(&self) -> bool {
@@ -1910,69 +1593,34 @@ impl Widget for TagInput {
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         self.in_capture = true;
-        match self.tag_creation_mode {
-            TagCreationMode::FreeFormOnly => {
-                self.active_zone = InternalZone::Inline;
-                self.inline_input.on_capture_enter(_cx);
-            }
-            TagCreationMode::Hybrid => {
-                self.active_zone = InternalZone::Inline;
-                self.inline_input.on_capture_enter(_cx);
-            }
-            TagCreationMode::SelectOnly => {
-                self.active_zone = InternalZone::List;
-                if !self.popup_open {
-                    self.open_popup();
-                }
-            }
+        self.inline_input.on_capture_enter(_cx);
+        if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
+            self.open_popup();
         }
     }
 
     fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
-        match self.active_zone {
-            InternalZone::Filter => {
-                if !self.filter_field.text().is_empty() {
-                    self.filter_field.clear_document();
-                    self.refilter();
-                    true
-                } else {
-                    self.filter_field.on_capture_leave(_cx);
-                    self.active_zone = InternalZone::List;
-                    true
-                }
+        if !self.inline_input.text().is_empty() {
+            self.inline_input.clear_document();
+            if self.popup_open {
+                self.refilter_from_input();
             }
-            InternalZone::List => {
-                if self.popup_open {
-                    self.close_popup_revert();
-                }
-                if self.tag_creation_mode == TagCreationMode::Hybrid {
-                    true // stay in capture (now in Inline zone)
-                } else {
-                    false // SelectOnly: release capture
-                }
+            true // stay in capture
+        } else {
+            if self.popup_open {
+                self.close_popup_revert();
             }
-            InternalZone::Inline => {
-                if !self.inline_input.text().is_empty() {
-                    self.inline_input.clear_document();
-                    true
-                } else {
-                    self.inline_input.on_capture_leave(_cx);
-                    false // release capture
-                }
-            }
+            self.inline_input.on_capture_leave(_cx);
+            false // release capture
         }
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
+        self.inline_input.on_capture_leave(_cx);
         if self.popup_open {
             self.close_popup_commit();
         }
-        if matches!(self.active_zone, InternalZone::Inline) {
-            self.inline_input.on_capture_leave(_cx);
-        }
-        if matches!(self.active_zone, InternalZone::Filter) {
-            self.filter_field.on_capture_leave(_cx);
-        }
+        self.ghost_completion = None;
     }
 }

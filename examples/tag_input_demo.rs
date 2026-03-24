@@ -202,7 +202,7 @@ impl Screen for TagInputDemoScreen {
         cx.tree.add_child(
             help_row,
             Box::new(Label::new(
-                "Click to open popup. Space toggles. Enter commits.",
+                "Type to filter/create. Down opens list. Enter toggles/creates. Escape clears.",
             )),
             None,
             1,
