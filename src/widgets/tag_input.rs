@@ -99,6 +99,13 @@ struct ChipRect {
     close_rect: RectF,
 }
 
+/// Which affordance icon is being interacted with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AffordanceIcon {
+    SelectAll,
+    ClearAll,
+}
+
 /// A row in the popup display list (item or group header).
 #[derive(Debug, Clone)]
 enum PopupRow {
@@ -162,6 +169,10 @@ pub struct TagInput {
     select_all_threshold: usize,
     /// Cached popup display rows (items + group headers).
     popup_rows: Vec<PopupRow>,
+    /// Affordance icon hover state.
+    hovered_icon: Option<AffordanceIcon>,
+    /// Affordance icon press state.
+    pressed_icon: Option<AffordanceIcon>,
 }
 
 impl TagInput {
@@ -200,6 +211,8 @@ impl TagInput {
             last_frame_ms: 0,
             select_all_threshold: 10,
             popup_rows: Vec::new(),
+            hovered_icon: None,
+            pressed_icon: None,
         }
     }
 
@@ -673,6 +686,24 @@ impl TagInput {
         self.fire_on_change();
     }
 
+    fn hit_test_affordance(&self, local_x: f32, local_y: f32) -> Option<AffordanceIcon> {
+        if !self.show_action_icons() || local_y < 0.0 || local_y >= self.control_height {
+            return None;
+        }
+        let icon_slot = 22.0;
+        let aff_right = self.last_layout_width;
+        let dd_width = self.affordance_width - icon_slot * 2.0;
+        let sel_start = aff_right - dd_width - icon_slot * 2.0;
+        let clr_start = aff_right - dd_width - icon_slot;
+        if local_x >= sel_start && local_x < sel_start + icon_slot {
+            Some(AffordanceIcon::SelectAll)
+        } else if local_x >= clr_start && local_x < clr_start + icon_slot {
+            Some(AffordanceIcon::ClearAll)
+        } else {
+            None
+        }
+    }
+
     fn can_interact(&self) -> bool {
         matches!(
             self.policy,
@@ -1082,8 +1113,41 @@ impl Widget for TagInput {
 
         // Select All + Clear All icons (only when threshold met)
         if self.show_action_icons() {
-            let sel_color = t.colors.accents.primary;
-            let clr_color = t.colors.semantic.error;
+            use crate::core::paint::Color;
+
+            let sel_base = t.colors.accents.primary;
+            let sel_color = match (self.pressed_icon, self.hovered_icon) {
+                (Some(AffordanceIcon::SelectAll), _) => Color::from_srgb(
+                    sel_base.r * 0.7,
+                    sel_base.g * 0.7,
+                    sel_base.b * 0.7,
+                    sel_base.a,
+                ),
+                (_, Some(AffordanceIcon::SelectAll)) => Color::from_srgb(
+                    sel_base.r + (1.0 - sel_base.r) * 0.3,
+                    sel_base.g + (1.0 - sel_base.g) * 0.3,
+                    sel_base.b + (1.0 - sel_base.b) * 0.3,
+                    sel_base.a,
+                ),
+                _ => sel_base,
+            };
+
+            let clr_base = t.colors.semantic.error;
+            let clr_color = match (self.pressed_icon, self.hovered_icon) {
+                (Some(AffordanceIcon::ClearAll), _) => Color::from_srgb(
+                    clr_base.r * 0.7,
+                    clr_base.g * 0.7,
+                    clr_base.b * 0.7,
+                    clr_base.a,
+                ),
+                (_, Some(AffordanceIcon::ClearAll)) => Color::from_srgb(
+                    clr_base.r + (1.0 - clr_base.r) * 0.3,
+                    clr_base.g + (1.0 - clr_base.g) * 0.3,
+                    clr_base.b + (1.0 - clr_base.b) * 0.3,
+                    clr_base.a,
+                ),
+                _ => clr_base,
+            };
 
             let clr_x = aff_right - combo_aw - icon_slot + (icon_slot - icon_size) / 2.0;
             let clr_y = rect.y + (rect.height - icon_size) / 2.0;
@@ -1551,20 +1615,13 @@ impl Widget for TagInput {
 
                     if local_y < self.control_height {
                         // Affordance icon hit test
-                        if self.show_action_icons() {
-                            let aff_right = self.last_layout_width;
-                            let icon_slot = 22.0;
-                            let combo_aw = self.affordance_width - icon_slot * 2.0;
-                            let sel_x = aff_right - combo_aw - icon_slot * 2.0;
-                            if local_x >= sel_x && local_x < sel_x + icon_slot {
-                                self.select_all_enabled();
-                                return true;
+                        if let Some(icon) = self.hit_test_affordance(local_x, local_y) {
+                            self.pressed_icon = Some(icon);
+                            match icon {
+                                AffordanceIcon::SelectAll => self.select_all_enabled(),
+                                AffordanceIcon::ClearAll => self.clear_all(),
                             }
-                            let clr_x = aff_right - combo_aw - icon_slot;
-                            if local_x >= clr_x && local_x < clr_x + icon_slot {
-                                self.clear_all();
-                                return true;
-                            }
+                            return true;
                         }
 
                         // Check chip × hit
@@ -1652,13 +1709,33 @@ impl Widget for TagInput {
                     }
                     false
                 }
-                PointerEventKind::Move if self.popup_open => {
-                    let (_, local_y) = pe.local_pos;
-                    if let Some(item_index) = self.popup_row_hit(local_y) {
-                        if self.highlighted_index != Some(item_index) {
-                            self.highlighted_index = Some(item_index);
-                            self.recompute_ghost();
+                PointerEventKind::Move => {
+                    let (local_x, local_y) = pe.local_pos;
+                    // Affordance icon hover tracking
+                    if local_y >= 0.0 && local_y < self.control_height {
+                        let new_hover = self.hit_test_affordance(local_x, local_y);
+                        if new_hover != self.hovered_icon {
+                            self.hovered_icon = new_hover;
+                            return true;
                         }
+                    } else if self.hovered_icon.is_some() {
+                        self.hovered_icon = None;
+                    }
+                    // Popup item hover
+                    if self.popup_open {
+                        if let Some(item_index) = self.popup_row_hit(local_y) {
+                            if self.highlighted_index != Some(item_index) {
+                                self.highlighted_index = Some(item_index);
+                                self.recompute_ghost();
+                            }
+                            return true;
+                        }
+                    }
+                    false
+                }
+                PointerEventKind::Up => {
+                    if self.pressed_icon.is_some() {
+                        self.pressed_icon = None;
                         return true;
                     }
                     false
