@@ -98,6 +98,13 @@ struct ChipRect {
     close_rect: RectF,
 }
 
+/// A row in the popup display list (item or group header).
+#[derive(Debug, Clone)]
+enum PopupRow {
+    GroupHeader(String),
+    Item(u64),
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Widget
 // ─────────────────────────────────────────────────────────────────────────────
@@ -144,6 +151,16 @@ pub struct TagInput {
     inline_input: TextField,
     /// Ghost completion suffix from highlighted item (visual only).
     ghost_completion: Option<String>,
+    /// Validation error state (border turns red).
+    validation_error: bool,
+    /// Chip flash animation: (entry, start_ms).
+    chip_flash: Option<(TagEntry, u64)>,
+    /// Last frame time for chip flash timing.
+    last_frame_ms: u64,
+    /// Number of items above which Select All / Clear All appear.
+    select_all_threshold: usize,
+    /// Cached popup display rows (items + group headers).
+    popup_rows: Vec<PopupRow>,
 }
 
 impl TagInput {
@@ -177,6 +194,11 @@ impl TagInput {
             chip_rects: Cell::new(Vec::new()),
             inline_input: Self::make_inline_input(),
             ghost_completion: None,
+            validation_error: false,
+            chip_flash: None,
+            last_frame_ms: 0,
+            select_all_threshold: 10,
+            popup_rows: Vec::new(),
         }
     }
 
@@ -299,6 +321,21 @@ impl TagInput {
                 .map(|i| i.id)
                 .collect()
         };
+        // Sort by group
+        let items_ref = &self.items;
+        self.filtered_ids.sort_by(|a, b| {
+            let ga = items_ref
+                .iter()
+                .find(|it| it.id == *a)
+                .and_then(|it| it.group.as_deref());
+            let gb = items_ref
+                .iter()
+                .find(|it| it.id == *b)
+                .and_then(|it| it.group.as_deref());
+            ga.cmp(&gb)
+        });
+        // Rebuild popup display rows
+        self.popup_rows = self.build_popup_rows();
         // Reset highlight to first enabled match
         self.highlighted_index = None;
         for (i, &id) in self.filtered_ids.iter().enumerate() {
@@ -426,7 +463,7 @@ impl TagInput {
 
     fn visible_rows(&self) -> usize {
         let max_rows = 8;
-        self.filtered_ids.len().min(max_rows)
+        self.popup_rows.len().min(max_rows)
     }
 
     fn max_scroll_row(&self) -> usize {
@@ -481,19 +518,19 @@ impl TagInput {
     }
 
     fn popup_row_hit(&self, local_y: f32) -> Option<usize> {
-        let popup_top = self.control_height;
+        let action_h = self.action_row_height();
+        let popup_top = self.control_height + action_h;
         if local_y < popup_top {
             return None;
         }
         let local_row = ((local_y - popup_top) / ROW_HEIGHT) as usize;
-        if local_row >= self.visible_rows() {
+        let display_idx = self.popup_scroll_row + local_row;
+        if display_idx >= self.popup_rows.len() {
             return None;
         }
-        let item_index = self.popup_scroll_row + local_row;
-        if item_index < self.filtered_ids.len() {
-            Some(item_index)
-        } else {
-            None
+        match &self.popup_rows[display_idx] {
+            PopupRow::Item(id) => self.filtered_ids.iter().position(|fid| fid == id),
+            PopupRow::GroupHeader(_) => None,
         }
     }
 
@@ -521,37 +558,31 @@ impl TagInput {
         }
         if let Some(validator) = self.tag_validator {
             if !validator(&text) {
+                self.validation_error = true;
                 return false;
             }
         }
         let entry = TagEntry::Custom(text);
         if !self.allow_duplicate_tags {
-            let set = if self.popup_open {
-                &self.working_set
-            } else {
-                &self.committed_set
-            };
+            let set = &self.working_set;
             if set.contains(&entry) {
+                self.chip_flash = Some((entry, self.last_frame_ms));
                 return false;
             }
         }
         if let Some(max) = self.max_selections {
-            let set = if self.popup_open {
-                &self.working_set
-            } else {
-                &self.committed_set
-            };
-            if set.len() >= max {
+            if self.working_set.len() >= max {
                 return false;
             }
         }
-        // Add to both sets atomically — same pattern as toggle_item
+        // Add to both sets atomically
         self.working_set.insert(entry.clone());
         self.working_order.push(entry);
         self.committed_set = self.working_set.clone();
         self.committed_order = self.working_order.clone();
         self.fire_on_change();
         self.inline_input.clear_document();
+        self.validation_error = false;
         true
     }
 
@@ -593,6 +624,59 @@ impl TagInput {
             }
             cx.release_keyboard_capture();
         }
+    }
+
+    fn build_popup_rows(&self) -> Vec<PopupRow> {
+        let mut rows = Vec::new();
+        let mut last_group: Option<&str> = None;
+        for &id in &self.filtered_ids {
+            if let Some(item) = self.items.iter().find(|it| it.id == id) {
+                let current_group = item.group.as_deref();
+                if current_group != last_group && current_group.is_some() {
+                    rows.push(PopupRow::GroupHeader(current_group.unwrap().to_string()));
+                    last_group = current_group;
+                }
+                rows.push(PopupRow::Item(id));
+            }
+        }
+        rows
+    }
+
+    fn show_action_row(&self) -> bool {
+        self.items.len() > self.select_all_threshold && matches!(self.policy, TagInputPolicy::Full)
+    }
+
+    fn action_row_height(&self) -> f32 {
+        if self.show_action_row() {
+            ROW_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    fn select_all_enabled(&mut self) {
+        for item in &self.items {
+            if item.enabled {
+                let entry = TagEntry::Item(item.id);
+                if !self.working_set.contains(&entry) {
+                    self.working_set.insert(entry.clone());
+                    self.working_order.push(entry);
+                }
+            }
+        }
+        self.committed_set = self.working_set.clone();
+        self.committed_order = self.working_order.clone();
+        self.fire_on_change();
+    }
+
+    fn clear_all(&mut self) {
+        // Remove only Item entries (preserve Custom tags)
+        self.working_order
+            .retain(|e| matches!(e, TagEntry::Custom(_)));
+        self.working_set = self.working_order.iter().cloned().collect();
+        self.committed_set = self.working_set.clone();
+        self.committed_order = self.working_order.clone();
+        self.fire_on_change();
     }
 
     fn can_interact(&self) -> bool {
@@ -655,7 +739,8 @@ impl Widget for TagInput {
         let text_padding = t.geometry.text_field.padding_x;
 
         // ── Control background + border ──
-        let (border_color, border_width) = t.control_border(self.focused, self.in_capture);
+        let (border_color, border_width) =
+            t.control_border(self.focused, self.in_capture, self.validation_error);
         let no_match_creating = self.in_capture
             && self.tag_creation_mode == TagCreationMode::Hybrid
             && !self.inline_input.text().is_empty()
@@ -740,9 +825,17 @@ impl Widget for TagInput {
                         }
 
                         let chip_rect = RectF::new(chip_x, chip_y, chip_w, chip_h);
+                        let flash_active = self.chip_flash.as_ref().map_or(false, |(fe, start)| {
+                            *fe == *entry && cx.frame_time_ms() - start < 200
+                        });
+                        let chip_bg = if flash_active {
+                            t.colors.semantic.error
+                        } else {
+                            t.colors.controls.background
+                        };
                         cx.scene.push_rounded_rect(
                             chip_rect,
-                            t.colors.controls.background,
+                            chip_bg,
                             RoundedCorners::uniform(ms.chip_radius),
                             LAYER_CONTENT,
                             None,
@@ -998,8 +1091,9 @@ impl Widget for TagInput {
         let text_padding = t.geometry.text_field.padding_x;
         let list_colors = &t.colors.list;
 
+        let action_h = self.action_row_height();
         let popup_body_height = visible_rows as f32 * ROW_HEIGHT;
-        let popup_height = popup_body_height;
+        let popup_height = action_h + popup_body_height;
 
         let popup_rect = RectF {
             x: rect.x,
@@ -1049,9 +1143,65 @@ impl Widget for TagInput {
             None,
         );
 
-        // Item rows (no filter row)
-        let row_base_y = popup_rect.y;
-        if self.filtered_ids.is_empty() {
+        // Action row (Select All / Clear All)
+        if self.show_action_row() {
+            let action_y = popup_rect.y;
+            let half_w = popup_rect.width / 2.0;
+
+            let sa_run = cx.text_engine.shape("Select All", font_size);
+            let sa_x = popup_rect.x + text_padding;
+            let sa_y = action_y + (ROW_HEIGHT - sa_run.height) / 2.0;
+            cx.scene.push_text_with_backgrounds(
+                &sa_run,
+                sa_x,
+                sa_y,
+                t.colors.accents.primary,
+                vec![TextBackgroundSpan {
+                    x_offset: -text_padding,
+                    y_offset: -(sa_y - action_y),
+                    width: half_w,
+                    height: ROW_HEIGHT,
+                    color: t.colors.surfaces.level1,
+                }],
+                POPUP_TEXT_LAYER,
+                None,
+            );
+
+            let ca_run = cx.text_engine.shape("Clear All", font_size);
+            let ca_x = popup_rect.x + half_w + text_padding;
+            let ca_y = action_y + (ROW_HEIGHT - ca_run.height) / 2.0;
+            cx.scene.push_text_with_backgrounds(
+                &ca_run,
+                ca_x,
+                ca_y,
+                t.colors.semantic.error,
+                vec![TextBackgroundSpan {
+                    x_offset: -text_padding,
+                    y_offset: -(ca_y - action_y),
+                    width: half_w,
+                    height: ROW_HEIGHT,
+                    color: t.colors.surfaces.level1,
+                }],
+                POPUP_TEXT_LAYER,
+                None,
+            );
+
+            cx.scene.push_rect(
+                RectF::new(
+                    popup_rect.x,
+                    action_y + ROW_HEIGHT - 1.0,
+                    popup_rect.width,
+                    1.0,
+                ),
+                t.colors.borders.subtle,
+                POPUP_TEXT_LAYER,
+                None,
+            );
+        }
+
+        // Item rows
+        let row_base_y = popup_rect.y + action_h;
+        if self.popup_rows.is_empty() {
             let label = "No matches";
             let run = cx.text_engine.shape(label, font_size);
             let text_x = popup_rect.x + text_padding;
@@ -1074,84 +1224,110 @@ impl Widget for TagInput {
             );
         } else {
             for i in 0..visible_rows {
-                let item_index = self.popup_scroll_row + i;
-                if item_index >= self.filtered_ids.len() {
+                let display_idx = self.popup_scroll_row + i;
+                if display_idx >= self.popup_rows.len() {
                     break;
                 }
-                let id = self.filtered_ids[item_index];
-                let item = self.items.iter().find(|it| it.id == id);
-                let label = item.map(|it| it.label.as_str()).unwrap_or("?");
-                let enabled = item.map(|it| it.enabled).unwrap_or(false);
-                let checked = self.working_set.contains(&TagEntry::Item(id));
-                let highlighted = self.highlighted_index == Some(item_index);
-
                 let row_y = row_base_y + i as f32 * ROW_HEIGHT;
 
-                let bg_color = if highlighted && enabled {
-                    t.colors.accents.background
-                } else {
-                    list_colors.row_background
-                };
+                match &self.popup_rows[display_idx] {
+                    PopupRow::GroupHeader(group_name) => {
+                        let run = cx.text_engine.shape(group_name, font_size);
+                        let text_x = popup_rect.x + text_padding;
+                        let text_y = row_y + (ROW_HEIGHT - run.height) / 2.0;
+                        let bgs = vec![TextBackgroundSpan {
+                            x_offset: -text_padding,
+                            y_offset: -(text_y - row_y),
+                            width: popup_rect.width,
+                            height: ROW_HEIGHT,
+                            color: t.colors.surfaces.level1,
+                        }];
+                        cx.scene.push_text_with_backgrounds(
+                            &run,
+                            text_x,
+                            text_y,
+                            t.colors.typography.muted,
+                            bgs,
+                            POPUP_TEXT_LAYER,
+                            None,
+                        );
+                    }
+                    PopupRow::Item(id) => {
+                        let item = self.items.iter().find(|it| it.id == *id);
+                        let label = item.map(|it| it.label.as_str()).unwrap_or("?");
+                        let enabled = item.map(|it| it.enabled).unwrap_or(false);
+                        let checked = self.working_set.contains(&TagEntry::Item(*id));
+                        let item_index = self.filtered_ids.iter().position(|fid| fid == id);
+                        let highlighted =
+                            item_index.is_some() && self.highlighted_index == item_index;
 
-                let at_limit = self
-                    .max_selections
-                    .map(|m| self.working_set.len() >= m)
-                    .unwrap_or(false);
+                        let bg_color = if highlighted && enabled {
+                            t.colors.accents.background
+                        } else {
+                            list_colors.row_background
+                        };
 
-                let check_char = if checked { "\u{2611} " } else { "\u{2610} " };
-                let check_run = cx.text_engine.shape(check_char, font_size);
-                let text_x = popup_rect.x + text_padding;
-                let text_y = row_y + (ROW_HEIGHT - check_run.height) / 2.0;
+                        let at_limit = self
+                            .max_selections
+                            .map(|m| self.working_set.len() >= m)
+                            .unwrap_or(false);
 
-                let check_color = if !enabled {
-                    t.colors.typography.muted
-                } else if checked {
-                    t.colors.accents.primary
-                } else {
-                    t.colors.borders.default
-                };
+                        let check_char = if checked { "\u{2611} " } else { "\u{2610} " };
+                        let check_run = cx.text_engine.shape(check_char, font_size);
+                        let text_x = popup_rect.x + text_padding;
+                        let text_y = row_y + (ROW_HEIGHT - check_run.height) / 2.0;
 
-                let bgs = vec![TextBackgroundSpan {
-                    x_offset: -text_padding,
-                    y_offset: -(text_y - row_y),
-                    width: popup_rect.width,
-                    height: ROW_HEIGHT,
-                    color: bg_color,
-                }];
+                        let check_color = if !enabled {
+                            t.colors.typography.muted
+                        } else if checked {
+                            t.colors.accents.primary
+                        } else {
+                            t.colors.borders.default
+                        };
 
-                cx.scene.push_text_with_backgrounds(
-                    &check_run,
-                    text_x,
-                    text_y,
-                    check_color,
-                    bgs,
-                    POPUP_TEXT_LAYER,
-                    None,
-                );
+                        let bgs = vec![TextBackgroundSpan {
+                            x_offset: -text_padding,
+                            y_offset: -(text_y - row_y),
+                            width: popup_rect.width,
+                            height: ROW_HEIGHT,
+                            color: bg_color,
+                        }];
 
-                let label_run = cx.text_engine.shape(label, font_size);
-                let label_x = text_x + check_run.width;
-                let label_color = if !enabled || (at_limit && !checked) {
-                    t.colors.typography.muted
-                } else {
-                    t.colors.typography.primary
-                };
+                        cx.scene.push_text_with_backgrounds(
+                            &check_run,
+                            text_x,
+                            text_y,
+                            check_color,
+                            bgs,
+                            POPUP_TEXT_LAYER,
+                            None,
+                        );
 
-                cx.scene.push_text_with_backgrounds(
-                    &label_run,
-                    label_x,
-                    text_y,
-                    label_color,
-                    vec![],
-                    POPUP_TEXT_LAYER,
-                    None,
-                );
+                        let label_run = cx.text_engine.shape(label, font_size);
+                        let label_x = text_x + check_run.width;
+                        let label_color = if !enabled || (at_limit && !checked) {
+                            t.colors.typography.muted
+                        } else {
+                            t.colors.typography.primary
+                        };
+
+                        cx.scene.push_text_with_backgrounds(
+                            &label_run,
+                            label_x,
+                            text_y,
+                            label_color,
+                            vec![],
+                            POPUP_TEXT_LAYER,
+                            None,
+                        );
+                    }
+                }
             }
         }
 
         // Scrollbar
         if self.needs_scrollbar() {
-            let content = self.filtered_ids.len() as f32 * ROW_HEIGHT;
+            let content = self.popup_rows.len() as f32 * ROW_HEIGHT;
             let viewport = visible_rows as f32 * ROW_HEIGHT;
             let scroll_px = self.popup_scroll_row as f32 * ROW_HEIGHT;
             let border = 1.0;
@@ -1162,7 +1338,7 @@ impl Widget for TagInput {
                 .scrollbar_v
                 .layout(local_rect, inset_h, content, viewport, scroll_px);
 
-            let sb_offset_y = popup_rect.y + border;
+            let sb_offset_y = popup_rect.y + action_h + border;
             cx.scene.push_rect(
                 RectF::new(
                     popup_rect.x + sb_layout.track.x,
@@ -1211,6 +1387,14 @@ impl Widget for TagInput {
                     }
                     _ => {}
                 }
+            }
+        }
+
+        // Update frame time for chip flash
+        self.last_frame_ms = cx.frame_time_ms();
+        if let Some((_, start_ms)) = &self.chip_flash {
+            if self.last_frame_ms - start_ms >= 200 {
+                self.chip_flash = None;
             }
         }
 
@@ -1309,12 +1493,55 @@ impl Widget for TagInput {
                     }
                 }
                 Event::Text(te) => {
+                    // Paste splitting: split on configured delimiters
+                    let has_delimiter = (self.trigger_keys.comma && te.text.contains(','))
+                        || (self.trigger_keys.tab && te.text.contains('\t'));
+                    if has_delimiter && te.text.len() > 1 {
+                        let delimiters: &[char] = &[
+                            if self.trigger_keys.comma { ',' } else { '\0' },
+                            if self.trigger_keys.tab { '\t' } else { '\0' },
+                        ];
+                        for segment in te.text.split(|c: char| delimiters.contains(&c)) {
+                            let trimmed = segment.trim();
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            let exact = self.items.iter().find(|item| {
+                                item.label.eq_ignore_ascii_case(trimmed) && item.enabled
+                            });
+                            if let Some(item) = exact {
+                                let entry = TagEntry::Item(item.id);
+                                if !self.working_set.contains(&entry) {
+                                    self.working_set.insert(entry.clone());
+                                    self.working_order.push(entry);
+                                }
+                            } else if matches!(
+                                self.tag_creation_mode,
+                                TagCreationMode::Hybrid | TagCreationMode::FreeFormOnly
+                            ) {
+                                let entry = TagEntry::Custom(trimmed.to_string());
+                                if self.allow_duplicate_tags || !self.working_set.contains(&entry) {
+                                    self.working_set.insert(entry.clone());
+                                    self.working_order.push(entry);
+                                }
+                            }
+                        }
+                        self.committed_set = self.working_set.clone();
+                        self.committed_order = self.working_order.clone();
+                        self.fire_on_change();
+                        self.inline_input.clear_document();
+                        self.refilter_from_input();
+                        return true;
+                    }
+                    // Single comma trigger
                     if self.trigger_keys.comma && te.text == "," {
                         self.try_create_tag();
                         return true;
                     }
+                    // Normal text input
                     self.inline_input.handle_event(cx, event, phase);
                     self.refilter_from_input();
+                    self.validation_error = false;
                     return true;
                 }
                 _ => {}
@@ -1332,7 +1559,9 @@ impl Widget for TagInput {
 
                     // Dismiss popup on outside click
                     if self.popup_open {
-                        let popup_height = self.visible_rows().max(1) as f32 * ROW_HEIGHT;
+                        let action_h = self.action_row_height();
+                        let popup_height =
+                            action_h + self.visible_rows().max(1) as f32 * ROW_HEIGHT;
                         let in_bounds = local_x >= 0.0
                             && local_x < self.last_layout_width
                             && local_y >= 0.0
@@ -1421,6 +1650,19 @@ impl Widget for TagInput {
                             }
                         }
 
+                        // Action row hit (Select All / Clear All)
+                        if self.show_action_row() {
+                            let action_local_y = local_y - self.control_height;
+                            if action_local_y >= 0.0 && action_local_y < self.action_row_height() {
+                                if local_x < self.last_layout_width / 2.0 {
+                                    self.select_all_enabled();
+                                } else {
+                                    self.clear_all();
+                                }
+                                return true;
+                            }
+                        }
+
                         // Row hit — toggle item (preserve filter + highlight)
                         if let Some(item_index) = self.popup_row_hit(local_y) {
                             let id = self.filtered_ids[item_index];
@@ -1501,7 +1743,7 @@ impl Widget for TagInput {
     }
 
     fn needs_animation(&self) -> bool {
-        self.in_capture || self.inline_input.needs_animation()
+        self.in_capture || self.inline_input.needs_animation() || self.chip_flash.is_some()
     }
 
     fn wants_scroll(&self) -> bool {

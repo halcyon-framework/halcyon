@@ -6,7 +6,7 @@ use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::widgets::tag_input::{
-    TagCreationMode, TagDisplayMode, TagInput, TagInputPolicy, TagItem,
+    TagCreationMode, TagDisplayMode, TagInput, TagInputPolicy, TagItem, TagTriggerKeys,
 };
 
 fn main() {
@@ -23,31 +23,80 @@ fn main() {
 }
 
 fn language_items() -> Vec<TagItem> {
-    let names = [
-        "Rust",
-        "Python",
-        "TypeScript",
-        "Go",
-        "Java",
-        "C++",
-        "C#",
-        "Kotlin",
-        "Swift",
-        "Ruby",
-        "Scala",
-        "Haskell",
-        "Elixir",
-    ];
-    names
-        .iter()
-        .enumerate()
-        .map(|(i, name)| TagItem {
-            id: i as u64 + 1,
-            label: name.to_string(),
-            group: None,
+    vec![
+        TagItem {
+            id: 1,
+            label: "Rust".into(),
+            group: Some("Systems".into()),
             enabled: true,
-        })
-        .collect()
+        },
+        TagItem {
+            id: 2,
+            label: "C++".into(),
+            group: Some("Systems".into()),
+            enabled: true,
+        },
+        TagItem {
+            id: 3,
+            label: "Go".into(),
+            group: Some("Systems".into()),
+            enabled: true,
+        },
+        TagItem {
+            id: 4,
+            label: "Python".into(),
+            group: Some("Scripting".into()),
+            enabled: true,
+        },
+        TagItem {
+            id: 5,
+            label: "TypeScript".into(),
+            group: Some("Scripting".into()),
+            enabled: true,
+        },
+        TagItem {
+            id: 6,
+            label: "Ruby".into(),
+            group: Some("Scripting".into()),
+            enabled: true,
+        },
+        TagItem {
+            id: 7,
+            label: "Java".into(),
+            group: Some("JVM".into()),
+            enabled: true,
+        },
+        TagItem {
+            id: 8,
+            label: "Kotlin".into(),
+            group: Some("JVM".into()),
+            enabled: true,
+        },
+        TagItem {
+            id: 9,
+            label: "C#".into(),
+            group: Some(".NET".into()),
+            enabled: true,
+        },
+        TagItem {
+            id: 10,
+            label: "F#".into(),
+            group: Some(".NET".into()),
+            enabled: true,
+        },
+        TagItem {
+            id: 11,
+            label: "Swift".into(),
+            group: Some("Apple".into()),
+            enabled: true,
+        },
+        TagItem {
+            id: 12,
+            label: "COBOL".into(),
+            group: Some("Legacy".into()),
+            enabled: false,
+        },
+    ]
 }
 
 fn priority_items() -> Vec<TagItem> {
@@ -187,6 +236,11 @@ impl Screen for TagInputDemoScreen {
                 TagInput::new()
                     .with_items(language_items())
                     .with_tag_creation(TagCreationMode::Hybrid)
+                    .with_trigger_keys(TagTriggerKeys {
+                        enter: true,
+                        comma: true,
+                        tab: false,
+                    })
                     .with_placeholder("Type tag or Down for list..."),
             ),
             None,
@@ -202,7 +256,7 @@ impl Screen for TagInputDemoScreen {
         cx.tree.add_child(
             help_row,
             Box::new(Label::new(
-                "Type to filter/create. Down opens list. Enter toggles/creates. Escape clears.",
+                "Type to filter. Enter toggles/creates. Ctrl/Opt+Backspace word-delete. Paste splits on comma.",
             )),
             None,
             1,

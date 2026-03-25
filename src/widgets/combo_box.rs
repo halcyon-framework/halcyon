@@ -729,7 +729,7 @@ impl Widget for ComboBox {
         let radius = t.geometry.combo_box.radius;
 
         // 1. Unified background + border for entire control (single shell, no seam)
-        let (border_color, border_width) = t.control_border(self.focused, self.in_capture);
+        let (border_color, border_width) = t.control_border(self.focused, self.in_capture, false);
         let bg_color = match self.input_background_state() {
             InputBgState::Default => t.colors.surfaces.content,
             InputBgState::Browsing => t.colors.combo_box_input.browsing,

@@ -155,7 +155,7 @@ impl Widget for ColorPickerField {
         let fill_color = self.picker.color();
 
         // Border
-        let (border_color, border_width) = t.control_border(self.focused, self.in_capture);
+        let (border_color, border_width) = t.control_border(self.focused, self.in_capture, false);
 
         // Swatch fill
         cx.scene.push_rounded_rect(

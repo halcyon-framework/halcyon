@@ -735,7 +735,8 @@ impl Widget for TextField {
 
         // Paint background + border (skip when embedded in host control like ComboBox)
         if !self.embedded {
-            let (border_color, border_width) = t.control_border(self.focused, self.in_capture);
+            let (border_color, border_width) =
+                t.control_border(self.focused, self.in_capture, false);
             let bg_color = t.colors.surfaces.content;
 
             // Background fill

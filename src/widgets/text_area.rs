@@ -1651,7 +1651,7 @@ impl Widget for TextArea {
         let geom = t.geometry.text_field; // Reuse text_field geometry for now
 
         // Border
-        let (border_color, _border_width) = t.control_border(self.focused, self.in_capture);
+        let (border_color, _border_width) = t.control_border(self.focused, self.in_capture, false);
         cx.scene.push_rounded_rect(
             rect,
             border_color,
