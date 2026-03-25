@@ -104,6 +104,7 @@ struct ChipRect {
 enum AffordanceIcon {
     SelectAll,
     ClearAll,
+    Dropdown,
 }
 
 /// A row in the popup display list (item or group header).
@@ -687,21 +688,38 @@ impl TagInput {
     }
 
     fn hit_test_affordance(&self, local_x: f32, local_y: f32) -> Option<AffordanceIcon> {
-        if !self.show_action_icons() || local_y < 0.0 || local_y >= self.control_height {
+        if local_y < 0.0 || local_y >= self.control_height {
             return None;
         }
-        let icon_slot = 22.0;
-        let aff_right = self.last_layout_width;
-        let dd_width = self.affordance_width - icon_slot * 2.0;
-        let sel_start = aff_right - dd_width - icon_slot * 2.0;
-        let clr_start = aff_right - dd_width - icon_slot;
-        if local_x >= sel_start && local_x < sel_start + icon_slot {
-            Some(AffordanceIcon::SelectAll)
-        } else if local_x >= clr_start && local_x < clr_start + icon_slot {
-            Some(AffordanceIcon::ClearAll)
-        } else {
-            None
+        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+            return None;
         }
+        let aff_right = self.last_layout_width;
+        let icon_slot = 22.0;
+
+        // Dropdown region (rightmost, always present)
+        let combo_aw = if self.show_action_icons() {
+            self.affordance_width - icon_slot * 2.0
+        } else {
+            self.affordance_width
+        };
+        let dd_start = aff_right - combo_aw;
+        if local_x >= dd_start && local_x < aff_right {
+            return Some(AffordanceIcon::Dropdown);
+        }
+
+        // Select All / Clear All (only when icons shown)
+        if self.show_action_icons() {
+            let clr_start = aff_right - combo_aw - icon_slot;
+            if local_x >= clr_start && local_x < clr_start + icon_slot {
+                return Some(AffordanceIcon::ClearAll);
+            }
+            let sel_start = aff_right - combo_aw - icon_slot * 2.0;
+            if local_x >= sel_start && local_x < sel_start + icon_slot {
+                return Some(AffordanceIcon::SelectAll);
+            }
+        }
+        None
     }
 
     fn can_interact(&self) -> bool {
@@ -1070,6 +1088,7 @@ impl Widget for TagInput {
         };
 
         // Dropdown affordance (rightmost, original bar indicator)
+        use crate::core::paint::Color;
         let combo_aw = t.geometry.combo_box.affordance_width;
         let aff_x = aff_right - combo_aw;
         let aff_rect = RectF {
@@ -1077,6 +1096,21 @@ impl Widget for TagInput {
             y: rect.y,
             width: combo_aw,
             height: rect.height,
+        };
+        let dd_color = match (self.pressed_icon, self.hovered_icon) {
+            (Some(AffordanceIcon::Dropdown), _) => Color::from_srgb(
+                indicator_color.r * 0.7,
+                indicator_color.g * 0.7,
+                indicator_color.b * 0.7,
+                indicator_color.a,
+            ),
+            (_, Some(AffordanceIcon::Dropdown)) => Color::from_srgb(
+                indicator_color.r + (1.0 - indicator_color.r) * 0.3,
+                indicator_color.g + (1.0 - indicator_color.g) * 0.3,
+                indicator_color.b + (1.0 - indicator_color.b) * 0.3,
+                indicator_color.a,
+            ),
+            _ => indicator_color,
         };
         let bar_width = (aff_rect.width * 0.45).round();
         let bar_height = 1.5;
@@ -1086,7 +1120,7 @@ impl Widget for TagInput {
             let bar_y = aff_rect.y + (aff_rect.height - bar_height) / 2.0;
             cx.scene.push_rounded_rect(
                 RectF::new(bar_x, bar_y, bar_width, bar_height),
-                indicator_color,
+                dd_color,
                 bar_radius,
                 LAYER_CONTENT,
                 None,
@@ -1097,14 +1131,14 @@ impl Widget for TagInput {
             let start_y = aff_rect.y + (aff_rect.height - total_h) / 2.0;
             cx.scene.push_rounded_rect(
                 RectF::new(bar_x, start_y, bar_width, bar_height),
-                indicator_color,
+                dd_color,
                 bar_radius,
                 LAYER_CONTENT,
                 None,
             );
             cx.scene.push_rounded_rect(
                 RectF::new(bar_x, start_y + bar_height + gap, bar_width, bar_height),
-                indicator_color,
+                dd_color,
                 bar_radius,
                 LAYER_CONTENT,
                 None,
@@ -1113,8 +1147,6 @@ impl Widget for TagInput {
 
         // Select All + Clear All icons (only when threshold met)
         if self.show_action_icons() {
-            use crate::core::paint::Color;
-
             let sel_base = t.colors.accents.primary;
             let sel_color = match (self.pressed_icon, self.hovered_icon) {
                 (Some(AffordanceIcon::SelectAll), _) => Color::from_srgb(
@@ -1620,7 +1652,18 @@ impl Widget for TagInput {
                             match icon {
                                 AffordanceIcon::SelectAll => self.select_all_enabled(),
                                 AffordanceIcon::ClearAll => self.clear_all(),
+                                AffordanceIcon::Dropdown => {
+                                    if !self.in_capture {
+                                        cx.request_keyboard_capture();
+                                    }
+                                    if self.popup_open {
+                                        self.close_popup_commit();
+                                    } else {
+                                        self.open_popup();
+                                    }
+                                }
                             }
+                            cx.request_focus();
                             return true;
                         }
 
