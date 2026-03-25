@@ -1,17 +1,18 @@
-# RFC-HAL-276 v2: **TagInput — Multi-Value Selection and Tag Creation Widget**
+# RFC-HAL-276 v3: **TagInput — Multi-Value Selection and Tag Creation Widget**
 
-### *Unified Specification: Selection, Filtering, Ghost Completion, Custom Tags*
+### *Unified Specification: Selection, Filtering, Ghost Completion, Custom Tags, Polish*
 
 **Author:** Daedalus
-**Status:** Draft (Binding upon adoption)
-**Version:** 2 — consolidates RFC-HAL-276, 276A, 276C
+**Status:** Implemented
+**Version:** 3 — updates v2 to reflect implemented polish features
 **Depends on:**
 
 * RFC-HAL-002 (Constitution & Architectural Invariants)
 * RFC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
 * RFC-HAL-199 (Popup & Anchored Selection Controls)
+* RFC-HAL-265 (Icon System — multi-layer icons for affordances)
 
-**Supersedes:** RFC-HAL-276 v1, RFC-HAL-276A, RFC-HAL-276B, RFC-HAL-276C, RFC-HAL-277
+**Supersedes:** RFC-HAL-276 v1, RFC-HAL-276 v2, RFC-HAL-276A, RFC-HAL-276B, RFC-HAL-276C, RFC-HAL-277
 
 ---
 
@@ -35,7 +36,7 @@ ComboBox is single-select. TagInput differs in every dimension:
 | Selection | One item | Zero to many |
 | Display (closed) | Single text value | Chips / count / summary |
 | Popup click | Selects + closes | Toggles + stays open |
-| Commit | Implicit on select | Explicit close or Enter |
+| Commit | Implicit on select | Immediate per-action |
 | Enter key | Commits highlighted | Toggles highlighted |
 
 ---
@@ -72,8 +73,8 @@ doesn't know or care.
 **INV-276-ARCH4: Event Delegation**
 
 Keyboard events are handled by TagInput first. TagInput intercepts keys it
-owns (Enter, Down, Up, Backspace-on-empty, Escape). All other keys
-(characters, Home/End, Left/Right, Delete) are forwarded to
+owns (Enter, Down, Up, Escape). All other keys (characters, Home/End,
+Left/Right, Delete) are forwarded to
 `self.inline_input.handle_event(cx, event, phase)`. Text events are forwarded
 to the inline input, then `refilter_from_input()` is called.
 
@@ -85,6 +86,7 @@ to the inline input, then `refilter_from_input()` is called.
 pub struct TagItem {
     pub id: u64,
     pub label: String,
+    pub group: Option<String>,
     pub enabled: bool,
 }
 
@@ -102,8 +104,9 @@ Items provided via `set_items(Vec<TagItem>)`. Widget does not generate items.
 Selection is `HashSet<TagEntry>`. No duplicates within the same variant.
 
 **INV-276-D3: Working Selection**
-Working selection diverges from committed during popup open. Escape reverts.
-Close/Enter/Tab commits.
+Working selection cloned from committed on popup open. Both sets stay in sync
+through immediate commit on every mutation. The working set exists for
+consistent paint-time references during popup-open rendering.
 
 **INV-276-D4: Selection Order**
 Parallel `Vec<TagEntry>` preserves insertion order for chip display.
@@ -111,6 +114,11 @@ Parallel `Vec<TagEntry>` preserves insertion order for chip display.
 **INV-276-D5: Disabled Items**
 `enabled: false` items are visible but not toggleable. If previously selected,
 they remain selected but cannot be deselected through the UI.
+
+**INV-276-D6: Group Support**
+`TagItem.group` is an optional string. Items with the same group render under
+a shared header in the popup. Items are sorted by group in `refilter_from_input`.
+Group headers are non-interactive — navigation skips them.
 
 ---
 
@@ -171,6 +179,8 @@ pub enum TagDisplayMode {
 **INV-276-CH1:** Chips flow left-to-right. Overflow: "+N more" badge.
 **INV-276-CH2:** Chip × deselects immediately (direct commit, no popup).
 **INV-276-CH3:** Empty + not captured → placeholder text.
+**INV-276-CH4:** Chip × shows hover feedback (circular background + darkened ×
+text) when moused over. Provides clear affordance that × is clickable.
 
 ---
 
@@ -205,6 +215,8 @@ switching.
 | Enter (empty, no highlight) | Close popup. Commit. Release capture. |
 | Backspace (non-empty) | Delete character. Refilter. |
 | Backspace (empty) | No-op. Tags removed via × only. |
+| Ctrl/Alt+Backspace | Word-delete backward (wired to `apply_delete_word_back`). |
+| Ctrl/Alt+Delete | Word-delete forward (wired to `apply_delete_word_forward`). |
 | Escape (non-empty input) | Clear input. Refilter. Stay open. |
 | Escape (empty) | Close popup. Release capture. |
 | Tab | Close popup. Commit. Release capture. Move focus. |
@@ -219,8 +231,13 @@ switching.
 | Click control area | Enter capture (if not captured) |
 | Click popup item | Toggle item. Preserve filter + highlight. Stay open. |
 | Click outside | Close popup. Commit. Release capture. |
+| Click Select All icon | Toggle all enabled items on |
+| Click Clear All icon | Remove all `TagEntry::Item` entries (preserve Custom) |
+| Click dropdown affordance | Toggle popup open/close |
 | Scroll in popup | Scroll item list |
 | Hover popup item | Update highlight + recompute ghost |
+| Hover affordance icon | Visual feedback (background highlight + color shift) |
+| Hover chip × | Visual feedback (circular background + darkened × text) |
 
 ---
 
@@ -264,11 +281,13 @@ Input trimmed before creation. Empty after trim → no tag.
 
 If `tag_validator` is set, trimmed input is validated before creation.
 Failure → no tag created, input NOT cleared (user can correct).
+Border turns `semantic.error` color on validation failure (see §15).
 
 **INV-276-CR4: Duplicate Rejection**
 
 When `allow_duplicate_tags` is false (default) and trimmed input matches
-existing Custom tag, creation rejected.
+existing Custom tag, creation rejected. The existing chip flashes red for
+200ms to indicate the duplicate (see §14).
 
 **INV-276-CR5: Immediate Commit**
 
@@ -354,8 +373,9 @@ only on popup close. Applications receive real-time selection updates.
 
 # 14. Caret and Animation
 
-**INV-276-AN1:** `needs_animation()` returns true when `in_capture` is true.
-Caret must blink whenever the widget is captured.
+**INV-276-AN1:** `needs_animation()` returns true when `in_capture` is true,
+when the inline_input needs animation (caret blink), or when a chip flash
+is active.
 
 **INV-276-AN2:** The engine's `animation_needed` recheck must run AFTER event
 routing to catch state changes from the current frame.
@@ -372,17 +392,24 @@ to its inline_input on every intercepted key event (Enter, Down, Up,
 Backspace, etc.). Without this, the caret blink timer free-runs and
 the caret may land on "invisible" during navigation.
 
+**INV-276-AN5:** Chip flash on duplicate rejection. When a duplicate tag is
+rejected (INV-276-CR4), the existing chip's background turns `semantic.error`
+for 200ms. The flash is driven by `chip_flash: Option<(TagEntry, u64)>` and
+`last_frame_ms`. `needs_animation` returns true during an active flash.
+
 ---
 
 # 15. Rendering
 
 **INV-276-R1:** Control: rounded rect background + border. Chips + embedded
-TextField inside. Affordance (▼) on right edge (hidden for FreeFormOnly).
+TextField inside. Affordance area on right edge (hidden for FreeFormOnly).
 
-**INV-276-R2:** Three-state border via `Theme::control_border(focused, captured)`.
-Color-only signaling. No width changes.
+**INV-276-R2:** Four-state border via `Theme::control_border(focused, captured, error)`.
+Error state (validation failure) renders `semantic.error` border color.
+Normal states: default → focus → capture. Color-only signaling. No width changes.
 
 **INV-276-R3:** Popup: overlay below control. Item rows with checkbox + label.
+Group header rows in muted text (non-interactive, navigation skips them).
 Scrollbar when needed. "No matches" row when filter yields zero results.
 No filter field inside popup.
 
@@ -393,9 +420,81 @@ positioned at `chip_x + text_padding + input_text_width`, in muted color.
 Hybrid mode, input non-empty, and no items match the filter. This signals
 "will create a new custom tag" without changing text color.
 
+**INV-276-R6: Affordance Icons**
+
+The affordance area contains up to three regions, right-to-left:
+
+1. **Dropdown indicator** (always, except FreeFormOnly) — hamburger bars
+   (two bars closed, one bar open). Inherited from ComboBox visual language.
+2. **Clear All icon** (when items > threshold) — checkbox with × overlay.
+   Multi-layer icon (Base + Highlight + Shadow). Painted in `semantic.error`.
+   Removes only `TagEntry::Item` entries; preserves `TagEntry::Custom`.
+3. **Select All icon** (when items > threshold) — stacked checkboxes with
+   checkmark. Multi-layer icon. Painted in `accents.primary`.
+
+All affordance regions show hover feedback (rounded background via
+`controls.background_hover`) and press feedback (`controls.background_pressed`).
+Icon colors shift on hover (brighten +30% lerp toward white) and press
+(darken ×0.7 RGB).
+
+**INV-276-R7: Chip × Hover Feedback**
+
+When the mouse hovers over a chip's × region, a circular background appears
+behind the × character (`controls.background_hover`, border-radius = 50%)
+and the × text color shifts from `typography.muted` to `typography.primary`.
+This provides clear affordance that the × is clickable.
+
 ---
 
-# 16. Theme Geometry
+# 16. Paste Splitting
+
+**INV-276-PS1: Delimiter Detection**
+
+When an `Event::Text` arrives with content longer than 1 character and
+containing configured trigger delimiters (comma if `trigger_keys.comma`,
+tab if `trigger_keys.tab`), the text is split on those delimiters.
+
+**INV-276-PS2: Per-Segment Processing**
+
+Each segment is trimmed. Empty segments are skipped. For each non-empty
+segment:
+1. Case-insensitive exact match against items → toggle as `TagEntry::Item`
+2. No match + Hybrid/FreeFormOnly → create as `TagEntry::Custom`
+3. No match + SelectOnly → skip
+
+**INV-276-PS3: Atomic Commit**
+
+All segments are processed, then both working and committed sets are synced
+atomically. `on_change` fires once for the entire paste operation.
+
+---
+
+# 17. Group Headers
+
+**INV-276-GR1: Item Grouping**
+
+Items with `group: Some(name)` are sorted by group name in `refilter_from_input`.
+Within each group, original item order is preserved.
+
+**INV-276-GR2: Header Rendering**
+
+Group headers render as non-interactive separator rows in muted text. They
+are visually distinct from item rows (no checkbox, no highlight).
+
+**INV-276-GR3: Navigation Skip**
+
+Arrow key navigation and popup_row_hit skip group header rows. Headers
+are paint-only — they have no effect on selection or highlighting logic.
+
+**INV-276-GR4: PopupRow Enum**
+
+The popup display list uses `enum PopupRow { GroupHeader(String), Item(u64) }`.
+This is rebuilt in `refilter_from_input` and cached in `popup_rows`. Paint
+and visible_rows read from this cached list.
+
+---
+
+# 18. Theme Geometry
 
 ```rust
 pub struct TagInputGeometry {
@@ -412,7 +511,7 @@ pub struct TagInputGeometry {
 
 ---
 
-# 17. Widget State
+# 19. Widget State
 
 ```rust
 pub struct TagInput {
@@ -444,12 +543,20 @@ pub struct TagInput {
     chip_rects: Cell<Vec<ChipRect>>,
     inline_input: TextField,           // embedded, borderless
     ghost_completion: Option<String>,   // visual only
+    validation_error: bool,             // border turns semantic.error
+    chip_flash: Option<(TagEntry, u64)>, // (entry, start_ms) — 200ms flash
+    last_frame_ms: u64,                 // cached for chip flash timing
+    select_all_threshold: usize,        // default: 10
+    popup_rows: Vec<PopupRow>,          // cached group-aware display list
+    hovered_icon: Option<AffordanceIcon>, // hover tracking for affordance area
+    pressed_icon: Option<AffordanceIcon>, // press tracking for affordance area
+    hovered_close: Option<TagEntry>,    // hover tracking for chip × buttons
 }
 ```
 
 ---
 
-# 18. Builder API
+# 20. Builder API
 
 ```rust
 TagInput::new()
@@ -462,49 +569,58 @@ TagInput::new()
     .with_placeholder("Select or type...")
     .with_trigger_keys(TagTriggerKeys { enter: true, comma: true, tab: false })
     .with_tag_validator(|s| s.len() >= 2)
+    .with_allow_duplicate_tags(false)
     .on_change(|tags: &[TagEntry]| { ... })
 ```
 
 ---
 
-# 19. Acceptance Criteria
+# 21. Acceptance Criteria
 
 1. Click → popup opens, caret visible in control area after chips
 2. Type → popup filters in real-time, ghost completion appears
-3. Down/Up → navigate filtered list, ghost updates
+3. Down/Up → navigate filtered list, ghost updates, group headers skipped
 4. Enter (highlighted) → toggle item, clear input, stay open
 5. Enter (no match, Hybrid) → create custom tag chip, clear input
 6. Enter (empty) → close popup, commit
 7. Escape (text) → clear text, refilter, stay open
 8. Escape (empty) → close, release capture (no revert — already committed)
 9. Backspace (empty) → no-op (tags removed via × only)
-10. Chip × → remove immediately
-11. Click popup item → toggle, popup stays open
-12. Ghost renders correctly-cased suffix in muted color
-13. Hybrid no-match → control background changes
-14. FreeFormOnly → no popup, inline input only
-15. SelectOnly → no tag creation, filter only
-16. Caret blinks continuously when captured
-17. No manual text/caret rendering — TextField handles all text
+10. Ctrl/Alt+Backspace → word-delete backward
+11. Chip × → remove immediately
+12. Chip × hover → circular background + darkened × text
+13. Click popup item → toggle, popup stays open
+14. Ghost renders correctly-cased suffix in muted color
+15. Hybrid no-match → control background changes
+16. FreeFormOnly → no popup, inline input only
+17. SelectOnly → no tag creation, filter only
+18. Caret blinks continuously when captured, even during arrow key navigation
+19. No manual text/caret rendering — TextField handles all text
+20. Validation failure → border turns red, input preserved for correction
+21. Duplicate rejection → existing chip flashes red for 200ms
+22. Paste "a, b, c" with comma trigger → three tags created atomically
+23. Group headers render as non-interactive muted rows
+24. Select All icon → all enabled items checked (when items > threshold)
+25. Clear All icon → all Item entries removed, Custom tags preserved
+26. Affordance icons show hover/press visual feedback
+27. Select All / Clear All hidden when items ≤ threshold
 
 ---
 
-# 20. Non-Goals (Future Work)
+# 22. Non-Goals (Future Work)
 
 - Drag-to-reorder chips
-- Hierarchical items
+- Hierarchical items (nested groups)
 - Async item loading
 - Multi-column popup
 - Icons per item
-- Group headers (deferred — simple sorted list for now)
-- Select All / Clear All buttons
-- Paste splitting with trigger delimiters
-- Validation error visual (border flash)
-- Duplicate rejection visual (chip flash)
+- Backspace-to-highlight-chip confirmation pattern (highlight → second backspace deletes)
+- Tooltip on affordance icons
+- Cursor icon change on hover
 
 ---
 
-# 21. Consistency Matrix (RFC-HAL-002A Required)
+# 23. Consistency Matrix (RFC-HAL-002A Required)
 
 | Pillar | Status |
 |--------|--------|
