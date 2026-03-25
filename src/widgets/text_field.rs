@@ -1106,12 +1106,21 @@ impl Widget for TextField {
                         let edit_kind = delegate::edit_kind_for_backspace(&self.state.selection);
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
-                        delegate::perform_backspace(
-                            self.state.document.content_mut(),
-                            &mut self.state.selection,
-                            &mut self.state.cursor,
-                            boundaries,
-                        );
+                        if modifiers.alt || modifiers.ctrl {
+                            crate::core::editing::apply_delete_word_back(
+                                self.state.document.content_mut(),
+                                &mut self.state.selection,
+                                &mut self.state.cursor,
+                                boundaries,
+                            );
+                        } else {
+                            delegate::perform_backspace(
+                                self.state.document.content_mut(),
+                                &mut self.state.selection,
+                                &mut self.state.cursor,
+                                boundaries,
+                            );
+                        }
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
@@ -1123,12 +1132,21 @@ impl Widget for TextField {
                         let edit_kind = delegate::edit_kind_for_delete(&self.state.selection);
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
-                        delegate::perform_delete(
-                            self.state.document.content_mut(),
-                            &mut self.state.selection,
-                            &mut self.state.cursor,
-                            boundaries,
-                        );
+                        if modifiers.alt || modifiers.ctrl {
+                            crate::core::editing::apply_delete_word_forward(
+                                self.state.document.content_mut(),
+                                &mut self.state.selection,
+                                &mut self.state.cursor,
+                                boundaries,
+                            );
+                        } else {
+                            delegate::perform_delete(
+                                self.state.document.content_mut(),
+                                &mut self.state.selection,
+                                &mut self.state.cursor,
+                                boundaries,
+                            );
+                        }
                         self.record_edit(before, edit_kind, timestamp);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
