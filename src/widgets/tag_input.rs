@@ -545,18 +545,12 @@ impl TagInput {
                 return false;
             }
         }
-        if self.popup_open {
-            self.working_set.insert(entry.clone());
-            self.working_order.push(entry);
-            // Immediate commit
-            self.committed_set = self.working_set.clone();
-            self.committed_order = self.working_order.clone();
-            self.fire_on_change();
-        } else {
-            self.committed_set.insert(entry.clone());
-            self.committed_order.push(entry);
-            self.fire_on_change();
-        }
+        // Add to both sets atomically — same pattern as toggle_item
+        self.working_set.insert(entry.clone());
+        self.working_order.push(entry);
+        self.committed_set = self.working_set.clone();
+        self.committed_order = self.working_order.clone();
+        self.fire_on_change();
         self.inline_input.clear_document();
         true
     }
