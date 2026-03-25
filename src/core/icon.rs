@@ -25,6 +25,8 @@ impl IconId {
     pub const FILE: IconId = IconId(12);
     pub const FOLDER_OPEN: IconId = IconId(13);
     pub const CALENDAR: IconId = IconId(14);
+    pub const SELECT_ALL: IconId = IconId(15);
+    pub const CLEAR_ALL: IconId = IconId(16);
 }
 
 /// Semantic color role for a single layer within a multi-layer icon.

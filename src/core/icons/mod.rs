@@ -228,11 +228,47 @@ fn def_calendar() -> IconDefinition {
         )
 }
 
+fn def_select_all() -> IconDefinition {
+    use crate::core::icon::LayerRole;
+    IconBuilder::new(24.0)
+        .layer(LayerRole::Shadow)
+        .polygon(&[(3.0, 2.0), (13.0, 2.0), (13.0, 12.0), (3.0, 12.0)])
+        .layer(LayerRole::Base)
+        .polygon(&[(6.0, 6.0), (21.0, 6.0), (21.0, 21.0), (6.0, 21.0)])
+        .layer(LayerRole::Highlight)
+        .line(9.0, 13.0, 12.0, 17.0, 1.8)
+        .line(12.0, 17.0, 19.0, 9.0, 1.8)
+        .build(
+            IconId::SELECT_ALL,
+            "select-all",
+            IconRole::Action,
+            IconRenderMode::Fill,
+        )
+}
+
+fn def_clear_all() -> IconDefinition {
+    use crate::core::icon::LayerRole;
+    IconBuilder::new(24.0)
+        .layer(LayerRole::Base)
+        .polygon(&[(4.0, 4.0), (20.0, 4.0), (20.0, 20.0), (4.0, 20.0)])
+        .layer(LayerRole::Highlight)
+        .polygon(&[(5.5, 5.5), (18.5, 5.5), (18.5, 18.5), (5.5, 18.5)])
+        .layer(LayerRole::Shadow)
+        .line(8.0, 8.0, 16.0, 16.0, 1.5)
+        .line(16.0, 8.0, 8.0, 16.0, 1.5)
+        .build(
+            IconId::CLEAR_ALL,
+            "clear-all",
+            IconRole::Action,
+            IconRenderMode::Fill,
+        )
+}
+
 // ============================================================================
 // Registry
 // ============================================================================
 
-/// Construct the built-in icon registry containing all 14 core icons.
+/// Construct the built-in icon registry containing all 16 core icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
     let defs: &'static [IconDefinition] = Box::leak(Box::new([
@@ -250,6 +286,8 @@ pub fn builtin_registry() -> IconRegistry {
         def_file(),
         def_folder_open(),
         def_calendar(),
+        def_select_all(),
+        def_clear_all(),
     ]));
     IconRegistry::new(defs)
 }

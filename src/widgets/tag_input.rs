@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
+use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
@@ -518,8 +519,7 @@ impl TagInput {
     }
 
     fn popup_row_hit(&self, local_y: f32) -> Option<usize> {
-        let action_h = self.action_row_height();
-        let popup_top = self.control_height + action_h;
+        let popup_top = self.control_height;
         if local_y < popup_top {
             return None;
         }
@@ -642,16 +642,10 @@ impl TagInput {
         rows
     }
 
-    fn show_action_row(&self) -> bool {
-        self.items.len() > self.select_all_threshold && matches!(self.policy, TagInputPolicy::Full)
-    }
-
-    fn action_row_height(&self) -> f32 {
-        if self.show_action_row() {
-            ROW_HEIGHT
-        } else {
-            0.0
-        }
+    fn show_action_icons(&self) -> bool {
+        self.items.len() > self.select_all_threshold
+            && matches!(self.policy, TagInputPolicy::Full)
+            && self.tag_creation_mode != TagCreationMode::FreeFormOnly
     }
 
     fn select_all_enabled(&mut self) {
@@ -707,8 +701,11 @@ impl Widget for TagInput {
         self.control_height = tf.height;
         self.last_layout_width = constraints.max_width;
 
+        let icon_slot = 22.0;
         if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
             self.affordance_width = 0.0;
+        } else if self.show_action_icons() {
+            self.affordance_width = icon_slot * 2.0 + cx.theme.geometry.combo_box.affordance_width;
         } else {
             self.affordance_width = cx.theme.geometry.combo_box.affordance_width;
         }
@@ -1024,16 +1021,14 @@ impl Widget for TagInput {
 
         self.chip_rects.set(chip_rects_out);
 
-        // ── Affordance (▼) ── (hidden in FreeFormOnly)
+        // ── Affordance area ── (hidden in FreeFormOnly)
         if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
             return;
         }
-        let aff_rect = RectF {
-            x: rect.x + rect.width - aw,
-            y: rect.y,
-            width: aw,
-            height: rect.height,
-        };
+
+        let icon_size = 16.0;
+        let icon_slot = 22.0;
+        let aff_right = rect.x + rect.width;
         let indicator_color = if matches!(
             self.policy,
             TagInputPolicy::Locked | TagInputPolicy::ReadOnly
@@ -1042,7 +1037,17 @@ impl Widget for TagInput {
         } else {
             t.colors.typography.primary
         };
-        let bar_width = (aw * 0.45).round();
+
+        // Dropdown affordance (rightmost, original bar indicator)
+        let combo_aw = t.geometry.combo_box.affordance_width;
+        let aff_x = aff_right - combo_aw;
+        let aff_rect = RectF {
+            x: aff_x,
+            y: rect.y,
+            width: combo_aw,
+            height: rect.height,
+        };
+        let bar_width = (aff_rect.width * 0.45).round();
         let bar_height = 1.5;
         let bar_x = aff_rect.x + (aff_rect.width - bar_width) / 2.0;
         let bar_radius = RoundedCorners::uniform(0.5);
@@ -1058,18 +1063,46 @@ impl Widget for TagInput {
         } else {
             let gap = 3.0;
             let total_h = bar_height * 2.0 + gap;
-            let top_y = aff_rect.y + (aff_rect.height - total_h) / 2.0;
+            let start_y = aff_rect.y + (aff_rect.height - total_h) / 2.0;
             cx.scene.push_rounded_rect(
-                RectF::new(bar_x, top_y, bar_width, bar_height),
+                RectF::new(bar_x, start_y, bar_width, bar_height),
                 indicator_color,
                 bar_radius,
                 LAYER_CONTENT,
                 None,
             );
             cx.scene.push_rounded_rect(
-                RectF::new(bar_x, top_y + bar_height + gap, bar_width, bar_height),
+                RectF::new(bar_x, start_y + bar_height + gap, bar_width, bar_height),
                 indicator_color,
                 bar_radius,
+                LAYER_CONTENT,
+                None,
+            );
+        }
+
+        // Select All + Clear All icons (only when threshold met)
+        if self.show_action_icons() {
+            let sel_color = t.colors.accents.primary;
+            let clr_color = t.colors.semantic.error;
+
+            let clr_x = aff_right - combo_aw - icon_slot + (icon_slot - icon_size) / 2.0;
+            let clr_y = rect.y + (rect.height - icon_size) / 2.0;
+            if let Some(def) = cx.icon_registry.get(IconId::CLEAR_ALL) {
+                cx.scene
+                    .push_icon(def, clr_x, clr_y, icon_size, clr_color, LAYER_CONTENT);
+            }
+
+            let sel_x = aff_right - combo_aw - icon_slot * 2.0 + (icon_slot - icon_size) / 2.0;
+            let sel_y = rect.y + (rect.height - icon_size) / 2.0;
+            if let Some(def) = cx.icon_registry.get(IconId::SELECT_ALL) {
+                cx.scene
+                    .push_icon(def, sel_x, sel_y, icon_size, sel_color, LAYER_CONTENT);
+            }
+
+            let sep_x = aff_right - combo_aw - icon_slot * 2.0 - 1.0;
+            cx.scene.push_rect(
+                RectF::new(sep_x, rect.y + 4.0, 1.0, rect.height - 8.0),
+                t.colors.borders.subtle,
                 LAYER_CONTENT,
                 None,
             );
@@ -1091,9 +1124,8 @@ impl Widget for TagInput {
         let text_padding = t.geometry.text_field.padding_x;
         let list_colors = &t.colors.list;
 
-        let action_h = self.action_row_height();
         let popup_body_height = visible_rows as f32 * ROW_HEIGHT;
-        let popup_height = action_h + popup_body_height;
+        let popup_height = popup_body_height;
 
         let popup_rect = RectF {
             x: rect.x,
@@ -1143,64 +1175,8 @@ impl Widget for TagInput {
             None,
         );
 
-        // Action row (Select All / Clear All)
-        if self.show_action_row() {
-            let action_y = popup_rect.y;
-            let half_w = popup_rect.width / 2.0;
-
-            let sa_run = cx.text_engine.shape("Select All", font_size);
-            let sa_x = popup_rect.x + text_padding;
-            let sa_y = action_y + (ROW_HEIGHT - sa_run.height) / 2.0;
-            cx.scene.push_text_with_backgrounds(
-                &sa_run,
-                sa_x,
-                sa_y,
-                t.colors.accents.primary,
-                vec![TextBackgroundSpan {
-                    x_offset: -text_padding,
-                    y_offset: -(sa_y - action_y),
-                    width: half_w,
-                    height: ROW_HEIGHT,
-                    color: t.colors.surfaces.level1,
-                }],
-                POPUP_TEXT_LAYER,
-                None,
-            );
-
-            let ca_run = cx.text_engine.shape("Clear All", font_size);
-            let ca_x = popup_rect.x + half_w + text_padding;
-            let ca_y = action_y + (ROW_HEIGHT - ca_run.height) / 2.0;
-            cx.scene.push_text_with_backgrounds(
-                &ca_run,
-                ca_x,
-                ca_y,
-                t.colors.semantic.error,
-                vec![TextBackgroundSpan {
-                    x_offset: -text_padding,
-                    y_offset: -(ca_y - action_y),
-                    width: half_w,
-                    height: ROW_HEIGHT,
-                    color: t.colors.surfaces.level1,
-                }],
-                POPUP_TEXT_LAYER,
-                None,
-            );
-
-            cx.scene.push_rect(
-                RectF::new(
-                    popup_rect.x,
-                    action_y + ROW_HEIGHT - 1.0,
-                    popup_rect.width,
-                    1.0,
-                ),
-                t.colors.borders.subtle,
-                POPUP_TEXT_LAYER,
-                None,
-            );
-        }
-
         // Item rows
-        let row_base_y = popup_rect.y + action_h;
+        let row_base_y = popup_rect.y;
         if self.popup_rows.is_empty() {
             let label = "No matches";
             let run = cx.text_engine.shape(label, font_size);
@@ -1338,7 +1314,7 @@ impl Widget for TagInput {
                 .scrollbar_v
                 .layout(local_rect, inset_h, content, viewport, scroll_px);
 
-            let sb_offset_y = popup_rect.y + action_h + border;
+            let sb_offset_y = popup_rect.y + border;
             cx.scene.push_rect(
                 RectF::new(
                     popup_rect.x + sb_layout.track.x,
@@ -1559,9 +1535,7 @@ impl Widget for TagInput {
 
                     // Dismiss popup on outside click
                     if self.popup_open {
-                        let action_h = self.action_row_height();
-                        let popup_height =
-                            action_h + self.visible_rows().max(1) as f32 * ROW_HEIGHT;
+                        let popup_height = self.visible_rows().max(1) as f32 * ROW_HEIGHT;
                         let in_bounds = local_x >= 0.0
                             && local_x < self.last_layout_width
                             && local_y >= 0.0
@@ -1576,6 +1550,23 @@ impl Widget for TagInput {
                     }
 
                     if local_y < self.control_height {
+                        // Affordance icon hit test
+                        if self.show_action_icons() {
+                            let aff_right = self.last_layout_width;
+                            let icon_slot = 22.0;
+                            let combo_aw = self.affordance_width - icon_slot * 2.0;
+                            let sel_x = aff_right - combo_aw - icon_slot * 2.0;
+                            if local_x >= sel_x && local_x < sel_x + icon_slot {
+                                self.select_all_enabled();
+                                return true;
+                            }
+                            let clr_x = aff_right - combo_aw - icon_slot;
+                            if local_x >= clr_x && local_x < clr_x + icon_slot {
+                                self.clear_all();
+                                return true;
+                            }
+                        }
+
                         // Check chip × hit
                         if self.can_interact() && matches!(self.display_mode, TagDisplayMode::Chips)
                         {
@@ -1645,19 +1636,6 @@ impl Widget for TagInput {
                                         self.popup_scroll_row =
                                             (self.popup_scroll_row + visible).min(max_scroll_rows);
                                     }
-                                }
-                                return true;
-                            }
-                        }
-
-                        // Action row hit (Select All / Clear All)
-                        if self.show_action_row() {
-                            let action_local_y = local_y - self.control_height;
-                            if action_local_y >= 0.0 && action_local_y < self.action_row_height() {
-                                if local_x < self.last_layout_width / 2.0 {
-                                    self.select_all_enabled();
-                                } else {
-                                    self.clear_all();
                                 }
                                 return true;
                             }
