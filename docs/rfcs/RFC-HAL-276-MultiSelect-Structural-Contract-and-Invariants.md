@@ -204,10 +204,9 @@ switching.
 | Enter (no highlight, non-empty, SelectOnly) | No-op. |
 | Enter (empty, no highlight) | Close popup. Commit. Release capture. |
 | Backspace (non-empty) | Delete character. Refilter. |
-| Backspace (empty, popup open) | Remove last from working_order. |
-| Backspace (empty, popup closed) | Remove last from committed_order. |
+| Backspace (empty) | No-op. Tags removed via × only. |
 | Escape (non-empty input) | Clear input. Refilter. Stay open. |
-| Escape (empty) | Close popup. Revert. Release capture. |
+| Escape (empty) | Close popup. Release capture. |
 | Tab | Close popup. Commit. Release capture. Move focus. |
 | Space | Insert space character. NOT toggle. |
 | Home / End / Left / Right | Cursor movement in inline input. |
@@ -271,20 +270,23 @@ Failure → no tag created, input NOT cleared (user can correct).
 When `allow_duplicate_tags` is false (default) and trimmed input matches
 existing Custom tag, creation rejected.
 
-**INV-276-CR5: Working vs Committed**
+**INV-276-CR5: Immediate Commit**
 
-During popup open: custom tags added to `working_set/working_order`.
-During popup closed (FreeFormOnly): added to `committed_set/committed_order`
-with immediate `on_change`.
+Every toggle and every custom tag creation immediately syncs both
+`working_set/working_order` AND `committed_set/committed_order`.
+`on_change` fires on every toggle/create. There is no deferred commit.
+The working/committed split exists only as an implementation detail —
+both sets are always identical after any mutation.
 
 **INV-276-CR6: Input Cleared on Success**
 
 After successful tag creation, inline input cleared.
 
-**INV-276-CR7: Backspace Removal**
+**INV-276-CR7: Backspace Safety**
 
-Empty input + Backspace → removes last tag (from working or committed
-depending on popup state).
+Backspace on empty input is a no-op. Tags are removed exclusively via
+the × button on chips. This prevents accidental destruction of
+intentional selections.
 
 ---
 
@@ -317,7 +319,7 @@ When `tab: false`, Tab commits and moves focus.
 | State | Action |
 |-------|--------|
 | Input has text | Clear input. Refilter. Stay open. |
-| Input empty, popup open | Close popup. Revert. Release capture. |
+| Input empty, popup open | Close popup. Release capture. |
 | Input empty, popup closed | Release capture. |
 
 Two Escapes worst-case: clear → close.
@@ -326,11 +328,27 @@ Two Escapes worst-case: clear → close.
 
 # 13. Commit Semantics
 
-**INV-276-C1:** Open popup clones committed → working. Toggles modify working.
-**INV-276-C2:** Close (Enter/Tab/click-outside) commits working → committed.
-**INV-276-C3:** Escape reverts working → committed.
-**INV-276-C4:** Chip × bypasses working/committed — direct committed modify.
-**INV-276-C5:** `on_change` fires only when committed set actually changes.
+**INV-276-C1: Immediate Commit**
+
+Every explicit user action (Enter toggle, Enter create, click toggle,
+chip × remove) immediately updates both working and committed sets and
+fires `on_change`. There is no deferred batch commit.
+
+**INV-276-C2: Working Set Is Shadow Copy**
+
+`open_popup` clones committed → working. Both sets stay in sync through
+immediate commit on every mutation. The working set exists so that
+`paint` can reference a consistent selection during popup-open rendering.
+
+**INV-276-C3: Escape Does Not Revert**
+
+Escape closes the popup. Since all toggles/creates were already committed,
+there is nothing to revert. The user's selections are preserved.
+
+**INV-276-C4: on_change Fires Per Action**
+
+`on_change` fires on every toggle and every custom tag creation, not
+only on popup close. Applications receive real-time selection updates.
 
 ---
 
@@ -341,6 +359,18 @@ Caret must blink whenever the widget is captured.
 
 **INV-276-AN2:** The engine's `animation_needed` recheck must run AFTER event
 routing to catch state changes from the current frame.
+
+**INV-276-AN3:** The empty-text caret MUST render via the text pipeline
+(`draw_with_backgrounds` with an empty text run + caret background span),
+not via the rect pipeline (`push_rect`). This is required because host
+widgets (TagInput, ComboBox) paint their background via the path pipeline,
+which renders after the rect pipeline. A rect-pipeline caret would be
+buried under the path-pipeline background regardless of z_index.
+
+**INV-276-AN4:** TagInput MUST forward `reset_caret_blink_on_activity`
+to its inline_input on every intercepted key event (Enter, Down, Up,
+Backspace, etc.). Without this, the caret blink timer free-runs and
+the caret may land on "invisible" during navigation.
 
 ---
 
@@ -358,6 +388,10 @@ No filter field inside popup.
 
 **INV-276-R4:** Ghost completion: separate text run after the TextField's text,
 positioned at `chip_x + text_padding + input_text_width`, in muted color.
+
+**INV-276-R5:** Control background changes to `accents.background` when
+Hybrid mode, input non-empty, and no items match the filter. This signals
+"will create a new custom tag" without changing text color.
 
 ---
 
@@ -442,8 +476,8 @@ TagInput::new()
 5. Enter (no match, Hybrid) → create custom tag chip, clear input
 6. Enter (empty) → close popup, commit
 7. Escape (text) → clear text, refilter, stay open
-8. Escape (empty) → close, revert
-9. Backspace (empty) → remove last chip
+8. Escape (empty) → close, release capture (no revert — already committed)
+9. Backspace (empty) → no-op (tags removed via × only)
 10. Chip × → remove immediately
 11. Click popup item → toggle, popup stays open
 12. Ghost renders correctly-cased suffix in muted color
