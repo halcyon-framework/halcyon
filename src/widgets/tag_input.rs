@@ -1087,9 +1087,85 @@ impl Widget for TagInput {
             t.colors.typography.primary
         };
 
-        // Dropdown affordance (rightmost, original bar indicator)
+        // Hover/press background highlights for affordance regions
         use crate::core::paint::Color;
         let combo_aw = t.geometry.combo_box.affordance_width;
+
+        if self.show_action_icons() {
+            let sel_rect = RectF::new(
+                aff_right - combo_aw - icon_slot * 2.0,
+                rect.y + 2.0,
+                icon_slot,
+                rect.height - 4.0,
+            );
+            if self.pressed_icon == Some(AffordanceIcon::SelectAll) {
+                cx.scene.push_rounded_rect(
+                    sel_rect,
+                    t.colors.controls.background_pressed,
+                    RoundedCorners::uniform(2.0),
+                    LAYER_CONTENT,
+                    None,
+                );
+            } else if self.hovered_icon == Some(AffordanceIcon::SelectAll) {
+                cx.scene.push_rounded_rect(
+                    sel_rect,
+                    t.colors.controls.background_hover,
+                    RoundedCorners::uniform(2.0),
+                    LAYER_CONTENT,
+                    None,
+                );
+            }
+
+            let clr_rect = RectF::new(
+                aff_right - combo_aw - icon_slot,
+                rect.y + 2.0,
+                icon_slot,
+                rect.height - 4.0,
+            );
+            if self.pressed_icon == Some(AffordanceIcon::ClearAll) {
+                cx.scene.push_rounded_rect(
+                    clr_rect,
+                    t.colors.controls.background_pressed,
+                    RoundedCorners::uniform(2.0),
+                    LAYER_CONTENT,
+                    None,
+                );
+            } else if self.hovered_icon == Some(AffordanceIcon::ClearAll) {
+                cx.scene.push_rounded_rect(
+                    clr_rect,
+                    t.colors.controls.background_hover,
+                    RoundedCorners::uniform(2.0),
+                    LAYER_CONTENT,
+                    None,
+                );
+            }
+        }
+
+        let dd_rect = RectF::new(
+            aff_right - combo_aw,
+            rect.y + 2.0,
+            combo_aw,
+            rect.height - 4.0,
+        );
+        if self.pressed_icon == Some(AffordanceIcon::Dropdown) {
+            cx.scene.push_rounded_rect(
+                dd_rect,
+                t.colors.controls.background_pressed,
+                RoundedCorners::uniform(2.0),
+                LAYER_CONTENT,
+                None,
+            );
+        } else if self.hovered_icon == Some(AffordanceIcon::Dropdown) {
+            cx.scene.push_rounded_rect(
+                dd_rect,
+                t.colors.controls.background_hover,
+                RoundedCorners::uniform(2.0),
+                LAYER_CONTENT,
+                None,
+            );
+        }
+
+        // Dropdown affordance (rightmost, original bar indicator)
         let aff_x = aff_right - combo_aw;
         let aff_rect = RectF {
             x: aff_x,
@@ -1830,6 +1906,13 @@ impl Widget for TagInput {
         self.inline_input.on_blur(_cx);
         // Do NOT set in_capture = false or close popup here.
         // Framework calls on_capture_leave separately for real capture exit.
+    }
+
+    fn on_hover_leave(&mut self, _cx: &mut EventContext) {
+        if self.hovered_icon.is_some() || self.pressed_icon.is_some() {
+            self.hovered_icon = None;
+            self.pressed_icon = None;
+        }
     }
 
     fn focusable(&self) -> bool {
