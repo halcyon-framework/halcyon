@@ -174,6 +174,8 @@ pub struct TagInput {
     hovered_icon: Option<AffordanceIcon>,
     /// Affordance icon press state.
     pressed_icon: Option<AffordanceIcon>,
+    /// Which chip's × close button is hovered (by entry).
+    hovered_close: Option<TagEntry>,
 }
 
 impl TagInput {
@@ -214,6 +216,7 @@ impl TagInput {
             popup_rows: Vec::new(),
             hovered_icon: None,
             pressed_icon: None,
+            hovered_close: None,
         }
     }
 
@@ -916,6 +919,28 @@ impl Widget for TagInput {
                         // × close button
                         let close_x = chip_x + chip_w - close_w;
                         let close_rect = RectF::new(close_x, chip_y, close_w, chip_h);
+
+                        // Hover feedback: circular background behind × when hovered
+                        let close_hovered = self.hovered_close.as_ref() == Some(entry);
+                        if close_hovered {
+                            let bg_size = close_w.min(chip_h) - 2.0;
+                            let bg_x = close_x + (close_w - bg_size) / 2.0;
+                            let bg_y = chip_y + (chip_h - bg_size) / 2.0;
+                            cx.scene.push_rounded_rect(
+                                RectF::new(bg_x, bg_y, bg_size, bg_size),
+                                t.colors.controls.background_hover,
+                                RoundedCorners::uniform(bg_size / 2.0),
+                                LAYER_CONTENT + 1,
+                                None,
+                            );
+                        }
+
+                        let x_color = if close_hovered {
+                            t.colors.typography.primary
+                        } else {
+                            t.colors.typography.muted
+                        };
+
                         let x_run = cx.text_engine.shape("\u{00D7}", font_size);
                         let baseline_y = chip_y
                             + crate::core::text_engine::compute_control_text_baseline_y(
@@ -930,7 +955,7 @@ impl Widget for TagInput {
                             &x_run,
                             x_text_x,
                             x_text_y,
-                            t.colors.typography.muted,
+                            x_color,
                             vec![],
                             LAYER_CONTENT,
                             None,
@@ -1837,8 +1862,28 @@ impl Widget for TagInput {
                             self.hovered_icon = new_hover;
                             return true;
                         }
-                    } else if self.hovered_icon.is_some() {
+
+                        // Chip × hover tracking
+                        if self.can_interact() && matches!(self.display_mode, TagDisplayMode::Chips)
+                        {
+                            let rects = self.chip_rects.take();
+                            let new_close_hover = rects
+                                .iter()
+                                .find(|cr| cr.close_rect.contains(Point::new(local_x, local_y)))
+                                .map(|cr| cr.entry.clone());
+                            self.chip_rects.set(rects);
+                            if new_close_hover != self.hovered_close {
+                                self.hovered_close = new_close_hover;
+                                return true;
+                            }
+                        }
+                    } else {
+                        let changed = self.hovered_icon.is_some() || self.hovered_close.is_some();
                         self.hovered_icon = None;
+                        self.hovered_close = None;
+                        if changed {
+                            return true;
+                        }
                     }
                     // Popup item hover
                     if self.popup_open {
@@ -1909,9 +1954,13 @@ impl Widget for TagInput {
     }
 
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
-        if self.hovered_icon.is_some() || self.pressed_icon.is_some() {
+        if self.hovered_icon.is_some()
+            || self.pressed_icon.is_some()
+            || self.hovered_close.is_some()
+        {
             self.hovered_icon = None;
             self.pressed_icon = None;
+            self.hovered_close = None;
         }
     }
 
