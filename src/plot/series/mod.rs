@@ -3,6 +3,10 @@
 // Pluggable data visualization within a Plot. Implementations own their
 // GPU pipelines and buffers. The Plot calls prepare() then render().
 
+pub mod candle;
+
+pub use candle::{CandleSeries, RenderCandle};
+
 use super::transform::Transform;
 
 /// RFC-HAL-296: Rectangle in physical pixels (post-scale-factor).

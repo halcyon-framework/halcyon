@@ -18,6 +18,7 @@ pub use axis::{Axis, AxisKind, ScalePolicy};
 pub use axis_authority::AxisAuthority;
 pub use probe::Probe;
 pub use series::Series;
+pub use series::candle::{CandleSeries, RenderCandle};
 pub use transform::Transform;
 pub use view_state::ViewState;
 
@@ -25,7 +26,9 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::renderer::wgpu_renderer::GpuResources;
 use crate::utils::id::WidgetInternalId;
+use series::PhysicalRect;
 use std::sync::{Arc, Mutex};
 
 /// RFC-HAL-296: Optional bounds that constrain panning and zooming.
@@ -79,13 +82,25 @@ pub struct Plot {
     // Widget state
     focused: bool,
     in_capture: bool,
+
+    // GPU resources (set via with_gpu_resources)
+    gpu: Option<GpuResources>,
+
+    // Offscreen textures
+    texture_id: u64,
+    front_texture: Option<wgpu::Texture>,
+    back_texture: Option<wgpu::Texture>,
+    texture_width: u32,
+    texture_height: u32,
+    gpu_initialized: bool,
 }
 
 impl Plot {
     /// Create a new Plot with default axes (linear X, linear Y).
     pub fn new() -> Self {
+        let id = WidgetInternalId::new();
         Self {
-            id: WidgetInternalId::new(),
+            id,
             x_axis: Axis::new(AxisKind::Linear),
             y_axis: Axis::new(AxisKind::Linear),
             view_state: ViewState::new(0.0, 1.0, 0.0, 1.0),
@@ -99,6 +114,13 @@ impl Plot {
             series: Vec::new(),
             focused: false,
             in_capture: false,
+            gpu: None,
+            texture_id: id.raw(),
+            front_texture: None,
+            back_texture: None,
+            texture_width: 0,
+            texture_height: 0,
+            gpu_initialized: false,
         }
     }
 
@@ -138,6 +160,22 @@ impl Plot {
         self
     }
 
+    pub fn with_gpu_resources(mut self, gpu: GpuResources) -> Self {
+        self.gpu = Some(gpu);
+        self
+    }
+
+    /// Get the texture ID for this Plot. The consumer must register
+    /// the front texture with WgpuRenderer using this ID.
+    pub fn texture_id(&self) -> u64 {
+        self.texture_id
+    }
+
+    /// Get a reference to the current front texture for registration.
+    pub fn front_texture(&self) -> Option<&wgpu::Texture> {
+        self.front_texture.as_ref()
+    }
+
     /// Set data bounds to constrain panning.
     ///
     /// Prevents scrolling past the edge of data into empty space.
@@ -160,6 +198,114 @@ impl Plot {
     /// Get a mutable reference to the view state.
     pub fn view_state_mut(&mut self) -> &mut ViewState {
         &mut self.view_state
+    }
+
+    fn init_gpu(&mut self, width: u32, height: u32) {
+        let gpu = match &self.gpu {
+            Some(g) => g,
+            None => return,
+        };
+
+        let create_tex = |label| {
+            gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: gpu.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+
+        self.front_texture = Some(create_tex("Plot Front Texture"));
+        self.back_texture = Some(create_tex("Plot Back Texture"));
+        self.texture_width = width;
+        self.texture_height = height;
+
+        for series in &mut self.series {
+            series.init(&gpu.device, &gpu.queue, gpu.format);
+        }
+
+        self.gpu_initialized = true;
+    }
+
+    fn render_to_texture(&mut self) {
+        let gpu = match &self.gpu {
+            Some(g) => g.clone(),
+            None => return,
+        };
+        let back_tex = match &self.back_texture {
+            Some(t) => t,
+            None => return,
+        };
+
+        let viewport = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: self.texture_width,
+            height: self.texture_height,
+        };
+
+        let transform = Transform::from_view_state(
+            &self.view_state,
+            self.texture_width as f32,
+            self.texture_height as f32,
+        );
+
+        // Prepare all series
+        for series in &mut self.series {
+            series.prepare(&gpu.device, &gpu.queue, &transform, viewport);
+        }
+
+        // Collect indices sorted by z_order
+        let mut order: Vec<usize> = (0..self.series.len()).collect();
+        order.sort_by_key(|&i| self.series[i].z_order());
+
+        // Create render pass on back texture
+        let view = back_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Plot Encoder"),
+            });
+
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Plot Render Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.1,
+                            g: 0.1,
+                            b: 0.12,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+
+            for &idx in &order {
+                self.series[idx].render(&mut pass, viewport);
+            }
+        }
+
+        gpu.queue.submit(std::iter::once(encoder.finish()));
+
+        // Swap front/back
+        std::mem::swap(&mut self.front_texture, &mut self.back_texture);
     }
 
     /// Constrain view state to data bounds.
@@ -239,24 +385,51 @@ impl WidgetDowncast for Plot {
 }
 
 impl Widget for Plot {
+    fn update(&mut self, _dt: f32) {
+        if self.gpu_initialized {
+            self.render_to_texture();
+        }
+    }
+
     fn layout(
         &mut self,
         _cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Sync from shared authorities before layout
         self.sync_from_authorities();
 
-        // Accept whatever size the parent gives
         let size = Size::new(constraints.max_width, constraints.max_height);
+
+        // Use 1.0 as default scale factor — proper DPR plumbing is a future task
+        let scale = 1.0_f32;
+        let pw = (size.width * scale) as u32;
+        let ph = (size.height * scale) as u32;
+
+        if !self.gpu_initialized && self.gpu.is_some() && pw > 0 && ph > 0 {
+            self.init_gpu(pw, ph);
+        } else if self.gpu_initialized
+            && (pw != self.texture_width || ph != self.texture_height)
+            && pw > 0
+            && ph > 0
+        {
+            self.init_gpu(pw, ph);
+        }
+
         LayoutResult::fit(size)
     }
 
-    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // TODO: push offscreen texture as image quad
-        // TODO: paint axis labels via PaintSink
-        // TODO: paint probe feedback
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        if self.front_texture.is_some() {
+            cx.scene.push_image(
+                rect,
+                self.texture_id,
+                RectF::new(0.0, 0.0, 1.0, 1.0),
+                crate::core::paint::Color::WHITE,
+                crate::core::paint::LAYER_CONTENT,
+                None,
+            );
+        }
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -276,7 +449,6 @@ impl Widget for Plot {
     }
 
     fn needs_animation(&self) -> bool {
-        // Will be true when: live data, pan inertia, crosshair, external probe
-        false
+        self.gpu_initialized && !self.series.is_empty()
     }
 }
