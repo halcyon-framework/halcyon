@@ -463,8 +463,11 @@ enum GpuUpdate {
 /// Owns all GPU handles for an image texture: Texture + TextureView + BindGroup.
 /// Single `image_textures: HashMap<u64, ImageTextureEntry>` is the source of truth.
 struct ImageTextureEntry {
-    #[allow(dead_code)] // Kept alive to prevent wgpu::Texture drop
-    texture: wgpu::Texture,
+    /// Owned texture handle. Some when renderer owns the texture
+    /// (register_image_texture / register_image_rgba8_srgb).
+    /// None when texture is externally owned (register_image_from_view).
+    #[allow(dead_code)]
+    _texture: Option<wgpu::Texture>,
     view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
 }
@@ -3540,7 +3543,34 @@ impl WgpuRenderer {
         self.image_textures.insert(
             texture_id,
             ImageTextureEntry {
-                texture,
+                _texture: Some(texture),
+                view,
+                bind_group,
+            },
+        );
+    }
+
+    /// RFC-HAL-295: Register an externally-owned texture for image display.
+    ///
+    /// Unlike `register_image_texture`, this does NOT take ownership of the
+    /// wgpu::Texture. The caller (e.g., Plot) keeps the texture alive.
+    /// The renderer stores only the TextureView and BindGroup for sampling.
+    ///
+    /// The caller must ensure the source texture outlives this registration.
+    /// Call `unregister_image()` before dropping the source texture.
+    pub fn register_image_from_view(&mut self, texture_id: u64, view: wgpu::TextureView) {
+        let bind_group = Self::create_image_bind_group(
+            &self.device,
+            &self.image_bind_group_layout,
+            &view,
+            &self.image_sampler,
+            &self.rounded_clip_buffer,
+        );
+
+        self.image_textures.insert(
+            texture_id,
+            ImageTextureEntry {
+                _texture: None,
                 view,
                 bind_group,
             },

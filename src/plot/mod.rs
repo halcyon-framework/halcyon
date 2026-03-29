@@ -173,7 +173,7 @@ impl Plot {
     }
 
     /// Get the texture ID for this Plot. The consumer must register
-    /// the front texture with WgpuRenderer using this ID.
+    /// the offscreen texture with WgpuRenderer using this ID.
     pub fn texture_id(&self) -> u64 {
         self.texture_id
     }
@@ -181,6 +181,35 @@ impl Plot {
     /// Get a reference to the offscreen texture for registration.
     pub fn offscreen_texture(&self) -> Option<&wgpu::Texture> {
         self.offscreen_texture.as_ref()
+    }
+
+    /// Initialize GPU resources manually.
+    ///
+    /// Called automatically by layout() in the Widget framework.
+    /// Call manually for low-level (non-Widget) usage.
+    /// `width` and `height` are in physical pixels.
+    pub fn init_rendering(&mut self, width: u32, height: u32) {
+        self.init_gpu(width, height);
+    }
+
+    /// Render all series to the offscreen texture.
+    ///
+    /// Called automatically by update() in the Widget framework.
+    /// Call manually for low-level (non-Widget) usage.
+    pub fn render(&mut self) {
+        self.render_to_texture();
+    }
+
+    /// Register this Plot's offscreen texture with a WgpuRenderer.
+    ///
+    /// Must be called after init_rendering(). Creates a TextureView
+    /// from the offscreen texture and registers it for image display.
+    /// The Plot retains ownership of the texture.
+    pub fn register_texture(&self, renderer: &mut crate::renderer::wgpu_renderer::WgpuRenderer) {
+        if let Some(tex) = &self.offscreen_texture {
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            renderer.register_image_from_view(self.texture_id, view);
+        }
     }
 
     /// Set data bounds to constrain panning.
@@ -274,7 +303,7 @@ impl Plot {
         let mut order: Vec<usize> = (0..self.series.len()).collect();
         order.sort_by_key(|&i| self.series[i].z_order());
 
-        // Create render pass on back texture
+        // Create render pass on offscreen texture
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = gpu
             .device
