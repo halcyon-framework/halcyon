@@ -490,10 +490,6 @@ impl CandleSeries {
     }
 }
 
-// Safety: all wgpu types (Buffer, RenderPipeline, BindGroup) are Send + Sync.
-unsafe impl Send for CandleSeries {}
-unsafe impl Sync for CandleSeries {}
-
 impl Series for CandleSeries {
     fn init(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) {
         use wgpu::util::DeviceExt;
@@ -658,13 +654,23 @@ impl Series for CandleSeries {
         self.instance_count = instances.len() as u32;
 
         if !instances.is_empty() {
-            self.instance_buffer = Some(device.create_buffer_init(
-                &wgpu::util::BufferInitDescriptor {
-                    label: Some("Candle Instance Buffer"),
-                    contents: bytemuck::cast_slice(&instances),
-                    usage: wgpu::BufferUsages::VERTEX,
-                },
-            ));
+            let data = bytemuck::cast_slice(&instances);
+            let needed = data.len() as u64;
+
+            match &self.instance_buffer {
+                Some(buf) if buf.size() >= needed => {
+                    queue.write_buffer(buf, 0, data);
+                }
+                _ => {
+                    self.instance_buffer = Some(device.create_buffer_init(
+                        &wgpu::util::BufferInitDescriptor {
+                            label: Some("Candle Instance Buffer"),
+                            contents: data,
+                            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        },
+                    ));
+                }
+            }
         } else {
             self.instance_buffer = None;
         }
@@ -674,13 +680,23 @@ impl Series for CandleSeries {
         self.wick_vertex_count = wicks.len() as u32;
 
         if !wicks.is_empty() {
-            self.wick_buffer = Some(
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Wick Vertex Buffer"),
-                    contents: bytemuck::cast_slice(&wicks),
-                    usage: wgpu::BufferUsages::VERTEX,
-                }),
-            );
+            let data = bytemuck::cast_slice(&wicks);
+            let needed = data.len() as u64;
+
+            match &self.wick_buffer {
+                Some(buf) if buf.size() >= needed => {
+                    queue.write_buffer(buf, 0, data);
+                }
+                _ => {
+                    self.wick_buffer = Some(device.create_buffer_init(
+                        &wgpu::util::BufferInitDescriptor {
+                            label: Some("Wick Vertex Buffer"),
+                            contents: data,
+                            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        },
+                    ));
+                }
+            }
         } else {
             self.wick_buffer = None;
         }

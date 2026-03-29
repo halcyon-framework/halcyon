@@ -22,9 +22,10 @@ pub use series::candle::{CandleSeries, RenderCandle};
 pub use transform::Transform;
 pub use view_state::ViewState;
 
+use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::renderer::wgpu_renderer::GpuResources;
 use crate::utils::id::WidgetInternalId;
@@ -83,6 +84,11 @@ pub struct Plot {
     focused: bool,
     in_capture: bool,
 
+    // Interaction state
+    is_dragging: bool,
+    drag_prev_pos: Option<(f32, f32)>,
+    layout_rect: RectF,
+
     // GPU resources (set via with_gpu_resources)
     gpu: Option<GpuResources>,
 
@@ -114,6 +120,9 @@ impl Plot {
             series: Vec::new(),
             focused: false,
             in_capture: false,
+            is_dragging: false,
+            drag_prev_pos: None,
+            layout_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
             gpu: None,
             texture_id: id.raw(),
             front_texture: None,
@@ -373,6 +382,39 @@ impl Plot {
             }
         }
     }
+
+    /// Push current view state to shared axis authorities.
+    ///
+    /// Called after pan/zoom. Updates the shared authority so other
+    /// Plots reading the same authority see the change.
+    fn push_to_authorities(&self) {
+        if let Some(ref authority) = self.shared_x {
+            if let Ok(mut auth) = authority.lock() {
+                auth.set_range(self.view_state.x_min, self.view_state.x_max);
+            }
+        }
+        if let Some(ref authority) = self.shared_y {
+            if let Ok(mut auth) = authority.lock() {
+                auth.set_range(self.view_state.y_min, self.view_state.y_max);
+            }
+        }
+    }
+
+    /// Update the shared Probe with world coordinates from a local pixel position.
+    fn update_probe(&self, local_x: f32, local_y: f32) {
+        if let Some(ref probe) = self.probe {
+            let w = self.layout_rect.width;
+            let h = self.layout_rect.height;
+            if w > 0.0 && h > 0.0 {
+                let transform = Transform::from_view_state(&self.view_state, w, h);
+                let world_x = transform.px_to_x(local_x);
+                let world_y = transform.px_to_y(local_y);
+                if let Ok(mut p) = probe.lock() {
+                    p.set(Some(world_x), Some(world_y), self.id);
+                }
+            }
+        }
+    }
 }
 
 impl WidgetDowncast for Plot {
@@ -400,6 +442,7 @@ impl Widget for Plot {
         self.sync_from_authorities();
 
         let size = Size::new(constraints.max_width, constraints.max_height);
+        self.layout_rect = RectF::new(0.0, 0.0, size.width, size.height);
 
         // Use 1.0 as default scale factor — proper DPR plumbing is a future task
         let scale = 1.0_f32;
@@ -429,6 +472,128 @@ impl Widget for Plot {
                 crate::core::paint::LAYER_CONTENT,
                 None,
             );
+        }
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        match event {
+            Event::Pointer(pe) => {
+                let (lx, ly) = pe.local_pos;
+                let inside = lx >= 0.0
+                    && lx <= self.layout_rect.width
+                    && ly >= 0.0
+                    && ly <= self.layout_rect.height;
+
+                match pe.kind {
+                    PointerEventKind::Down => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        if inside {
+                            self.is_dragging = true;
+                            self.drag_prev_pos = Some((lx, ly));
+                            self.in_capture = true;
+                            cx.capture_pointer(PointerButton::Primary);
+                            cx.request_focus();
+                            true
+                        } else {
+                            false
+                        }
+                    }
+
+                    PointerEventKind::Move => {
+                        if self.is_dragging {
+                            if let Some((prev_x, prev_y)) = self.drag_prev_pos {
+                                let w = self.layout_rect.width;
+                                let h = self.layout_rect.height;
+                                if w > 0.0 && h > 0.0 {
+                                    let dx = lx - prev_x;
+                                    let dy = ly - prev_y;
+
+                                    let world_dx =
+                                        -(dx as f64 / w as f64) * self.view_state.x_span();
+                                    let world_dy =
+                                        (dy as f64 / h as f64) * self.view_state.y_span();
+
+                                    self.view_state.pan(world_dx, world_dy);
+                                    self.constrain_to_bounds();
+                                    self.push_to_authorities();
+                                }
+                            }
+                            self.drag_prev_pos = Some((lx, ly));
+                            true
+                        } else if inside {
+                            self.update_probe(lx, ly);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+
+                    PointerEventKind::Up => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        if self.is_dragging {
+                            self.is_dragging = false;
+                            self.drag_prev_pos = None;
+                            self.in_capture = false;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+
+                    PointerEventKind::Scroll {
+                        delta_x: _,
+                        delta_y,
+                    } => {
+                        if !inside {
+                            return false;
+                        }
+
+                        let w = self.layout_rect.width;
+                        let h = self.layout_rect.height;
+                        if w <= 0.0 || h <= 0.0 {
+                            return false;
+                        }
+
+                        let transform = Transform::from_view_state(&self.view_state, w, h);
+                        let center_x = transform.px_to_x(lx);
+                        let center_y = transform.px_to_y(ly);
+
+                        let factor = if delta_y > 0.0 { 1.2 } else { 0.8 };
+                        self.view_state.zoom(factor, center_x, center_y);
+                        self.constrain_to_bounds();
+                        self.push_to_authorities();
+                        true
+                    }
+
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn wants_scroll(&self) -> bool {
+        true
+    }
+
+    fn on_focus(&mut self, _cx: &mut EventContext) {
+        self.focused = true;
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.focused = false;
+        if let Some(ref probe) = self.probe {
+            if let Ok(mut p) = probe.lock() {
+                p.clear();
+            }
         }
     }
 
