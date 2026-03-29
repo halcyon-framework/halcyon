@@ -1,6 +1,4 @@
 /target
 .idea/
 .claude/
-
-# macOS junk
 .DS_Store
