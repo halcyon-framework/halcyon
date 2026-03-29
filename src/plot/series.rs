@@ -1,0 +1,57 @@
+// RFC-HAL-296: Series Trait
+//
+// Pluggable data visualization within a Plot. Implementations own their
+// GPU pipelines and buffers. The Plot calls prepare() then render().
+
+use super::transform::Transform;
+
+/// RFC-HAL-296: Rectangle in physical pixels (post-scale-factor).
+///
+/// Used for viewport uniforms, GPU coordinate mapping, and offscreen
+/// texture sizing. Distinct from RectF (logical pixels).
+#[derive(Debug, Clone, Copy)]
+pub struct PhysicalRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// RFC-HAL-296: A data visualization within a Plot.
+///
+/// Implementations produce GPU geometry from their data model, using
+/// the Plot's Transform for coordinate mapping.
+///
+/// INV-296-S1: Series are rendered in z_order within the render pass.
+/// INV-296-S2: Series own their GPU pipelines and buffers.
+pub trait Series: Send + Sync {
+    /// One-time initialization. Create pipelines, bind group layouts,
+    /// and persistent buffers.
+    ///
+    /// Called once when the series is added to a Plot.
+    fn init(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat);
+
+    /// Per-frame preparation. Build geometry, upload buffers, update uniforms.
+    ///
+    /// Called during the compile phase with Device/Queue access.
+    fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        transform: &Transform,
+        viewport: PhysicalRect,
+    );
+
+    /// Render into the offscreen texture.
+    ///
+    /// Called inside the Plot's render pass. Set pipeline, draw.
+    fn render<'a>(&'a self, render_pass: &mut wgpu::RenderPass<'a>, viewport: PhysicalRect);
+
+    /// Z-order within the Plot's render pass.
+    /// Lower values render first (behind higher values).
+    fn z_order(&self) -> u32;
+
+    /// Hit-test a screen-space point against this series' data.
+    /// Returns an opaque hit result for the series to interpret.
+    fn hit_test(&self, x: f32, y: f32, transform: &Transform) -> Option<Box<dyn std::any::Any>>;
+}

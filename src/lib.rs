@@ -5,6 +5,7 @@ pub mod engines;
 pub mod model;
 pub mod oracles;
 pub mod platform;
+pub mod plot;
 pub mod renderer;
 pub mod runtime;
 pub mod semantics;
