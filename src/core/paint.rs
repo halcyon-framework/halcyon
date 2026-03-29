@@ -593,6 +593,50 @@ pub trait PaintSink {
     );
 
     // ========================================================================
+    // Image Drawing
+    // ========================================================================
+
+    /// RFC-HAL-295: Push a textured image quad.
+    ///
+    /// Used for offscreen textures (Plot, custom render passes) and
+    /// any pre-rendered image content. The texture must be registered
+    /// via `WgpuRenderer::register_image_texture()` before use.
+    fn push_image(
+        &mut self,
+        rect: RectF,
+        texture_id: u64,
+        uv_rect: RectF,
+        tint: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
+    // ========================================================================
+    // Line Drawing
+    // ========================================================================
+
+    /// Push a line segment from point `a` to point `b`.
+    fn push_line(
+        &mut self,
+        a: crate::core::math::Point,
+        b: crate::core::math::Point,
+        width: f32,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
+    /// Push a polyline (connected line segments) through the given points.
+    fn push_polyline(
+        &mut self,
+        points: Vec<crate::core::math::Point>,
+        width: f32,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
+    // ========================================================================
     // Debug/Identity Hooks
     // ========================================================================
 

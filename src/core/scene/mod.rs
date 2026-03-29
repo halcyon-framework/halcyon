@@ -2504,6 +2504,41 @@ impl PaintSink for SceneBuilder {
         self.clear_current_painting_widget();
     }
 
+    fn push_image(
+        &mut self,
+        rect: RectF,
+        texture_id: u64,
+        uv_rect: RectF,
+        tint: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_image(rect, texture_id, uv_rect, tint.into(), z_index, key);
+    }
+
+    fn push_line(
+        &mut self,
+        a: crate::core::math::Point,
+        b: crate::core::math::Point,
+        width: f32,
+        color: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_line(a, b, width, color.into(), z_index, key);
+    }
+
+    fn push_polyline(
+        &mut self,
+        points: Vec<crate::core::math::Point>,
+        width: f32,
+        color: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_polyline(points, width, color.into(), z_index, key);
+    }
+
     #[cfg(debug_assertions)]
     fn push_text_probe(
         &mut self,

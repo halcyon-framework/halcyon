@@ -469,6 +469,20 @@ struct ImageTextureEntry {
     bind_group: wgpu::BindGroup,
 }
 
+/// RFC-HAL-295: GPU resource handles for widgets that perform custom rendering.
+///
+/// Contains Arc-cloned handles to the shared Device and Queue, plus
+/// the surface format. Multiple widgets can hold their own GpuResources
+/// simultaneously — the Arc clones are cheap and non-exclusive.
+///
+/// Obtained via `WgpuRenderer::gpu_resources()`.
+#[derive(Clone)]
+pub struct GpuResources {
+    pub device: std::sync::Arc<wgpu::Device>,
+    pub queue: std::sync::Arc<wgpu::Queue>,
+    pub format: wgpu::TextureFormat,
+}
+
 pub struct WgpuRenderer {
     // RFC-HAL-081B: Persistent instance for creating additional surfaces (multi-window)
     instance: wgpu::Instance,
@@ -3411,6 +3425,48 @@ impl WgpuRenderer {
     /// Returns the per-target scale factor, or 1.0 if the surface is not registered.
     pub fn scale_factor(&self, surface_id: crate::compositor::SurfaceId) -> f32 {
         self.multi_targets.scale_factor(surface_id).unwrap_or(1.0)
+    }
+
+    // ========================================================================
+    // RFC-HAL-295: GPU Resource Accessors for Custom Rendering
+    // ========================================================================
+
+    /// RFC-HAL-295: Get a clone of the shared Device handle.
+    ///
+    /// Used by widgets that perform custom GPU rendering (Plot, custom
+    /// render passes). The Arc clone is cheap and allows the widget to
+    /// create pipelines, buffers, and textures independently.
+    pub fn device(&self) -> std::sync::Arc<wgpu::Device> {
+        self.device.clone()
+    }
+
+    /// RFC-HAL-295: Get a clone of the shared Queue handle.
+    ///
+    /// Used by widgets that perform custom GPU rendering. The Arc clone
+    /// allows the widget to submit command buffers independently of
+    /// Halcyon's frame loop.
+    pub fn queue(&self) -> std::sync::Arc<wgpu::Queue> {
+        self.queue.clone()
+    }
+
+    /// RFC-HAL-295: Get the surface texture format.
+    ///
+    /// Used by widgets creating custom render pipelines — the pipeline's
+    /// color target format must match the surface format.
+    pub fn surface_format(&self) -> wgpu::TextureFormat {
+        self.surface_format
+    }
+
+    /// RFC-HAL-295: Get all GPU resources needed for custom rendering.
+    ///
+    /// Convenience method that bundles device, queue, and format into
+    /// a single struct for widget initialization.
+    pub fn gpu_resources(&self) -> GpuResources {
+        GpuResources {
+            device: self.device.clone(),
+            queue: self.queue.clone(),
+            format: self.surface_format,
+        }
     }
 
     /// RFC-HAL-040 Stage 1: Get the current frame epoch.

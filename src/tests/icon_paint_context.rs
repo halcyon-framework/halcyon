@@ -218,6 +218,38 @@ impl PaintSink for IconTrackingSink {
         self.icon_calls.set(ids);
     }
 
+    fn push_image(
+        &mut self,
+        _rect: RectF,
+        _texture_id: u64,
+        _uv_rect: RectF,
+        _tint: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
+    fn push_line(
+        &mut self,
+        _a: crate::core::math::Point,
+        _b: crate::core::math::Point,
+        _width: f32,
+        _color: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
+    fn push_polyline(
+        &mut self,
+        _points: Vec<crate::core::math::Point>,
+        _width: f32,
+        _color: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
     fn set_current_painting_widget(&mut self, _widget_id: u64) {}
     fn clear_current_painting_widget(&mut self) {}
 
