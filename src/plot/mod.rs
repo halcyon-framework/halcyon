@@ -14,7 +14,7 @@ pub mod series;
 pub mod transform;
 pub mod view_state;
 
-pub use axis::{Axis, AxisKind};
+pub use axis::{Axis, AxisKind, ScalePolicy};
 pub use axis_authority::AxisAuthority;
 pub use probe::Probe;
 pub use series::Series;
@@ -27,6 +27,22 @@ use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use std::sync::{Arc, Mutex};
+
+/// RFC-HAL-296: Optional bounds that constrain panning and zooming.
+///
+/// Prevents scrolling into empty space beyond the data range.
+/// Each bound is optional — None means unconstrained on that edge.
+#[derive(Debug, Clone, Default)]
+pub struct DataBounds {
+    /// Minimum X the viewport can reach. None = unconstrained.
+    pub x_min: Option<f64>,
+    /// Maximum X the viewport can reach. None = unconstrained.
+    pub x_max: Option<f64>,
+    /// Minimum Y the viewport can reach (e.g., 0.0 for prices). None = unconstrained.
+    pub y_min: Option<f64>,
+    /// Maximum Y the viewport can reach. None = unconstrained.
+    pub y_max: Option<f64>,
+}
 
 /// RFC-HAL-296: Coordinate-authority rendering surface.
 ///
@@ -54,6 +70,9 @@ pub struct Plot {
     probe: Option<Arc<Mutex<Probe>>>,
     cached_probe_generation: u64,
 
+    // Pan/zoom constraints
+    data_bounds: DataBounds,
+
     // Data visualization
     series: Vec<Box<dyn Series>>,
 
@@ -76,6 +95,7 @@ impl Plot {
             cached_y_generation: 0,
             probe: None,
             cached_probe_generation: 0,
+            data_bounds: DataBounds::default(),
             series: Vec::new(),
             focused: false,
             in_capture: false,
@@ -118,6 +138,14 @@ impl Plot {
         self
     }
 
+    /// Set data bounds to constrain panning.
+    ///
+    /// Prevents scrolling past the edge of data into empty space.
+    pub fn with_data_bounds(mut self, bounds: DataBounds) -> Self {
+        self.data_bounds = bounds;
+        self
+    }
+
     /// Add a data visualization series.
     pub fn add_series(mut self, series: Box<dyn Series>) -> Self {
         self.series.push(series);
@@ -132,6 +160,44 @@ impl Plot {
     /// Get a mutable reference to the view state.
     pub fn view_state_mut(&mut self) -> &mut ViewState {
         &mut self.view_state
+    }
+
+    /// Constrain view state to data bounds.
+    ///
+    /// Called after pan/zoom operations. Clamps viewport ranges to
+    /// prevent scrolling past data boundaries.
+    fn constrain_to_bounds(&mut self) {
+        let vs = &mut self.view_state;
+        let bounds = &self.data_bounds;
+
+        if let Some(x_min) = bounds.x_min {
+            if vs.x_min < x_min {
+                let shift = x_min - vs.x_min;
+                vs.x_min += shift;
+                vs.x_max += shift;
+            }
+        }
+        if let Some(x_max) = bounds.x_max {
+            if vs.x_max > x_max {
+                let shift = vs.x_max - x_max;
+                vs.x_min -= shift;
+                vs.x_max -= shift;
+            }
+        }
+        if let Some(y_min) = bounds.y_min {
+            if vs.y_min < y_min {
+                let shift = y_min - vs.y_min;
+                vs.y_min += shift;
+                vs.y_max += shift;
+            }
+        }
+        if let Some(y_max) = bounds.y_max {
+            if vs.y_max > y_max {
+                let shift = vs.y_max - y_max;
+                vs.y_min -= shift;
+                vs.y_max -= shift;
+            }
+        }
     }
 
     /// Sync view state from shared axis authorities.

@@ -99,4 +99,56 @@ impl ViewState {
         self.y_min -= span * fraction;
         self.y_max += span * fraction;
     }
+
+    /// Fit Y axis to a data range with proportional padding.
+    ///
+    /// Generic auto-scale: caller provides the data's min/max,
+    /// ViewState sets y_min/y_max accordingly. If the range is
+    /// degenerate (all values identical), creates a small synthetic range.
+    ///
+    /// INV-296-PR3: Padding is proportional to span.
+    pub fn fit_y_to_range(&mut self, data_min: f64, data_max: f64, padding_fraction: f64) {
+        if (data_max - data_min).abs() < 1e-15 {
+            // Degenerate range — create synthetic span
+            let mid = (data_max + data_min) / 2.0;
+            let epsilon = if mid.abs() > 1e-15 {
+                mid.abs() * 0.01
+            } else {
+                1.0
+            };
+            self.y_min = mid - epsilon;
+            self.y_max = mid + epsilon;
+        } else {
+            self.y_min = data_min;
+            self.y_max = data_max;
+        }
+        self.apply_y_padding(padding_fraction);
+    }
+
+    /// Fit X axis to a data range with proportional padding.
+    ///
+    /// Same logic as fit_y_to_range but for the X axis.
+    pub fn fit_x_to_range(&mut self, data_min: f64, data_max: f64, padding_fraction: f64) {
+        if (data_max - data_min).abs() < 1e-15 {
+            let mid = (data_max + data_min) / 2.0;
+            let epsilon = if mid.abs() > 1e-15 {
+                mid.abs() * 0.01
+            } else {
+                1.0
+            };
+            self.x_min = mid - epsilon;
+            self.x_max = mid + epsilon;
+        } else {
+            self.x_min = data_min;
+            self.x_max = data_max;
+        }
+        self.apply_x_padding(padding_fraction);
+    }
+
+    /// Apply proportional padding to X axis.
+    pub fn apply_x_padding(&mut self, fraction: f64) {
+        let span = self.x_span();
+        self.x_min -= span * fraction;
+        self.x_max += span * fraction;
+    }
 }

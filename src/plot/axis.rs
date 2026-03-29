@@ -16,11 +16,33 @@ pub enum AxisKind {
     Log,
 }
 
+/// How an axis auto-scales in response to visible data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScalePolicy {
+    /// Auto-fit range to visible data each frame (default for price axes).
+    /// After pan/zoom on the OTHER axis, this axis rescales to fit
+    /// whatever data is currently visible.
+    #[default]
+    AutoFit,
+
+    /// Fixed range — never changes. Use for axes with known bounds
+    /// (RSI 0–100, percentage 0–100, normalized 0–1).
+    Fixed,
+
+    /// User-controlled range. Does not auto-scale, but can be panned
+    /// and zoomed manually. Use when the user explicitly sets a range
+    /// and doesn't want it to jump around.
+    Manual,
+}
+
 /// Axis configuration for one dimension of a Plot.
 pub struct Axis {
     /// Coordinate interpretation and formatting.
     pub kind: AxisKind,
+    /// How this axis auto-scales in response to visible data.
+    pub scale_policy: ScalePolicy,
     /// Label formatting callback (value → display string).
+    /// Consumer provides domain-specific formatting via with_formatter().
     pub formatter: Option<Box<dyn Fn(f64) -> String>>,
     /// Whether axis labels are visible.
     pub show_labels: bool,
@@ -33,6 +55,7 @@ impl Axis {
     pub fn new(kind: AxisKind) -> Self {
         Self {
             kind,
+            scale_policy: ScalePolicy::default(),
             formatter: None,
             show_labels: true,
             show_grid: true,
@@ -64,6 +87,12 @@ impl Axis {
     /// Show or hide gridlines.
     pub fn with_grid(mut self, show: bool) -> Self {
         self.show_grid = show;
+        self
+    }
+
+    /// Set the scale policy for this axis.
+    pub fn with_scale_policy(mut self, policy: ScalePolicy) -> Self {
+        self.scale_policy = policy;
         self
     }
 }
