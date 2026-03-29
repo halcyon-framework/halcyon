@@ -92,10 +92,9 @@ pub struct Plot {
     // GPU resources (set via with_gpu_resources)
     gpu: Option<GpuResources>,
 
-    // Offscreen textures
+    // Offscreen texture (single — shared queue serializes GPU work)
     texture_id: u64,
-    front_texture: Option<wgpu::Texture>,
-    back_texture: Option<wgpu::Texture>,
+    offscreen_texture: Option<wgpu::Texture>,
     texture_width: u32,
     texture_height: u32,
     gpu_initialized: bool,
@@ -125,8 +124,7 @@ impl Plot {
             layout_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
             gpu: None,
             texture_id: id.raw(),
-            front_texture: None,
-            back_texture: None,
+            offscreen_texture: None,
             texture_width: 0,
             texture_height: 0,
             gpu_initialized: false,
@@ -180,9 +178,9 @@ impl Plot {
         self.texture_id
     }
 
-    /// Get a reference to the current front texture for registration.
-    pub fn front_texture(&self) -> Option<&wgpu::Texture> {
-        self.front_texture.as_ref()
+    /// Get a reference to the offscreen texture for registration.
+    pub fn offscreen_texture(&self) -> Option<&wgpu::Texture> {
+        self.offscreen_texture.as_ref()
     }
 
     /// Set data bounds to constrain panning.
@@ -233,8 +231,7 @@ impl Plot {
             })
         };
 
-        self.front_texture = Some(create_tex("Plot Front Texture"));
-        self.back_texture = Some(create_tex("Plot Back Texture"));
+        self.offscreen_texture = Some(create_tex("Plot Offscreen Texture"));
         self.texture_width = width;
         self.texture_height = height;
 
@@ -250,7 +247,7 @@ impl Plot {
             Some(g) => g.clone(),
             None => return,
         };
-        let back_tex = match &self.back_texture {
+        let tex = match &self.offscreen_texture {
             Some(t) => t,
             None => return,
         };
@@ -278,7 +275,7 @@ impl Plot {
         order.sort_by_key(|&i| self.series[i].z_order());
 
         // Create render pass on back texture
-        let view = back_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -312,9 +309,6 @@ impl Plot {
         }
 
         gpu.queue.submit(std::iter::once(encoder.finish()));
-
-        // Swap front/back
-        std::mem::swap(&mut self.front_texture, &mut self.back_texture);
     }
 
     /// Constrain view state to data bounds.
@@ -463,7 +457,7 @@ impl Widget for Plot {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        if self.front_texture.is_some() {
+        if self.offscreen_texture.is_some() {
             cx.scene.push_image(
                 rect,
                 self.texture_id,
