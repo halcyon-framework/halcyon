@@ -350,6 +350,12 @@ pub trait Series: Send + Sync {
         y: f32,
         transform: &Transform,
     ) -> Option<Box<dyn std::any::Any>>;
+
+    /// Declare this series' interaction capability.
+    /// Default: None (display-only).
+    fn interaction(&self) -> SeriesInteraction {
+        SeriesInteraction::None
+    }
 }
 ```
 
@@ -606,6 +612,236 @@ selection.
 **INV-296-IA4:** On pointer move, the Plot writes to its shared Probe
 (if one is configured) with the current world coordinates and its own
 WidgetInternalId as source. On pointer leave, the Plot clears the Probe.
+
+## 7.1 Selection Output Model
+
+Plot provides two selection primitives. Neither stores "selected"
+state on GPU data. Both emit pure coordinate data to the consumer.
+
+### 7.1.1 Range Selection
+
+A drag gesture that captures a world-coordinate rectangle.
+
+```rust
+/// Emitted when the user completes a range selection.
+pub struct RangeSelection {
+    /// World-space bounds of the selected region.
+    pub x_min: f64,
+    pub x_max: f64,
+    pub y_min: f64,
+    pub y_max: f64,
+}
+```
+
+The consumer decides meaning: ML training window, backtest period,
+annotation region, data export range, price alert zone, session
+marker, or anything else. Plot draws the visual overlay (same box
+rendering as box zoom). On commit, Plot emits the `RangeSelection`
+and clears the visual.
+
+### 7.1.2 Object Selection
+
+A click or proximity hit on a specific data point within a Series.
+
+```rust
+/// Emitted when the user clicks on or near a data point.
+pub struct ObjectHit {
+    /// Index of the series within the Plot's series list.
+    pub series_index: usize,
+    /// Series-specific hit data. CandleSeries returns candle index.
+    /// LineSeries returns point index + distance. Consumer downcasts.
+    pub hit: Box<dyn std::any::Any>,
+    /// World coordinates of the hit point.
+    pub world_x: f64,
+    pub world_y: f64,
+}
+```
+
+The `hit_test` method on Series already returns `Option<Box<dyn Any>>`.
+Plot iterates series in reverse z-order (topmost first), hit-tests
+each, and emits the first hit as an `ObjectHit`.
+
+### 7.1.3 Multi-Selection
+
+Shift+click accumulates `ObjectHit` entries into a selection set.
+Click without Shift replaces the set. The consumer reads the current
+selection set and feeds visual changes back through `body_color` /
+`border_color` at `RenderCandle` construction time.
+
+**INV-296-SEL1:** Plot never stores "selected" state on GPU
+primitives. Selection is consumer-owned state. The consumer decides
+what "selected" looks like by setting colors when building instances.
+
+**INV-296-SEL2:** Range and object selection are separate modes.
+A range selection does not select individual objects. An object
+click does not create a range. The consumer can combine them in
+its own state if desired.
+
+## 7.2 Series Interaction — Draggable Data
+
+Series can opt into direct manipulation. The consumer marks a series
+as interactive. The user grabs a point (or the line between points)
+and drags it. Plot emits the new world coordinates. The consumer
+decides what to do with them.
+
+### 7.2.1 Interaction Contract
+
+```rust
+/// Opt-in interaction capability for a Series.
+pub enum SeriesInteraction {
+    /// No interaction — data is display-only (default).
+    None,
+
+    /// Points can be clicked/selected but not moved.
+    Selectable,
+
+    /// Points can be grabbed and dragged to new positions.
+    /// Plot emits (series_index, point_index, new_world_x, new_world_y).
+    Draggable,
+}
+```
+
+Series declares its interaction level. Plot checks this before
+routing drag events to a series vs panning the viewport.
+
+### 7.2.2 Drag Event Flow
+
+```
+User grabs a point on LineSeries (MA line)
+    | Plot::handle_event detects Down on a hit-testable, Draggable series
+    | Plot enters SeriesDrag mode (NOT pan mode)
+    |
+User drags to new position
+    | Plot::handle_event Move events
+    | Plot computes new world coordinates via Transform
+    | Plot emits SeriesDragEvent { series_index, point_index, new_x, new_y }
+    |
+Consumer receives event
+    | Consumer recomputes: "find the MA period that passes through this Y at this X"
+    | Consumer updates its LineSeries data
+    | Next frame: LineSeries::prepare() rebuilds geometry from updated data
+    |
+User releases
+    | Plot exits SeriesDrag mode
+    | Plot emits SeriesDragEnd
+```
+
+### 7.2.3 Drag Disambiguation
+
+Left-drag on background -> pan viewport (existing behavior).
+Left-drag on a Draggable series point -> drag the point.
+
+Disambiguation: Plot hit-tests all series on Down. If a Draggable
+series is hit, enter SeriesDrag mode. If no hit, enter pan mode.
+This is determined on Down — once the mode is set, Move events
+follow that mode until Up.
+
+### 7.2.4 Consumer Use Cases
+
+**Manual MA fitting:** User drags the MA line to a target position.
+Consumer solves: "what period makes the MA pass through price P at
+time T?" The MA recalculates and the line snaps to the new fit.
+
+**Multi-MA comparison:** User selects multiple MA lines (Shift+click),
+drags the group. Consumer adjusts all periods proportionally.
+
+**Support/resistance drawing:** User drags a horizontal line to a
+price level. Consumer stores it as a persistent annotation.
+
+**Order placement:** User drags a marker to a price. Consumer creates
+a limit order at that price.
+
+### 7.2.5 Separation Principle
+
+**INV-296-DRAG1:** Plot provides drag coordinates. The consumer owns
+the math. Plot never interprets what a drag "means" — it doesn't
+know what an MA is, what a Fibonacci level is, or what an order is.
+It knows "the user moved point 42 from (x0,y0) to (x1,y1)."
+
+**INV-296-DRAG2:** Plot never mutates Series data directly during
+drag. It emits events. The consumer mutates its data model and
+feeds updated data to the Series. This preserves unidirectional
+data flow (Constitution Pillar D).
+
+**INV-296-DRAG3:** Visual feedback during drag is immediate. Plot
+can show a "ghost" position (dotted line or semi-transparent point
+at the drag target) without modifying the Series data. The actual
+data update happens after the consumer processes the event.
+
+## 7.3 Selection Output API
+
+The consumer receives selection and drag events through callbacks
+or polling — the same pattern as box zoom and interaction today.
+
+```rust
+/// Selection/interaction event emitted by Plot.
+pub enum PlotSelectionEvent {
+    /// Range selected (drag-select completed).
+    RangeSelected(RangeSelection),
+
+    /// Object clicked/selected.
+    ObjectSelected(ObjectHit),
+
+    /// Object deselected (click on empty area, or Escape).
+    SelectionCleared,
+
+    /// Series point drag in progress.
+    SeriesDrag {
+        series_index: usize,
+        point_index: usize,
+        world_x: f64,
+        world_y: f64,
+    },
+
+    /// Series point drag completed.
+    SeriesDragEnd {
+        series_index: usize,
+        point_index: usize,
+        world_x: f64,
+        world_y: f64,
+    },
+}
+```
+
+Polling API:
+
+```rust
+impl Plot {
+    /// Get pending selection events since last call.
+    /// Events are consumed (drained) on read.
+    pub fn take_selection_events(&mut self) -> Vec<PlotSelectionEvent>;
+
+    /// Get the current selection set (object selections).
+    pub fn selection(&self) -> &[ObjectHit];
+
+    /// Get the current range selection (if active).
+    pub fn range_selection(&self) -> Option<&RangeSelection>;
+
+    /// Clear all selections.
+    pub fn clear_selection(&mut self);
+}
+```
+
+Callback API (builder pattern):
+
+```rust
+Plot::new()
+    .on_selection(|event: &PlotSelectionEvent| {
+        match event {
+            PlotSelectionEvent::ObjectSelected(hit) => { ... }
+            PlotSelectionEvent::SeriesDrag { .. } => { ... }
+            _ => {}
+        }
+    })
+```
+
+**INV-296-SEL3:** Selection events are consumed via polling
+(`take_selection_events`) or callbacks. They are never stored
+across frames. Constitutional — ephemeral event data (Pillar B).
+
+**INV-296-SEL4:** The callback, if set, fires during
+`Widget::handle_event` — the constitutional mutation phase.
+Not during layout or paint.
 
 ---
 
@@ -1082,6 +1318,27 @@ beyond source ID for self-suppression. No callbacks. Constitutional.
 independently. X and Y authorities are separate instances. A Plot can
 share X only, Y only, both, or neither.
 
+**INV-296-SEL1:** Plot never stores "selected" state on GPU primitives.
+Selection is consumer-owned. Visual appearance of selected objects is
+controlled by the consumer through body_color/border_color.
+
+**INV-296-SEL2:** Range and object selection are separate modes.
+
+**INV-296-SEL3:** Selection events are ephemeral — consumed via
+polling or callbacks, never stored across frames.
+
+**INV-296-SEL4:** Selection callbacks fire during handle_event
+(mutation phase), never during layout or paint.
+
+**INV-296-DRAG1:** Plot provides drag coordinates. Consumer owns
+the math. Plot never interprets drag semantics.
+
+**INV-296-DRAG2:** Plot never mutates Series data during drag.
+Events are emitted; consumer mutates its own data model.
+
+**INV-296-DRAG3:** Visual drag feedback (ghost position) does not
+modify Series data. It is overlay-only.
+
 ---
 
 # 19. Acceptance Criteria
@@ -1106,6 +1363,14 @@ share X only, Y only, both, or neither.
 18. BTC (100,000) renders correctly — no precision loss
 19. No performance regression for windows without Plots
 20. Non-Plot widgets can read Probe and render feedback
+21. Click on a candle selects it (ObjectHit with candle index)
+22. Shift+click accumulates multiple candle selections
+23. Drag-select a region emits RangeSelection with world coordinates
+24. Draggable LineSeries point can be grabbed and repositioned
+25. Drag on background pans (not confused with series drag)
+26. Consumer receives PlotSelectionEvent during handle_event phase
+27. Selection visual appearance is controlled by consumer colors
+28. Escape clears all selections
 
 ---
 
@@ -1115,7 +1380,7 @@ share X only, Y only, both, or neither.
 - Compute shaders for data processing
 - WebGL/WebGPU target (desktop-first; possible later)
 - Built-in technical analysis calculations (engine provides data)
-- Drag-to-reorder series within a Plot
+- Drag-to-reorder series z-order within a Plot (z_order is set by consumer, not interactive)
 - Real-time ticker/streaming text overlay (use annotation widgets)
 - Log scale (deferred — linear first, per babylon-renderer's precision rules)
 
