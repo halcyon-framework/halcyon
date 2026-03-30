@@ -114,6 +114,9 @@ pub struct Plot {
     texture_width: u32,
     texture_height: u32,
     gpu_initialized: bool,
+
+    // Axis labels
+    show_labels: bool,
 }
 
 impl Plot {
@@ -153,6 +156,7 @@ impl Plot {
             texture_width: 0,
             texture_height: 0,
             gpu_initialized: false,
+            show_labels: true,
         }
     }
 
@@ -248,6 +252,12 @@ impl Plot {
     /// None = no box selection visible.
     pub fn set_box_selection(&mut self, sel: Option<(f32, f32, f32, f32)>) {
         self.box_selection = sel;
+    }
+
+    /// Enable or disable axis labels.
+    pub fn with_labels(mut self, show: bool) -> Self {
+        self.show_labels = show;
+        self
     }
 
     /// Auto-scale Y axis to fit visible data across all series.
@@ -487,6 +497,9 @@ impl Plot {
         // Build crosshair vertices and upload buffer BEFORE render pass
         let crosshair_vertex_count = if !local_crosshair_suppressed {
             if let Some((cx, cy)) = self.crosshair_pos {
+                let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
+                let cx = cx * sf;
+                let cy = cy * sf;
             if self.crosshair_pipeline.is_some() {
                 use crate::plot::series::candle::Vertex as OV;
                 let w = self.texture_width as f32;
@@ -604,6 +617,11 @@ impl Plot {
 
         // Build box selection vertices (4 edges × 6 vertices = 24)
         let box_vertex_count = if let Some((bx1, by1, bx2, by2)) = self.box_selection {
+                let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
+                let bx1 = bx1 * sf;
+                let by1 = by1 * sf;
+                let bx2 = bx2 * sf;
+                let by2 = by2 * sf;
             if self.crosshair_pipeline.is_some() {
                 use crate::plot::series::candle::Vertex as OV;
                 let lw = 2.0_f32;
@@ -917,6 +935,86 @@ impl Plot {
             }
         }
     }
+    fn paint_axis_labels(&self, cx: &mut PaintContext, rect: RectF) {
+        use crate::core::paint::LAYER_CONTENT;
+        use crate::plot::grid::{calculate_ticks, format_value};
+
+        let font_size = 11.0_f32;
+        let label_color = crate::core::paint::Color::from_linear(0.8, 0.8, 0.8, 0.9);
+        let bg_color = crate::core::paint::Color::from_linear(0.1, 0.1, 0.1, 0.7);
+        let padding = 4.0_f32;
+        let bg_layer: u32 = LAYER_CONTENT + 1;
+
+        // Logical-space transform for label positioning
+        let transform =
+            Transform::from_view_state(&self.view_state, rect.width, rect.height);
+
+        // Y-axis labels (right edge)
+        let y_ticks = calculate_ticks(self.view_state.y_min, self.view_state.y_max, 4);
+        for &tick in &y_ticks {
+            let py = transform.y_to_px(tick);
+            if py < 0.0 || py > rect.height {
+                continue;
+            }
+
+            let text = format_value(tick);
+            let (text_w, _) = cx.text_engine.measure(&text, font_size);
+            let metrics = cx.text_engine.metrics(&text, font_size);
+            let text_h = metrics.line_height;
+
+            let label_x = rect.x + rect.width - text_w - padding;
+            let label_y = rect.y + py - text_h * 0.5;
+
+            cx.scene.push_rect(
+                RectF::new(
+                    label_x - padding * 0.5,
+                    label_y,
+                    text_w + padding,
+                    text_h,
+                ),
+                bg_color,
+                bg_layer,
+                None,
+            );
+
+            let run = cx.text_engine.shape(&text, font_size);
+            cx.text_engine
+                .draw(&run, label_x, label_y, label_color, cx.scene);
+        }
+
+        // X-axis labels (bottom edge)
+        let x_ticks = calculate_ticks(self.view_state.x_min, self.view_state.x_max, 6);
+        for &tick in &x_ticks {
+            let px = transform.x_to_px(tick);
+            if px < 0.0 || px > rect.width {
+                continue;
+            }
+
+            let text = format_value(tick);
+            let (text_w, _) = cx.text_engine.measure(&text, font_size);
+            let metrics = cx.text_engine.metrics(&text, font_size);
+            let text_h = metrics.line_height;
+
+            let label_x = rect.x + px - text_w * 0.5;
+            let label_y = rect.y + rect.height - text_h - padding;
+
+            cx.scene.push_rect(
+                RectF::new(
+                    label_x - padding * 0.5,
+                    label_y,
+                    text_w + padding,
+                    text_h,
+                ),
+                bg_color,
+                bg_layer,
+                None,
+            );
+
+            let run = cx.text_engine.shape(&text, font_size);
+            cx.text_engine
+                .draw(&run, label_x, label_y, label_color, cx.scene);
+        }
+    }
 }
 
 impl WidgetDowncast for Plot {
@@ -976,6 +1074,10 @@ impl Widget for Plot {
                 crate::core::paint::LAYER_CONTENT,
                 None,
             );
+        }
+
+        if self.show_labels && rect.width > 0.0 && rect.height > 0.0 {
+            self.paint_axis_labels(cx, rect);
         }
     }
 

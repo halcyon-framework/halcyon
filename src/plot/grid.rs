@@ -128,3 +128,23 @@ pub fn build_grid_vertices(
 
     verts
 }
+
+/// Format a numeric value with adaptive precision.
+///
+/// Uses magnitude to choose decimal places. Axis-agnostic.
+pub fn format_value(value: f64) -> String {
+    let abs = value.abs();
+    if abs < 0.000001 {
+        format!("{:.8}", value)
+    } else if abs < 0.01 {
+        format!("{:.6}", value)
+    } else if abs < 1.0 {
+        format!("{:.4}", value)
+    } else if abs < 100.0 {
+        format!("{:.2}", value)
+    } else if abs < 10000.0 {
+        format!("{:.1}", value)
+    } else {
+        format!("{:.0}", value)
+    }
+}
