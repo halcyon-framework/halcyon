@@ -5,7 +5,7 @@
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::widget::Widget;
-use halcyon::plot::{AxisAuthority, CandleSeries, Plot, RenderCandle, ViewState};
+use halcyon::plot::{AxisAuthority, CandleSeries, Plot, Probe, RenderCandle, ViewState};
 use halcyon::prelude::*;
 use halcyon::replace_widget;
 use halcyon::widgets::split_pane::SplitPane;
@@ -18,7 +18,7 @@ fn main() {
 
     println!("=== Plot Quad Demo ===");
     println!("4 synchronized charts in a 2x2 grid (500K candles each)");
-    println!("Pan/zoom any chart — all follow on X axis");
+    println!("Pan/zoom/crosshair synced across all charts");
     println!("Drag split handles to resize panels");
     println!("Escape to exit");
     println!("=======================\n");
@@ -123,6 +123,7 @@ impl PlotQuadScreen {
         seed_offset: usize,
         slot: i16,
         shared_x: Arc<Mutex<AxisAuthority>>,
+        shared_probe: Arc<Mutex<Probe>>,
     ) -> halcyon::core::widget_tree::NodeId {
         let candles = generate_candles(candle_count, base_price, seed_offset);
         let view_state = view_state_from_candles(&candles);
@@ -144,6 +145,7 @@ impl PlotQuadScreen {
                 y_max: None,
             })
             .with_shared_x(shared_x)
+            .with_probe(shared_probe)
             .add_series(Box::new(series));
 
         tree.add_child(parent, Box::new(plot), None, slot)
@@ -192,12 +194,13 @@ impl Screen for PlotQuadScreen {
         // Shared X axis — all 4 charts scroll/zoom together
         let initial_x_span = 200.0 * 60.0; // 200 candles × 60s interval
         let shared_x = Arc::new(Mutex::new(AxisAuthority::new(0.0, initial_x_span)));
+        let shared_probe = Arc::new(Mutex::new(Probe::new()));
 
         // Build 4 charts with different data, shared X axis
-        let chart1 = Self::build_chart(tree, top_row, gpu.clone(), 500_000, 100.0, 0, 0, shared_x.clone());
-        let chart2 = Self::build_chart(tree, top_row, gpu.clone(), 500_000, 50.0, 10000, 1, shared_x.clone());
-        let chart3 = Self::build_chart(tree, bottom_row, gpu.clone(), 500_000, 200.0, 20000, 0, shared_x.clone());
-        let chart4 = Self::build_chart(tree, bottom_row, gpu, 500_000, 75.0, 30000, 1, shared_x);
+        let chart1 = Self::build_chart(tree, top_row, gpu.clone(), 500_000, 100.0, 0, 0, shared_x.clone(), shared_probe.clone());
+        let chart2 = Self::build_chart(tree, top_row, gpu.clone(), 500_000, 50.0, 10000, 1, shared_x.clone(), shared_probe.clone());
+        let chart3 = Self::build_chart(tree, bottom_row, gpu.clone(), 500_000, 200.0, 20000, 0, shared_x.clone(), shared_probe.clone());
+        let chart4 = Self::build_chart(tree, bottom_row, gpu, 500_000, 75.0, 30000, 1, shared_x, shared_probe);
 
         // Replace SplitPanes with correct child NodeIds
         replace_widget!(

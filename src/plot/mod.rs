@@ -532,6 +532,60 @@ impl Plot {
             0
         };
 
+        // Synced crosshair from shared Probe (other Plots)
+        // Only draws vertical line at the Probe's world X position.
+        // Self-suppressed: if this Plot is the source, skip.
+        let synced_crosshair_count = if let Some(ref probe_arc) = self.probe {
+            if let Ok(probe) = probe_arc.lock() {
+                if probe.is_active() && !probe.is_from(self.id) {
+                    if let Some(world_x) = probe.x {
+                        let w = self.texture_width as f32;
+                        let h = self.texture_height as f32;
+                        let transform = Transform::from_view_state(&self.view_state, w, h);
+                        let px = transform.x_to_px(world_x);
+
+                        if px >= 0.0 && px <= w {
+                            use crate::plot::series::candle::Vertex as OV;
+                            let lw = 1.0_f32;
+                            let color = [0.5_f32, 0.5, 0.5, 0.5];
+
+                            let verts = [
+                                OV { position: [px - lw * 0.5, 0.0], color },
+                                OV { position: [px + lw * 0.5, 0.0], color },
+                                OV { position: [px - lw * 0.5, h], color },
+                                OV { position: [px - lw * 0.5, h], color },
+                                OV { position: [px + lw * 0.5, 0.0], color },
+                                OV { position: [px + lw * 0.5, h], color },
+                            ];
+
+                            let data = bytemuck::cast_slice(&verts);
+                            use wgpu::util::DeviceExt;
+                            Some((
+                                gpu.device.create_buffer_init(
+                                    &wgpu::util::BufferInitDescriptor {
+                                        label: Some("Plot Synced Crosshair"),
+                                        contents: data,
+                                        usage: wgpu::BufferUsages::VERTEX,
+                                    },
+                                ),
+                                6u32,
+                            ))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         // Build box selection vertices (4 edges × 6 vertices = 24)
         let box_vertex_count = if let Some((bx1, by1, bx2, by2)) = self.box_selection {
             if self.crosshair_pipeline.is_some() {
@@ -671,6 +725,18 @@ impl Plot {
                     pass.set_bind_group(0, bind_group, &[]);
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.draw(0..crosshair_vertex_count, 0..1);
+                }
+            }
+
+            // Draw synced crosshair (from shared Probe)
+            if let Some((ref sync_buf, sync_count)) = synced_crosshair_count {
+                if let (Some(pipeline), Some(bind_group)) =
+                    (&self.crosshair_pipeline, &self.crosshair_bind_group)
+                {
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, bind_group, &[]);
+                    pass.set_vertex_buffer(0, sync_buf.slice(..));
+                    pass.draw(0..sync_count, 0..1);
                 }
             }
 
