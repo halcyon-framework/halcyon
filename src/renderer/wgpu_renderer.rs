@@ -479,11 +479,25 @@ struct ImageTextureEntry {
 /// simultaneously — the Arc clones are cheap and non-exclusive.
 ///
 /// Obtained via `WgpuRenderer::gpu_resources()`.
+/// RFC-HAL-295: Pending texture registration for deferred processing.
+///
+/// Widgets that create offscreen textures (e.g., Plot) push entries
+/// here during layout. The frame loop drains them before compile,
+/// calling register_image_from_view or register_image_from_view_nearest.
+pub struct PendingImageRegistration {
+    pub texture_id: u64,
+    pub view: wgpu::TextureView,
+    pub nearest: bool,
+}
+
 #[derive(Clone)]
 pub struct GpuResources {
     pub device: std::sync::Arc<wgpu::Device>,
     pub queue: std::sync::Arc<wgpu::Queue>,
     pub format: wgpu::TextureFormat,
+    /// Deferred texture registrations. Widgets push during layout,
+    /// frame loop drains before compile.
+    pub pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
 }
 
 pub struct WgpuRenderer {
@@ -571,6 +585,8 @@ pub struct WgpuRenderer {
     /// Each entry owns Texture + TextureView + BindGroup.
     /// Invariant: image_textures.len() == number of registered textures.
     image_textures: std::collections::HashMap<u64, ImageTextureEntry>,
+    /// Shared registration queue (same Arc as GpuResources clones)
+    pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
 
     // Last frame's batch layout, for RFC-039 diffing
     last_batches: Option<FrameBatches>,
@@ -1228,6 +1244,7 @@ impl WgpuRenderer {
             image_sampler,
             nearest_sampler,
             image_textures: std::collections::HashMap::new(),
+            pending_registrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             last_batches: None,
             window_focused: true,
             gpu_rounded_clips_enabled: !use_cpu_fallback, // RFC-R-020 Stage 10+11: Disabled on fallback
@@ -3482,6 +3499,7 @@ impl WgpuRenderer {
             device: self.device.clone(),
             queue: self.queue.clone(),
             format: self.surface_format,
+            pending_registrations: self.pending_registrations.clone(),
         }
     }
 
@@ -3616,6 +3634,28 @@ impl WgpuRenderer {
                 bind_group,
             },
         );
+    }
+
+    /// RFC-HAL-295: Drain pending texture registrations.
+    ///
+    /// Called by the frame loop between build_scene and compile_multi.
+    /// Processes all registrations queued by widgets during layout.
+    pub fn drain_pending_image_registrations(&mut self) {
+        let entries: Vec<PendingImageRegistration> = {
+            let mut queue = self
+                .pending_registrations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *queue)
+        };
+
+        for entry in entries {
+            if entry.nearest {
+                self.register_image_from_view_nearest(entry.texture_id, entry.view);
+            } else {
+                self.register_image_from_view(entry.texture_id, entry.view);
+            }
+        }
     }
 
     /// RFC-HAL-263: Unregister an image texture, releasing all GPU resources.

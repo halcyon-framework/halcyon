@@ -408,7 +408,25 @@ impl Plot {
         self.crosshair_uniform_buffer = Some(ch_uniform_buffer);
         self.crosshair_bind_group = Some(ch_bind_group);
 
+        // Clone Arc before gpu borrow ends
+        let pending = gpu.pending_registrations.clone();
+
         self.gpu_initialized = true;
+
+        // Queue texture registration for the frame loop to drain
+        if let Some(tex) = &self.offscreen_texture {
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            if let Ok(mut queue) = pending.lock() {
+                queue.push(crate::renderer::wgpu_renderer::PendingImageRegistration {
+                    texture_id: self.texture_id,
+                    view,
+                    nearest: true,
+                });
+            }
+        }
+
+        // Render first frame so texture isn't blank
+        self.render_to_texture();
     }
 
     fn render_to_texture(&mut self) {

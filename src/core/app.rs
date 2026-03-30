@@ -3226,6 +3226,9 @@ pub struct AppContext {
     theme_changed: bool,
     /// Screen invalidation requested during handle_input/flush (deferred because entry is popped).
     screen_invalidate_requested: bool,
+    /// RFC-HAL-295: GPU resources for widgets that perform custom rendering.
+    /// None until the renderer is created (populated by App::run).
+    gpu_resources: Option<crate::renderer::wgpu_renderer::GpuResources>,
 }
 
 impl AppContext {
@@ -3240,6 +3243,7 @@ impl AppContext {
             exit_requested: false,
             theme_changed: false,
             screen_invalidate_requested: false,
+            gpu_resources: None,
         }
     }
 
@@ -3252,6 +3256,18 @@ impl AppContext {
     /// Check and clear the theme-changed flag.
     pub fn take_theme_changed(&mut self) -> bool {
         std::mem::take(&mut self.theme_changed)
+    }
+
+    /// RFC-HAL-295: Get GPU resources for custom widget rendering.
+    ///
+    /// Returns None if the renderer hasn't been created yet (headless mode).
+    pub fn gpu_resources(&self) -> Option<&crate::renderer::wgpu_renderer::GpuResources> {
+        self.gpu_resources.as_ref()
+    }
+
+    /// RFC-HAL-295: Set GPU resources (called by App::run after renderer creation).
+    pub fn set_gpu_resources(&mut self, gpu: crate::renderer::wgpu_renderer::GpuResources) {
+        self.gpu_resources = Some(gpu);
     }
 
     /// Request screen rebuild. Works even when screen entry is popped.
@@ -4957,7 +4973,10 @@ impl App {
         );
 
         // Set up AppRoot with proper Screen infrastructure
-        let mut app_root = AppRoot::new(AppContext::new(theme.clone()), screen_host);
+        let gpu = renderer.gpu_resources();
+        let mut app_context = AppContext::new(theme.clone());
+        app_context.set_gpu_resources(gpu);
+        let mut app_root = AppRoot::new(app_context, screen_host);
         app_root.push_screen(Box::new(screen));
 
         // Initial rebuild to populate the tree before first frame
@@ -5784,6 +5803,11 @@ impl App {
                                         .unwrap_or_else(crate::core::scene::SceneGraph::new);
                                     surface_scenes.insert(surface_desc.id, surface_scene);
                                 }
+
+                                // RFC-HAL-295: Process deferred texture registrations.
+                                // Widgets (e.g., Plot) push registrations during layout.
+                                // Drain before compile so the renderer knows about new textures.
+                                renderer.drain_pending_image_registrations();
 
                                 let draw_plan_start = Instant::now();
                                 let fc = renderer.frame_counter();
