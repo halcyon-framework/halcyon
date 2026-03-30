@@ -472,8 +472,20 @@ impl Plot {
         let mut order: Vec<usize> = (0..self.series.len()).collect();
         order.sort_by_key(|&i| self.series[i].z_order());
 
+        // Suppress stale local crosshair if another Plot owns the probe
+        let local_crosshair_suppressed = if let Some(ref probe_arc) = self.probe {
+            if let Ok(probe) = probe_arc.lock() {
+                probe.is_active() && !probe.is_from(self.id)
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
         // Build crosshair vertices and upload buffer BEFORE render pass
-        let crosshair_vertex_count = if let Some((cx, cy)) = self.crosshair_pos {
+        let crosshair_vertex_count = if !local_crosshair_suppressed {
+            if let Some((cx, cy)) = self.crosshair_pos {
             if self.crosshair_pipeline.is_some() {
                 use crate::plot::series::candle::Vertex as OV;
                 let w = self.texture_width as f32;
@@ -525,6 +537,9 @@ impl Plot {
                 }
 
                 12u32
+            } else {
+                0
+            }
             } else {
                 0
             }
