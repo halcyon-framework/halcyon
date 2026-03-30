@@ -4,8 +4,10 @@
 // GPU pipelines and buffers. The Plot calls prepare() then render().
 
 pub mod candle;
+pub mod line;
 
 pub use candle::{CandleSeries, RenderCandle};
+pub use line::{LineSeries, LinePoint, LineStyle};
 
 use super::transform::Transform;
 

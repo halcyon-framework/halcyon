@@ -133,7 +133,42 @@ impl PlotQuadScreen {
         let data_x_max = candles.last().map(|c| c.x_close).unwrap_or(1.0);
 
         let mut series = CandleSeries::new();
-        series.set_candles(candles);
+        series.set_candles(candles.clone());
+
+        // 20-period simple moving average
+        let ma_points: Vec<halcyon::plot::LinePoint> = {
+            let window = 20usize;
+            let mut points = Vec::new();
+            if candles.len() >= window {
+                let mut sum: f64 = candles[..window]
+                    .iter()
+                    .map(|c| (c.body_top + c.body_bottom) / 2.0)
+                    .sum();
+                points.push(halcyon::plot::LinePoint {
+                    x: (candles[window - 1].x_open + candles[window - 1].x_close) / 2.0,
+                    y: sum / window as f64,
+                });
+                for i in window..candles.len() {
+                    let old =
+                        (candles[i - window].body_top + candles[i - window].body_bottom) / 2.0;
+                    let new = (candles[i].body_top + candles[i].body_bottom) / 2.0;
+                    sum += new - old;
+                    points.push(halcyon::plot::LinePoint {
+                        x: (candles[i].x_open + candles[i].x_close) / 2.0,
+                        y: sum / window as f64,
+                    });
+                }
+            }
+            points
+        };
+
+        let mut ma_line = halcyon::plot::LineSeries::new()
+            .with_style(halcyon::plot::LineStyle {
+                color: [1.0, 1.0, 0.0, 0.8],
+                width: 1.5,
+            })
+            .with_z_order(10);
+        ma_line.set_points(ma_points);
 
         let plot = Plot::new()
             .with_gpu_resources(gpu)
@@ -146,7 +181,8 @@ impl PlotQuadScreen {
             })
             .with_shared_x(shared_x)
             .with_probe(shared_probe)
-            .add_series(Box::new(series));
+            .add_series(Box::new(series))
+            .add_series(Box::new(ma_line));
 
         tree.add_child(parent, Box::new(plot), None, slot)
     }

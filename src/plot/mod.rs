@@ -20,6 +20,7 @@ pub use axis_authority::AxisAuthority;
 pub use probe::Probe;
 pub use series::Series;
 pub use series::candle::{CandleSeries, RenderCandle};
+pub use series::line::{LineSeries, LinePoint, LineStyle};
 pub use transform::Transform;
 pub use view_state::ViewState;
 
