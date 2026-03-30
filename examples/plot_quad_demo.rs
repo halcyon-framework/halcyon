@@ -139,11 +139,14 @@ impl PlotQuadScreen {
         let mut candle_series = CandleSeries::new();
         candle_series.set_candles(candles.clone());
 
-        // Volume bars — body size as proxy for volume
+        // Volume bars — independent random volume (not derived from body size)
         let volume_bars: Vec<halcyon::plot::BarPoint> = candles
             .iter()
-            .map(|c| {
-                let vol = (c.body_top - c.body_bottom).abs().max(0.001);
+            .enumerate()
+            .map(|(i, c)| {
+                let idx = i + seed_offset;
+                let rand_vol = ((idx * 48271 + 12345) % 2147483648) as f64 / 2147483648.0;
+                let vol = 0.1 + rand_vol * 0.9;
                 let mid_x = (c.x_open + c.x_close) / 2.0;
                 let bar_color = if c.is_up {
                     [0.0, 0.6, 0.0, 0.4]
