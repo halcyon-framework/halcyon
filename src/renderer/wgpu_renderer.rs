@@ -3617,11 +3617,7 @@ impl WgpuRenderer {
     /// Same as register_image_from_view but uses Nearest sampler instead
     /// of Linear. Use for pixel-perfect content like charts where linear
     /// filtering would blur candle edges.
-    pub fn register_image_from_view_nearest(
-        &mut self,
-        texture_id: u64,
-        view: wgpu::TextureView,
-    ) {
+    pub fn register_image_from_view_nearest(&mut self, texture_id: u64, view: wgpu::TextureView) {
         let bind_group = Self::create_image_bind_group(
             &self.device,
             &self.image_bind_group_layout,

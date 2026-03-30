@@ -767,6 +767,10 @@ impl Series for CandleSeries {
         Some([x1, y_top, x2, y_bot])
     }
 
+    fn interaction(&self) -> super::SeriesInteraction {
+        super::SeriesInteraction::Selectable
+    }
+
     fn data_y_range(&self, x_min: f64, x_max: f64) -> Option<(f64, f64)> {
         self.visible_y_range(x_min, x_max)
     }

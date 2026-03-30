@@ -5,7 +5,7 @@
 // Shares Vertex, Uniforms, and OVERLAY_SHADER with CandleSeries.
 
 use super::{PhysicalRect, Series};
-use crate::plot::series::candle::{Uniforms, Vertex, OVERLAY_SHADER};
+use crate::plot::series::candle::{OVERLAY_SHADER, Uniforms, Vertex};
 use crate::plot::transform::Transform;
 
 /// A single bar data point.
@@ -136,9 +136,7 @@ impl BarSeries {
         let max_visible_value = if viewport_mode.is_some() {
             self.points
                 .iter()
-                .filter(|p| {
-                    p.x + half_w >= transform.x_min && p.x - half_w <= transform.x_max
-                })
+                .filter(|p| p.x + half_w >= transform.x_min && p.x - half_w <= transform.x_max)
                 .map(|p| (p.y - self.style.baseline).abs())
                 .fold(0.0_f64, f64::max)
                 .max(1e-15)
@@ -187,8 +185,7 @@ impl BarSeries {
             let x2 = transform.x_to_px(p.x + half_w);
 
             let (top, bot) = if let Some(frac) = viewport_mode {
-                let normalized =
-                    ((p.y - self.style.baseline) / max_visible_value) as f32;
+                let normalized = ((p.y - self.style.baseline) / max_visible_value) as f32;
                 let bar_height = normalized.abs() * frac * viewport_height;
                 let bottom = viewport_height;
                 let top_y = bottom - bar_height;
@@ -236,12 +233,7 @@ impl BarSeries {
 }
 
 impl Series for BarSeries {
-    fn init(
-        &mut self,
-        device: &wgpu::Device,
-        _queue: &wgpu::Queue,
-        format: wgpu::TextureFormat,
-    ) {
+    fn init(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) {
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("BarSeries Uniform Buffer"),
             size: std::mem::size_of::<Uniforms>() as u64,
@@ -249,20 +241,19 @@ impl Series for BarSeries {
             mapped_at_creation: false,
         });
 
-        let bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("BarSeries Bind Group Layout"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            });
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("BarSeries Bind Group Layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
 
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("BarSeries Bind Group"),
@@ -369,9 +360,11 @@ impl Series for BarSeries {
             return;
         }
 
-        if let (Some(pipeline), Some(bind_group), Some(buf)) =
-            (&self.pipeline, &self.uniform_bind_group, &self.vertex_buffer)
-        {
+        if let (Some(pipeline), Some(bind_group), Some(buf)) = (
+            &self.pipeline,
+            &self.uniform_bind_group,
+            &self.vertex_buffer,
+        ) {
             render_pass.set_pipeline(pipeline);
             render_pass.set_bind_group(0, bind_group, &[]);
             render_pass.set_vertex_buffer(0, buf.slice(..));
@@ -383,12 +376,7 @@ impl Series for BarSeries {
         self.z
     }
 
-    fn hit_test(
-        &self,
-        _x: f32,
-        _y: f32,
-        _transform: &Transform,
-    ) -> Option<Box<dyn std::any::Any>> {
+    fn hit_test(&self, _x: f32, _y: f32, _transform: &Transform) -> Option<Box<dyn std::any::Any>> {
         None
     }
 
@@ -406,11 +394,7 @@ impl Series for BarSeries {
             }
         }
 
-        if found {
-            Some((lo, hi))
-        } else {
-            None
-        }
+        if found { Some((lo, hi)) } else { None }
     }
 
     fn contributes_to_y_autoscale(&self) -> bool {

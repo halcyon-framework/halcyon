@@ -1793,13 +1793,15 @@ impl Widget for Plot {
                     PointerEventKind::Up => match pe.button {
                         Some(PointerButton::Primary) => {
                             if self.primary_down_pos.is_some() {
+                                let mut handled_as_drag = false;
+
                                 if self.drag_threshold_exceeded {
                                     if self.primary_down_shift {
-                                        // Shift+drag completed: emit range selection
+                                        // Shift+drag: emit range selection if box large enough
                                         if let Some((bx1, by1, bx2, by2)) = self.box_selection {
                                             let bw = (bx2 - bx1).abs();
                                             let bh = (by2 - by1).abs();
-                                            if bw >= 5.0 && bh >= 5.0 {
+                                            if bw >= 20.0 && bh >= 20.0 {
                                                 let w = self.layout_rect.width;
                                                 let h = self.layout_rect.height;
                                                 let transform = Transform::from_view_state(
@@ -1821,7 +1823,9 @@ impl Widget for Plot {
                                                         },
                                                     ),
                                                 );
+                                                handled_as_drag = true;
                                             }
+                                            // else: box too small → fall through to click
                                         }
                                         self.box_selection = None;
                                     } else if let Some(drag) = self.series_drag.take() {
@@ -1850,13 +1854,17 @@ impl Widget for Plot {
                                                 );
                                             }
                                         }
+                                        handled_as_drag = true;
                                     } else {
                                         // Pan completed
                                         self.is_dragging = false;
                                         self.drag_prev_pos = None;
+                                        handled_as_drag = true;
                                     }
-                                } else {
-                                    // No movement: CLICK → hit-test for selection
+                                }
+
+                                // Click handler: no drag, OR Shift+drag with box too small
+                                if !handled_as_drag {
                                     let (cx_pos, cy_pos) = self.primary_down_pos.unwrap();
                                     let w = self.layout_rect.width;
                                     let h = self.layout_rect.height;
@@ -1873,13 +1881,20 @@ impl Widget for Plot {
                                         });
 
                                         for &idx in &indices {
+                                            if self.series[idx].interaction()
+                                                == series::SeriesInteraction::None
+                                            {
+                                                continue;
+                                            }
                                             if let Some(hit) = self.series[idx]
                                                 .hit_test(cx_pos, cy_pos, &transform)
                                             {
                                                 let world_x = transform.px_to_x(cx_pos);
                                                 let world_y = transform.px_to_y(cy_pos);
 
-                                                self.object_selection.clear();
+                                                if !self.primary_down_shift {
+                                                    self.object_selection.clear();
+                                                }
 
                                                 if let Some(hit2) = self.series[idx]
                                                     .hit_test(cx_pos, cy_pos, &transform)
@@ -1907,7 +1922,10 @@ impl Widget for Plot {
                                         }
                                     }
 
-                                    if !clicked && !self.object_selection.is_empty() {
+                                    if !clicked
+                                        && !self.primary_down_shift
+                                        && !self.object_selection.is_empty()
+                                    {
                                         self.object_selection.clear();
                                         self.pending_events
                                             .push(PlotSelectionEvent::SelectionCleared);
