@@ -13,6 +13,18 @@ pub use line::{LineSeries, LinePoint, LineStyle};
 
 use super::transform::Transform;
 
+/// RFC-HAL-296 §7.2: Opt-in interaction capability for a Series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeriesInteraction {
+    /// No interaction — data is display-only (default).
+    None,
+    /// Points can be clicked/selected but not moved.
+    Selectable,
+    /// Points can be selected AND dragged to new positions.
+    /// Plot emits SeriesDrag events. Consumer owns the math.
+    Draggable,
+}
+
 /// RFC-HAL-296: Rectangle in physical pixels (post-scale-factor).
 ///
 /// Used for viewport uniforms, GPU coordinate mapping, and offscreen
@@ -79,5 +91,11 @@ pub trait Series: Send + Sync {
     /// not influence the Y axis range.
     fn contributes_to_y_autoscale(&self) -> bool {
         true
+    }
+
+    /// RFC-HAL-296 §7.2: Declare this series' interaction capability.
+    /// Default: None (display-only).
+    fn interaction(&self) -> SeriesInteraction {
+        SeriesInteraction::None
     }
 }

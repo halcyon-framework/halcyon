@@ -39,6 +39,7 @@ pub struct LineSeries {
     style: LineStyle,
     z: u32,
     auto_scale: bool,
+    interaction: super::SeriesInteraction,
 
     // GPU resources (created in init)
     pipeline: Option<wgpu::RenderPipeline>,
@@ -57,6 +58,7 @@ impl LineSeries {
             style: LineStyle::default(),
             z: 10,
             auto_scale: true,
+            interaction: super::SeriesInteraction::None,
             pipeline: None,
             uniform_buffer: None,
             uniform_bind_group: None,
@@ -78,6 +80,12 @@ impl LineSeries {
     /// Set whether this series contributes to auto-scale Y.
     pub fn with_auto_scale_y(mut self, contribute: bool) -> Self {
         self.auto_scale = contribute;
+        self
+    }
+
+    /// Set interaction capability (None, Selectable, or Draggable).
+    pub fn with_interaction(mut self, interaction: super::SeriesInteraction) -> Self {
+        self.interaction = interaction;
         self
     }
 
@@ -332,11 +340,33 @@ impl Series for LineSeries {
 
     fn hit_test(
         &self,
-        _x: f32,
-        _y: f32,
-        _transform: &Transform,
+        x: f32,
+        y: f32,
+        transform: &Transform,
     ) -> Option<Box<dyn std::any::Any>> {
-        None
+        if self.points.len() < 2 {
+            return None;
+        }
+
+        let threshold = 10.0_f32;
+        let mut best_dist = f32::INFINITY;
+        let mut best_idx = 0usize;
+
+        for (i, p) in self.points.iter().enumerate() {
+            let px = transform.x_to_px(p.x);
+            let py = transform.y_to_px(p.y);
+            let dist = ((x - px).powi(2) + (y - py).powi(2)).sqrt();
+            if dist < best_dist {
+                best_dist = dist;
+                best_idx = i;
+            }
+        }
+
+        if best_dist <= threshold {
+            Some(Box::new(best_idx))
+        } else {
+            None
+        }
     }
 
     fn data_y_range(&self, x_min: f64, x_max: f64) -> Option<(f64, f64)> {
@@ -361,5 +391,9 @@ impl Series for LineSeries {
 
     fn contributes_to_y_autoscale(&self) -> bool {
         self.auto_scale
+    }
+
+    fn interaction(&self) -> super::SeriesInteraction {
+        self.interaction
     }
 }

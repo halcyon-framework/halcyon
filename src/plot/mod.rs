@@ -19,6 +19,7 @@ pub use axis::{Axis, AxisKind, ScalePolicy};
 pub use axis_authority::AxisAuthority;
 pub use probe::Probe;
 pub use series::Series;
+pub use series::SeriesInteraction;
 pub use series::bar::{BarSeries, BarPoint, BarStyle};
 pub use series::candle::{CandleSeries, RenderCandle};
 pub use series::line::{LineSeries, LinePoint, LineStyle};
@@ -112,6 +113,27 @@ pub enum PlotSelectionEvent {
     RangeSelected(RangeSelection),
     /// All selections cleared.
     SelectionCleared,
+    /// Series point drag in progress. Emitted on each Move during drag.
+    SeriesDrag {
+        series_index: usize,
+        point_data: Box<dyn std::any::Any>,
+        world_x: f64,
+        world_y: f64,
+    },
+    /// Series point drag completed. Emitted on Up.
+    SeriesDragEnd {
+        series_index: usize,
+        point_data: Box<dyn std::any::Any>,
+        world_x: f64,
+        world_y: f64,
+    },
+}
+
+/// Active series drag tracking.
+struct SeriesDragState {
+    series_index: usize,
+    _initial_hit_x: f32,
+    _initial_hit_y: f32,
 }
 
 /// RFC-HAL-296: Coordinate-authority rendering surface.
@@ -171,6 +193,8 @@ pub struct Plot {
     primary_down_shift: bool,
     /// True once pointer has moved > 5px from primary_down_pos.
     drag_threshold_exceeded: bool,
+    /// Active series drag state.
+    series_drag: Option<SeriesDragState>,
 
     // GPU resources (set via with_gpu_resources)
     gpu: Option<GpuResources>,
@@ -224,6 +248,7 @@ impl Plot {
             primary_down_pos: None,
             primary_down_shift: false,
             drag_threshold_exceeded: false,
+            series_drag: None,
             crosshair_pos: None,
             box_selection: None,
             crosshair_pipeline: None,
@@ -1286,8 +1311,40 @@ impl Widget for Plot {
                                     if self.primary_down_shift {
                                         self.box_selection = Some((ax, ay, lx, ly));
                                     } else {
-                                        self.is_dragging = true;
-                                        self.drag_prev_pos = Some((ax, ay));
+                                        // Check if down is on a selected Draggable point
+                                        let mut started_series_drag = false;
+                                        if !self.object_selection.is_empty() {
+                                            let w = self.layout_rect.width;
+                                            let h = self.layout_rect.height;
+                                            if w > 0.0 && h > 0.0 {
+                                                let transform = Transform::from_view_state(
+                                                    &self.view_state, w, h,
+                                                );
+                                                let sel = &self.object_selection[0];
+                                                let idx = sel.series_index;
+                                                if idx < self.series.len()
+                                                    && self.series[idx].interaction()
+                                                        == series::SeriesInteraction::Draggable
+                                                {
+                                                    if self.series[idx]
+                                                        .hit_test(ax, ay, &transform)
+                                                        .is_some()
+                                                    {
+                                                        self.series_drag =
+                                                            Some(SeriesDragState {
+                                                                series_index: idx,
+                                                                _initial_hit_x: ax,
+                                                                _initial_hit_y: ay,
+                                                            });
+                                                        started_series_drag = true;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if !started_series_drag {
+                                            self.is_dragging = true;
+                                            self.drag_prev_pos = Some((ax, ay));
+                                        }
                                     }
                                 }
                             }
@@ -1295,6 +1352,34 @@ impl Widget for Plot {
                             if self.drag_threshold_exceeded {
                                 if self.primary_down_shift {
                                     self.box_selection = Some((ax, ay, lx, ly));
+                                } else if let Some(ref drag) = self.series_drag {
+                                    // Series drag: emit world coordinates
+                                    let w = self.layout_rect.width;
+                                    let h = self.layout_rect.height;
+                                    if w > 0.0 && h > 0.0 {
+                                        let transform = Transform::from_view_state(
+                                            &self.view_state, w, h,
+                                        );
+                                        let world_x = transform.px_to_x(lx);
+                                        let world_y = transform.px_to_y(ly);
+                                        let idx = drag.series_index;
+                                        if let Some(point_data) = self.series[idx]
+                                            .hit_test(
+                                                drag._initial_hit_x,
+                                                drag._initial_hit_y,
+                                                &transform,
+                                            )
+                                        {
+                                            self.pending_events.push(
+                                                PlotSelectionEvent::SeriesDrag {
+                                                    series_index: idx,
+                                                    point_data,
+                                                    world_x,
+                                                    world_y,
+                                                },
+                                            );
+                                        }
+                                    }
                                 } else if self.is_dragging {
                                     if let Some((prev_x, _)) = self.drag_prev_pos {
                                         let w = self.layout_rect.width;
@@ -1373,6 +1458,43 @@ impl Widget for Plot {
                                             }
                                         }
                                         self.box_selection = None;
+                                    } else if let Some(drag) =
+                                        self.series_drag.take()
+                                    {
+                                        // Series drag completed
+                                        let w = self.layout_rect.width;
+                                        let h = self.layout_rect.height;
+                                        if w > 0.0 && h > 0.0 {
+                                            let transform =
+                                                Transform::from_view_state(
+                                                    &self.view_state,
+                                                    w,
+                                                    h,
+                                                );
+                                            let world_x =
+                                                transform.px_to_x(lx);
+                                            let world_y =
+                                                transform.px_to_y(ly);
+                                            if let Some(point_data) =
+                                                self.series
+                                                    [drag.series_index]
+                                                    .hit_test(
+                                                        drag._initial_hit_x,
+                                                        drag._initial_hit_y,
+                                                        &transform,
+                                                    )
+                                            {
+                                                self.pending_events.push(
+                                                    PlotSelectionEvent::SeriesDragEnd {
+                                                        series_index: drag
+                                                            .series_index,
+                                                        point_data,
+                                                        world_x,
+                                                        world_y,
+                                                    },
+                                                );
+                                            }
+                                        }
                                     } else {
                                         // Pan completed
                                         self.is_dragging = false;
