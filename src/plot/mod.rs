@@ -89,6 +89,16 @@ pub struct Plot {
     drag_prev_pos: Option<(f32, f32)>,
     layout_rect: RectF,
 
+    // Box zoom (right-click drag)
+    box_zoom_active: bool,
+    box_zoom_start: Option<(f32, f32)>,
+
+    // Double-click detection
+    last_click_time: Option<std::time::Instant>,
+
+    // Initial X span for double-click reset
+    initial_x_span: f64,
+
     // GPU resources (set via with_gpu_resources)
     gpu: Option<GpuResources>,
 
@@ -130,6 +140,10 @@ impl Plot {
             is_dragging: false,
             drag_prev_pos: None,
             layout_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
+            box_zoom_active: false,
+            box_zoom_start: None,
+            last_click_time: None,
+            initial_x_span: 0.0,
             crosshair_pos: None,
             box_selection: None,
             crosshair_pipeline: None,
@@ -159,6 +173,7 @@ impl Plot {
 
     /// Set the initial view state (coordinate ranges).
     pub fn with_view_state(mut self, view_state: ViewState) -> Self {
+        self.initial_x_span = view_state.x_span();
         self.view_state = view_state;
         self
     }
@@ -852,18 +867,48 @@ impl Widget for Plot {
 
                 match pe.kind {
                     PointerEventKind::Down => {
-                        if pe.button != Some(PointerButton::Primary) {
+                        if !inside {
                             return false;
                         }
-                        if inside {
-                            self.is_dragging = true;
-                            self.drag_prev_pos = Some((lx, ly));
-                            self.in_capture = true;
-                            cx.capture_pointer(PointerButton::Primary);
-                            cx.request_focus();
-                            true
-                        } else {
-                            false
+
+                        match pe.button {
+                            Some(PointerButton::Primary) => {
+                                // Double-click detection (300ms)
+                                let now = std::time::Instant::now();
+                                let is_double = self
+                                    .last_click_time
+                                    .map(|t| now.duration_since(t).as_millis() < 300)
+                                    .unwrap_or(false);
+
+                                if is_double {
+                                    // Reset to LATEST candles (tail of dataset)
+                                    if let Some(x_max) = self.data_bounds.x_max {
+                                        let span = self.initial_x_span;
+                                        self.view_state.x_min = x_max - span;
+                                        self.view_state.x_max = x_max;
+                                        self.auto_scale_y(0.05);
+                                        self.push_to_authorities();
+                                    }
+                                    self.last_click_time = None;
+                                } else {
+                                    self.last_click_time = Some(now);
+                                    self.is_dragging = true;
+                                    self.drag_prev_pos = Some((lx, ly));
+                                    self.in_capture = true;
+                                    cx.capture_pointer(PointerButton::Primary);
+                                    cx.request_focus();
+                                }
+                                true
+                            }
+                            Some(PointerButton::Secondary) => {
+                                // Start box zoom — capture to receive
+                                // Move/Up events during right-drag
+                                self.box_zoom_active = true;
+                                self.box_zoom_start = Some((lx, ly));
+                                cx.capture_pointer(PointerButton::Secondary);
+                                true
+                            }
+                            _ => false,
                         }
                     }
 
@@ -871,6 +916,15 @@ impl Widget for Plot {
                         // Update crosshair
                         if inside {
                             self.crosshair_pos = Some((lx, ly));
+                        } else if !self.is_dragging && !self.box_zoom_active {
+                            self.crosshair_pos = None;
+                        }
+
+                        // Update box selection visual
+                        if self.box_zoom_active {
+                            if let Some((sx, sy)) = self.box_zoom_start {
+                                self.box_selection = Some((sx, sy, lx, ly));
+                            }
                         }
 
                         if self.is_dragging {
@@ -887,7 +941,6 @@ impl Widget for Plot {
                                         self.view_state.pan(world_dx, 0.0);
                                         self.constrain_to_bounds();
 
-                                        // Auto-scale Y only if X viewport changed
                                         if self.view_state.x_min != prev_x_min {
                                             self.auto_scale_y(0.05);
                                         }
@@ -898,6 +951,8 @@ impl Widget for Plot {
                             }
                             self.drag_prev_pos = Some((lx, ly));
                             true
+                        } else if self.box_zoom_active {
+                            true
                         } else if inside {
                             self.update_probe(lx, ly);
                             true
@@ -906,19 +961,53 @@ impl Widget for Plot {
                         }
                     }
 
-                    PointerEventKind::Up => {
-                        if pe.button != Some(PointerButton::Primary) {
-                            return false;
+                    PointerEventKind::Up => match pe.button {
+                        Some(PointerButton::Primary) => {
+                            if self.is_dragging {
+                                self.is_dragging = false;
+                                self.drag_prev_pos = None;
+                                self.in_capture = false;
+                                cx.release_pointer();
+                                true
+                            } else {
+                                false
+                            }
                         }
-                        if self.is_dragging {
-                            self.is_dragging = false;
-                            self.drag_prev_pos = None;
-                            self.in_capture = false;
-                            true
-                        } else {
-                            false
+                        Some(PointerButton::Secondary) => {
+                            if self.box_zoom_active {
+                                if let Some((sx, sy)) = self.box_zoom_start {
+                                    let bw = (lx - sx).abs();
+                                    let bh = (ly - sy).abs();
+
+                                    if bw >= 10.0 && bh >= 10.0 {
+                                        let tw = self.layout_rect.width;
+                                        let th = self.layout_rect.height;
+                                        let transform =
+                                            Transform::from_view_state(&self.view_state, tw, th);
+                                        let x1 = transform.px_to_x(sx.min(lx));
+                                        let x2 = transform.px_to_x(sx.max(lx));
+                                        let y_top = transform.px_to_y(sy.min(ly));
+                                        let y_bot = transform.px_to_y(sy.max(ly));
+
+                                        self.view_state.x_min = x1;
+                                        self.view_state.x_max = x2;
+                                        self.view_state.y_min = y_bot;
+                                        self.view_state.y_max = y_top;
+                                        self.constrain_to_bounds();
+                                        self.push_to_authorities();
+                                    }
+                                }
+                                self.box_zoom_active = false;
+                                self.box_zoom_start = None;
+                                self.box_selection = None;
+                                cx.release_pointer();
+                                true
+                            } else {
+                                false
+                            }
                         }
-                    }
+                        _ => false,
+                    },
 
                     PointerEventKind::Scroll {
                         delta_x: _,
@@ -963,6 +1052,7 @@ impl Widget for Plot {
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
+        self.crosshair_pos = None;
         if let Some(ref probe) = self.probe {
             if let Ok(mut p) = probe.lock() {
                 p.clear();
