@@ -93,9 +93,6 @@ pub struct Plot {
     box_zoom_active: bool,
     box_zoom_start: Option<(f32, f32)>,
 
-    // Double-click detection
-    last_click_time: Option<std::time::Instant>,
-
     // Initial X span for double-click reset
     initial_x_span: f64,
 
@@ -142,7 +139,6 @@ impl Plot {
             layout_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
             box_zoom_active: false,
             box_zoom_start: None,
-            last_click_time: None,
             initial_x_span: 0.0,
             crosshair_pos: None,
             box_selection: None,
@@ -873,31 +869,12 @@ impl Widget for Plot {
 
                         match pe.button {
                             Some(PointerButton::Primary) => {
-                                // Double-click detection (300ms)
-                                let now = std::time::Instant::now();
-                                let is_double = self
-                                    .last_click_time
-                                    .map(|t| now.duration_since(t).as_millis() < 300)
-                                    .unwrap_or(false);
-
-                                if is_double {
-                                    // Reset to LATEST candles (tail of dataset)
-                                    if let Some(x_max) = self.data_bounds.x_max {
-                                        let span = self.initial_x_span;
-                                        self.view_state.x_min = x_max - span;
-                                        self.view_state.x_max = x_max;
-                                        self.auto_scale_y(0.05);
-                                        self.push_to_authorities();
-                                    }
-                                    self.last_click_time = None;
-                                } else {
-                                    self.last_click_time = Some(now);
-                                    self.is_dragging = true;
-                                    self.drag_prev_pos = Some((lx, ly));
-                                    self.in_capture = true;
-                                    cx.capture_pointer(PointerButton::Primary);
-                                    cx.request_focus();
-                                }
+                                // Start drag (double-click handled by DoubleClick event)
+                                self.is_dragging = true;
+                                self.drag_prev_pos = Some((lx, ly));
+                                self.in_capture = true;
+                                cx.capture_pointer(PointerButton::Primary);
+                                cx.request_focus();
                                 true
                             }
                             Some(PointerButton::Secondary) => {
@@ -1032,6 +1009,23 @@ impl Widget for Plot {
                         self.constrain_to_bounds();
                         self.auto_scale_y(0.05);
                         self.push_to_authorities();
+                        true
+                    }
+
+                    PointerEventKind::DoubleClick => {
+                        if !inside {
+                            return false;
+                        }
+
+                        // Reset to LATEST candles (tail of dataset)
+                        if let Some(x_max) = self.data_bounds.x_max {
+                            let span = self.initial_x_span;
+                            self.view_state.x_min = x_max - span;
+                            self.view_state.x_max = x_max;
+                            self.auto_scale_y(0.05);
+                            self.constrain_to_bounds();
+                            self.push_to_authorities();
+                        }
                         true
                     }
 

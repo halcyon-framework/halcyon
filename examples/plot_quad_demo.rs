@@ -77,7 +77,7 @@ fn generate_candles(count: usize, base_price: f64, seed_offset: usize) -> Vec<Re
 /// Compute ViewState showing first 1000 candles (or all if fewer).
 fn view_state_from_candles(candles: &[RenderCandle]) -> ViewState {
     let x_min = candles.first().map(|c| c.x_open).unwrap_or(0.0);
-    let initial_count = candles.len().min(1000);
+    let initial_count = candles.len().min(200);
     let x_max = if initial_count > 0 {
         candles[initial_count - 1].x_close
     } else {
