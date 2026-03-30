@@ -119,7 +119,12 @@ impl BarSeries {
         intervals[intervals.len() / 2] * self.style.width_fraction as f64
     }
 
-    fn build_vertices(&self, transform: &Transform, viewport_height: f32) -> Vec<Vertex> {
+    fn build_vertices(
+        &self,
+        transform: &Transform,
+        viewport_width: f32,
+        viewport_height: f32,
+    ) -> Vec<Vertex> {
         if self.points.is_empty() {
             return Vec::new();
         }
@@ -141,7 +146,37 @@ impl BarSeries {
             1.0
         };
 
-        let mut verts = Vec::with_capacity(self.points.len() * 6);
+        let mut verts = Vec::with_capacity(self.points.len() * 6 + 6);
+
+        // Dark scrim behind viewport-relative bars
+        if let Some(frac) = viewport_mode {
+            let scrim_top = viewport_height * (1.0 - frac);
+            let scrim_color = [0.0_f32, 0.0, 0.0, 0.65];
+            verts.push(Vertex {
+                position: [0.0, scrim_top],
+                color: scrim_color,
+            });
+            verts.push(Vertex {
+                position: [viewport_width, scrim_top],
+                color: scrim_color,
+            });
+            verts.push(Vertex {
+                position: [0.0, viewport_height],
+                color: scrim_color,
+            });
+            verts.push(Vertex {
+                position: [0.0, viewport_height],
+                color: scrim_color,
+            });
+            verts.push(Vertex {
+                position: [viewport_width, scrim_top],
+                color: scrim_color,
+            });
+            verts.push(Vertex {
+                position: [viewport_width, viewport_height],
+                color: scrim_color,
+            });
+        }
 
         for p in &self.points {
             if p.x + half_w < transform.x_min || p.x - half_w > transform.x_max {
@@ -302,7 +337,7 @@ impl Series for BarSeries {
             queue.write_buffer(buf, 0, bytemuck::cast_slice(&[uniforms]));
         }
 
-        let verts = self.build_vertices(transform, viewport.height as f32);
+        let verts = self.build_vertices(transform, viewport.width as f32, viewport.height as f32);
         self.vertex_count = verts.len() as u32;
 
         if verts.is_empty() {

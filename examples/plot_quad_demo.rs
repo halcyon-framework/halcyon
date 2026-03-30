@@ -146,9 +146,9 @@ impl PlotQuadScreen {
                 let vol = (c.body_top - c.body_bottom).abs().max(0.001);
                 let mid_x = (c.x_open + c.x_close) / 2.0;
                 let bar_color = if c.is_up {
-                    [0.0, 0.6, 0.0, 0.3]
+                    [0.0, 0.6, 0.0, 0.4]
                 } else {
-                    [0.6, 0.0, 0.0, 0.3]
+                    [0.6, 0.0, 0.0, 0.4]
                 };
                 halcyon::plot::BarPoint {
                     x: mid_x,
@@ -160,12 +160,12 @@ impl PlotQuadScreen {
 
         let mut vol_bars = halcyon::plot::BarSeries::new()
             .with_style(halcyon::plot::BarStyle {
-                color: [0.3, 0.5, 1.0, 0.3],
+                color: [0.3, 0.5, 1.0, 0.4],
                 width_fraction: 0.8,
                 baseline: 0.0,
                 viewport_fraction: Some(0.15),
             })
-            .with_z_order(0)
+            .with_z_order(50)
             .with_auto_scale_y(false);
         vol_bars.set_points(volume_bars);
 
