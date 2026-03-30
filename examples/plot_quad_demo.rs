@@ -3,7 +3,7 @@
 // Proves Plot works inside the App/Screen framework.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::plot::{AxisAuthority, CandleSeries, Plot, Probe, RenderCandle, ViewState};
 use halcyon::prelude::*;
@@ -18,9 +18,13 @@ fn main() {
 
     println!("=== Plot Quad Demo ===");
     println!("4 synchronized charts in a 2x2 grid (500K candles each)");
-    println!("Pan/zoom/crosshair synced across all charts");
-    println!("Drag split handles to resize panels");
-    println!("Escape to exit");
+    println!("Pan: click-drag");
+    println!("Zoom: scroll wheel");
+    println!("Box zoom: right-click drag");
+    println!("Double-click: reset view");
+    println!("Range select: Shift+drag");
+    println!("Click on candle: select (logged to console)");
+    println!("Escape: clear selection");
     println!("=======================\n");
 
     let app = App::new(AppConfig::new("Plot Quad Demo").with_size(1280.0, 800.0));
@@ -159,6 +163,7 @@ impl PlotQuadScreen {
                 color: [0.3, 0.5, 1.0, 0.3],
                 width_fraction: 0.8,
                 baseline: 0.0,
+                viewport_fraction: Some(0.15),
             })
             .with_z_order(0)
             .with_auto_scale_y(false);
@@ -217,6 +222,28 @@ impl PlotQuadScreen {
             line.set_points(points);
             plot = plot.add_series(Box::new(line));
         }
+
+        let label_config = halcyon::plot::LabelConfig {
+            font_size: 11.0,
+            y_tick_count: 5,
+            x_tick_count: 6,
+            y_formatter: None,
+            x_formatter: Some(std::sync::Arc::new(|val: f64| {
+                let total_mins = (val / 60.0) as i64;
+                let days = total_mins / 1440;
+                let hours = (total_mins % 1440) / 60;
+                let mins = total_mins % 60;
+                if days > 0 {
+                    format!("{}d {}h", days, hours)
+                } else if hours > 0 {
+                    format!("{}h {:02}m", hours, mins)
+                } else {
+                    format!("{}m", mins)
+                }
+            })),
+            ..halcyon::plot::LabelConfig::default()
+        };
+        plot = plot.with_label_config(Some(label_config));
 
         tree.add_child(parent, Box::new(plot), None, slot)
     }
@@ -292,13 +319,7 @@ impl Screen for PlotQuadScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        if let FusedInputEvent::KeyDown { key_code, .. } = event {
-            if matches!(key_code, KeyCode::Escape) {
-                cx.request_exit();
-                return true;
-            }
-        }
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         false
     }
 

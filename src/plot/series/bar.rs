@@ -29,6 +29,11 @@ pub struct BarStyle {
     pub width_fraction: f32,
     /// Y value where bars start. Default 0.0 (bars grow upward from zero).
     pub baseline: f64,
+    /// If set, bars ignore the chart's Y axis and instead normalize
+    /// to occupy this fraction of the viewport height, anchored to
+    /// the bottom. E.g. 0.2 = bars fill the bottom 20% of the chart.
+    /// None = use world Y coordinates (default).
+    pub viewport_fraction: Option<f32>,
 }
 
 impl Default for BarStyle {
@@ -37,6 +42,7 @@ impl Default for BarStyle {
             color: [0.3, 0.5, 1.0, 0.7],
             width_fraction: 0.8,
             baseline: 0.0,
+            viewport_fraction: None,
         }
     }
 }
@@ -113,13 +119,27 @@ impl BarSeries {
         intervals[intervals.len() / 2] * self.style.width_fraction as f64
     }
 
-    fn build_vertices(&self, transform: &Transform) -> Vec<Vertex> {
+    fn build_vertices(&self, transform: &Transform, viewport_height: f32) -> Vec<Vertex> {
         if self.points.is_empty() {
             return Vec::new();
         }
 
         let half_w = self.bar_world_width() * 0.5;
-        let baseline_px = transform.y_to_px(self.style.baseline);
+        let viewport_mode = self.style.viewport_fraction;
+
+        // For viewport-relative mode: find max visible |y - baseline|
+        let max_visible_value = if viewport_mode.is_some() {
+            self.points
+                .iter()
+                .filter(|p| {
+                    p.x + half_w >= transform.x_min && p.x - half_w <= transform.x_max
+                })
+                .map(|p| (p.y - self.style.baseline).abs())
+                .fold(0.0_f64, f64::max)
+                .max(1e-15)
+        } else {
+            1.0
+        };
 
         let mut verts = Vec::with_capacity(self.points.len() * 6);
 
@@ -130,11 +150,19 @@ impl BarSeries {
 
             let x1 = transform.x_to_px(p.x - half_w);
             let x2 = transform.x_to_px(p.x + half_w);
-            let y_val = transform.y_to_px(p.y);
-            let y_base = baseline_px;
 
-            let top = y_val.min(y_base);
-            let bot = y_val.max(y_base);
+            let (top, bot) = if let Some(frac) = viewport_mode {
+                let normalized =
+                    ((p.y - self.style.baseline) / max_visible_value) as f32;
+                let bar_height = normalized.abs() * frac * viewport_height;
+                let bottom = viewport_height;
+                let top_y = bottom - bar_height;
+                (top_y, bottom)
+            } else {
+                let y_val = transform.y_to_px(p.y);
+                let y_base = transform.y_to_px(self.style.baseline);
+                (y_val.min(y_base), y_val.max(y_base))
+            };
 
             if (bot - top) < 0.5 {
                 continue;
@@ -274,7 +302,7 @@ impl Series for BarSeries {
             queue.write_buffer(buf, 0, bytemuck::cast_slice(&[uniforms]));
         }
 
-        let verts = self.build_vertices(transform);
+        let verts = self.build_vertices(transform, viewport.height as f32);
         self.vertex_count = verts.len() as u32;
 
         if verts.is_empty() {
