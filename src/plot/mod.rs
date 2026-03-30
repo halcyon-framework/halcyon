@@ -49,6 +49,39 @@ pub struct DataBounds {
     pub y_max: Option<f64>,
 }
 
+/// Configuration for axis label rendering.
+#[derive(Clone)]
+pub struct LabelConfig {
+    /// Font size for labels (logical pixels). Default 11.0.
+    pub font_size: f32,
+    /// Target tick count for Y axis. Default 4.
+    pub y_tick_count: usize,
+    /// Target tick count for X axis. Default 6.
+    pub x_tick_count: usize,
+    /// Custom formatter for Y axis values. None = default format_value.
+    pub y_formatter: Option<Arc<dyn Fn(f64) -> String + Send + Sync>>,
+    /// Custom formatter for X axis values. None = default format_value.
+    pub x_formatter: Option<Arc<dyn Fn(f64) -> String + Send + Sync>>,
+    /// Label text color.
+    pub color: crate::core::paint::Color,
+    /// Label background color.
+    pub bg_color: crate::core::paint::Color,
+}
+
+impl Default for LabelConfig {
+    fn default() -> Self {
+        Self {
+            font_size: 11.0,
+            y_tick_count: 4,
+            x_tick_count: 6,
+            y_formatter: None,
+            x_formatter: None,
+            color: crate::core::paint::Color::from_linear(0.8, 0.8, 0.8, 0.9),
+            bg_color: crate::core::paint::Color::from_linear(0.1, 0.1, 0.1, 0.7),
+        }
+    }
+}
+
 /// RFC-HAL-296: Coordinate-authority rendering surface.
 ///
 /// A Plot owns a 2D coordinate system, renders data series to an offscreen
@@ -115,8 +148,8 @@ pub struct Plot {
     texture_height: u32,
     gpu_initialized: bool,
 
-    // Axis labels
-    show_labels: bool,
+    /// Axis label configuration. None = labels disabled.
+    label_config: Option<LabelConfig>,
 }
 
 impl Plot {
@@ -156,7 +189,7 @@ impl Plot {
             texture_width: 0,
             texture_height: 0,
             gpu_initialized: false,
-            show_labels: true,
+            label_config: Some(LabelConfig::default()),
         }
     }
 
@@ -254,9 +287,15 @@ impl Plot {
         self.box_selection = sel;
     }
 
-    /// Enable or disable axis labels.
-    pub fn with_labels(mut self, show: bool) -> Self {
-        self.show_labels = show;
+    /// Set axis label configuration. None disables labels entirely.
+    pub fn with_label_config(mut self, config: Option<LabelConfig>) -> Self {
+        self.label_config = config;
+        self
+    }
+
+    /// Disable axis labels.
+    pub fn without_labels(mut self) -> Self {
+        self.label_config = None;
         self
     }
 
@@ -939,31 +978,47 @@ impl Plot {
         use crate::core::paint::LAYER_CONTENT;
         use crate::plot::grid::{calculate_ticks, format_value};
 
-        let font_size = 11.0_f32;
-        let label_color = crate::core::paint::Color::from_linear(0.8, 0.8, 0.8, 0.9);
-        let bg_color = crate::core::paint::Color::from_linear(0.1, 0.1, 0.1, 0.7);
+        let config = match &self.label_config {
+            Some(c) => c,
+            None => return,
+        };
+
+        let font_size = config.font_size;
+        let label_color = config.color;
+        let bg_color = config.bg_color;
         let padding = 4.0_f32;
         let bg_layer: u32 = LAYER_CONTENT + 1;
 
-        // Logical-space transform for label positioning
         let transform =
             Transform::from_view_state(&self.view_state, rect.width, rect.height);
 
         // Y-axis labels (right edge)
-        let y_ticks = calculate_ticks(self.view_state.y_min, self.view_state.y_max, 4);
+        let y_ticks = calculate_ticks(
+            self.view_state.y_min,
+            self.view_state.y_max,
+            config.y_tick_count,
+        );
         for &tick in &y_ticks {
             let py = transform.y_to_px(tick);
-            if py < 0.0 || py > rect.height {
-                continue;
-            }
 
-            let text = format_value(tick);
+            let text = match &config.y_formatter {
+                Some(f) => f(tick),
+                None => format_value(tick),
+            };
             let (text_w, _) = cx.text_engine.measure(&text, font_size);
             let metrics = cx.text_engine.metrics(&text, font_size);
             let text_h = metrics.line_height;
 
+            // Vertically centered on tick, clamped to rect bounds
+            let label_y = (rect.y + py - text_h * 0.5)
+                .max(rect.y)
+                .min(rect.y + rect.height - text_h);
+
+            if label_y < rect.y || label_y + text_h > rect.y + rect.height {
+                continue;
+            }
+
             let label_x = rect.x + rect.width - text_w - padding;
-            let label_y = rect.y + py - text_h * 0.5;
 
             cx.scene.push_rect(
                 RectF::new(
@@ -983,19 +1038,31 @@ impl Plot {
         }
 
         // X-axis labels (bottom edge)
-        let x_ticks = calculate_ticks(self.view_state.x_min, self.view_state.x_max, 6);
+        let x_ticks = calculate_ticks(
+            self.view_state.x_min,
+            self.view_state.x_max,
+            config.x_tick_count,
+        );
         for &tick in &x_ticks {
             let px = transform.x_to_px(tick);
-            if px < 0.0 || px > rect.width {
-                continue;
-            }
 
-            let text = format_value(tick);
+            let text = match &config.x_formatter {
+                Some(f) => f(tick),
+                None => format_value(tick),
+            };
             let (text_w, _) = cx.text_engine.measure(&text, font_size);
             let metrics = cx.text_engine.metrics(&text, font_size);
             let text_h = metrics.line_height;
 
-            let label_x = rect.x + px - text_w * 0.5;
+            // Centered on tick, clamped to rect bounds
+            let label_x = (rect.x + px - text_w * 0.5)
+                .max(rect.x)
+                .min(rect.x + rect.width - text_w);
+
+            if label_x < rect.x || label_x + text_w > rect.x + rect.width {
+                continue;
+            }
+
             let label_y = rect.y + rect.height - text_h - padding;
 
             cx.scene.push_rect(
@@ -1076,7 +1143,7 @@ impl Widget for Plot {
             );
         }
 
-        if self.show_labels && rect.width > 0.0 && rect.height > 0.0 {
+        if self.label_config.is_some() && rect.width > 0.0 && rect.height > 0.0 {
             self.paint_axis_labels(cx, rect);
         }
     }
