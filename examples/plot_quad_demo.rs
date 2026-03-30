@@ -144,8 +144,13 @@ impl PlotQuadScreen {
             .iter()
             .enumerate()
             .map(|(i, c)| {
-                let idx = i + seed_offset;
-                let rand_vol = ((idx * 48271 + 12345) % 2147483648) as f64 / 2147483648.0;
+                let idx = (i + seed_offset) as u64;
+                // Splitmix64 hash for uniform distribution
+                let mut z = idx.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0x6A09E667F3BCC908);
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+                z = z ^ (z >> 31);
+                let rand_vol = (z % 1000000) as f64 / 1000000.0;
                 let vol = 0.1 + rand_vol * 0.9;
                 let mid_x = (c.x_open + c.x_close) / 2.0;
                 let bar_color = if c.is_up {
