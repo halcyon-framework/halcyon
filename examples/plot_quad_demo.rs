@@ -139,29 +139,66 @@ impl PlotQuadScreen {
         let mut candle_series = CandleSeries::new();
         candle_series.set_candles(candles.clone());
 
-        // Volume bars — independent random volume (not derived from body size)
+        // Volume bars — ratio-gradient encoding
+        // Height = total volume. Color = buy/sell composition.
+        // Green (100% buy) → Grey (50/50) → Red (100% sell)
         let volume_bars: Vec<halcyon::plot::BarPoint> = candles
             .iter()
             .enumerate()
             .map(|(i, c)| {
                 let idx = (i + seed_offset) as u64;
-                // Splitmix64 hash for uniform distribution
-                let mut z = idx.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0x6A09E667F3BCC908);
-                z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
-                z = z ^ (z >> 31);
-                let rand_vol = (z % 1000000) as f64 / 1000000.0;
+
+                // Two independent PRNGs: one for total volume, one for buy ratio
+                let mut z1 = idx.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0x6A09E667F3BCC908);
+                z1 = (z1 ^ (z1 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                z1 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB);
+                z1 = z1 ^ (z1 >> 31);
+
+                let mut z2 = idx.wrapping_mul(0x517CC1B727220A95).wrapping_add(0x9E3779B97F4A7C15);
+                z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94D049BB133111EB);
+                z2 = z2 ^ (z2 >> 31);
+
+                let rand_vol = (z1 % 1000000) as f64 / 1000000.0;
+                let rand_ratio = (z2 % 1000000) as f64 / 1000000.0;
+
+                // Total volume: [0.1, 1.0]
                 let vol = 0.1 + rand_vol * 0.9;
-                let mid_x = (c.x_open + c.x_close) / 2.0;
-                let bar_color = if c.is_up {
-                    [0.0, 0.6, 0.0, 0.4]
+
+                // Buy ratio: bias slightly toward candle direction for realism
+                // Up candle → ratio biased toward 0.6–0.9
+                // Down candle → ratio biased toward 0.1–0.4
+                let buy_ratio = if c.is_up {
+                    0.4 + rand_ratio * 0.5  // [0.4, 0.9]
                 } else {
-                    [0.6, 0.0, 0.0, 0.4]
+                    0.1 + rand_ratio * 0.5  // [0.1, 0.6]
                 };
+
+                // Map buy_ratio [0, 1] to color gradient:
+                // 0.0 = pure red, 0.5 = grey, 1.0 = pure green
+                let (r, g, b) = if buy_ratio >= 0.5 {
+                    // Green side: grey → green
+                    let t = (buy_ratio - 0.5) * 2.0; // [0, 1]
+                    (
+                        0.4 * (1.0 - t),        // red fades out
+                        0.3 + 0.5 * t,           // green increases
+                        0.4 * (1.0 - t) * 0.3,   // blue fades
+                    )
+                } else {
+                    // Red side: red → grey
+                    let t = buy_ratio * 2.0; // [0, 1] where 0=pure red, 1=grey
+                    (
+                        0.7 - 0.3 * t,           // red decreases
+                        0.1 + 0.2 * t,           // green increases slightly
+                        0.1 * t * 0.3,           // blue fades in slightly
+                    )
+                };
+
+                let mid_x = (c.x_open + c.x_close) / 2.0;
                 halcyon::plot::BarPoint {
                     x: mid_x,
                     y: vol,
-                    color: Some(bar_color),
+                    color: Some([r as f32, g as f32, b as f32, 0.6]),
                 }
             })
             .collect();
