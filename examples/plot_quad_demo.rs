@@ -1,0 +1,234 @@
+// RFC-HAL-296: Plot Quad Demo
+// 4 independent Plot widgets in a 2×2 SplitPane grid.
+// Proves Plot works inside the App/Screen framework.
+
+use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::event::{FusedInputEvent, KeyCode};
+use halcyon::core::widget::Widget;
+use halcyon::plot::{CandleSeries, Plot, RenderCandle, ViewState};
+use halcyon::prelude::*;
+use halcyon::replace_widget;
+use halcyon::widgets::split_pane::SplitPane;
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .init();
+
+    println!("=== Plot Quad Demo ===");
+    println!("4 independent charts in a 2x2 grid (500K candles each)");
+    println!("Each chart: drag to pan, scroll to zoom");
+    println!("Drag split handles to resize panels");
+    println!("Escape to exit");
+    println!("=======================\n");
+
+    let app = App::new(AppConfig::new("Plot Quad Demo").with_size(1280.0, 800.0));
+    app.run(PlotQuadScreen::new());
+}
+
+/// Generate mock candles with a configurable seed offset for variety.
+fn generate_candles(count: usize, base_price: f64, seed_offset: usize) -> Vec<RenderCandle> {
+    let mut candles = Vec::with_capacity(count);
+    let mut price = base_price;
+    let interval = 60.0;
+
+    for i in 0..count {
+        let idx = i + seed_offset;
+        let x_open = i as f64 * interval;
+        let x_close = x_open + interval;
+
+        let rand1 = ((idx * 1103515245 + 12345) % 2147483648) as f64 / 2147483648.0;
+        let rand2 = ((idx * 134775813 + 1) % 2147483648) as f64 / 2147483648.0;
+        let rand3 = ((idx * 1664525 + 1013904223) % 2147483648) as f64 / 2147483648.0;
+        let rand4 = ((idx * 22695477 + 1) % 2147483648) as f64 / 2147483648.0;
+
+        let volatility = 0.005 + rand4 * 0.015;
+        let open = price;
+        let close = price * (1.0 + (rand1 - 0.5) * volatility);
+        let body_top = open.max(close);
+        let body_bottom = open.min(close);
+
+        let (high, low) = if rand2 > 0.4 {
+            let body_size = (body_top - body_bottom).abs().max(price * 0.0001);
+            (
+                body_top + body_size * rand3 * 3.0,
+                body_bottom - body_size * rand4 * 3.0,
+            )
+        } else {
+            (body_top, body_bottom)
+        };
+
+        candles.push(RenderCandle {
+            x_open,
+            x_close,
+            high,
+            low,
+            body_top,
+            body_bottom,
+            is_up: close >= open,
+        });
+
+        price = close;
+    }
+
+    candles
+}
+
+/// Compute ViewState showing first 1000 candles (or all if fewer).
+fn view_state_from_candles(candles: &[RenderCandle]) -> ViewState {
+    let x_min = candles.first().map(|c| c.x_open).unwrap_or(0.0);
+    let initial_count = candles.len().min(1000);
+    let x_max = if initial_count > 0 {
+        candles[initial_count - 1].x_close
+    } else {
+        1.0
+    };
+
+    // Price range from visible candles only
+    let y_min = candles
+        .iter()
+        .take(initial_count)
+        .map(|c| c.low)
+        .fold(f64::INFINITY, f64::min);
+    let y_max = candles
+        .iter()
+        .take(initial_count)
+        .map(|c| c.high)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let y_pad = (y_max - y_min) * 0.05;
+    ViewState::new(x_min, x_max, y_min - y_pad, y_max + y_pad)
+}
+
+struct PlotQuadScreen {
+    needs_rebuild: bool,
+    placeholder: Label,
+}
+
+impl PlotQuadScreen {
+    fn new() -> Self {
+        Self {
+            needs_rebuild: true,
+            placeholder: Label::new(""),
+        }
+    }
+
+    /// Build one Plot widget with mock data and add it to the tree.
+    fn build_chart(
+        tree: &mut halcyon::core::widget_tree::WidgetTree,
+        parent: halcyon::core::widget_tree::NodeId,
+        gpu: halcyon::renderer::wgpu_renderer::GpuResources,
+        candle_count: usize,
+        base_price: f64,
+        seed_offset: usize,
+        slot: i16,
+    ) -> halcyon::core::widget_tree::NodeId {
+        let candles = generate_candles(candle_count, base_price, seed_offset);
+        let view_state = view_state_from_candles(&candles);
+
+        // Data bounds for pan constraint
+        let data_x_min = candles.first().map(|c| c.x_open).unwrap_or(0.0);
+        let data_x_max = candles.last().map(|c| c.x_close).unwrap_or(1.0);
+
+        let mut series = CandleSeries::new();
+        series.set_candles(candles);
+
+        let plot = Plot::new()
+            .with_gpu_resources(gpu)
+            .with_view_state(view_state)
+            .with_data_bounds(halcyon::plot::DataBounds {
+                x_min: Some(data_x_min),
+                x_max: Some(data_x_max),
+                y_min: None,
+                y_max: None,
+            })
+            .add_series(Box::new(series));
+
+        tree.add_child(parent, Box::new(plot), None, slot)
+    }
+}
+
+impl Screen for PlotQuadScreen {
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        // Layout:
+        //   ┌──────────────┬──────────────┐
+        //   │   Chart 1    │   Chart 2    │
+        //   │  (100 base)  │  (50 base)   │
+        //   ├──────────────┼──────────────┤
+        //   │   Chart 3    │   Chart 4    │
+        //   │  (200 base)  │  (75 base)   │
+        //   └──────────────┴──────────────┘
+
+        let gpu = cx
+            .app
+            .gpu_resources()
+            .expect("GpuResources not available")
+            .clone();
+
+        // Outer vertical split (placeholder NodeIds)
+        let outer = cx.mount_child(Box::new(
+            SplitPane::vertical(NodeId(0), NodeId(0)).initial_ratio(0.5),
+        ));
+        let tree = &mut cx.tree;
+
+        // Top row: horizontal split
+        let top_row = tree.add_child(
+            outer,
+            Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.5)),
+            None,
+            0,
+        );
+
+        // Bottom row: horizontal split
+        let bottom_row = tree.add_child(
+            outer,
+            Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).initial_ratio(0.5)),
+            None,
+            1,
+        );
+
+        // Build 4 charts with different data
+        let chart1 = Self::build_chart(tree, top_row, gpu.clone(), 500_000, 100.0, 0, 0);
+        let chart2 = Self::build_chart(tree, top_row, gpu.clone(), 500_000, 50.0, 10000, 1);
+        let chart3 = Self::build_chart(tree, bottom_row, gpu.clone(), 500_000, 200.0, 20000, 0);
+        let chart4 = Self::build_chart(tree, bottom_row, gpu, 500_000, 75.0, 30000, 1);
+
+        // Replace SplitPanes with correct child NodeIds
+        replace_widget!(
+            tree,
+            top_row,
+            SplitPane::horizontal(chart1, chart2).initial_ratio(0.5)
+        );
+        replace_widget!(
+            tree,
+            bottom_row,
+            SplitPane::horizontal(chart3, chart4).initial_ratio(0.5)
+        );
+        replace_widget!(
+            tree,
+            outer,
+            SplitPane::vertical(top_row, bottom_row).initial_ratio(0.5)
+        );
+
+        &mut self.placeholder
+    }
+
+    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+        if let FusedInputEvent::KeyDown { key_code, .. } = event {
+            if matches!(key_code, KeyCode::Escape) {
+                cx.request_exit();
+                return true;
+            }
+        }
+        false
+    }
+
+    fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
+
+    fn mark_rebuild(&mut self) {
+        self.needs_rebuild = true;
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        std::mem::take(&mut self.needs_rebuild)
+    }
+}

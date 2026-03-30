@@ -868,22 +868,32 @@ impl Widget for Plot {
                     }
 
                     PointerEventKind::Move => {
+                        // Update crosshair
+                        if inside {
+                            self.crosshair_pos = Some((lx, ly));
+                        }
+
                         if self.is_dragging {
-                            if let Some((prev_x, prev_y)) = self.drag_prev_pos {
+                            if let Some((prev_x, _prev_y)) = self.drag_prev_pos {
                                 let w = self.layout_rect.width;
-                                let h = self.layout_rect.height;
-                                if w > 0.0 && h > 0.0 {
+                                if w > 0.0 {
                                     let dx = lx - prev_x;
-                                    let dy = ly - prev_y;
 
-                                    let world_dx =
-                                        -(dx as f64 / w as f64) * self.view_state.x_span();
-                                    let world_dy =
-                                        (dy as f64 / h as f64) * self.view_state.y_span();
+                                    if dx.abs() > 0.0 {
+                                        let prev_x_min = self.view_state.x_min;
 
-                                    self.view_state.pan(world_dx, world_dy);
-                                    self.constrain_to_bounds();
-                                    self.push_to_authorities();
+                                        let world_dx =
+                                            -(dx as f64 / w as f64) * self.view_state.x_span();
+                                        self.view_state.pan(world_dx, 0.0);
+                                        self.constrain_to_bounds();
+
+                                        // Auto-scale Y only if X viewport changed
+                                        if self.view_state.x_min != prev_x_min {
+                                            self.auto_scale_y(0.05);
+                                        }
+
+                                        self.push_to_authorities();
+                                    }
                                 }
                             }
                             self.drag_prev_pos = Some((lx, ly));
@@ -931,6 +941,7 @@ impl Widget for Plot {
                         let factor = if delta_y > 0.0 { 1.2 } else { 0.8 };
                         self.view_state.zoom(factor, center_x, center_y);
                         self.constrain_to_bounds();
+                        self.auto_scale_y(0.05);
                         self.push_to_authorities();
                         true
                     }
