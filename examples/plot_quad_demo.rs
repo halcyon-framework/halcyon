@@ -149,12 +149,16 @@ impl PlotQuadScreen {
                 let idx = (i + seed_offset) as u64;
 
                 // Two independent PRNGs: one for total volume, one for buy ratio
-                let mut z1 = idx.wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0x6A09E667F3BCC908);
+                let mut z1 = idx
+                    .wrapping_mul(0x9E3779B97F4A7C15)
+                    .wrapping_add(0x6A09E667F3BCC908);
                 z1 = (z1 ^ (z1 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
                 z1 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB);
                 z1 = z1 ^ (z1 >> 31);
 
-                let mut z2 = idx.wrapping_mul(0x517CC1B727220A95).wrapping_add(0x9E3779B97F4A7C15);
+                let mut z2 = idx
+                    .wrapping_mul(0x517CC1B727220A95)
+                    .wrapping_add(0x9E3779B97F4A7C15);
                 z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
                 z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94D049BB133111EB);
                 z2 = z2 ^ (z2 >> 31);
@@ -169,9 +173,9 @@ impl PlotQuadScreen {
                 // Up candle → ratio biased toward 0.6–0.9
                 // Down candle → ratio biased toward 0.1–0.4
                 let buy_ratio = if c.is_up {
-                    0.4 + rand_ratio * 0.5  // [0.4, 0.9]
+                    0.4 + rand_ratio * 0.5 // [0.4, 0.9]
                 } else {
-                    0.1 + rand_ratio * 0.5  // [0.1, 0.6]
+                    0.1 + rand_ratio * 0.5 // [0.1, 0.6]
                 };
 
                 // Map buy_ratio [0, 1] to color gradient:
@@ -180,17 +184,17 @@ impl PlotQuadScreen {
                     // Green side: grey → green
                     let t = (buy_ratio - 0.5) * 2.0; // [0, 1]
                     (
-                        0.4 * (1.0 - t),        // red fades out
-                        0.3 + 0.5 * t,           // green increases
-                        0.4 * (1.0 - t) * 0.3,   // blue fades
+                        0.4 * (1.0 - t),       // red fades out
+                        0.3 + 0.5 * t,         // green increases
+                        0.4 * (1.0 - t) * 0.3, // blue fades
                     )
                 } else {
                     // Red side: red → grey
                     let t = buy_ratio * 2.0; // [0, 1] where 0=pure red, 1=grey
                     (
-                        0.7 - 0.3 * t,           // red decreases
-                        0.1 + 0.2 * t,           // green increases slightly
-                        0.1 * t * 0.3,           // blue fades in slightly
+                        0.7 - 0.3 * t, // red decreases
+                        0.1 + 0.2 * t, // green increases slightly
+                        0.1 * t * 0.3, // blue fades in slightly
                     )
                 };
 
@@ -230,15 +234,15 @@ impl PlotQuadScreen {
 
         // Fibonacci EMAs: 5, 8, 13, 21, 34, 55, 89, 144, 233
         let ema_configs: &[(usize, [f32; 4])] = &[
-            (5, [1.0, 0.3, 0.3, 0.8]),    // red
-            (8, [1.0, 0.5, 0.2, 0.8]),    // orange
-            (13, [1.0, 0.8, 0.0, 0.8]),   // amber
-            (21, [1.0, 1.0, 0.0, 0.8]),   // yellow
-            (34, [0.5, 1.0, 0.2, 0.8]),   // lime
-            (55, [0.0, 1.0, 0.4, 0.8]),   // green
-            (89, [0.0, 0.8, 1.0, 0.8]),   // cyan
-            (144, [0.3, 0.5, 1.0, 0.8]),  // blue
-            (233, [0.7, 0.3, 1.0, 0.8]),  // purple
+            (5, [1.0, 0.3, 0.3, 0.8]),   // red
+            (8, [1.0, 0.5, 0.2, 0.8]),   // orange
+            (13, [1.0, 0.8, 0.0, 0.8]),  // amber
+            (21, [1.0, 1.0, 0.0, 0.8]),  // yellow
+            (34, [0.5, 1.0, 0.2, 0.8]),  // lime
+            (55, [0.0, 1.0, 0.4, 0.8]),  // green
+            (89, [0.0, 0.8, 1.0, 0.8]),  // cyan
+            (144, [0.3, 0.5, 1.0, 0.8]), // blue
+            (233, [0.7, 0.3, 1.0, 0.8]), // purple
         ];
 
         for (z_offset, &(period, color)) in ema_configs.iter().enumerate() {
@@ -259,10 +263,7 @@ impl PlotQuadScreen {
             }
 
             let mut line = halcyon::plot::LineSeries::new()
-                .with_style(halcyon::plot::LineStyle {
-                    color,
-                    width: 1.5,
-                })
+                .with_style(halcyon::plot::LineStyle { color, width: 1.5 })
                 .with_z_order(10 + z_offset as u32);
             line.set_points(points);
             plot = plot.add_series(Box::new(line));
@@ -339,10 +340,50 @@ impl Screen for PlotQuadScreen {
         let shared_probe = Arc::new(Mutex::new(Probe::new()));
 
         // Build 4 charts with different data, shared X axis
-        let chart1 = Self::build_chart(tree, top_row, gpu.clone(), 500_000, 100.0, 0, 0, shared_x.clone(), shared_probe.clone());
-        let chart2 = Self::build_chart(tree, top_row, gpu.clone(), 500_000, 50.0, 10000, 1, shared_x.clone(), shared_probe.clone());
-        let chart3 = Self::build_chart(tree, bottom_row, gpu.clone(), 500_000, 200.0, 20000, 0, shared_x.clone(), shared_probe.clone());
-        let chart4 = Self::build_chart(tree, bottom_row, gpu, 500_000, 75.0, 30000, 1, shared_x, shared_probe);
+        let chart1 = Self::build_chart(
+            tree,
+            top_row,
+            gpu.clone(),
+            500_000,
+            100.0,
+            0,
+            0,
+            shared_x.clone(),
+            shared_probe.clone(),
+        );
+        let chart2 = Self::build_chart(
+            tree,
+            top_row,
+            gpu.clone(),
+            500_000,
+            50.0,
+            10000,
+            1,
+            shared_x.clone(),
+            shared_probe.clone(),
+        );
+        let chart3 = Self::build_chart(
+            tree,
+            bottom_row,
+            gpu.clone(),
+            500_000,
+            200.0,
+            20000,
+            0,
+            shared_x.clone(),
+            shared_probe.clone(),
+        );
+        let chart4 = Self::build_chart(
+            tree,
+            bottom_row,
+            gpu,
+            500_000,
+            75.0,
+            30000,
+            1,
+            shared_x,
+            shared_probe,
+        );
 
         // Replace SplitPanes with correct child NodeIds
         replace_widget!(

@@ -5,7 +5,7 @@
 // Shares Vertex, Uniforms, and OVERLAY_SHADER with CandleSeries.
 
 use super::{PhysicalRect, Series};
-use crate::plot::series::candle::{Uniforms, Vertex, OVERLAY_SHADER};
+use crate::plot::series::candle::{OVERLAY_SHADER, Uniforms, Vertex};
 use crate::plot::transform::Transform;
 
 /// A single data point for LineSeries.
@@ -191,12 +191,7 @@ impl LineSeries {
 }
 
 impl Series for LineSeries {
-    fn init(
-        &mut self,
-        device: &wgpu::Device,
-        _queue: &wgpu::Queue,
-        format: wgpu::TextureFormat,
-    ) {
+    fn init(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) {
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("LineSeries Uniform Buffer"),
             size: std::mem::size_of::<Uniforms>() as u64,
@@ -204,20 +199,19 @@ impl Series for LineSeries {
             mapped_at_creation: false,
         });
 
-        let bind_group_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("LineSeries Bind Group Layout"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            });
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("LineSeries Bind Group Layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
 
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("LineSeries Bind Group"),
@@ -324,9 +318,11 @@ impl Series for LineSeries {
             return;
         }
 
-        if let (Some(pipeline), Some(bind_group), Some(buf)) =
-            (&self.pipeline, &self.uniform_bind_group, &self.vertex_buffer)
-        {
+        if let (Some(pipeline), Some(bind_group), Some(buf)) = (
+            &self.pipeline,
+            &self.uniform_bind_group,
+            &self.vertex_buffer,
+        ) {
             render_pass.set_pipeline(pipeline);
             render_pass.set_bind_group(0, bind_group, &[]);
             render_pass.set_vertex_buffer(0, buf.slice(..));
@@ -338,12 +334,7 @@ impl Series for LineSeries {
         self.z
     }
 
-    fn hit_test(
-        &self,
-        x: f32,
-        y: f32,
-        transform: &Transform,
-    ) -> Option<Box<dyn std::any::Any>> {
+    fn hit_test(&self, x: f32, y: f32, transform: &Transform) -> Option<Box<dyn std::any::Any>> {
         if self.points.len() < 2 {
             return None;
         }
@@ -369,6 +360,18 @@ impl Series for LineSeries {
         }
     }
 
+    fn selection_rect(&self, hit: &dyn std::any::Any, transform: &Transform) -> Option<[f32; 4]> {
+        let idx = hit.downcast_ref::<usize>()?;
+        let p = self.points.get(*idx)?;
+
+        let px = transform.x_to_px(p.x);
+        let py = transform.y_to_px(p.y);
+
+        // Small rect around the point (8px radius)
+        let r = 8.0_f32;
+        Some([px - r, py - r, px + r, py + r])
+    }
+
     fn data_y_range(&self, x_min: f64, x_max: f64) -> Option<(f64, f64)> {
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
@@ -382,11 +385,7 @@ impl Series for LineSeries {
             }
         }
 
-        if found {
-            Some((lo, hi))
-        } else {
-            None
-        }
+        if found { Some((lo, hi)) } else { None }
     }
 
     fn contributes_to_y_autoscale(&self) -> bool {

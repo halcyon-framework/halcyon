@@ -20,9 +20,9 @@ pub use axis_authority::AxisAuthority;
 pub use probe::Probe;
 pub use series::Series;
 pub use series::SeriesInteraction;
-pub use series::bar::{BarSeries, BarPoint, BarStyle};
+pub use series::bar::{BarPoint, BarSeries, BarStyle};
 pub use series::candle::{CandleSeries, RenderCandle};
-pub use series::line::{LineSeries, LinePoint, LineStyle};
+pub use series::line::{LinePoint, LineSeries, LineStyle};
 pub use transform::Transform;
 pub use view_state::ViewState;
 
@@ -474,39 +474,41 @@ impl Plot {
         }
 
         // Crosshair overlay pipeline
-        let crosshair_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Plot Crosshair Shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                crate::plot::series::candle::OVERLAY_SHADER.into(),
-            ),
-        });
+        let crosshair_shader = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Plot Crosshair Shader"),
+                source: wgpu::ShaderSource::Wgsl(
+                    crate::plot::series::candle::OVERLAY_SHADER.into(),
+                ),
+            });
 
         use wgpu::util::DeviceExt;
 
         let ch_uniform_data = [width as f32, height as f32];
-        let ch_uniform_buffer =
-            gpu.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Plot Crosshair Uniforms"),
-                    contents: bytemuck::cast_slice(&ch_uniform_data),
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                });
+        let ch_uniform_buffer = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Plot Crosshair Uniforms"),
+                contents: bytemuck::cast_slice(&ch_uniform_data),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
 
-        let ch_bgl =
-            gpu.device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some("Plot Crosshair BGL"),
-                    entries: &[wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    }],
-                });
+        let ch_bgl = gpu
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Plot Crosshair BGL"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
 
         let ch_bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Plot Crosshair BG"),
@@ -527,37 +529,37 @@ impl Plot {
 
         use crate::plot::series::candle::Vertex as OverlayVertex;
 
-        let ch_pipeline =
-            gpu.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("Plot Crosshair Pipeline"),
-                    layout: Some(&ch_pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &crosshair_shader,
-                        entry_point: Some("vs_main"),
-                        buffers: &[OverlayVertex::desc()],
-                        compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &crosshair_shader,
-                        entry_point: Some("fs_main"),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: gpu.format,
-                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                        compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    }),
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleList,
-                        cull_mode: None,
-                        ..Default::default()
-                    },
-                    depth_stencil: None,
-                    multisample: wgpu::MultisampleState::default(),
-                    multiview: None,
-                    cache: None,
-                });
+        let ch_pipeline = gpu
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Plot Crosshair Pipeline"),
+                layout: Some(&ch_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &crosshair_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[OverlayVertex::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &crosshair_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: gpu.format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
 
         self.crosshair_pipeline = Some(ch_pipeline);
         self.crosshair_uniform_buffer = Some(ch_uniform_buffer);
@@ -633,40 +635,75 @@ impl Plot {
                 let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
                 let cx = cx * sf;
                 let cy = cy * sf;
-            if self.crosshair_pipeline.is_some() {
-                use crate::plot::series::candle::Vertex as OV;
-                let w = self.texture_width as f32;
-                let h = self.texture_height as f32;
-                let lw = 1.0_f32;
-                let color = [0.8_f32, 0.8, 0.8, 0.7];
+                if self.crosshair_pipeline.is_some() {
+                    use crate::plot::series::candle::Vertex as OV;
+                    let w = self.texture_width as f32;
+                    let h = self.texture_height as f32;
+                    let lw = 1.0_f32;
+                    let color = [0.8_f32, 0.8, 0.8, 0.7];
 
-                let verts = [
-                    // Horizontal line
-                    OV { position: [0.0, cy - lw * 0.5], color },
-                    OV { position: [w, cy - lw * 0.5], color },
-                    OV { position: [0.0, cy + lw * 0.5], color },
-                    OV { position: [0.0, cy + lw * 0.5], color },
-                    OV { position: [w, cy - lw * 0.5], color },
-                    OV { position: [w, cy + lw * 0.5], color },
-                    // Vertical line
-                    OV { position: [cx - lw * 0.5, 0.0], color },
-                    OV { position: [cx + lw * 0.5, 0.0], color },
-                    OV { position: [cx - lw * 0.5, h], color },
-                    OV { position: [cx - lw * 0.5, h], color },
-                    OV { position: [cx + lw * 0.5, 0.0], color },
-                    OV { position: [cx + lw * 0.5, h], color },
-                ];
+                    let verts = [
+                        // Horizontal line
+                        OV {
+                            position: [0.0, cy - lw * 0.5],
+                            color,
+                        },
+                        OV {
+                            position: [w, cy - lw * 0.5],
+                            color,
+                        },
+                        OV {
+                            position: [0.0, cy + lw * 0.5],
+                            color,
+                        },
+                        OV {
+                            position: [0.0, cy + lw * 0.5],
+                            color,
+                        },
+                        OV {
+                            position: [w, cy - lw * 0.5],
+                            color,
+                        },
+                        OV {
+                            position: [w, cy + lw * 0.5],
+                            color,
+                        },
+                        // Vertical line
+                        OV {
+                            position: [cx - lw * 0.5, 0.0],
+                            color,
+                        },
+                        OV {
+                            position: [cx + lw * 0.5, 0.0],
+                            color,
+                        },
+                        OV {
+                            position: [cx - lw * 0.5, h],
+                            color,
+                        },
+                        OV {
+                            position: [cx - lw * 0.5, h],
+                            color,
+                        },
+                        OV {
+                            position: [cx + lw * 0.5, 0.0],
+                            color,
+                        },
+                        OV {
+                            position: [cx + lw * 0.5, h],
+                            color,
+                        },
+                    ];
 
-                let ch_data = bytemuck::cast_slice(&verts);
-                let needed = ch_data.len() as u64;
-                match &self.crosshair_buffer {
-                    Some(buf) if buf.size() >= needed => {
-                        gpu.queue.write_buffer(buf, 0, ch_data);
-                    }
-                    _ => {
-                        use wgpu::util::DeviceExt;
-                        self.crosshair_buffer =
-                            Some(gpu.device.create_buffer_init(
+                    let ch_data = bytemuck::cast_slice(&verts);
+                    let needed = ch_data.len() as u64;
+                    match &self.crosshair_buffer {
+                        Some(buf) if buf.size() >= needed => {
+                            gpu.queue.write_buffer(buf, 0, ch_data);
+                        }
+                        _ => {
+                            use wgpu::util::DeviceExt;
+                            self.crosshair_buffer = Some(gpu.device.create_buffer_init(
                                 &wgpu::util::BufferInitDescriptor {
                                     label: Some("Plot Crosshair Buffer"),
                                     contents: ch_data,
@@ -674,19 +711,19 @@ impl Plot {
                                         | wgpu::BufferUsages::COPY_DST,
                                 },
                             ));
+                        }
                     }
-                }
 
-                // Update crosshair uniforms
-                if let Some(ref buf) = self.crosshair_uniform_buffer {
-                    let data = [w, h];
-                    gpu.queue.write_buffer(buf, 0, bytemuck::cast_slice(&data));
-                }
+                    // Update crosshair uniforms
+                    if let Some(ref buf) = self.crosshair_uniform_buffer {
+                        let data = [w, h];
+                        gpu.queue.write_buffer(buf, 0, bytemuck::cast_slice(&data));
+                    }
 
-                12u32
-            } else {
-                0
-            }
+                    12u32
+                } else {
+                    0
+                }
             } else {
                 0
             }
@@ -712,24 +749,41 @@ impl Plot {
                             let color = [0.5_f32, 0.5, 0.5, 0.5];
 
                             let verts = [
-                                OV { position: [px - lw * 0.5, 0.0], color },
-                                OV { position: [px + lw * 0.5, 0.0], color },
-                                OV { position: [px - lw * 0.5, h], color },
-                                OV { position: [px - lw * 0.5, h], color },
-                                OV { position: [px + lw * 0.5, 0.0], color },
-                                OV { position: [px + lw * 0.5, h], color },
+                                OV {
+                                    position: [px - lw * 0.5, 0.0],
+                                    color,
+                                },
+                                OV {
+                                    position: [px + lw * 0.5, 0.0],
+                                    color,
+                                },
+                                OV {
+                                    position: [px - lw * 0.5, h],
+                                    color,
+                                },
+                                OV {
+                                    position: [px - lw * 0.5, h],
+                                    color,
+                                },
+                                OV {
+                                    position: [px + lw * 0.5, 0.0],
+                                    color,
+                                },
+                                OV {
+                                    position: [px + lw * 0.5, h],
+                                    color,
+                                },
                             ];
 
                             let data = bytemuck::cast_slice(&verts);
                             use wgpu::util::DeviceExt;
                             Some((
-                                gpu.device.create_buffer_init(
-                                    &wgpu::util::BufferInitDescriptor {
+                                gpu.device
+                                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                                         label: Some("Plot Synced Crosshair"),
                                         contents: data,
                                         usage: wgpu::BufferUsages::VERTEX,
-                                    },
-                                ),
+                                    }),
                                 6u32,
                             ))
                         } else {
@@ -750,11 +804,11 @@ impl Plot {
 
         // Build box selection vertices (4 edges × 6 vertices = 24)
         let box_vertex_count = if let Some((bx1, by1, bx2, by2)) = self.box_selection {
-                let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
-                let bx1 = bx1 * sf;
-                let by1 = by1 * sf;
-                let bx2 = bx2 * sf;
-                let by2 = by2 * sf;
+            let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
+            let bx1 = bx1 * sf;
+            let by1 = by1 * sf;
+            let bx2 = bx2 * sf;
+            let by2 = by2 * sf;
             if self.crosshair_pipeline.is_some() {
                 use crate::plot::series::candle::Vertex as OV;
                 let lw = 2.0_f32;
@@ -767,33 +821,105 @@ impl Plot {
 
                 let mut verts = Vec::with_capacity(24);
                 // Top edge (horizontal)
-                verts.push(OV { position: [left, top - lw * 0.5], color });
-                verts.push(OV { position: [right, top - lw * 0.5], color });
-                verts.push(OV { position: [left, top + lw * 0.5], color });
-                verts.push(OV { position: [left, top + lw * 0.5], color });
-                verts.push(OV { position: [right, top - lw * 0.5], color });
-                verts.push(OV { position: [right, top + lw * 0.5], color });
+                verts.push(OV {
+                    position: [left, top - lw * 0.5],
+                    color,
+                });
+                verts.push(OV {
+                    position: [right, top - lw * 0.5],
+                    color,
+                });
+                verts.push(OV {
+                    position: [left, top + lw * 0.5],
+                    color,
+                });
+                verts.push(OV {
+                    position: [left, top + lw * 0.5],
+                    color,
+                });
+                verts.push(OV {
+                    position: [right, top - lw * 0.5],
+                    color,
+                });
+                verts.push(OV {
+                    position: [right, top + lw * 0.5],
+                    color,
+                });
                 // Bottom edge (horizontal)
-                verts.push(OV { position: [left, bottom - lw * 0.5], color });
-                verts.push(OV { position: [right, bottom - lw * 0.5], color });
-                verts.push(OV { position: [left, bottom + lw * 0.5], color });
-                verts.push(OV { position: [left, bottom + lw * 0.5], color });
-                verts.push(OV { position: [right, bottom - lw * 0.5], color });
-                verts.push(OV { position: [right, bottom + lw * 0.5], color });
+                verts.push(OV {
+                    position: [left, bottom - lw * 0.5],
+                    color,
+                });
+                verts.push(OV {
+                    position: [right, bottom - lw * 0.5],
+                    color,
+                });
+                verts.push(OV {
+                    position: [left, bottom + lw * 0.5],
+                    color,
+                });
+                verts.push(OV {
+                    position: [left, bottom + lw * 0.5],
+                    color,
+                });
+                verts.push(OV {
+                    position: [right, bottom - lw * 0.5],
+                    color,
+                });
+                verts.push(OV {
+                    position: [right, bottom + lw * 0.5],
+                    color,
+                });
                 // Left edge (vertical)
-                verts.push(OV { position: [left - lw * 0.5, top], color });
-                verts.push(OV { position: [left + lw * 0.5, top], color });
-                verts.push(OV { position: [left - lw * 0.5, bottom], color });
-                verts.push(OV { position: [left - lw * 0.5, bottom], color });
-                verts.push(OV { position: [left + lw * 0.5, top], color });
-                verts.push(OV { position: [left + lw * 0.5, bottom], color });
+                verts.push(OV {
+                    position: [left - lw * 0.5, top],
+                    color,
+                });
+                verts.push(OV {
+                    position: [left + lw * 0.5, top],
+                    color,
+                });
+                verts.push(OV {
+                    position: [left - lw * 0.5, bottom],
+                    color,
+                });
+                verts.push(OV {
+                    position: [left - lw * 0.5, bottom],
+                    color,
+                });
+                verts.push(OV {
+                    position: [left + lw * 0.5, top],
+                    color,
+                });
+                verts.push(OV {
+                    position: [left + lw * 0.5, bottom],
+                    color,
+                });
                 // Right edge (vertical)
-                verts.push(OV { position: [right - lw * 0.5, top], color });
-                verts.push(OV { position: [right + lw * 0.5, top], color });
-                verts.push(OV { position: [right - lw * 0.5, bottom], color });
-                verts.push(OV { position: [right - lw * 0.5, bottom], color });
-                verts.push(OV { position: [right + lw * 0.5, top], color });
-                verts.push(OV { position: [right + lw * 0.5, bottom], color });
+                verts.push(OV {
+                    position: [right - lw * 0.5, top],
+                    color,
+                });
+                verts.push(OV {
+                    position: [right + lw * 0.5, top],
+                    color,
+                });
+                verts.push(OV {
+                    position: [right - lw * 0.5, bottom],
+                    color,
+                });
+                verts.push(OV {
+                    position: [right - lw * 0.5, bottom],
+                    color,
+                });
+                verts.push(OV {
+                    position: [right + lw * 0.5, top],
+                    color,
+                });
+                verts.push(OV {
+                    position: [right + lw * 0.5, bottom],
+                    color,
+                });
 
                 // Reuse crosshair buffer logic — append after crosshair data
                 // For simplicity, use a separate buffer path via the crosshair buffer
@@ -829,11 +955,13 @@ impl Plot {
                 // This is getting complex. Simplest: create the buffer fresh each frame
                 // (box selection is transient, not worth optimizing).
                 use wgpu::util::DeviceExt;
-                let box_buf = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Plot Box Selection Buffer"),
-                    contents: ch_data,
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
+                let box_buf = gpu
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Plot Box Selection Buffer"),
+                        contents: ch_data,
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
                 // Store temporarily — we can't store on self because of borrow issues.
                 // Instead, return the buffer from this block.
                 // Actually... let's just store it and draw it.
@@ -848,6 +976,256 @@ impl Plot {
             None
         };
 
+        // Build selection highlight overlay vertices
+        let selection_highlight =
+            if !self.object_selection.is_empty() && self.crosshair_pipeline.is_some() {
+                use crate::plot::series::candle::Vertex as OV;
+
+                let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
+                let w = self.texture_width as f32;
+                let h = self.texture_height as f32;
+                let phys_transform = Transform::from_view_state(&self.view_state, w, h);
+
+                let mut verts: Vec<OV> = Vec::new();
+
+                for sel in &self.object_selection {
+                    if sel.series_index >= self.series.len() {
+                        continue;
+                    }
+                    if let Some(rect) = self.series[sel.series_index]
+                        .selection_rect(sel.hit.as_ref(), &phys_transform)
+                    {
+                        let (x1, y1, x2, y2) = (rect[0], rect[1], rect[2], rect[3]);
+
+                        // Outer glow: 4px wide, dim amber, low alpha
+                        let glow_w = 4.0_f32;
+                        let glow_color = [1.0_f32, 0.85, 0.3, 0.15];
+                        // Top
+                        verts.push(OV {
+                            position: [x1 - glow_w, y1 - glow_w],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x2 + glow_w, y1 - glow_w],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x1 - glow_w, y1],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x1 - glow_w, y1],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x2 + glow_w, y1 - glow_w],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x2 + glow_w, y1],
+                            color: glow_color,
+                        });
+                        // Bottom
+                        verts.push(OV {
+                            position: [x1 - glow_w, y2],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x2 + glow_w, y2],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x1 - glow_w, y2 + glow_w],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x1 - glow_w, y2 + glow_w],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x2 + glow_w, y2],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x2 + glow_w, y2 + glow_w],
+                            color: glow_color,
+                        });
+                        // Left
+                        verts.push(OV {
+                            position: [x1 - glow_w, y1],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x1, y1],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x1 - glow_w, y2],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x1 - glow_w, y2],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x1, y1],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x1, y2],
+                            color: glow_color,
+                        });
+                        // Right
+                        verts.push(OV {
+                            position: [x2, y1],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x2 + glow_w, y1],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x2, y2],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x2, y2],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x2 + glow_w, y1],
+                            color: glow_color,
+                        });
+                        verts.push(OV {
+                            position: [x2 + glow_w, y2],
+                            color: glow_color,
+                        });
+
+                        // Inner border: 1.5px wide, brighter amber
+                        let bw = 1.5_f32;
+                        let border_color = [1.0_f32, 0.85, 0.3, 0.6];
+                        // Top
+                        verts.push(OV {
+                            position: [x1, y1],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x2, y1],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x1, y1 + bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x1, y1 + bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x2, y1],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x2, y1 + bw],
+                            color: border_color,
+                        });
+                        // Bottom
+                        verts.push(OV {
+                            position: [x1, y2 - bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x2, y2 - bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x1, y2],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x1, y2],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x2, y2 - bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x2, y2],
+                            color: border_color,
+                        });
+                        // Left
+                        verts.push(OV {
+                            position: [x1, y1 + bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x1 + bw, y1 + bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x1, y2 - bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x1, y2 - bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x1 + bw, y1 + bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x1 + bw, y2 - bw],
+                            color: border_color,
+                        });
+                        // Right
+                        verts.push(OV {
+                            position: [x2 - bw, y1 + bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x2, y1 + bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x2 - bw, y2 - bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x2 - bw, y2 - bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x2, y1 + bw],
+                            color: border_color,
+                        });
+                        verts.push(OV {
+                            position: [x2, y2 - bw],
+                            color: border_color,
+                        });
+                    }
+                }
+
+                if !verts.is_empty() {
+                    let data = bytemuck::cast_slice(&verts);
+                    use wgpu::util::DeviceExt;
+                    Some((
+                        gpu.device
+                            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                                label: Some("Plot Selection Highlight"),
+                                contents: data,
+                                usage: wgpu::BufferUsages::VERTEX,
+                            }),
+                        verts.len() as u32,
+                    ))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
         // Build grid line vertices
         let grid_buffer = {
             let grid_verts = grid::build_grid_vertices(
@@ -861,11 +1239,12 @@ impl Plot {
                 let data = bytemuck::cast_slice(&grid_verts);
                 use wgpu::util::DeviceExt;
                 Some((
-                    gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Plot Grid Buffer"),
-                        contents: data,
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
+                    gpu.device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Plot Grid Buffer"),
+                            contents: data,
+                            usage: wgpu::BufferUsages::VERTEX,
+                        }),
                     grid_verts.len() as u32,
                 ))
             } else {
@@ -916,6 +1295,18 @@ impl Plot {
 
             for &idx in &order {
                 self.series[idx].render(&mut pass, viewport);
+            }
+
+            // Draw selection highlight
+            if let Some((ref sel_buf, sel_count)) = selection_highlight {
+                if let (Some(pipeline), Some(bind_group)) =
+                    (&self.crosshair_pipeline, &self.crosshair_bind_group)
+                {
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, bind_group, &[]);
+                    pass.set_vertex_buffer(0, sel_buf.slice(..));
+                    pass.draw(0..sel_count, 0..1);
+                }
             }
 
             // Render crosshair on top of series
@@ -1083,8 +1474,7 @@ impl Plot {
         let padding = 4.0_f32;
         let bg_layer: u32 = LAYER_CONTENT + 1;
 
-        let transform =
-            Transform::from_view_state(&self.view_state, rect.width, rect.height);
+        let transform = Transform::from_view_state(&self.view_state, rect.width, rect.height);
 
         // Y-axis labels (right edge)
         let y_ticks = calculate_ticks(
@@ -1115,12 +1505,7 @@ impl Plot {
             let label_x = rect.x + rect.width - text_w - padding;
 
             cx.scene.push_rect(
-                RectF::new(
-                    label_x - padding * 0.5,
-                    label_y,
-                    text_w + padding,
-                    text_h,
-                ),
+                RectF::new(label_x - padding * 0.5, label_y, text_w + padding, text_h),
                 bg_color,
                 bg_layer,
                 None,
@@ -1160,12 +1545,7 @@ impl Plot {
             let label_y = rect.y + rect.height - text_h - padding;
 
             cx.scene.push_rect(
-                RectF::new(
-                    label_x - padding * 0.5,
-                    label_y,
-                    text_w + padding,
-                    text_h,
-                ),
+                RectF::new(label_x - padding * 0.5, label_y, text_w + padding, text_h),
                 bg_color,
                 bg_layer,
                 None,
@@ -1304,8 +1684,7 @@ impl Widget for Plot {
                         // Primary drag: click-vs-drag disambiguation
                         if let Some((ax, ay)) = self.primary_down_pos {
                             if !self.drag_threshold_exceeded {
-                                let dist =
-                                    ((lx - ax).powi(2) + (ly - ay).powi(2)).sqrt();
+                                let dist = ((lx - ax).powi(2) + (ly - ay).powi(2)).sqrt();
                                 if dist >= 5.0 {
                                     self.drag_threshold_exceeded = true;
                                     if self.primary_down_shift {
@@ -1318,7 +1697,9 @@ impl Widget for Plot {
                                             let h = self.layout_rect.height;
                                             if w > 0.0 && h > 0.0 {
                                                 let transform = Transform::from_view_state(
-                                                    &self.view_state, w, h,
+                                                    &self.view_state,
+                                                    w,
+                                                    h,
                                                 );
                                                 let sel = &self.object_selection[0];
                                                 let idx = sel.series_index;
@@ -1330,12 +1711,11 @@ impl Widget for Plot {
                                                         .hit_test(ax, ay, &transform)
                                                         .is_some()
                                                     {
-                                                        self.series_drag =
-                                                            Some(SeriesDragState {
-                                                                series_index: idx,
-                                                                _initial_hit_x: ax,
-                                                                _initial_hit_y: ay,
-                                                            });
+                                                        self.series_drag = Some(SeriesDragState {
+                                                            series_index: idx,
+                                                            _initial_hit_x: ax,
+                                                            _initial_hit_y: ay,
+                                                        });
                                                         started_series_drag = true;
                                                     }
                                                 }
@@ -1357,19 +1737,16 @@ impl Widget for Plot {
                                     let w = self.layout_rect.width;
                                     let h = self.layout_rect.height;
                                     if w > 0.0 && h > 0.0 {
-                                        let transform = Transform::from_view_state(
-                                            &self.view_state, w, h,
-                                        );
+                                        let transform =
+                                            Transform::from_view_state(&self.view_state, w, h);
                                         let world_x = transform.px_to_x(lx);
                                         let world_y = transform.px_to_y(ly);
                                         let idx = drag.series_index;
-                                        if let Some(point_data) = self.series[idx]
-                                            .hit_test(
-                                                drag._initial_hit_x,
-                                                drag._initial_hit_y,
-                                                &transform,
-                                            )
-                                        {
+                                        if let Some(point_data) = self.series[idx].hit_test(
+                                            drag._initial_hit_x,
+                                            drag._initial_hit_y,
+                                            &transform,
+                                        ) {
                                             self.pending_events.push(
                                                 PlotSelectionEvent::SeriesDrag {
                                                     series_index: idx,
@@ -1386,16 +1763,12 @@ impl Widget for Plot {
                                         if w > 0.0 {
                                             let dx = lx - prev_x;
                                             if dx.abs() > 0.0 {
-                                                let prev_x_min =
-                                                    self.view_state.x_min;
-                                                let world_dx = -(dx as f64
-                                                    / w as f64)
+                                                let prev_x_min = self.view_state.x_min;
+                                                let world_dx = -(dx as f64 / w as f64)
                                                     * self.view_state.x_span();
                                                 self.view_state.pan(world_dx, 0.0);
                                                 self.constrain_to_bounds();
-                                                if self.view_state.x_min
-                                                    != prev_x_min
-                                                {
+                                                if self.view_state.x_min != prev_x_min {
                                                     self.auto_scale_y(0.05);
                                                 }
                                                 self.push_to_authorities();
@@ -1423,28 +1796,21 @@ impl Widget for Plot {
                                 if self.drag_threshold_exceeded {
                                     if self.primary_down_shift {
                                         // Shift+drag completed: emit range selection
-                                        if let Some((bx1, by1, bx2, by2)) =
-                                            self.box_selection
-                                        {
+                                        if let Some((bx1, by1, bx2, by2)) = self.box_selection {
                                             let bw = (bx2 - bx1).abs();
                                             let bh = (by2 - by1).abs();
                                             if bw >= 5.0 && bh >= 5.0 {
                                                 let w = self.layout_rect.width;
                                                 let h = self.layout_rect.height;
-                                                let transform =
-                                                    Transform::from_view_state(
-                                                        &self.view_state,
-                                                        w,
-                                                        h,
-                                                    );
-                                                let x1 =
-                                                    transform.px_to_x(bx1.min(bx2));
-                                                let x2 =
-                                                    transform.px_to_x(bx1.max(bx2));
-                                                let y_top =
-                                                    transform.px_to_y(by1.min(by2));
-                                                let y_bot =
-                                                    transform.px_to_y(by1.max(by2));
+                                                let transform = Transform::from_view_state(
+                                                    &self.view_state,
+                                                    w,
+                                                    h,
+                                                );
+                                                let x1 = transform.px_to_x(bx1.min(bx2));
+                                                let x2 = transform.px_to_x(bx1.max(bx2));
+                                                let y_top = transform.px_to_y(by1.min(by2));
+                                                let y_bot = transform.px_to_y(by1.max(by2));
                                                 self.pending_events.push(
                                                     PlotSelectionEvent::RangeSelected(
                                                         RangeSelection {
@@ -1458,36 +1824,25 @@ impl Widget for Plot {
                                             }
                                         }
                                         self.box_selection = None;
-                                    } else if let Some(drag) =
-                                        self.series_drag.take()
-                                    {
+                                    } else if let Some(drag) = self.series_drag.take() {
                                         // Series drag completed
                                         let w = self.layout_rect.width;
                                         let h = self.layout_rect.height;
                                         if w > 0.0 && h > 0.0 {
                                             let transform =
-                                                Transform::from_view_state(
-                                                    &self.view_state,
-                                                    w,
-                                                    h,
-                                                );
-                                            let world_x =
-                                                transform.px_to_x(lx);
-                                            let world_y =
-                                                transform.px_to_y(ly);
-                                            if let Some(point_data) =
-                                                self.series
-                                                    [drag.series_index]
-                                                    .hit_test(
-                                                        drag._initial_hit_x,
-                                                        drag._initial_hit_y,
-                                                        &transform,
-                                                    )
+                                                Transform::from_view_state(&self.view_state, w, h);
+                                            let world_x = transform.px_to_x(lx);
+                                            let world_y = transform.px_to_y(ly);
+                                            if let Some(point_data) = self.series[drag.series_index]
+                                                .hit_test(
+                                                    drag._initial_hit_x,
+                                                    drag._initial_hit_y,
+                                                    &transform,
+                                                )
                                             {
                                                 self.pending_events.push(
                                                     PlotSelectionEvent::SeriesDragEnd {
-                                                        series_index: drag
-                                                            .series_index,
+                                                        series_index: drag.series_index,
                                                         point_data,
                                                         world_x,
                                                         world_y,
@@ -1502,62 +1857,48 @@ impl Widget for Plot {
                                     }
                                 } else {
                                     // No movement: CLICK → hit-test for selection
-                                    let (cx_pos, cy_pos) =
-                                        self.primary_down_pos.unwrap();
+                                    let (cx_pos, cy_pos) = self.primary_down_pos.unwrap();
                                     let w = self.layout_rect.width;
                                     let h = self.layout_rect.height;
                                     let mut clicked = false;
 
                                     if w > 0.0 && h > 0.0 {
-                                        let transform = Transform::from_view_state(
-                                            &self.view_state,
-                                            w,
-                                            h,
-                                        );
+                                        let transform =
+                                            Transform::from_view_state(&self.view_state, w, h);
 
                                         let mut indices: Vec<usize> =
                                             (0..self.series.len()).collect();
                                         indices.sort_by(|&a, &b| {
-                                            self.series[b]
-                                                .z_order()
-                                                .cmp(&self.series[a].z_order())
+                                            self.series[b].z_order().cmp(&self.series[a].z_order())
                                         });
 
                                         for &idx in &indices {
                                             if let Some(hit) = self.series[idx]
                                                 .hit_test(cx_pos, cy_pos, &transform)
                                             {
-                                                let world_x =
-                                                    transform.px_to_x(cx_pos);
-                                                let world_y =
-                                                    transform.px_to_y(cy_pos);
+                                                let world_x = transform.px_to_x(cx_pos);
+                                                let world_y = transform.px_to_y(cy_pos);
 
                                                 self.object_selection.clear();
 
                                                 if let Some(hit2) = self.series[idx]
-                                                    .hit_test(
-                                                        cx_pos, cy_pos, &transform,
-                                                    )
+                                                    .hit_test(cx_pos, cy_pos, &transform)
                                                 {
-                                                    self.object_selection.push(
-                                                        ObjectHit {
-                                                            series_index: idx,
-                                                            hit: hit2,
-                                                            world_x,
-                                                            world_y,
-                                                        },
-                                                    );
+                                                    self.object_selection.push(ObjectHit {
+                                                        series_index: idx,
+                                                        hit: hit2,
+                                                        world_x,
+                                                        world_y,
+                                                    });
                                                 }
 
                                                 self.pending_events.push(
-                                                    PlotSelectionEvent::ObjectSelected(
-                                                        ObjectHit {
-                                                            series_index: idx,
-                                                            hit,
-                                                            world_x,
-                                                            world_y,
-                                                        },
-                                                    ),
+                                                    PlotSelectionEvent::ObjectSelected(ObjectHit {
+                                                        series_index: idx,
+                                                        hit,
+                                                        world_x,
+                                                        world_y,
+                                                    }),
                                                 );
 
                                                 clicked = true;
@@ -1566,13 +1907,10 @@ impl Widget for Plot {
                                         }
                                     }
 
-                                    if !clicked
-                                        && !self.object_selection.is_empty()
-                                    {
+                                    if !clicked && !self.object_selection.is_empty() {
                                         self.object_selection.clear();
-                                        self.pending_events.push(
-                                            PlotSelectionEvent::SelectionCleared,
-                                        );
+                                        self.pending_events
+                                            .push(PlotSelectionEvent::SelectionCleared);
                                     }
                                 }
 

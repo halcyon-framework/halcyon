@@ -444,14 +444,7 @@ impl CandleSeries {
     }
 
     /// Push a rectangle as 2 triangles (6 vertices).
-    fn push_rect(
-        vertices: &mut Vec<Vertex>,
-        x1: f32,
-        y1: f32,
-        x2: f32,
-        y2: f32,
-        color: [f32; 4],
-    ) {
+    fn push_rect(vertices: &mut Vec<Vertex>, x1: f32, y1: f32, x2: f32, y2: f32, color: [f32; 4]) {
         vertices.push(Vertex {
             position: [x1, y1],
             color,
@@ -495,11 +488,7 @@ impl CandleSeries {
             }
         }
 
-        if found {
-            Some((lo, hi))
-        } else {
-            None
-        }
+        if found { Some((lo, hi)) } else { None }
     }
 }
 
@@ -759,6 +748,23 @@ impl Series for CandleSeries {
         }
 
         None
+    }
+
+    fn selection_rect(&self, hit: &dyn std::any::Any, transform: &Transform) -> Option<[f32; 4]> {
+        let idx = hit.downcast_ref::<usize>()?;
+        let c = self.candles.get(*idx)?;
+
+        // Check visibility
+        if c.x_close < transform.x_min || c.x_open > transform.x_max {
+            return None;
+        }
+
+        let x1 = transform.x_to_px(c.x_open);
+        let x2 = transform.x_to_px(c.x_close);
+        let y_top = transform.y_to_px(c.high);
+        let y_bot = transform.y_to_px(c.low);
+
+        Some([x1, y_top, x2, y_bot])
     }
 
     fn data_y_range(&self, x_min: f64, x_max: f64) -> Option<(f64, f64)> {

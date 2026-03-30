@@ -7,9 +7,9 @@ pub mod bar;
 pub mod candle;
 pub mod line;
 
-pub use bar::{BarSeries, BarPoint, BarStyle};
+pub use bar::{BarPoint, BarSeries, BarStyle};
 pub use candle::{CandleSeries, RenderCandle};
-pub use line::{LineSeries, LinePoint, LineStyle};
+pub use line::{LinePoint, LineSeries, LineStyle};
 
 use super::transform::Transform;
 
@@ -97,5 +97,16 @@ pub trait Series: Send + Sync {
     /// Default: None (display-only).
     fn interaction(&self) -> SeriesInteraction {
         SeriesInteraction::None
+    }
+
+    /// Return the screen-space rect [x1, y1, x2, y2] of a selected
+    /// object, given its hit data from hit_test().
+    ///
+    /// Used by Plot to draw selection highlight overlays.
+    /// Returns None if the hit data is unrecognized or the object
+    /// is not visible.
+    fn selection_rect(&self, hit: &dyn std::any::Any, transform: &Transform) -> Option<[f32; 4]> {
+        let _ = (hit, transform);
+        None
     }
 }
