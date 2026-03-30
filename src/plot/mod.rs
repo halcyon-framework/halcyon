@@ -949,8 +949,7 @@ impl Widget for Plot {
         let size = Size::new(constraints.max_width, constraints.max_height);
         self.layout_rect = RectF::new(0.0, 0.0, size.width, size.height);
 
-        // Use 1.0 as default scale factor — proper DPR plumbing is a future task
-        let scale = 1.0_f32;
+        let scale = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
         let pw = (size.width * scale) as u32;
         let ph = (size.height * scale) as u32;
 

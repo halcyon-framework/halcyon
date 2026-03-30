@@ -4973,7 +4973,8 @@ impl App {
         );
 
         // Set up AppRoot with proper Screen infrastructure
-        let gpu = renderer.gpu_resources();
+        let mut gpu = renderer.gpu_resources();
+        gpu.scale_factor = scale_factor;
         let mut app_context = AppContext::new(theme.clone());
         app_context.set_gpu_resources(gpu);
         let mut app_root = AppRoot::new(app_context, screen_host);

@@ -498,6 +498,9 @@ pub struct GpuResources {
     /// Deferred texture registrations. Widgets push during layout,
     /// frame loop drains before compile.
     pub pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
+    /// Display scale factor for offscreen texture sizing.
+    /// Set by App::run from the window's scale_factor.
+    pub scale_factor: f32,
 }
 
 pub struct WgpuRenderer {
@@ -3500,6 +3503,7 @@ impl WgpuRenderer {
             queue: self.queue.clone(),
             format: self.surface_format,
             pending_registrations: self.pending_registrations.clone(),
+            scale_factor: 1.0,
         }
     }
 

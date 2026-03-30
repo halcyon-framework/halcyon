@@ -34,18 +34,13 @@ pub struct RenderCandle {
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CandleInstance {
-    pub body_rect: [f32; 4],       // x1, y1, x2, y2 in screen pixels
-    pub wick_x: f32,               // wick center x in pixels
-    pub wick_top: f32,             // wick top y in pixels
-    pub wick_bottom: f32,          // wick bottom y in pixels
-    pub body_color: [f32; 4],      // candle body RGBA
-    pub is_selected: u32,          // 1 if selected, 0 otherwise
-    pub is_hovered: u32,           // 1 if hovered, 0 otherwise
-    pub border_color: [f32; 4],    // border RGBA
-    pub border_px: f32,            // border width in pixels
-    pub selection_color: [f32; 4], // selection outline RGBA
-    pub selection_px: f32,         // selection outline width in pixels
-    pub _padding: [f32; 3],        // align to 16-byte boundaries
+    pub body_rect: [f32; 4],    // x1, y1, x2, y2 in screen pixels
+    pub wick_x: f32,            // wick center x in pixels
+    pub wick_top: f32,          // wick top y in pixels
+    pub wick_bottom: f32,       // wick bottom y in pixels
+    pub body_color: [f32; 4],   // candle body RGBA
+    pub border_color: [f32; 4], // border RGBA (alpha 0 = no border)
+    pub border_px: f32,         // border width in pixels (0 = no border)
 }
 
 impl CandleInstance {
@@ -69,40 +64,16 @@ impl CandleInstance {
                 shader_location: 4,
                 format: wgpu::VertexFormat::Float32x4,
             },
-            // location 5: is_selected (u32)
+            // location 5: border_color (vec4<f32>)
             wgpu::VertexAttribute {
                 offset: 44,
                 shader_location: 5,
-                format: wgpu::VertexFormat::Uint32,
+                format: wgpu::VertexFormat::Float32x4,
             },
-            // location 6: is_hovered (u32)
+            // location 6: border_px (f32)
             wgpu::VertexAttribute {
-                offset: 48,
+                offset: 60,
                 shader_location: 6,
-                format: wgpu::VertexFormat::Uint32,
-            },
-            // location 7: border_color (vec4<f32>)
-            wgpu::VertexAttribute {
-                offset: 52,
-                shader_location: 7,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-            // location 8: border_px (f32)
-            wgpu::VertexAttribute {
-                offset: 68,
-                shader_location: 8,
-                format: wgpu::VertexFormat::Float32,
-            },
-            // location 9: selection_color (vec4<f32>)
-            wgpu::VertexAttribute {
-                offset: 72,
-                shader_location: 9,
-                format: wgpu::VertexFormat::Float32x4,
-            },
-            // location 10: selection_px (f32)
-            wgpu::VertexAttribute {
-                offset: 88,
-                shader_location: 10,
                 format: wgpu::VertexFormat::Float32,
             },
         ];
@@ -171,12 +142,8 @@ struct InstanceInput {
     @location(2) body_rect: vec4<f32>,
     @location(3) wick_data: vec3<f32>,
     @location(4) body_color: vec4<f32>,
-    @location(5) is_selected: u32,
-    @location(6) is_hovered: u32,
-    @location(7) border_color: vec4<f32>,
-    @location(8) border_px: f32,
-    @location(9) selection_color: vec4<f32>,
-    @location(10) selection_px: f32,
+    @location(5) border_color: vec4<f32>,
+    @location(6) border_px: f32,
 }
 
 struct VertexOutput {
@@ -184,14 +151,8 @@ struct VertexOutput {
     @location(0) uv: vec2<f32>,
     @location(1) body_color: vec4<f32>,
     @location(2) border_color: vec4<f32>,
-    @location(3) selection_color: vec4<f32>,
-    @location(4) border_px_norm: f32,
-    @location(5) selection_px_norm: f32,
-    @location(6) is_selected: u32,
-    @location(7) is_hovered: u32,
-    @location(8) body_size_px: vec2<f32>,
-    @location(9) wick_data: vec3<f32>,
-    @location(10) body_rect: vec4<f32>,
+    @location(3) border_px_norm: f32,
+    @location(4) body_size_px: vec2<f32>,
 }
 
 @vertex
@@ -221,17 +182,8 @@ fn vs_main(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
     out.uv = uv;
     out.body_color = instance.body_color;
     out.border_color = instance.border_color;
-    out.selection_color = instance.selection_color;
-    out.is_selected = instance.is_selected;
-    out.is_hovered = instance.is_hovered;
-    out.wick_data = instance.wick_data;
-    out.body_rect = instance.body_rect;
-
-    let body_width_px = x2 - x1;
-    let body_height_px = y2 - y1;
-    out.body_size_px = vec2<f32>(body_width_px, body_height_px);
     out.border_px_norm = instance.border_px;
-    out.selection_px_norm = instance.selection_px;
+    out.body_size_px = vec2<f32>(x2 - x1, y2 - y1);
 
     return out;
 }
@@ -240,27 +192,17 @@ struct FragmentInput {
     @location(0) uv: vec2<f32>,
     @location(1) body_color: vec4<f32>,
     @location(2) border_color: vec4<f32>,
-    @location(3) selection_color: vec4<f32>,
-    @location(4) border_px_norm: f32,
-    @location(5) selection_px_norm: f32,
-    @location(6) is_selected: u32,
-    @location(7) is_hovered: u32,
-    @location(8) body_size_px: vec2<f32>,
-    @location(9) wick_data: vec3<f32>,
-    @location(10) body_rect: vec4<f32>,
+    @location(3) border_px_norm: f32,
+    @location(4) body_size_px: vec2<f32>,
 }
 
 @fragment
 fn fs_main(in: FragmentInput) -> @location(0) vec4<f32> {
-    let dist_left = in.uv.x;
-    let dist_right = 1.0 - in.uv.x;
     let body_width_px = in.body_size_px.x;
     let border_threshold = in.border_px_norm / body_width_px;
-    let selection_threshold = in.selection_px_norm / body_width_px;
+    let dist_left = in.uv.x;
+    let dist_right = 1.0 - in.uv.x;
 
-    if (in.is_selected == 1u && (dist_left < selection_threshold || dist_right < selection_threshold)) {
-        return in.selection_color;
-    }
     if (dist_left < border_threshold || dist_right < border_threshold) {
         return in.border_color;
     }
@@ -418,20 +360,11 @@ impl CandleSeries {
                 wick_top: wick_top_px,
                 wick_bottom: wick_bottom_px,
                 body_color: color,
-                is_selected: 0,
-                is_hovered: 0,
                 border_color: [color[0], color[1], color[2], 0.0],
                 border_px: {
                     let body_w = (x2 - x1).abs();
-                    if body_w < 6.0 {
-                        0.0
-                    } else {
-                        2.0
-                    }
+                    if body_w < 6.0 { 0.0 } else { 2.0 }
                 },
-                selection_color: [1.0, 1.0, 0.0, 0.8],
-                selection_px: 3.0,
-                _padding: [0.0; 3],
             });
         }
 
