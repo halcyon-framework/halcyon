@@ -421,7 +421,14 @@ impl CandleSeries {
                 is_selected: 0,
                 is_hovered: 0,
                 border_color: [color[0], color[1], color[2], 0.0],
-                border_px: 2.0,
+                border_px: {
+                    let body_w = (x2 - x1).abs();
+                    if body_w < 6.0 {
+                        0.0
+                    } else {
+                        2.0
+                    }
+                },
                 selection_color: [1.0, 1.0, 0.0, 0.8],
                 selection_px: 3.0,
                 _padding: [0.0; 3],
@@ -446,7 +453,8 @@ impl CandleSeries {
 
             if body_width >= 2.0 {
                 // Normal wicks: split into upper and lower segments
-                let half_w = 1.0; // 2px wide
+                // Scale wick width to ~15% of body width, clamped [0.5, 1.5]
+                let half_w = (body_width * 0.15).clamp(0.5, 1.5);
 
                 // Upper wick: wick_top → body_top
                 if wick_top != body_top {
