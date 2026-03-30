@@ -566,6 +566,7 @@ pub struct WgpuRenderer {
     image_pipeline: wgpu::RenderPipeline,
     image_bind_group_layout: wgpu::BindGroupLayout,
     image_sampler: wgpu::Sampler,
+    nearest_sampler: wgpu::Sampler,
     /// RFC-HAL-263: Per-texture GPU resources (single source of truth).
     /// Each entry owns Texture + TextureView + BindGroup.
     /// Invariant: image_textures.len() == number of registered textures.
@@ -1041,6 +1042,17 @@ impl WgpuRenderer {
             ..Default::default()
         });
 
+        let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Nearest Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
         // RFC-R-013-v2: Shadow pipeline
         let (shadow_pipeline, shadow_params_layout) =
             Self::create_shadow_pipeline(&device, surface_format, &rect_globals_layout);
@@ -1214,6 +1226,7 @@ impl WgpuRenderer {
             image_pipeline,
             image_bind_group_layout,
             image_sampler,
+            nearest_sampler,
             image_textures: std::collections::HashMap::new(),
             last_batches: None,
             window_focused: true,
@@ -3564,6 +3577,34 @@ impl WgpuRenderer {
             &self.image_bind_group_layout,
             &view,
             &self.image_sampler,
+            &self.rounded_clip_buffer,
+        );
+
+        self.image_textures.insert(
+            texture_id,
+            ImageTextureEntry {
+                _texture: None,
+                view,
+                bind_group,
+            },
+        );
+    }
+
+    /// RFC-HAL-295: Register externally-owned texture with nearest filtering.
+    ///
+    /// Same as register_image_from_view but uses Nearest sampler instead
+    /// of Linear. Use for pixel-perfect content like charts where linear
+    /// filtering would blur candle edges.
+    pub fn register_image_from_view_nearest(
+        &mut self,
+        texture_id: u64,
+        view: wgpu::TextureView,
+    ) {
+        let bind_group = Self::create_image_bind_group(
+            &self.device,
+            &self.image_bind_group_layout,
+            &view,
+            &self.nearest_sampler,
             &self.rounded_clip_buffer,
         );
 

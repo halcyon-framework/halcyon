@@ -268,7 +268,7 @@ fn fs_main(in: FragmentInput) -> @location(0) vec4<f32> {
 }
 "#;
 
-const OVERLAY_SHADER: &str = r#"
+pub(crate) const OVERLAY_SHADER: &str = r#"
 struct Uniforms {
     viewport_size: vec2<f32>,
 }
@@ -343,8 +343,8 @@ impl CandleSeries {
             instance_count: 0,
             wick_buffer: None,
             wick_vertex_count: 0,
-            up_color: [0.0, 0.8, 0.4, 1.0],   // green
-            down_color: [0.9, 0.2, 0.2, 1.0], // red
+            up_color: [0.0, 1.0, 0.0, 1.0],   // green
+            down_color: [1.0, 0.0, 0.0, 1.0], // red
         }
     }
 
@@ -352,12 +352,39 @@ impl CandleSeries {
         self.candles = candles;
     }
 
-    fn build_instances(&self, transform: &Transform) -> Vec<CandleInstance> {
-        let mut instances = Vec::new();
+    /// Get the overlay pipeline (for external crosshair/box rendering).
+    pub fn overlay_pipeline(&self) -> Option<&wgpu::RenderPipeline> {
+        self.overlay_pipeline.as_ref()
+    }
 
-        for c in &self.candles {
-            // Viewport culling
-            if c.x_close < transform.x_min || c.x_open > transform.x_max {
+    /// Get the uniform bind group (for external overlay rendering).
+    pub fn uniform_bind_group(&self) -> Option<&wgpu::BindGroup> {
+        self.uniform_bind_group.as_ref()
+    }
+
+    fn build_instances(&self, transform: &Transform) -> Vec<CandleInstance> {
+        // Viewport culling: collect visible candles
+        let visible: Vec<&RenderCandle> = self
+            .candles
+            .iter()
+            .filter(|c| c.x_close >= transform.x_min && c.x_open <= transform.x_max)
+            .collect();
+
+        // Cap visible count to prevent buffer overflow
+        // Max GPU buffer = 256MB. Wick vertices = 12 × 24 bytes = 288 bytes/candle.
+        // 256MB / 288 = ~930K candles max for wicks. Use 500K as safe limit.
+        const MAX_VISIBLE: usize = 500_000;
+
+        let step = if visible.len() > MAX_VISIBLE {
+            (visible.len() as f64 / MAX_VISIBLE as f64).ceil() as usize
+        } else {
+            1
+        };
+
+        let mut instances = Vec::with_capacity(visible.len().min(MAX_VISIBLE));
+
+        for (i, c) in visible.iter().enumerate() {
+            if step > 1 && i % step != 0 {
                 continue;
             }
 
@@ -367,12 +394,6 @@ impl CandleSeries {
             let body_bottom_px = transform.y_to_px(c.body_bottom);
             let wick_top_px = transform.y_to_px(c.high);
             let wick_bottom_px = transform.y_to_px(c.low);
-
-            // Inset body from candle period edges (leave gap between candles)
-            let candle_width = (x2 - x1).abs();
-            let inset = (candle_width * 0.1).max(0.5);
-            let bx1 = x1 + inset;
-            let bx2 = x2 - inset;
 
             // Ensure minimum 1px body height (doji)
             let body_h = (body_bottom_px - body_top_px).abs();
@@ -389,20 +410,20 @@ impl CandleSeries {
                 self.down_color
             };
 
-            let wick_x = (bx1 + bx2) / 2.0;
+            let wick_x = (x1 + x2) / 2.0;
 
             instances.push(CandleInstance {
-                body_rect: [bx1, by1, bx2, by2],
+                body_rect: [x1, by1, x2, by2],
                 wick_x,
                 wick_top: wick_top_px,
                 wick_bottom: wick_bottom_px,
                 body_color: color,
                 is_selected: 0,
                 is_hovered: 0,
-                border_color: [0.0, 0.0, 0.0, 0.6],
-                border_px: 1.0,
-                selection_color: [1.0, 1.0, 0.0, 1.0],
-                selection_px: 2.0,
+                border_color: [color[0], color[1], color[2], 0.0],
+                border_px: 2.0,
+                selection_color: [1.0, 1.0, 0.0, 0.8],
+                selection_px: 3.0,
                 _padding: [0.0; 3],
             });
         }
@@ -419,74 +440,125 @@ impl CandleSeries {
             let body_bottom = inst.body_rect[3];
             let wick_top = inst.wick_top;
             let wick_bottom = inst.wick_bottom;
-
             let color = inst.body_color;
-            let half_w = 0.5; // 1px wide wick
 
-            // Upper wick: from wick_top to body_top
-            let upper_h = (body_top - wick_top).abs();
-            if upper_h >= 1.0 {
-                let top = wick_top.min(body_top);
-                let bot = wick_top.max(body_top);
-                vertices.push(Vertex {
-                    position: [wick_x - half_w, top],
-                    color,
-                });
-                vertices.push(Vertex {
-                    position: [wick_x + half_w, top],
-                    color,
-                });
-                vertices.push(Vertex {
-                    position: [wick_x - half_w, bot],
-                    color,
-                });
-                vertices.push(Vertex {
-                    position: [wick_x - half_w, bot],
-                    color,
-                });
-                vertices.push(Vertex {
-                    position: [wick_x + half_w, top],
-                    color,
-                });
-                vertices.push(Vertex {
-                    position: [wick_x + half_w, bot],
-                    color,
-                });
-            }
+            let body_width = (inst.body_rect[2] - inst.body_rect[0]).abs();
 
-            // Lower wick: from body_bottom to wick_bottom
-            let lower_h = (wick_bottom - body_bottom).abs();
-            if lower_h >= 1.0 {
-                let top = body_bottom.min(wick_bottom);
-                let bot = body_bottom.max(wick_bottom);
-                vertices.push(Vertex {
-                    position: [wick_x - half_w, top],
+            if body_width >= 2.0 {
+                // Normal wicks: split into upper and lower segments
+                let half_w = 1.0; // 2px wide
+
+                // Upper wick: wick_top → body_top
+                if (body_top - wick_top).abs() >= 1.0 {
+                    let top = wick_top.min(body_top);
+                    let bot = wick_top.max(body_top);
+                    Self::push_rect(
+                        &mut vertices,
+                        wick_x - half_w,
+                        top,
+                        wick_x + half_w,
+                        bot,
+                        color,
+                    );
+                }
+
+                // Lower wick: body_bottom → wick_bottom
+                if (wick_bottom - body_bottom).abs() >= 1.0 {
+                    let top = body_bottom.min(wick_bottom);
+                    let bot = body_bottom.max(wick_bottom);
+                    Self::push_rect(
+                        &mut vertices,
+                        wick_x - half_w,
+                        top,
+                        wick_x + half_w,
+                        bot,
+                        color,
+                    );
+                }
+            } else {
+                // Narrow candle: draw single thin line from high to low
+                let half_w = 0.5; // 1px wide
+                let mut y_top = wick_top.min(wick_bottom);
+                let mut y_bot = wick_top.max(wick_bottom);
+
+                // Ensure minimum 1px height
+                if (y_bot - y_top) < 1.0 {
+                    let mid = (y_top + y_bot) / 2.0;
+                    y_top = mid - 0.5;
+                    y_bot = mid + 0.5;
+                }
+
+                Self::push_rect(
+                    &mut vertices,
+                    wick_x - half_w,
+                    y_top,
+                    wick_x + half_w,
+                    y_bot,
                     color,
-                });
-                vertices.push(Vertex {
-                    position: [wick_x + half_w, top],
-                    color,
-                });
-                vertices.push(Vertex {
-                    position: [wick_x - half_w, bot],
-                    color,
-                });
-                vertices.push(Vertex {
-                    position: [wick_x - half_w, bot],
-                    color,
-                });
-                vertices.push(Vertex {
-                    position: [wick_x + half_w, top],
-                    color,
-                });
-                vertices.push(Vertex {
-                    position: [wick_x + half_w, bot],
-                    color,
-                });
+                );
             }
         }
 
         vertices
+    }
+
+    /// Push a rectangle as 2 triangles (6 vertices).
+    fn push_rect(
+        vertices: &mut Vec<Vertex>,
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        color: [f32; 4],
+    ) {
+        vertices.push(Vertex {
+            position: [x1, y1],
+            color,
+        });
+        vertices.push(Vertex {
+            position: [x2, y1],
+            color,
+        });
+        vertices.push(Vertex {
+            position: [x1, y2],
+            color,
+        });
+        vertices.push(Vertex {
+            position: [x1, y2],
+            color,
+        });
+        vertices.push(Vertex {
+            position: [x2, y1],
+            color,
+        });
+        vertices.push(Vertex {
+            position: [x2, y2],
+            color,
+        });
+    }
+
+    /// Query the Y range of visible candles for auto-scale.
+    ///
+    /// Returns (min_low, max_high) of candles that overlap the given
+    /// X range. Returns None if no candles are visible.
+    pub fn visible_y_range(&self, x_min: f64, x_max: f64) -> Option<(f64, f64)> {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        let mut found = false;
+
+        for c in &self.candles {
+            if c.x_close >= x_min && c.x_open <= x_max {
+                lo = lo.min(c.low);
+                hi = hi.max(c.high);
+                found = true;
+            }
+        }
+
+        if found {
+            Some((lo, hi))
+        } else {
+            None
+        }
     }
 }
 
@@ -735,5 +807,9 @@ impl Series for CandleSeries {
 
     fn hit_test(&self, _x: f32, _y: f32, _transform: &Transform) -> Option<Box<dyn std::any::Any>> {
         None
+    }
+
+    fn data_y_range(&self, x_min: f64, x_max: f64) -> Option<(f64, f64)> {
+        self.visible_y_range(x_min, x_max)
     }
 }

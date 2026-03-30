@@ -58,4 +58,13 @@ pub trait Series: Send + Sync {
     /// Hit-test a screen-space point against this series' data.
     /// Returns an opaque hit result for the series to interpret.
     fn hit_test(&self, x: f32, y: f32, transform: &Transform) -> Option<Box<dyn std::any::Any>>;
+
+    /// Query the Y range of visible data for a given X range.
+    ///
+    /// Used for auto-scale Y. Returns (y_min, y_max) of data that
+    /// overlaps the given X range. Returns None if no data in range.
+    fn data_y_range(&self, x_min: f64, x_max: f64) -> Option<(f64, f64)> {
+        let _ = (x_min, x_max);
+        None
+    }
 }
