@@ -9,6 +9,7 @@
 
 pub mod axis;
 pub mod axis_authority;
+pub mod grid;
 pub mod probe;
 pub mod series;
 pub mod transform;
@@ -696,6 +697,31 @@ impl Plot {
             None
         };
 
+        // Build grid line vertices
+        let grid_buffer = {
+            let grid_verts = grid::build_grid_vertices(
+                &transform,
+                self.texture_width as f32,
+                self.texture_height as f32,
+                6,
+                4,
+            );
+            if !grid_verts.is_empty() {
+                let data = bytemuck::cast_slice(&grid_verts);
+                use wgpu::util::DeviceExt;
+                Some((
+                    gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Plot Grid Buffer"),
+                        contents: data,
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                    grid_verts.len() as u32,
+                ))
+            } else {
+                None
+            }
+        };
+
         // Create render pass on offscreen texture
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = gpu
@@ -724,6 +750,18 @@ impl Plot {
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
+
+            // Draw grid lines behind data
+            if let Some((ref buf, count)) = grid_buffer {
+                if let (Some(pipeline), Some(bind_group)) =
+                    (&self.crosshair_pipeline, &self.crosshair_bind_group)
+                {
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, bind_group, &[]);
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    pass.draw(0..count, 0..1);
+                }
+            }
 
             for &idx in &order {
                 self.series[idx].render(&mut pass, viewport);
