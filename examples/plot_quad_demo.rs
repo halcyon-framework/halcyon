@@ -132,45 +132,38 @@ impl PlotQuadScreen {
         let data_x_min = candles.first().map(|c| c.x_open).unwrap_or(0.0);
         let data_x_max = candles.last().map(|c| c.x_close).unwrap_or(1.0);
 
-        let mut series = CandleSeries::new();
-        series.set_candles(candles.clone());
+        let mut candle_series = CandleSeries::new();
+        candle_series.set_candles(candles.clone());
 
-        // 20-period simple moving average
-        let ma_points: Vec<halcyon::plot::LinePoint> = {
-            let window = 20usize;
-            let mut points = Vec::new();
-            if candles.len() >= window {
-                let mut sum: f64 = candles[..window]
-                    .iter()
-                    .map(|c| (c.body_top + c.body_bottom) / 2.0)
-                    .sum();
-                points.push(halcyon::plot::LinePoint {
-                    x: (candles[window - 1].x_open + candles[window - 1].x_close) / 2.0,
-                    y: sum / window as f64,
-                });
-                for i in window..candles.len() {
-                    let old =
-                        (candles[i - window].body_top + candles[i - window].body_bottom) / 2.0;
-                    let new = (candles[i].body_top + candles[i].body_bottom) / 2.0;
-                    sum += new - old;
-                    points.push(halcyon::plot::LinePoint {
-                        x: (candles[i].x_open + candles[i].x_close) / 2.0,
-                        y: sum / window as f64,
-                    });
+        // Volume bars — body size as proxy for volume
+        let volume_bars: Vec<halcyon::plot::BarPoint> = candles
+            .iter()
+            .map(|c| {
+                let vol = (c.body_top - c.body_bottom).abs().max(0.001);
+                let mid_x = (c.x_open + c.x_close) / 2.0;
+                let bar_color = if c.is_up {
+                    [0.0, 0.6, 0.0, 0.3]
+                } else {
+                    [0.6, 0.0, 0.0, 0.3]
+                };
+                halcyon::plot::BarPoint {
+                    x: mid_x,
+                    y: vol,
+                    color: Some(bar_color),
                 }
-            }
-            points
-        };
-
-        let mut ma_line = halcyon::plot::LineSeries::new()
-            .with_style(halcyon::plot::LineStyle {
-                color: [1.0, 1.0, 0.0, 0.8],
-                width: 1.5,
             })
-            .with_z_order(10);
-        ma_line.set_points(ma_points);
+            .collect();
 
-        let plot = Plot::new()
+        let mut vol_bars = halcyon::plot::BarSeries::new()
+            .with_style(halcyon::plot::BarStyle {
+                color: [0.3, 0.5, 1.0, 0.3],
+                width_fraction: 0.8,
+                baseline: 0.0,
+            })
+            .with_z_order(0);
+        vol_bars.set_points(volume_bars);
+
+        let mut plot = Plot::new()
             .with_gpu_resources(gpu)
             .with_view_state(view_state)
             .with_data_bounds(halcyon::plot::DataBounds {
@@ -181,8 +174,48 @@ impl PlotQuadScreen {
             })
             .with_shared_x(shared_x)
             .with_probe(shared_probe)
-            .add_series(Box::new(series))
-            .add_series(Box::new(ma_line));
+            .add_series(Box::new(vol_bars))
+            .add_series(Box::new(candle_series));
+
+        // Fibonacci EMAs: 5, 8, 13, 21, 34, 55, 89, 144, 233
+        let ema_configs: &[(usize, [f32; 4])] = &[
+            (5, [1.0, 0.3, 0.3, 0.8]),    // red
+            (8, [1.0, 0.5, 0.2, 0.8]),    // orange
+            (13, [1.0, 0.8, 0.0, 0.8]),   // amber
+            (21, [1.0, 1.0, 0.0, 0.8]),   // yellow
+            (34, [0.5, 1.0, 0.2, 0.8]),   // lime
+            (55, [0.0, 1.0, 0.4, 0.8]),   // green
+            (89, [0.0, 0.8, 1.0, 0.8]),   // cyan
+            (144, [0.3, 0.5, 1.0, 0.8]),  // blue
+            (233, [0.7, 0.3, 1.0, 0.8]),  // purple
+        ];
+
+        for (z_offset, &(period, color)) in ema_configs.iter().enumerate() {
+            if candles.is_empty() {
+                continue;
+            }
+            let k = 2.0 / (period as f64 + 1.0);
+            let mut ema = (candles[0].body_top + candles[0].body_bottom) / 2.0;
+            let mut points = Vec::with_capacity(candles.len());
+
+            for c in &candles {
+                let price = (c.body_top + c.body_bottom) / 2.0;
+                ema = price * k + ema * (1.0 - k);
+                points.push(halcyon::plot::LinePoint {
+                    x: (c.x_open + c.x_close) / 2.0,
+                    y: ema,
+                });
+            }
+
+            let mut line = halcyon::plot::LineSeries::new()
+                .with_style(halcyon::plot::LineStyle {
+                    color,
+                    width: 1.5,
+                })
+                .with_z_order(10 + z_offset as u32);
+            line.set_points(points);
+            plot = plot.add_series(Box::new(line));
+        }
 
         tree.add_child(parent, Box::new(plot), None, slot)
     }

@@ -746,7 +746,18 @@ impl Series for CandleSeries {
         0
     }
 
-    fn hit_test(&self, _x: f32, _y: f32, _transform: &Transform) -> Option<Box<dyn std::any::Any>> {
+    fn hit_test(&self, x: f32, y: f32, transform: &Transform) -> Option<Box<dyn std::any::Any>> {
+        let world_x = transform.px_to_x(x);
+        let world_y = transform.px_to_y(y);
+
+        for (i, c) in self.candles.iter().enumerate() {
+            if world_x >= c.x_open && world_x <= c.x_close {
+                if world_y >= c.low && world_y <= c.high {
+                    return Some(Box::new(i));
+                }
+            }
+        }
+
         None
     }
 

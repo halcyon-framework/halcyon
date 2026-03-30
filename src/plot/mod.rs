@@ -19,6 +19,7 @@ pub use axis::{Axis, AxisKind, ScalePolicy};
 pub use axis_authority::AxisAuthority;
 pub use probe::Probe;
 pub use series::Series;
+pub use series::bar::{BarSeries, BarPoint, BarStyle};
 pub use series::candle::{CandleSeries, RenderCandle};
 pub use series::line::{LineSeries, LinePoint, LineStyle};
 pub use transform::Transform;
@@ -83,6 +84,45 @@ impl Default for LabelConfig {
     }
 }
 
+/// RFC-HAL-296 §7.1.1: World-coordinate range from a drag-select gesture.
+#[derive(Debug, Clone)]
+pub struct RangeSelection {
+    pub x_min: f64,
+    pub x_max: f64,
+    pub y_min: f64,
+    pub y_max: f64,
+}
+
+/// RFC-HAL-296 §7.1.2: Hit on a specific data point within a Series.
+pub struct ObjectHit {
+    /// Index of the series in the Plot's series list.
+    pub series_index: usize,
+    /// Series-specific hit data (candle index, point index, etc.).
+    pub hit: Box<dyn std::any::Any>,
+    /// World coordinates of the hit point.
+    pub world_x: f64,
+    pub world_y: f64,
+}
+
+/// RFC-HAL-296 §7.3: Selection/interaction event emitted by Plot.
+pub enum PlotSelectionEvent {
+    /// Object clicked/selected.
+    ObjectSelected(ObjectHit),
+    /// Range selection completed.
+    RangeSelected(RangeSelection),
+    /// All selections cleared.
+    SelectionCleared,
+}
+
+/// RFC-HAL-296 §7: Active interaction mode for left-button gestures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LeftDragMode {
+    /// Default: left-drag pans the viewport.
+    Pan,
+    /// Shift+left-drag selects a range.
+    RangeSelect,
+}
+
 /// RFC-HAL-296: Coordinate-authority rendering surface.
 ///
 /// A Plot owns a 2D coordinate system, renders data series to an offscreen
@@ -131,6 +171,12 @@ pub struct Plot {
     // Initial X span for double-click reset
     initial_x_span: f64,
 
+    // Selection
+    pending_events: Vec<PlotSelectionEvent>,
+    object_selection: Vec<ObjectHit>,
+    left_drag_mode: LeftDragMode,
+    range_select_start: Option<(f32, f32)>,
+
     // GPU resources (set via with_gpu_resources)
     gpu: Option<GpuResources>,
 
@@ -178,6 +224,10 @@ impl Plot {
             box_zoom_active: false,
             box_zoom_start: None,
             initial_x_span: 0.0,
+            pending_events: Vec::new(),
+            object_selection: Vec::new(),
+            left_drag_mode: LeftDragMode::Pan,
+            range_select_start: None,
             crosshair_pos: None,
             box_selection: None,
             crosshair_pipeline: None,
@@ -322,6 +372,23 @@ impl Plot {
         if found {
             self.view_state.fit_y_to_range(lo, hi, padding);
         }
+    }
+
+    /// RFC-HAL-296 §7.3: Take pending selection events (drains queue).
+    pub fn take_selection_events(&mut self) -> Vec<PlotSelectionEvent> {
+        std::mem::take(&mut self.pending_events)
+    }
+
+    /// RFC-HAL-296 §7.3: Current object selection set.
+    pub fn selection(&self) -> &[ObjectHit] {
+        &self.object_selection
+    }
+
+    /// RFC-HAL-296 §7.3: Clear all selections.
+    pub fn clear_selection(&mut self) {
+        self.object_selection.clear();
+        self.pending_events
+            .push(PlotSelectionEvent::SelectionCleared);
     }
 
     /// Set data bounds to constrain panning.
@@ -1170,12 +1237,88 @@ impl Widget for Plot {
 
                         match pe.button {
                             Some(PointerButton::Primary) => {
-                                // Start drag (double-click handled by DoubleClick event)
-                                self.is_dragging = true;
-                                self.drag_prev_pos = Some((lx, ly));
-                                self.in_capture = true;
-                                cx.capture_pointer(PointerButton::Primary);
-                                cx.request_focus();
+                                if pe.modifiers.shift {
+                                    // Shift+click: start range selection
+                                    self.left_drag_mode = LeftDragMode::RangeSelect;
+                                    self.range_select_start = Some((lx, ly));
+                                    self.box_selection = Some((lx, ly, lx, ly));
+                                    cx.capture_pointer(PointerButton::Primary);
+                                    cx.request_focus();
+                                } else {
+                                    // Check for object hit before starting pan
+                                    let w = self.layout_rect.width;
+                                    let h = self.layout_rect.height;
+                                    let mut clicked_object = false;
+
+                                    if w > 0.0 && h > 0.0 {
+                                        let transform = Transform::from_view_state(
+                                            &self.view_state,
+                                            w,
+                                            h,
+                                        );
+
+                                        // Hit-test series in reverse z-order (topmost first)
+                                        let mut indices: Vec<usize> =
+                                            (0..self.series.len()).collect();
+                                        indices.sort_by(|&a, &b| {
+                                            self.series[b]
+                                                .z_order()
+                                                .cmp(&self.series[a].z_order())
+                                        });
+
+                                        for &idx in &indices {
+                                            if let Some(hit) =
+                                                self.series[idx].hit_test(lx, ly, &transform)
+                                            {
+                                                let world_x = transform.px_to_x(lx);
+                                                let world_y = transform.px_to_y(ly);
+
+                                                self.object_selection.clear();
+                                                self.object_selection.push(ObjectHit {
+                                                    series_index: idx,
+                                                    hit,
+                                                    world_x,
+                                                    world_y,
+                                                });
+
+                                                // Re-hit for event (can't clone Box<dyn Any>)
+                                                if let Some(hit2) = self.series[idx]
+                                                    .hit_test(lx, ly, &transform)
+                                                {
+                                                    self.pending_events.push(
+                                                        PlotSelectionEvent::ObjectSelected(
+                                                            ObjectHit {
+                                                                series_index: idx,
+                                                                hit: hit2,
+                                                                world_x,
+                                                                world_y,
+                                                            },
+                                                        ),
+                                                    );
+                                                }
+
+                                                clicked_object = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+
+                                    if !clicked_object {
+                                        // No hit — clear selection, start pan
+                                        if !self.object_selection.is_empty() {
+                                            self.object_selection.clear();
+                                            self.pending_events.push(
+                                                PlotSelectionEvent::SelectionCleared,
+                                            );
+                                        }
+                                        self.left_drag_mode = LeftDragMode::Pan;
+                                        self.is_dragging = true;
+                                        self.drag_prev_pos = Some((lx, ly));
+                                        self.in_capture = true;
+                                        cx.capture_pointer(PointerButton::Primary);
+                                        cx.request_focus();
+                                    }
+                                }
                                 true
                             }
                             Some(PointerButton::Secondary) => {
@@ -1205,7 +1348,13 @@ impl Widget for Plot {
                             }
                         }
 
-                        if self.is_dragging {
+                        if self.left_drag_mode == LeftDragMode::RangeSelect {
+                            // Update range selection visual (reuse box_selection)
+                            if let Some((sx, sy)) = self.range_select_start {
+                                self.box_selection = Some((sx, sy, lx, ly));
+                            }
+                            true
+                        } else if self.is_dragging {
                             if let Some((prev_x, _prev_y)) = self.drag_prev_pos {
                                 let w = self.layout_rect.width;
                                 if w > 0.0 {
@@ -1241,7 +1390,41 @@ impl Widget for Plot {
 
                     PointerEventKind::Up => match pe.button {
                         Some(PointerButton::Primary) => {
-                            if self.is_dragging {
+                            if self.left_drag_mode == LeftDragMode::RangeSelect {
+                                // Complete range selection
+                                if let Some((sx, sy)) = self.range_select_start {
+                                    let bw = (lx - sx).abs();
+                                    let bh = (ly - sy).abs();
+
+                                    if bw >= 5.0 && bh >= 5.0 {
+                                        let w = self.layout_rect.width;
+                                        let h = self.layout_rect.height;
+                                        let transform = Transform::from_view_state(
+                                            &self.view_state,
+                                            w,
+                                            h,
+                                        );
+                                        let x1 = transform.px_to_x(sx.min(lx));
+                                        let x2 = transform.px_to_x(sx.max(lx));
+                                        let y_top = transform.px_to_y(sy.min(ly));
+                                        let y_bot = transform.px_to_y(sy.max(ly));
+
+                                        self.pending_events.push(
+                                            PlotSelectionEvent::RangeSelected(RangeSelection {
+                                                x_min: x1,
+                                                x_max: x2,
+                                                y_min: y_bot,
+                                                y_max: y_top,
+                                            }),
+                                        );
+                                    }
+                                }
+                                self.left_drag_mode = LeftDragMode::Pan;
+                                self.range_select_start = None;
+                                self.box_selection = None;
+                                cx.release_pointer();
+                                true
+                            } else if self.is_dragging {
                                 self.is_dragging = false;
                                 self.drag_prev_pos = None;
                                 self.in_capture = false;
@@ -1331,6 +1514,19 @@ impl Widget for Plot {
                     }
 
                     _ => false,
+                }
+            }
+            Event::Key(ke) => {
+                if ke.key_code == crate::core::event::KeyCode::Escape && ke.is_down {
+                    if !self.object_selection.is_empty() {
+                        self.object_selection.clear();
+                        self.pending_events
+                            .push(PlotSelectionEvent::SelectionCleared);
+                        return true;
+                    }
+                    false
+                } else {
+                    false
                 }
             }
             _ => false,
