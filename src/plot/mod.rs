@@ -734,15 +734,25 @@ impl Plot {
     /// updated (generation changed), the corresponding axis range in
     /// ViewState is updated to match.
     fn sync_from_authorities(&mut self) {
-        if let Some(ref authority) = self.shared_x {
+        let x_changed = if let Some(ref authority) = self.shared_x {
             if let Ok(auth) = authority.lock() {
                 if auth.generation() != self.cached_x_generation {
                     let (min, max) = auth.range();
                     self.view_state.x_min = min;
                     self.view_state.x_max = max;
                     self.cached_x_generation = auth.generation();
+                    true
+                } else {
+                    false
                 }
+            } else {
+                false
             }
+        } else {
+            false
+        };
+        if x_changed {
+            self.auto_scale_y(0.05);
         }
         if let Some(ref authority) = self.shared_y {
             if let Ok(auth) = authority.lock() {
@@ -801,6 +811,9 @@ impl WidgetDowncast for Plot {
 
 impl Widget for Plot {
     fn update(&mut self, _dt: f32) {
+        // Sync shared axis authorities every frame (receives pushes from other Plots)
+        self.sync_from_authorities();
+
         if self.gpu_initialized {
             self.render_to_texture();
         }
