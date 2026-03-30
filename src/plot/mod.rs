@@ -356,6 +356,9 @@ impl Plot {
         let mut found = false;
 
         for series in &self.series {
+            if !series.contributes_to_y_autoscale() {
+                continue;
+            }
             if let Some((s_lo, s_hi)) =
                 series.data_y_range(self.view_state.x_min, self.view_state.x_max)
             {

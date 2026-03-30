@@ -38,6 +38,7 @@ pub struct LineSeries {
     points: Vec<LinePoint>,
     style: LineStyle,
     z: u32,
+    auto_scale: bool,
 
     // GPU resources (created in init)
     pipeline: Option<wgpu::RenderPipeline>,
@@ -55,6 +56,7 @@ impl LineSeries {
             points: Vec::new(),
             style: LineStyle::default(),
             z: 10,
+            auto_scale: true,
             pipeline: None,
             uniform_buffer: None,
             uniform_bind_group: None,
@@ -70,6 +72,12 @@ impl LineSeries {
 
     pub fn with_z_order(mut self, z: u32) -> Self {
         self.z = z;
+        self
+    }
+
+    /// Set whether this series contributes to auto-scale Y.
+    pub fn with_auto_scale_y(mut self, contribute: bool) -> Self {
+        self.auto_scale = contribute;
         self
     }
 
@@ -349,5 +357,9 @@ impl Series for LineSeries {
         } else {
             None
         }
+    }
+
+    fn contributes_to_y_autoscale(&self) -> bool {
+        self.auto_scale
     }
 }

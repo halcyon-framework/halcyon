@@ -46,6 +46,7 @@ pub struct BarSeries {
     points: Vec<BarPoint>,
     style: BarStyle,
     z: u32,
+    auto_scale: bool,
 
     // GPU resources (created in init)
     pipeline: Option<wgpu::RenderPipeline>,
@@ -63,6 +64,7 @@ impl BarSeries {
             points: Vec::new(),
             style: BarStyle::default(),
             z: 1,
+            auto_scale: true,
             pipeline: None,
             uniform_buffer: None,
             uniform_bind_group: None,
@@ -78,6 +80,13 @@ impl BarSeries {
 
     pub fn with_z_order(mut self, z: u32) -> Self {
         self.z = z;
+        self
+    }
+
+    /// Set whether this series contributes to auto-scale Y.
+    /// Default: true. Set false for overlay bars (volume behind candles).
+    pub fn with_auto_scale_y(mut self, contribute: bool) -> Self {
+        self.auto_scale = contribute;
         self
     }
 
@@ -339,5 +348,9 @@ impl Series for BarSeries {
         } else {
             None
         }
+    }
+
+    fn contributes_to_y_autoscale(&self) -> bool {
+        self.auto_scale
     }
 }

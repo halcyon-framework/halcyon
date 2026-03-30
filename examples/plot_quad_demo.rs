@@ -160,7 +160,8 @@ impl PlotQuadScreen {
                 width_fraction: 0.8,
                 baseline: 0.0,
             })
-            .with_z_order(0);
+            .with_z_order(0)
+            .with_auto_scale_y(false);
         vol_bars.set_points(volume_bars);
 
         let mut plot = Plot::new()

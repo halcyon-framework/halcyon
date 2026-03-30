@@ -71,4 +71,13 @@ pub trait Series: Send + Sync {
         let _ = (x_min, x_max);
         None
     }
+
+    /// Whether this series contributes to auto-scale Y.
+    ///
+    /// Default: true. Set to false for overlay series (e.g. volume bars
+    /// behind candles) that live in a different value domain and should
+    /// not influence the Y axis range.
+    fn contributes_to_y_autoscale(&self) -> bool {
+        true
+    }
 }
