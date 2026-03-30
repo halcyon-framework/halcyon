@@ -449,7 +449,7 @@ impl CandleSeries {
                 let half_w = 1.0; // 2px wide
 
                 // Upper wick: wick_top → body_top
-                if (body_top - wick_top).abs() >= 1.0 {
+                if wick_top != body_top {
                     let top = wick_top.min(body_top);
                     let bot = wick_top.max(body_top);
                     Self::push_rect(
@@ -463,7 +463,7 @@ impl CandleSeries {
                 }
 
                 // Lower wick: body_bottom → wick_bottom
-                if (wick_bottom - body_bottom).abs() >= 1.0 {
+                if wick_bottom != body_bottom {
                     let top = body_bottom.min(wick_bottom);
                     let bot = body_bottom.max(wick_bottom);
                     Self::push_rect(
