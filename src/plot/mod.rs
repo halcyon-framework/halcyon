@@ -1722,6 +1722,43 @@ impl Widget for Plot {
                 }
             }
             Event::Key(_) => false,
+            Event::Text(te) => {
+                // Character shortcuts via TextInput (macOS delivers these
+                // separately from KeyDown in some configurations).
+                match te.text.as_str() {
+                    "=" | "+" => {
+                        let w = self.layout_rect.width;
+                        let h = self.layout_rect.height;
+                        if w > 0.0 && h > 0.0 {
+                            let transform = Transform::from_view_state(&self.view_state, w, h);
+                            let center_x = transform.px_to_x(w / 2.0);
+                            let center_y = transform.px_to_y(h / 2.0);
+                            self.view_state.zoom(1.2, center_x, center_y);
+                            self.view_state.follow_latest = false;
+                            self.constrain_to_bounds();
+                            self.auto_scale_y(0.05);
+                            self.push_to_authorities();
+                        }
+                        true
+                    }
+                    "-" | "_" => {
+                        let w = self.layout_rect.width;
+                        let h = self.layout_rect.height;
+                        if w > 0.0 && h > 0.0 {
+                            let transform = Transform::from_view_state(&self.view_state, w, h);
+                            let center_x = transform.px_to_x(w / 2.0);
+                            let center_y = transform.px_to_y(h / 2.0);
+                            self.view_state.zoom(0.8, center_x, center_y);
+                            self.view_state.follow_latest = false;
+                            self.constrain_to_bounds();
+                            self.auto_scale_y(0.05);
+                            self.push_to_authorities();
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            }
             _ => false,
         }
     }

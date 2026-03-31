@@ -111,21 +111,49 @@ impl LiveState {
         }
     }
 
-    fn compute_volumes(candles: &[RenderCandle], rng: &mut u64) -> Vec<BarPoint> {
+    fn compute_volumes(candles: &[RenderCandle], _rng: &mut u64) -> Vec<BarPoint> {
         candles
             .iter()
-            .map(|c| {
-                let vol = 0.1 + rand_f64(rng) * 0.9;
-                let mid_x = (c.x_open + c.x_close) / 2.0;
-                let (r, g, b) = if c.is_up {
-                    (0.1, 0.6, 0.2)
+            .enumerate()
+            .map(|(i, c)| {
+                let idx = i as u64;
+                let mut z1 = idx
+                    .wrapping_mul(0x9E3779B97F4A7C15)
+                    .wrapping_add(0x6A09E667F3BCC908);
+                z1 = (z1 ^ (z1 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                z1 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB);
+                z1 = z1 ^ (z1 >> 31);
+
+                let mut z2 = idx
+                    .wrapping_mul(0x517CC1B727220A95)
+                    .wrapping_add(0x9E3779B97F4A7C15);
+                z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94D049BB133111EB);
+                z2 = z2 ^ (z2 >> 31);
+
+                let rand_vol = (z1 % 1000000) as f64 / 1000000.0;
+                let rand_ratio = (z2 % 1000000) as f64 / 1000000.0;
+
+                let vol = 0.1 + rand_vol * 0.9;
+                let buy_ratio = if c.is_up {
+                    0.4 + rand_ratio * 0.5
                 } else {
-                    (0.6, 0.15, 0.1)
+                    0.1 + rand_ratio * 0.5
                 };
+
+                let (r, g, b) = if buy_ratio >= 0.5 {
+                    let t = (buy_ratio - 0.5) * 2.0;
+                    (0.4 * (1.0 - t), 0.3 + 0.5 * t, 0.4 * (1.0 - t) * 0.3)
+                } else {
+                    let t = buy_ratio * 2.0;
+                    (0.7 - 0.3 * t, 0.1 + 0.2 * t, 0.1 * t * 0.3)
+                };
+
+                let mid_x = (c.x_open + c.x_close) / 2.0;
                 BarPoint {
                     x: mid_x,
                     y: vol,
-                    color: Some([r as f32, g as f32, b as f32, 0.5]),
+                    color: Some([r as f32, g as f32, b as f32, 0.6]),
                 }
             })
             .collect()
@@ -229,13 +257,22 @@ fn spawn_ticker(
                         break;
                     }
 
-                    // New volume bar
-                    let vol = 0.1 + rand_f64(&mut state.rng) * 0.9;
+                    // New volume bar with gradient encoding
+                    let bar_idx = state.candles.len() as u64 - 1;
+                    let mut z1 = bar_idx
+                        .wrapping_mul(0x9E3779B97F4A7C15)
+                        .wrapping_add(0x6A09E667F3BCC908);
+                    z1 = (z1 ^ (z1 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                    z1 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB);
+                    z1 = z1 ^ (z1 >> 31);
+                    let rand_vol = (z1 % 1000000) as f64 / 1000000.0;
+                    let vol = 0.1 + rand_vol * 0.9;
                     let mid_x = (x_open + x_close) / 2.0;
+                    // Initial color — will be updated by direction change
                     let new_vol = BarPoint {
                         x: mid_x,
                         y: vol,
-                        color: Some([0.1, 0.6, 0.2, 0.5]),
+                        color: Some([0.3, 0.4, 0.1, 0.6]),
                     };
                     state.volumes.push(new_vol);
                     // Replace all volume bars (simplest — bar count changes)
@@ -275,24 +312,45 @@ fn spawn_ticker(
                     candle.low = close;
                 }
 
+                // Capture values before dropping mutable borrow
+                let candle_is_up = candle.is_up;
+                let candle_snapshot = candle.clone();
+                // candle (&mut ref) no longer used after this point
+
+                let bar_idx = (state.candles.len() - 1) as u64;
+
                 if tx
                     .send(DataUpdate::UpdateLastCandle {
                         series_index: SERIES_CANDLE,
-                        candle: candle.clone(),
+                        candle: candle_snapshot,
                     })
                     .is_err()
                 {
                     break;
                 }
 
-                // -- Update volume bar color based on candle direction --
+                // -- Update volume bar color based on buy ratio gradient --
                 if let Some(vol) = state.volumes.last_mut() {
-                    let (rv, gv, bv) = if candle.is_up {
-                        (0.1, 0.6, 0.2)
+                    let mut z2 = bar_idx
+                        .wrapping_mul(0x517CC1B727220A95)
+                        .wrapping_add(0x9E3779B97F4A7C15);
+                    z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                    z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94D049BB133111EB);
+                    z2 = z2 ^ (z2 >> 31);
+                    let rand_ratio = (z2 % 1000000) as f64 / 1000000.0;
+                    let buy_ratio = if candle_is_up {
+                        0.4 + rand_ratio * 0.5
                     } else {
-                        (0.6, 0.15, 0.1)
+                        0.1 + rand_ratio * 0.5
                     };
-                    vol.color = Some([rv as f32, gv as f32, bv as f32, 0.5]);
+                    let (rv, gv, bv) = if buy_ratio >= 0.5 {
+                        let t = (buy_ratio - 0.5) * 2.0;
+                        (0.4 * (1.0 - t), 0.3 + 0.5 * t, 0.4 * (1.0 - t) * 0.3)
+                    } else {
+                        let t = buy_ratio * 2.0;
+                        (0.7 - 0.3 * t, 0.1 + 0.2 * t, 0.1 * t * 0.3)
+                    };
+                    vol.color = Some([rv as f32, gv as f32, bv as f32, 0.6]);
                     if tx
                         .send(DataUpdate::UpdateLastBarPoint {
                             series_index: SERIES_VOL,
