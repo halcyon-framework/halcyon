@@ -1280,7 +1280,7 @@ impl Widget for Plot {
                                 self.drag_threshold_exceeded = false;
                                 self.in_capture = true;
                                 cx.capture_pointer(PointerButton::Primary);
-                                cx.request_focus();
+                                cx.request_keyboard_capture();
                                 true
                             }
                             Some(PointerButton::Secondary) => {
@@ -1679,25 +1679,10 @@ impl Widget for Plot {
             }
             Event::Key(ke) if ke.is_down && !ke.is_repeat => {
                 use crate::core::event::KeyCode;
-                // TODO(RFC-297): Replace raw KeyCode matching with ActionId dispatch.
-                // When the event router delivers resolved ActionIds to widgets,
-                // match on ActionId::PLOT_CLEAR etc. instead of KeyCode::Escape.
-                // The BindingRegistry already maps these (registered in
-                // register_plot_actions). INV-297-9.
+                // Escape is handled by on_capture_escape (Capture mode hook).
+                // Other keys dispatched here. TODO(RFC-297): migrate to ActionId.
                 match ke.key_code {
-                    KeyCode::Escape => {
-                        // ActionId::PLOT_CLEAR: Clear Selection
-                        if !self.object_selection.is_empty() {
-                            self.object_selection.clear();
-                            self.pending_events
-                                .push(PlotSelectionEvent::SelectionCleared);
-                            true
-                        } else {
-                            false
-                        }
-                    }
                     KeyCode::Home => {
-                        // ActionId 2011: Reset View + re-enable follow
                         self.handle_reset_view();
                         true
                     }
@@ -1745,5 +1730,27 @@ impl Widget for Plot {
 
     fn needs_animation(&self) -> bool {
         self.gpu_initialized && !self.hit_entries.is_empty()
+    }
+
+    fn capture_eligible(&self) -> bool {
+        true
+    }
+
+    fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
+        // Two-tier Escape:
+        // 1. If selection exists → clear it, stay in capture
+        // 2. If no selection → return false (framework releases capture)
+        if !self.object_selection.is_empty() {
+            self.object_selection.clear();
+            self.pending_events
+                .push(PlotSelectionEvent::SelectionCleared);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        self.in_capture = false;
     }
 }

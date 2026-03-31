@@ -352,7 +352,7 @@ impl CandleSeries {
                 self.down_color
             };
 
-            let wick_x = ((x1 + x2) / 2.0).round();
+            let wick_x = (x1 + x2) / 2.0;
 
             instances.push(CandleInstance {
                 body_rect: [x1, by1, x2, by2],
