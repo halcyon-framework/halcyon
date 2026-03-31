@@ -383,8 +383,8 @@ pub struct PlotToolbar {
 
 pub struct ToolEntry {
     pub tool: Box<dyn PlotTool>,
-    /// Keyboard shortcut to activate this tool.
-    pub shortcut: Option<KeyCode>,
+    /// ActionId for this tool. Toolbar reads current binding from ActionRegistry.
+    pub action_id: ActionId,
 }
 
 pub enum ToolbarOrientation {
@@ -400,20 +400,20 @@ pub enum ToolbarOrientation {
 ```rust
 // With visible toolbar:
 let toolbar = PlotToolbar::new()
-    .add(PointerTool, Some(KeyCode::Key1))
-    .add(MeasureTool::new(), Some(KeyCode::Key2))
-    .add(HorizontalLineTool, Some(KeyCode::Key3))
-    .add(DrawRectTool::new(), Some(KeyCode::Key4))
-    .add(FibonacciTool::new(), Some(KeyCode::Key5));
+    .add(PointerTool, ActionId(2000))
+    .add(MeasureTool::new(), ActionId(2001))
+    .add(HorizontalLineTool, ActionId(2002))
+    .add(DrawRectTool::new(), ActionId(2003))
+    .add(FibonacciTool::new(), ActionId(2005));
 
 let plot = Plot::new()
     .with_toolbar(toolbar)
     // ...
 
-// Without visible toolbar (hotkeys only):
+// Without visible toolbar (action bindings still work):
 let plot = Plot::new()
-    .with_tool(MeasureTool::new(), Some(KeyCode::KeyM))
-    .with_tool(HorizontalLineTool, Some(KeyCode::KeyH))
+    .with_tool(MeasureTool::new(), ActionId(2001))
+    .with_tool(HorizontalLineTool, ActionId(2002))
     // ...
 
 // Toggle toolbar visibility:
@@ -538,37 +538,86 @@ let tool_overlay = if let Some(ref tool) = self.active_tool {
 
 ---
 
-# 10. Keyboard Shortcuts
+# 10. Action System Integration
 
-Tools are activated by keyboard shortcuts. Processed in
-Plot::handle_event on KeyDown:
+Plot tools are activated via the Action System (RFC-HAL-020). Each
+tool registers a Widget-scoped Action in the ActionRegistry. Shortcuts
+are bound through the BindingRegistry, not owned by the tool or toolbar.
+
+## 10.1 Plot Action IDs
+
+Reserved range: 2000–2099.
+
+| ActionId | Name | Default Binding | Description |
+|----------|------|-----------------|-------------|
+| 2000 | Plot: Pointer | 1 | Switch to Pointer tool (default) |
+| 2001 | Plot: Measure | M | Switch to Measure tool |
+| 2002 | Plot: Horizontal Line | H | Switch to Horizontal Line tool |
+| 2003 | Plot: Rectangle | R | Switch to Rectangle tool |
+| 2004 | Plot: Trend Line | T | Switch to Trend Line tool |
+| 2005 | Plot: Fibonacci | F | Switch to Fibonacci tool |
+| 2010 | Plot: Clear Selection | Escape | Clear selection / deactivate tool |
+| 2011 | Plot: Reset View | Home | Reset to initial viewport + re-enable follow |
+| 2012 | Plot: Zoom In | = | Zoom in at center |
+| 2013 | Plot: Zoom Out | - | Zoom out at center |
+| 2014 | Plot: Toggle Toolbar | / | Show/hide tool toolbar |
+| 2020–2049 | Reserved | — | Consumer-defined tool actions |
+
+## 10.2 Action Registration
+
+Plot registers its actions when initialized:
+
+```rust
+pub fn register_plot_actions(registry: &mut ActionRegistry) {
+    use crate::runtime::actions::*;
+    use crate::core::event::KeyCode;
+
+    registry.add(Action {
+        id: ActionId(2010),
+        name: "Plot: Clear Selection",
+        description: "Clear selection and deactivate tool",
+        category: "Chart",
+        shortcut: Some(Shortcut::key(KeyCode::Escape)),
+        scope: ActionScope::Widget,
+        handler: |_cx| {},
+    });
+    // ... etc for all plot actions
+}
+```
+
+## 10.3 Key Event Routing
+
+Plot's handle_event for KeyDown builds a Shortcut from the key event,
+looks up the ActionId via the BindingRegistry, and dispatches:
 
 ```rust
 Event::Key(ke) if ke.is_down && !ke.is_repeat => {
-    // Check tool shortcuts
-    if let Some(tool_index) = self.shortcut_map.get(&ke.key_code) {
-        self.activate_tool(*tool_index);
-        return true;
-    }
-    // Escape: return to Pointer, cancel in-progress gesture
-    if ke.key_code == KeyCode::Escape {
-        if self.active_tool_index != 0 {
-            // Deactivate current tool
-            if let Some(tool) = &mut self.active_tool {
-                tool.deactivate();
-            }
-            self.active_tool_index = 0;
-            self.tool_gesture_active = false;
-            return true;
-        }
-        // ... existing Escape handling (clear selection) ...
+    let action_id = registry.lookup(shortcut);
+    match action_id {
+        ActionId(2010) => self.handle_escape_action(),
+        ActionId(2011) => self.handle_reset_view_action(),
+        // ...
     }
 }
 ```
 
-**INV-297-6:** Escape always returns to Pointer mode and cancels
-any in-progress tool gesture. This takes priority over selection
-clearing. Escape precedence: tool cancel → selection clear.
+No raw KeyCode matching. All bindings come from the registry.
+Users can rebind. All Plot actions appear in the Action Palette.
+
+## 10.4 Escape Precedence (via Action)
+
+ActionId 2010 follows a precedence chain:
+1. Cancel in-progress tool gesture
+2. Deactivate non-Pointer tool → return to Pointer
+3. Clear object selection
+
+## 10.5 Discoverability
+
+All Plot actions are registered in the ActionRegistry:
+- Appear in the Action Palette (Cmd+Shift+P)
+- Users can search by name
+- Users can see and rebind shortcuts
+- Category "Chart" groups them
 
 ---
 
@@ -643,15 +692,23 @@ paint, and event routing.
 receives AnnotationData via ToolOutput and owns persistence,
 rendering, and lifecycle.
 
-**INV-297-6:** Escape deactivates any active tool and returns to
-Pointer mode. This takes priority over selection clearing.
-Escape precedence: tool cancel → selection clear.
+**INV-297-6:** Escape action (ActionId 2010) follows the precedence
+chain: tool gesture cancel → tool deactivate → selection clear.
+Bound to Escape via BindingRegistry (rebindable).
 
 **INV-297-7:** Custom tools via PlotTool trait. Plot never
 hard-codes tool behavior beyond the Pointer default.
 
 **INV-297-8:** Scroll events always pass through to zoom regardless
 of active tool. Tools govern click and drag only.
+
+**INV-297-9:** All Plot keyboard interactions go through the Action
+System. No raw KeyCode matching in Plot::handle_event for any
+action-mappable behavior.
+
+**INV-297-10:** Plot actions use Widget scope (ActionScope::Widget).
+They fire only when a Plot has focus. They appear in the Action
+Palette grouped under "Chart".
 
 ---
 
