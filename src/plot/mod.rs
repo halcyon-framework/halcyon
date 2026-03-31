@@ -313,6 +313,11 @@ pub struct Plot {
     box_zoom_active: bool,
     box_zoom_start: Option<(f32, f32)>,
 
+    /// True while Space key is held. Used for Space+scroll horizontal pan.
+    space_held: bool,
+    /// Last Space press time for double-Space → reset view detection.
+    last_space_press: Option<std::time::Instant>,
+
     // Initial X span for double-click reset
     initial_x_span: f64,
 
@@ -385,6 +390,8 @@ impl Plot {
             layout_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
             box_zoom_active: false,
             box_zoom_start: None,
+            space_held: false,
+            last_space_press: None,
             initial_x_span: 0.0,
             pending_events: Vec::new(),
             object_selection: Vec::new(),
@@ -1654,15 +1661,26 @@ impl Widget for Plot {
                             return false;
                         }
 
-                        let transform = Transform::from_view_state(&self.view_state, w, h);
-                        let center_x = transform.px_to_x(lx);
-                        let center_y = transform.px_to_y(ly);
-
-                        let factor = if delta_y > 0.0 { 1.2 } else { 0.8 };
-                        self.view_state.zoom(factor, center_x, center_y);
-                        self.constrain_to_bounds();
-                        self.auto_scale_y(0.05);
-                        self.push_to_authorities();
+                        if self.space_held {
+                            // Space+scroll: horizontal pan
+                            let x_span = self.view_state.x_max - self.view_state.x_min;
+                            let pan_amount = x_span * 0.05 * delta_y.signum() as f64;
+                            self.view_state.pan(pan_amount, 0.0);
+                            self.view_state.follow_latest = false;
+                            self.constrain_to_bounds();
+                            self.auto_scale_y(0.05);
+                            self.push_to_authorities();
+                        } else {
+                            // Normal: zoom at cursor position
+                            let transform = Transform::from_view_state(&self.view_state, w, h);
+                            let center_x = transform.px_to_x(lx);
+                            let center_y = transform.px_to_y(ly);
+                            let factor = if delta_y > 0.0 { 1.2 } else { 0.8 };
+                            self.view_state.zoom(factor, center_x, center_y);
+                            self.constrain_to_bounds();
+                            self.auto_scale_y(0.05);
+                            self.push_to_authorities();
+                        }
                         true
                     }
 
@@ -1718,8 +1736,28 @@ impl Widget for Plot {
                         }
                         true
                     }
+                    KeyCode::Space => {
+                        self.space_held = true;
+                        // Double-Space → reset view (same as double-click / Home)
+                        let now = std::time::Instant::now();
+                        if let Some(prev) = self.last_space_press {
+                            if now.duration_since(prev).as_millis() < 300 {
+                                self.last_space_press = None;
+                                self.handle_reset_view();
+                                return true;
+                            }
+                        }
+                        self.last_space_press = Some(now);
+                        false
+                    }
                     _ => false,
                 }
+            }
+            Event::Key(ke) if !ke.is_down => {
+                if ke.key_code == crate::core::event::KeyCode::Space {
+                    self.space_held = false;
+                }
+                false
             }
             Event::Key(_) => false,
             Event::Text(te) => {
@@ -1821,5 +1859,6 @@ impl Widget for Plot {
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
+        self.space_held = false;
     }
 }
