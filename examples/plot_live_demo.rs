@@ -1,16 +1,16 @@
-// Plot Live Demo — real-time candle formation
+// Plot Live Demo — real-time candle formation via data channel
 //
-// Single chart with 200 candles of history. Every 50ms the current
-// candle's close price updates (random walk). Every 2 seconds a new
-// candle opens. An EMA-20 line recomputes on each tick.
-// Auto-follow keeps the latest candle visible.
+// Single chart with 200 candles of history. A background ticker thread
+// pushes DataUpdate messages every 50ms. Every 2 seconds a new candle
+// opens. An EMA-20 line recomputes on each tick. Plot drains the
+// channel in Widget::update() and auto-scales Y.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::plot::{
-    BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, LabelConfig, LineSeries, LineStyle,
-    Plot, PlotRenderPool, RenderCandle, ViewState,
+    BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries,
+    LineStyle, Plot, PlotRenderPool, RenderCandle, ViewState,
 };
 use halcyon::prelude::*;
 use std::sync::Arc;
@@ -22,9 +22,9 @@ fn main() {
         .init();
 
     println!("=== Plot Live Demo ===");
-    println!("Real-time candle formation");
-    println!("50ms tick updates, 2s candle period");
-    println!("Watch the rightmost candle form in real-time");
+    println!("Real-time candle formation via data channel");
+    println!("Background thread pushes updates every 50ms");
+    println!("New candle every 2 seconds");
     println!("=======================");
 
     let app = App::new(AppConfig::new("Plot Live Demo").with_size(1200.0, 700.0));
@@ -48,17 +48,20 @@ fn rand_f64(state: &mut u64) -> f64 {
 // -- Live state ----------------------------------------------------------
 
 const CANDLE_INTERVAL: f64 = 60.0;
-const CANDLE_PERIOD_MS: u128 = 2000;
-const TICK_INTERVAL_MS: u128 = 50;
+const CANDLE_PERIOD_MS: u64 = 650;
+const TICK_INTERVAL_MS: u64 = 16;
 const HISTORY_COUNT: usize = 200;
 const EMA_PERIOD: usize = 20;
+
+// Series indices in the Plot (order they are added via add_series):
+const SERIES_VOL: usize = 0;
+const SERIES_CANDLE: usize = 1;
+const SERIES_EMA: usize = 2;
 
 struct LiveState {
     candles: Vec<RenderCandle>,
     volumes: Vec<BarPoint>,
-    ema_points: Vec<halcyon::plot::LinePoint>,
     rng: u64,
-    last_tick: Instant,
     last_candle: Instant,
     price: f64,
 }
@@ -97,15 +100,12 @@ impl LiveState {
         }
 
         let volumes = Self::compute_volumes(&candles, &mut rng);
-        let ema_points = Self::compute_ema(&candles);
 
         let now = Instant::now();
         Self {
             candles,
             volumes,
-            ema_points,
             rng,
-            last_tick: now,
             last_candle: now,
             price,
         }
@@ -150,78 +150,6 @@ impl LiveState {
             .collect()
     }
 
-    fn tick(&mut self) -> bool {
-        let now = Instant::now();
-        let since_tick = now.duration_since(self.last_tick).as_millis();
-        if since_tick < TICK_INTERVAL_MS {
-            return false;
-        }
-        self.last_tick = now;
-
-        let since_candle = now.duration_since(self.last_candle).as_millis();
-
-        if since_candle >= CANDLE_PERIOD_MS {
-            self.last_candle = now;
-            let last = self.candles.last().unwrap();
-            let x_open = last.x_close;
-            let x_close = x_open + CANDLE_INTERVAL;
-            let open = self.price;
-            self.candles.push(RenderCandle {
-                x_open,
-                x_close,
-                high: open,
-                low: open,
-                body_top: open,
-                body_bottom: open,
-                is_up: true,
-            });
-
-            let vol = 0.1 + rand_f64(&mut self.rng) * 0.9;
-            let mid_x = (x_open + x_close) / 2.0;
-            self.volumes.push(BarPoint {
-                x: mid_x,
-                y: vol,
-                color: Some([0.1, 0.6, 0.2, 0.5]),
-            });
-        }
-
-        let r = rand_f64(&mut self.rng);
-        let step = self.price * 0.002 * (r - 0.5);
-        self.price += step;
-
-        let candle = self.candles.last_mut().unwrap();
-        let open = if candle.is_up {
-            candle.body_bottom
-        } else {
-            candle.body_top
-        };
-        let close = self.price;
-        let body_top = open.max(close);
-        let body_bottom = open.min(close);
-        candle.body_top = body_top;
-        candle.body_bottom = body_bottom;
-        candle.is_up = close >= open;
-        if close > candle.high {
-            candle.high = close;
-        }
-        if close < candle.low {
-            candle.low = close;
-        }
-
-        if let Some(vol) = self.volumes.last_mut() {
-            let (r, g, b) = if candle.is_up {
-                (0.1, 0.6, 0.2)
-            } else {
-                (0.6, 0.15, 0.1)
-            };
-            vol.color = Some([r as f32, g as f32, b as f32, 0.5]);
-        }
-
-        self.ema_points = Self::compute_ema(&self.candles);
-
-        true
-    }
-
     fn view_state_for_latest(&self) -> ViewState {
         let visible_count = 80usize;
         let n = self.candles.len();
@@ -244,7 +172,9 @@ impl LiveState {
             .fold(f64::NEG_INFINITY, f64::max);
         let y_pad = (y_max - y_min) * 0.08;
 
-        ViewState::new(x_min, x_max, y_min - y_pad, y_max + y_pad)
+        let mut vs = ViewState::new(x_min, x_max, y_min - y_pad, y_max + y_pad);
+        vs.follow_latest = true;
+        vs
     }
 
     fn data_x_max(&self) -> f64 {
@@ -255,12 +185,151 @@ impl LiveState {
     }
 }
 
+// -- Ticker thread -------------------------------------------------------
+
+fn spawn_ticker(
+    tx: crossbeam_channel::Sender<DataUpdate>,
+    initial_state: LiveState,
+) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new()
+        .name("live-ticker".into())
+        .spawn(move || {
+            let mut state = initial_state;
+
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(TICK_INTERVAL_MS));
+
+                let now = Instant::now();
+                let since_candle = now.duration_since(state.last_candle).as_millis() as u64;
+
+                // -- New candle period? --
+                if since_candle >= CANDLE_PERIOD_MS {
+                    state.last_candle = now;
+                    let last = state.candles.last().unwrap();
+                    let x_open = last.x_close;
+                    let x_close = x_open + CANDLE_INTERVAL;
+                    let open = state.price;
+                    let new_candle = RenderCandle {
+                        x_open,
+                        x_close,
+                        high: open,
+                        low: open,
+                        body_top: open,
+                        body_bottom: open,
+                        is_up: true,
+                    };
+                    state.candles.push(new_candle.clone());
+                    if tx
+                        .send(DataUpdate::AppendCandle {
+                            series_index: SERIES_CANDLE,
+                            candle: new_candle,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+
+                    // New volume bar
+                    let vol = 0.1 + rand_f64(&mut state.rng) * 0.9;
+                    let mid_x = (x_open + x_close) / 2.0;
+                    let new_vol = BarPoint {
+                        x: mid_x,
+                        y: vol,
+                        color: Some([0.1, 0.6, 0.2, 0.5]),
+                    };
+                    state.volumes.push(new_vol);
+                    // Replace all volume bars (simplest — bar count changes)
+                    if tx
+                        .send(DataUpdate::ReplaceBarPoints {
+                            series_index: SERIES_VOL,
+                            points: state.volumes.clone(),
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+
+                // -- Random walk price --
+                let r = rand_f64(&mut state.rng);
+                let step = state.price * 0.002 * (r - 0.5);
+                state.price += step;
+
+                // -- Update working candle --
+                let candle = state.candles.last_mut().unwrap();
+                let open = if candle.is_up {
+                    candle.body_bottom
+                } else {
+                    candle.body_top
+                };
+                let close = state.price;
+                let body_top = open.max(close);
+                let body_bottom = open.min(close);
+                candle.body_top = body_top;
+                candle.body_bottom = body_bottom;
+                candle.is_up = close >= open;
+                if close > candle.high {
+                    candle.high = close;
+                }
+                if close < candle.low {
+                    candle.low = close;
+                }
+
+                if tx
+                    .send(DataUpdate::UpdateLastCandle {
+                        series_index: SERIES_CANDLE,
+                        candle: candle.clone(),
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+
+                // -- Update volume bar color based on candle direction --
+                if let Some(vol) = state.volumes.last_mut() {
+                    let (rv, gv, bv) = if candle.is_up {
+                        (0.1, 0.6, 0.2)
+                    } else {
+                        (0.6, 0.15, 0.1)
+                    };
+                    vol.color = Some([rv as f32, gv as f32, bv as f32, 0.5]);
+                    if tx
+                        .send(DataUpdate::UpdateLastBarPoint {
+                            series_index: SERIES_VOL,
+                            point: *vol,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+
+                // -- Recompute EMA --
+                let ema_points = LiveState::compute_ema(&state.candles);
+                if tx
+                    .send(DataUpdate::ReplaceLinePoints {
+                        series_index: SERIES_EMA,
+                        points: ema_points,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .expect("failed to spawn ticker thread")
+}
+
 // -- Screen --------------------------------------------------------------
 
 struct LiveScreen {
     needs_rebuild: bool,
     placeholder: Label,
     render_pool: Arc<PlotRenderPool>,
+    // Keep sender alive so the channel stays open.
+    // The ticker thread exits when the sender is dropped (send returns Err).
+    _data_tx: Option<crossbeam_channel::Sender<DataUpdate>>,
+    _ticker_handle: Option<std::thread::JoinHandle<()>>,
 }
 
 impl LiveScreen {
@@ -269,6 +338,8 @@ impl LiveScreen {
             needs_rebuild: true,
             placeholder: Label::new(""),
             render_pool: Arc::new(PlotRenderPool::new()),
+            _data_tx: None,
+            _ticker_handle: None,
         }
     }
 }
@@ -305,7 +376,8 @@ impl Screen for LiveScreen {
                 width: 1.5,
             })
             .with_z_order(10);
-        ema_line.set_points(live.ema_points.clone());
+        let ema_points = LiveState::compute_ema(&live.candles);
+        ema_line.set_points(ema_points);
 
         let label_config = LabelConfig {
             font_size: 11.0,
@@ -325,12 +397,12 @@ impl Screen for LiveScreen {
             ..LabelConfig::default()
         };
 
-        let plot = Plot::new()
+        let (plot, data_tx) = Plot::new()
             .with_gpu_resources(gpu)
             .with_view_state(view_state)
             .with_data_bounds(DataBounds {
                 x_min: Some(0.0),
-                x_max: Some(data_x_max + CANDLE_INTERVAL * 10.0),
+                x_max: None,
                 y_min: None,
                 y_max: None,
             })
@@ -338,9 +410,15 @@ impl Screen for LiveScreen {
             .add_series(Box::new(vol_bars))
             .add_series(Box::new(candle_series))
             .add_series(Box::new(ema_line))
-            .with_label_config(Some(label_config));
+            .with_label_config(Some(label_config))
+            .with_data_channel();
 
-        // Mount as the sole child — this is a single-chart demo
+        // Spawn ticker thread that pushes updates via data_tx
+        let ticker_handle = spawn_ticker(data_tx.clone(), live);
+        self._data_tx = Some(data_tx);
+        self._ticker_handle = Some(ticker_handle);
+
+        // Mount as the sole child
         cx.mount_child(Box::new(plot));
 
         &mut self.placeholder

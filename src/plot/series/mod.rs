@@ -144,4 +144,10 @@ pub trait Series: Send + Sync {
         let _ = data;
         false
     }
+
+    /// Replace the last data element. Implementation downcasts from Any.
+    fn update_last(&mut self, _data: Box<dyn std::any::Any>) {}
+
+    /// Append one data element. Implementation downcasts from Any.
+    fn append_data(&mut self, _data: Box<dyn std::any::Any>) {}
 }

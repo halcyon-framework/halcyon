@@ -415,4 +415,18 @@ impl Series for BarSeries {
             false
         }
     }
+
+    fn update_last(&mut self, data: Box<dyn std::any::Any>) {
+        if let Ok(point) = data.downcast::<BarPoint>() {
+            if let Some(last) = self.points.last_mut() {
+                *last = *point;
+            }
+        }
+    }
+
+    fn append_data(&mut self, data: Box<dyn std::any::Any>) {
+        if let Ok(point) = data.downcast::<BarPoint>() {
+            self.points.push(*point);
+        }
+    }
 }

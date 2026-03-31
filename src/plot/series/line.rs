@@ -410,4 +410,18 @@ impl Series for LineSeries {
             false
         }
     }
+
+    fn update_last(&mut self, data: Box<dyn std::any::Any>) {
+        if let Ok(point) = data.downcast::<LinePoint>() {
+            if let Some(last) = self.points.last_mut() {
+                *last = *point;
+            }
+        }
+    }
+
+    fn append_data(&mut self, data: Box<dyn std::any::Any>) {
+        if let Ok(point) = data.downcast::<LinePoint>() {
+            self.points.push(*point);
+        }
+    }
 }

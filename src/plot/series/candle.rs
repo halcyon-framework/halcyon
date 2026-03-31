@@ -807,4 +807,18 @@ impl Series for CandleSeries {
             false
         }
     }
+
+    fn update_last(&mut self, data: Box<dyn std::any::Any>) {
+        if let Ok(candle) = data.downcast::<RenderCandle>() {
+            if let Some(last) = self.candles.last_mut() {
+                *last = *candle;
+            }
+        }
+    }
+
+    fn append_data(&mut self, data: Box<dyn std::any::Any>) {
+        if let Ok(candle) = data.downcast::<RenderCandle>() {
+            self.candles.push(*candle);
+        }
+    }
 }

@@ -42,6 +42,80 @@ use crate::renderer::wgpu_renderer::GpuResources;
 use crate::utils::id::WidgetInternalId;
 use std::sync::{Arc, Mutex};
 
+/// Plot action IDs (reserved range 2000–2099).
+pub mod plot_actions {
+    use crate::runtime::actions::ActionId;
+
+    pub const TOOL_POINTER: ActionId = ActionId(2000);
+    pub const TOOL_MEASURE: ActionId = ActionId(2001);
+    pub const TOOL_HLINE: ActionId = ActionId(2002);
+    pub const TOOL_RECT: ActionId = ActionId(2003);
+    pub const TOOL_TRENDLINE: ActionId = ActionId(2004);
+    pub const TOOL_FIBONACCI: ActionId = ActionId(2005);
+
+    pub const CLEAR_SELECTION: ActionId = ActionId(2010);
+    pub const RESET_VIEW: ActionId = ActionId(2011);
+    pub const ZOOM_IN: ActionId = ActionId(2012);
+    pub const ZOOM_OUT: ActionId = ActionId(2013);
+    pub const TOGGLE_TOOLBAR: ActionId = ActionId(2014);
+}
+
+/// Register all Plot actions with the application's ActionRegistry.
+pub fn register_plot_actions(registry: &mut crate::runtime::actions::ActionRegistry) {
+    use crate::core::event::KeyCode;
+    use crate::runtime::actions::{Action, ActionScope, Shortcut};
+
+    registry.add(Action {
+        id: plot_actions::CLEAR_SELECTION,
+        name: "Plot: Clear Selection",
+        description: "Clear selection and deactivate tool",
+        category: "Chart",
+        shortcut: Some(Shortcut::key_only(KeyCode::Escape)),
+        scope: ActionScope::Widget,
+        handler: |_cx| {},
+    });
+
+    registry.add(Action {
+        id: plot_actions::RESET_VIEW,
+        name: "Plot: Reset View",
+        description: "Reset to initial viewport and re-enable auto-follow",
+        category: "Chart",
+        shortcut: Some(Shortcut::key_only(KeyCode::Home)),
+        scope: ActionScope::Widget,
+        handler: |_cx| {},
+    });
+
+    registry.add(Action {
+        id: plot_actions::ZOOM_IN,
+        name: "Plot: Zoom In",
+        description: "Zoom in at viewport center",
+        category: "Chart",
+        shortcut: Some(Shortcut::key_only(KeyCode::Character('='))),
+        scope: ActionScope::Widget,
+        handler: |_cx| {},
+    });
+
+    registry.add(Action {
+        id: plot_actions::ZOOM_OUT,
+        name: "Plot: Zoom Out",
+        description: "Zoom out from viewport center",
+        category: "Chart",
+        shortcut: Some(Shortcut::key_only(KeyCode::Character('-'))),
+        scope: ActionScope::Widget,
+        handler: |_cx| {},
+    });
+
+    registry.add(Action {
+        id: plot_actions::TOGGLE_TOOLBAR,
+        name: "Plot: Toggle Toolbar",
+        description: "Show or hide chart tool toolbar",
+        category: "Chart",
+        shortcut: Some(Shortcut::key_only(KeyCode::Character('/'))),
+        scope: ActionScope::Widget,
+        handler: |_cx| {},
+    });
+}
+
 /// RFC-HAL-296: Optional bounds that constrain panning and zooming.
 ///
 /// Prevents scrolling into empty space beyond the data range.
@@ -132,6 +206,51 @@ pub enum PlotSelectionEvent {
         point_data: Box<dyn std::any::Any>,
         world_x: f64,
         world_y: f64,
+    },
+}
+
+/// Live data update message. Send these to a Plot's data channel
+/// to update series data without rebuilding the widget.
+pub enum DataUpdate {
+    /// Replace the last candle (working candle price tick).
+    UpdateLastCandle {
+        series_index: usize,
+        candle: RenderCandle,
+    },
+    /// Append a new candle (period closed).
+    AppendCandle {
+        series_index: usize,
+        candle: RenderCandle,
+    },
+    /// Replace all candles (full reset).
+    ReplaceCandles {
+        series_index: usize,
+        candles: Vec<RenderCandle>,
+    },
+    /// Replace the last line point.
+    UpdateLastLinePoint {
+        series_index: usize,
+        point: LinePoint,
+    },
+    /// Append a line point.
+    AppendLinePoint {
+        series_index: usize,
+        point: LinePoint,
+    },
+    /// Replace all line points (e.g. EMA recompute).
+    ReplaceLinePoints {
+        series_index: usize,
+        points: Vec<LinePoint>,
+    },
+    /// Replace the last bar point.
+    UpdateLastBarPoint {
+        series_index: usize,
+        point: BarPoint,
+    },
+    /// Replace all bar points.
+    ReplaceBarPoints {
+        series_index: usize,
+        points: Vec<BarPoint>,
     },
 }
 
@@ -230,6 +349,9 @@ pub struct Plot {
 
     /// Axis label configuration. None = labels disabled.
     label_config: Option<LabelConfig>,
+
+    /// Data update channel. Consumer sends DataUpdate messages.
+    data_rx: Option<crossbeam_channel::Receiver<DataUpdate>>,
 }
 
 impl Plot {
@@ -276,6 +398,7 @@ impl Plot {
             texture_id: id.raw(),
             gpu_initialized: false,
             label_config: Some(LabelConfig::default()),
+            data_rx: None,
         }
     }
 
@@ -451,6 +574,14 @@ impl Plot {
         self
     }
 
+    /// Create a data channel for live updates.
+    /// Returns the Plot (for chaining) and a Sender for pushing updates.
+    pub fn with_data_channel(mut self) -> (Self, crossbeam_channel::Sender<DataUpdate>) {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        self.data_rx = Some(rx);
+        (self, tx)
+    }
+
     /// Push new data to a series. Updates both the main-thread hit
     /// proxy and the worker's Series data.
     pub fn update_series_data(&mut self, series_index: usize, data: series::SeriesData) {
@@ -475,6 +606,155 @@ impl Plot {
         }
 
         // 3. Trigger re-render
+        self.render_generation += 1;
+    }
+
+    /// Apply a single DataUpdate from the data channel.
+    fn apply_data_update(&mut self, update: DataUpdate) {
+        match update {
+            DataUpdate::UpdateLastCandle {
+                series_index,
+                candle,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    if let hit_proxy::HitProxy::Candle { ref mut candles } = entry.proxy {
+                        if let Some(last) = candles.last_mut() {
+                            *last = candle.clone();
+                        }
+                    }
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.update_last(Box::new(candle));
+                        }
+                    }
+                }
+            }
+            DataUpdate::AppendCandle {
+                series_index,
+                candle,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    if let hit_proxy::HitProxy::Candle { ref mut candles } = entry.proxy {
+                        candles.push(candle.clone());
+                    }
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.append_data(Box::new(candle));
+                        }
+                    }
+                }
+            }
+            DataUpdate::ReplaceCandles {
+                series_index,
+                candles,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    entry.proxy = hit_proxy::HitProxy::Candle {
+                        candles: candles.clone(),
+                    };
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.apply_data(&series::SeriesData::Candles(candles));
+                        }
+                    }
+                }
+            }
+            DataUpdate::UpdateLastLinePoint {
+                series_index,
+                point,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    if let hit_proxy::HitProxy::Line { ref mut points } = entry.proxy {
+                        if let Some(last) = points.last_mut() {
+                            *last = point;
+                        }
+                    }
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.update_last(Box::new(point));
+                        }
+                    }
+                }
+            }
+            DataUpdate::AppendLinePoint {
+                series_index,
+                point,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    if let hit_proxy::HitProxy::Line { ref mut points } = entry.proxy {
+                        points.push(point);
+                    }
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.append_data(Box::new(point));
+                        }
+                    }
+                }
+            }
+            DataUpdate::ReplaceLinePoints {
+                series_index,
+                points,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    entry.proxy = hit_proxy::HitProxy::Line {
+                        points: points.clone(),
+                    };
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.apply_data(&series::SeriesData::Lines(points));
+                        }
+                    }
+                }
+            }
+            DataUpdate::UpdateLastBarPoint {
+                series_index,
+                point,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    if let hit_proxy::HitProxy::Bar { ref mut points } = entry.proxy {
+                        if let Some(last) = points.last_mut() {
+                            *last = point;
+                        }
+                    }
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.update_last(Box::new(point));
+                        }
+                    }
+                }
+            }
+            DataUpdate::ReplaceBarPoints {
+                series_index,
+                points,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    entry.proxy = hit_proxy::HitProxy::Bar {
+                        points: points.clone(),
+                    };
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.apply_data(&series::SeriesData::Bars(points));
+                        }
+                    }
+                }
+            }
+        }
         self.render_generation += 1;
     }
 
@@ -714,6 +994,34 @@ impl Plot {
         }
     }
 
+    /// Reset viewport to show latest data. Re-enables auto-follow.
+    fn handle_reset_view(&mut self) {
+        // Find the latest X from hit proxies
+        let mut latest_x = f64::NEG_INFINITY;
+        for entry in &self.hit_entries {
+            if let hit_proxy::HitProxy::Candle { candles } = &entry.proxy {
+                if let Some(last) = candles.last() {
+                    latest_x = latest_x.max(last.x_close);
+                }
+            }
+        }
+
+        if latest_x.is_finite() {
+            let span = self.initial_x_span;
+            self.view_state.x_min = latest_x - span;
+            self.view_state.x_max = latest_x;
+        } else if let Some(x_max) = self.data_bounds.x_max {
+            let span = self.initial_x_span;
+            self.view_state.x_min = x_max - span;
+            self.view_state.x_max = x_max;
+        }
+
+        self.view_state.follow_latest = true;
+        self.auto_scale_y(0.05);
+        self.constrain_to_bounds();
+        self.push_to_authorities();
+    }
+
     /// Update the shared Probe with world coordinates from a local pixel position.
     fn update_probe(&self, local_x: f32, local_y: f32) {
         if let Some(ref probe) = self.probe {
@@ -843,6 +1151,48 @@ impl Widget for Plot {
     fn update(&mut self, _dt: f32) {
         // Sync shared axis authorities every frame (receives pushes from other Plots)
         self.sync_from_authorities();
+
+        // Drain data updates from channel
+        let updates: Vec<DataUpdate> = self
+            .data_rx
+            .as_ref()
+            .map(|rx| rx.try_iter().collect())
+            .unwrap_or_default();
+        if !updates.is_empty() {
+            for update in updates {
+                self.apply_data_update(update);
+            }
+            // Find latest data X for auto-follow and soft right bound
+            let mut latest_x = f64::NEG_INFINITY;
+            for entry in &self.hit_entries {
+                if let hit_proxy::HitProxy::Candle { candles } = &entry.proxy {
+                    if let Some(last) = candles.last() {
+                        latest_x = latest_x.max(last.x_close);
+                    }
+                }
+            }
+
+            if latest_x.is_finite() {
+                // Soft right bound: allow peeking 1/3 viewport ahead of latest
+                // data, but no further. Prevents panning into empty space.
+                let span = self.view_state.x_max - self.view_state.x_min;
+                let lookahead = span * 0.33;
+                self.data_bounds.x_max = Some(latest_x + lookahead);
+            }
+
+            // Auto-follow: scroll X to keep latest data at the right edge.
+            // Disabled when user pans (follow_latest = false).
+            // Re-enabled by double-click or Home key (handle_reset_view).
+            if self.view_state.follow_latest && latest_x.is_finite() {
+                let span = self.view_state.x_max - self.view_state.x_min;
+                let edge = span * 0.05;
+                self.view_state.x_max = latest_x + edge;
+                self.view_state.x_min = self.view_state.x_max - span;
+            }
+
+            self.auto_scale_y(0.05);
+            self.constrain_to_bounds();
+        }
 
         if self.gpu_initialized {
             self.do_render();
@@ -996,6 +1346,7 @@ impl Widget for Plot {
                                         if !started_series_drag {
                                             self.is_dragging = true;
                                             self.drag_prev_pos = Some((ax, ay));
+                                            self.view_state.follow_latest = false;
                                         }
                                     }
                                 }
@@ -1312,35 +1663,39 @@ impl Widget for Plot {
                         if !inside {
                             return false;
                         }
-
-                        // Reset to LATEST candles (tail of dataset)
-                        if let Some(x_max) = self.data_bounds.x_max {
-                            let span = self.initial_x_span;
-                            self.view_state.x_min = x_max - span;
-                            self.view_state.x_max = x_max;
-                            self.auto_scale_y(0.05);
-                            self.constrain_to_bounds();
-                            self.push_to_authorities();
-                        }
+                        self.handle_reset_view();
                         true
                     }
 
                     _ => false,
                 }
             }
-            Event::Key(ke) => {
-                if ke.key_code == crate::core::event::KeyCode::Escape && ke.is_down {
-                    if !self.object_selection.is_empty() {
-                        self.object_selection.clear();
-                        self.pending_events
-                            .push(PlotSelectionEvent::SelectionCleared);
-                        return true;
+            Event::Key(ke) if ke.is_down && !ke.is_repeat => {
+                use crate::core::event::KeyCode;
+                // Action dispatch via default bindings.
+                // When EventContext gains ActionRegistry access, this
+                // will use registry.lookup() instead of direct KeyCode match.
+                match ke.key_code {
+                    KeyCode::Escape => {
+                        // ActionId 2010: Clear Selection
+                        if !self.object_selection.is_empty() {
+                            self.object_selection.clear();
+                            self.pending_events
+                                .push(PlotSelectionEvent::SelectionCleared);
+                            true
+                        } else {
+                            false
+                        }
                     }
-                    false
-                } else {
-                    false
+                    KeyCode::Home => {
+                        // ActionId 2011: Reset View + re-enable follow
+                        self.handle_reset_view();
+                        true
+                    }
+                    _ => false,
                 }
             }
+            Event::Key(_) => false,
             _ => false,
         }
     }
