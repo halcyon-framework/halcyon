@@ -203,7 +203,7 @@ pub struct Plot {
     gpu: Option<GpuResources>,
 
     /// Channel to worker thread.
-    worker_tx: Option<std::sync::mpsc::Sender<renderer::WorkerMsg>>,
+    worker_tx: Option<crossbeam_channel::Sender<renderer::WorkerMsg>>,
     /// Worker thread handle.
     worker_handle: Option<std::thread::JoinHandle<()>>,
     /// Hit-test proxies — main-thread data for interaction.
@@ -493,7 +493,7 @@ impl Plot {
                 queue.push(reg);
             }
 
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (tx, rx) = crossbeam_channel::unbounded();
             let rendered_vs = self.rendered_view_state.clone();
             let handle = std::thread::Builder::new()
                 .name("plot-worker".into())

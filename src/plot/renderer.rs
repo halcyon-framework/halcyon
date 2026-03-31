@@ -817,7 +817,7 @@ impl PlotRenderer {
     /// Run the worker loop. Blocks until Shutdown is received.
     pub(crate) fn run(
         mut self,
-        rx: std::sync::mpsc::Receiver<WorkerMsg>,
+        rx: crossbeam_channel::Receiver<WorkerMsg>,
         rendered_view_state: Arc<Mutex<Option<ViewState>>>,
     ) {
         while let Ok(msg) = rx.recv() {
