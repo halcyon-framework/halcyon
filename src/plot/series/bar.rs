@@ -406,4 +406,13 @@ impl Series for BarSeries {
             points: self.points.clone(),
         }
     }
+
+    fn apply_data(&mut self, data: &super::SeriesData) -> bool {
+        if let super::SeriesData::Bars(points) = data {
+            self.points = points.clone();
+            true
+        } else {
+            false
+        }
+    }
 }

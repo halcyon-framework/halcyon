@@ -798,4 +798,13 @@ impl Series for CandleSeries {
             candles: self.candles.clone(),
         }
     }
+
+    fn apply_data(&mut self, data: &super::SeriesData) -> bool {
+        if let super::SeriesData::Candles(candles) = data {
+            self.candles = candles.clone();
+            true
+        } else {
+            false
+        }
+    }
 }

@@ -25,6 +25,7 @@ pub use axis_authority::AxisAuthority;
 pub use probe::Probe;
 pub use render_pool::PlotRenderPool;
 pub use series::Series;
+pub use series::SeriesData;
 pub use series::SeriesInteraction;
 pub use series::bar::{BarPoint, BarSeries, BarStyle};
 pub use series::candle::{CandleSeries, RenderCandle};
@@ -448,6 +449,33 @@ impl Plot {
     pub fn add_series(mut self, series: Box<dyn Series>) -> Self {
         self.pending_series.push(series);
         self
+    }
+
+    /// Push new data to a series. Updates both the main-thread hit
+    /// proxy and the worker's Series data.
+    pub fn update_series_data(&mut self, series_index: usize, data: series::SeriesData) {
+        // 1. Update hit proxy
+        if let Some(entry) = self.hit_entries.get_mut(series_index) {
+            entry.proxy = match &data {
+                series::SeriesData::Candles(c) => {
+                    hit_proxy::HitProxy::Candle { candles: c.clone() }
+                }
+                series::SeriesData::Lines(p) => hit_proxy::HitProxy::Line { points: p.clone() },
+                series::SeriesData::Bars(p) => hit_proxy::HitProxy::Bar { points: p.clone() },
+            };
+        }
+
+        // 2. Update renderer's series (lock briefly)
+        if let Some(ref renderer_arc) = self.renderer {
+            if let Ok(mut renderer) = renderer_arc.lock() {
+                if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                    s.apply_data(&data);
+                }
+            }
+        }
+
+        // 3. Trigger re-render
+        self.render_generation += 1;
     }
 
     /// Get the current view state.

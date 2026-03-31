@@ -11,6 +11,13 @@ pub use bar::{BarPoint, BarSeries, BarStyle};
 pub use candle::{CandleSeries, RenderCandle};
 pub use line::{LinePoint, LineSeries, LineStyle};
 
+/// Data payload for live series updates.
+pub enum SeriesData {
+    Candles(Vec<candle::RenderCandle>),
+    Lines(Vec<line::LinePoint>),
+    Bars(Vec<bar::BarPoint>),
+}
+
 use super::transform::Transform;
 
 /// RFC-HAL-296 §7.2: Opt-in interaction capability for a Series.
@@ -131,4 +138,10 @@ pub trait Series: Send + Sync {
     /// Return a HitProxy snapshot of this series' data for main-thread
     /// hit-testing. Called once at init time.
     fn hit_proxy(&self) -> crate::plot::hit_proxy::HitProxy;
+
+    /// Apply a data update. Returns true if the data type matches.
+    fn apply_data(&mut self, data: &SeriesData) -> bool {
+        let _ = data;
+        false
+    }
 }

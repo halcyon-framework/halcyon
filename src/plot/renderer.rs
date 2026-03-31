@@ -811,4 +811,8 @@ impl PlotRenderer {
     pub(crate) fn set_last_rendered_generation(&mut self, generation: u64) {
         self.last_rendered_gen = generation;
     }
+
+    pub(crate) fn series_mut(&mut self) -> &mut [Box<dyn Series>] {
+        &mut self.series
+    }
 }
