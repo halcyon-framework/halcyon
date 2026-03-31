@@ -341,6 +341,11 @@ pub const LAYER_SCROLLBAR: ZIndex = 7;
 /// Value 1000 ensures overlay rects are drawn after all other content including text.
 pub const LAYER_OVERLAY: ZIndex = 1000;
 
+/// RFC-HAL-298: Spotlight scrim (above all content, below spotlight widgets).
+pub const LAYER_SPOTLIGHT_SCRIM: ZIndex = 2000;
+/// RFC-HAL-298: Spotlight content (above scrim).
+pub const LAYER_SPOTLIGHT_CONTENT: ZIndex = 2100;
+
 // ============================================================================
 // TRACK DISPLAY STYLE (RFC-HAL-278)
 // ============================================================================

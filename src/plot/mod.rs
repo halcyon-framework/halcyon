@@ -318,6 +318,9 @@ pub struct Plot {
     /// Last Space press time for double-Space → reset view detection.
     last_space_press: Option<std::time::Instant>,
 
+    /// Series indices that are hidden (toggled off by user).
+    hidden_series: std::collections::HashSet<usize>,
+
     // Initial X span for double-click reset
     initial_x_span: f64,
 
@@ -392,6 +395,7 @@ impl Plot {
             box_zoom_start: None,
             space_held: false,
             last_space_press: None,
+            hidden_series: std::collections::HashSet::new(),
             initial_x_span: 0.0,
             pending_events: Vec::new(),
             object_selection: Vec::new(),
@@ -878,6 +882,7 @@ impl Plot {
             box_selection: self.box_selection,
             selection_rects,
             synced_crosshair_px,
+            hidden_series: self.hidden_series.clone(),
         };
 
         pool.submit(
@@ -1009,6 +1014,26 @@ impl Plot {
     }
 
     /// Reset viewport to show latest data. Re-enables auto-follow.
+    /// Toggle visibility of all series with the given z_order.
+    fn toggle_series_by_z_order(&mut self, z_order: u32) {
+        // Find matching series indices from hit_entries metadata
+        let matching: Vec<usize> = self
+            .hit_entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.meta.z_order == z_order)
+            .map(|(i, _)| i)
+            .collect();
+
+        for idx in matching {
+            if self.hidden_series.contains(&idx) {
+                self.hidden_series.remove(&idx);
+            } else {
+                self.hidden_series.insert(idx);
+            }
+        }
+    }
+
     fn handle_reset_view(&mut self) {
         // Find the latest X from hit proxies
         let mut latest_x = f64::NEG_INFINITY;
@@ -1736,6 +1761,12 @@ impl Widget for Plot {
                         }
                         true
                     }
+                    KeyCode::Character('v') => {
+                        // Toggle volume overlay (series at z_order 50)
+                        self.toggle_series_by_z_order(50);
+                        self.render_generation += 1;
+                        true
+                    }
                     KeyCode::Space => {
                         self.space_held = true;
                         // Double-Space → reset view (same as double-click / Home)
@@ -1792,6 +1823,11 @@ impl Widget for Plot {
                             self.auto_scale_y(0.05);
                             self.push_to_authorities();
                         }
+                        true
+                    }
+                    "v" | "V" => {
+                        self.toggle_series_by_z_order(50);
+                        self.render_generation += 1;
                         true
                     }
                     _ => false,
@@ -1860,5 +1896,17 @@ impl Widget for Plot {
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
         self.space_held = false;
+    }
+
+    fn supports_spotlight(&self) -> bool {
+        true
+    }
+
+    fn offscreen_texture_id(&self) -> Option<u64> {
+        if self.renderer.is_some() {
+            Some(self.texture_id)
+        } else {
+            None
+        }
     }
 }

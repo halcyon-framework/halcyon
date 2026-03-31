@@ -2112,6 +2112,25 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     fn on_drop(&mut self, _payload: Box<dyn std::any::Any>) -> bool {
         false
     }
+
+    // ========================================================================
+    // RFC-HAL-298: Widget Spotlight
+    // ========================================================================
+
+    /// Whether this widget supports being spotlighted (expanded for inspection).
+    /// Default is false. Override to true for widgets like Plot that benefit
+    /// from full-viewport display.
+    fn supports_spotlight(&self) -> bool {
+        false
+    }
+
+    /// Return an offscreen texture ID for direct scene composition.
+    /// Widgets that render to an offscreen texture (e.g. Plot) return
+    /// Some(id). Used by spotlight to paint the widget at an elevated
+    /// z-layer without calling paint() (which hardcodes z-layers).
+    fn offscreen_texture_id(&self) -> Option<u64> {
+        None
+    }
 }
 
 // ============================================================================

@@ -31,6 +31,9 @@ pub(crate) struct RenderParams {
     /// Synced crosshair from shared Probe — physical-pixel X position.
     /// None if no probe, probe inactive, or self-sourced.
     pub synced_crosshair_px: Option<f32>,
+
+    /// Series indices to skip during rendering (hidden by user toggle).
+    pub hidden_series: std::collections::HashSet<usize>,
 }
 
 /// RFC-HAL-296 §22: GPU rendering engine for a single Plot.
@@ -257,13 +260,17 @@ impl PlotRenderer {
             self.texture_height as f32,
         );
 
-        // Prepare all series
-        for s in self.series.iter_mut() {
-            s.prepare(&self.gpu.device, &self.gpu.queue, &transform, viewport);
+        // Prepare visible series
+        for (i, s) in self.series.iter_mut().enumerate() {
+            if !params.hidden_series.contains(&i) {
+                s.prepare(&self.gpu.device, &self.gpu.queue, &transform, viewport);
+            }
         }
 
-        // Collect indices sorted by z_order
-        let mut order: Vec<usize> = (0..self.series.len()).collect();
+        // Collect visible indices sorted by z_order
+        let mut order: Vec<usize> = (0..self.series.len())
+            .filter(|i| !params.hidden_series.contains(i))
+            .collect();
         order.sort_by_key(|&i| self.series[i].z_order());
 
         let sf = params.scale_factor;
