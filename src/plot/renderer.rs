@@ -1,7 +1,7 @@
 // RFC-HAL-296 §22: PlotRenderer — GPU rendering engine for a single Plot.
 //
-// Phase 2b: moved to a worker thread. Plot sends WorkerMsg over an
-// mpsc channel; the worker owns the renderer and runs the GPU loop.
+// Phase 3: PlotRenderPool. Renderer is wrapped in Arc<Mutex> and shared
+// with a pool of worker threads. Generation counters skip stale jobs.
 
 use crate::plot::grid;
 use crate::plot::series::candle::Vertex as OverlayVertex;
@@ -9,21 +9,7 @@ use crate::plot::series::{PhysicalRect, Series};
 use crate::plot::transform::Transform;
 use crate::plot::view_state::ViewState;
 use crate::renderer::wgpu_renderer::GpuResources;
-use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
-
-/// Messages from the main thread to the plot worker.
-pub(crate) enum WorkerMsg {
-    Render(RenderParams),
-    Resize {
-        width: u32,
-        height: u32,
-        texture_id: u64,
-        pending_registrations:
-            Arc<Mutex<Vec<crate::renderer::wgpu_renderer::PendingImageRegistration>>>,
-    },
-    Shutdown,
-}
 
 /// Snapshot of Plot state needed to produce one frame.
 /// No references to Plot, no Arc, no Widget state.
@@ -69,6 +55,9 @@ pub(crate) struct PlotRenderer {
 
     // Data series
     series: Vec<Box<dyn Series>>,
+
+    // Generation counter for stale-job skipping
+    last_rendered_gen: u64,
 }
 
 impl PlotRenderer {
@@ -205,6 +194,7 @@ impl PlotRenderer {
             overlay_bind_group,
             overlay_buffer: None,
             series,
+            last_rendered_gen: 0,
         };
 
         (renderer, reg)
@@ -814,58 +804,11 @@ impl PlotRenderer {
         self.gpu.queue.submit(std::iter::once(encoder.finish()));
     }
 
-    /// Run the worker loop. Blocks until Shutdown is received.
-    pub(crate) fn run(
-        mut self,
-        rx: crossbeam_channel::Receiver<WorkerMsg>,
-        rendered_view_state: Arc<Mutex<Option<ViewState>>>,
-    ) {
-        while let Ok(msg) = rx.recv() {
-            match msg {
-                WorkerMsg::Render(params) => {
-                    // Drain channel — only render the latest command.
-                    // During fast pan/zoom, dozens of stale commands may
-                    // have queued up. Skip all but the last.
-                    let mut latest = params;
-                    loop {
-                        match rx.try_recv() {
-                            Ok(WorkerMsg::Render(newer)) => {
-                                latest = newer;
-                            }
-                            Ok(WorkerMsg::Resize {
-                                width,
-                                height,
-                                texture_id,
-                                pending_registrations,
-                            }) => {
-                                let reg = self.resize(width, height, texture_id);
-                                if let Ok(mut queue) = pending_registrations.lock() {
-                                    queue.push(reg);
-                                }
-                            }
-                            Ok(WorkerMsg::Shutdown) => return,
-                            Err(_) => break, // Channel empty — render latest
-                        }
-                    }
-                    self.render(&latest);
-                    // Report which ViewState was rendered
-                    if let Ok(mut vs) = rendered_view_state.lock() {
-                        *vs = Some(latest.view_state);
-                    }
-                }
-                WorkerMsg::Resize {
-                    width,
-                    height,
-                    texture_id,
-                    pending_registrations,
-                } => {
-                    let reg = self.resize(width, height, texture_id);
-                    if let Ok(mut queue) = pending_registrations.lock() {
-                        queue.push(reg);
-                    }
-                }
-                WorkerMsg::Shutdown => break,
-            }
-        }
+    pub(crate) fn last_rendered_generation(&self) -> u64 {
+        self.last_rendered_gen
+    }
+
+    pub(crate) fn set_last_rendered_generation(&mut self, generation: u64) {
+        self.last_rendered_gen = generation;
     }
 }

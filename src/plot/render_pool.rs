@@ -1,0 +1,128 @@
+// RFC-HAL-296 §22.6: PlotRenderPool — Shared worker thread pool.
+//
+// Adaptive pool size: min(cpus - 2, 4).
+// MPMC via crossbeam — any worker renders any Plot.
+// Stale job skipping via generation counters.
+
+use crate::plot::renderer::{PlotRenderer, RenderParams};
+use crate::plot::view_state::ViewState;
+use std::sync::{Arc, Mutex};
+
+/// A render job submitted by a Plot to the shared pool.
+struct RenderJob {
+    renderer: Arc<Mutex<PlotRenderer>>,
+    params: RenderParams,
+    generation: u64,
+    rendered_view_state: Arc<Mutex<Option<ViewState>>>,
+}
+
+/// Shared pool of worker threads for Plot rendering.
+pub struct PlotRenderPool {
+    job_tx: crossbeam_channel::Sender<RenderJob>,
+    _workers: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl PlotRenderPool {
+    pub fn new() -> Self {
+        let size = Self::pool_size();
+        let (tx, rx) = crossbeam_channel::unbounded();
+
+        let mut workers = Vec::with_capacity(size);
+        for i in 0..size {
+            let rx = rx.clone();
+            workers.push(
+                std::thread::Builder::new()
+                    .name(format!("plot-pool-{}", i))
+                    .spawn(move || Self::worker_loop(rx))
+                    .expect("failed to spawn pool worker"),
+            );
+        }
+
+        Self {
+            job_tx: tx,
+            _workers: workers,
+        }
+    }
+
+    pub(crate) fn submit(
+        &self,
+        renderer: Arc<Mutex<PlotRenderer>>,
+        params: RenderParams,
+        generation: u64,
+        rendered_view_state: Arc<Mutex<Option<ViewState>>>,
+    ) {
+        let _ = self.job_tx.send(RenderJob {
+            renderer,
+            params,
+            generation,
+            rendered_view_state,
+        });
+    }
+
+    pub(crate) fn resize(
+        renderer: &Arc<Mutex<PlotRenderer>>,
+        width: u32,
+        height: u32,
+        texture_id: u64,
+    ) -> crate::renderer::wgpu_renderer::PendingImageRegistration {
+        let mut r = renderer.lock().unwrap();
+        r.resize(width, height, texture_id)
+    }
+
+    fn pool_size() -> usize {
+        let cpus = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        let available = cpus.saturating_sub(2).max(1);
+        available.min(4)
+    }
+
+    fn worker_loop(rx: crossbeam_channel::Receiver<RenderJob>) {
+        while let Ok(first_job) = rx.recv() {
+            // Batch-drain: grab everything currently queued.
+            // During fast pan, dozens of stale jobs accumulate.
+            // Draining is microseconds vs milliseconds of stale renders.
+            let mut batch = Vec::with_capacity(32);
+            batch.push(first_job);
+            while let Ok(job) = rx.try_recv() {
+                batch.push(job);
+            }
+
+            // Deduplicate by renderer: keep only the highest generation.
+            // Use Arc pointer as identity key. Linear scan is fine for
+            // ≤20 unique renderers.
+            let mut latest: Vec<RenderJob> = Vec::with_capacity(batch.len().min(32));
+            for job in batch {
+                let ptr = Arc::as_ptr(&job.renderer) as usize;
+                if let Some(existing) = latest
+                    .iter_mut()
+                    .find(|j| Arc::as_ptr(&j.renderer) as usize == ptr)
+                {
+                    if job.generation > existing.generation {
+                        *existing = job;
+                    }
+                } else {
+                    latest.push(job);
+                }
+            }
+
+            // Render each unique renderer with its latest params
+            for job in latest {
+                let mut renderer = job.renderer.lock().unwrap();
+
+                // Double-check: another worker may have rendered a newer
+                // generation between our drain and this lock acquisition
+                if job.generation <= renderer.last_rendered_generation() {
+                    continue;
+                }
+
+                renderer.render(&job.params);
+                renderer.set_last_rendered_generation(job.generation);
+
+                if let Ok(mut vs) = job.rendered_view_state.lock() {
+                    *vs = Some(job.params.view_state);
+                }
+            }
+        }
+    }
+}

@@ -5,7 +5,9 @@
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
-use halcyon::plot::{AxisAuthority, CandleSeries, Plot, Probe, RenderCandle, ViewState};
+use halcyon::plot::{
+    AxisAuthority, CandleSeries, Plot, PlotRenderPool, Probe, RenderCandle, ViewState,
+};
 use halcyon::prelude::*;
 use halcyon::replace_widget;
 use halcyon::widgets::split_pane::SplitPane;
@@ -18,8 +20,9 @@ fn main() {
 
     println!("=== Plot Dashboard Demo ===");
     println!("20 charts (100K candles each, 2M total)");
-    println!("All sharing X axis and crosshair probe");
-    println!("Stress-testing threaded rendering");
+    println!("Each chart: candles + volume bars + 9 Fibonacci EMAs");
+    println!("All sharing X axis, crosshair probe, and render pool");
+    println!("Stress-testing PlotRenderPool architecture");
     println!("===========================\n");
 
     let app = App::new(AppConfig::new("Plot Dashboard Demo").with_size(1600.0, 1000.0));
@@ -121,6 +124,7 @@ impl DashboardScreen {
         slot: i16,
         shared_x: Arc<Mutex<AxisAuthority>>,
         shared_probe: Arc<Mutex<Probe>>,
+        render_pool: Arc<PlotRenderPool>,
     ) -> halcyon::core::widget_tree::NodeId {
         let candles = generate_candles(candle_count, base_price, seed_offset);
         let view_state = view_state_from_candles(&candles);
@@ -129,7 +133,68 @@ impl DashboardScreen {
         let data_x_max = candles.last().map(|c| c.x_close).unwrap_or(1.0);
 
         let mut candle_series = CandleSeries::new();
-        candle_series.set_candles(candles);
+        candle_series.set_candles(candles.clone());
+
+        // Volume bars — ratio-gradient encoding
+        let volume_bars: Vec<halcyon::plot::BarPoint> = candles
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let idx = (i + seed_offset) as u64;
+
+                // Two independent PRNGs: one for total volume, one for buy ratio
+                let mut z1 = idx
+                    .wrapping_mul(0x9E3779B97F4A7C15)
+                    .wrapping_add(0x6A09E667F3BCC908);
+                z1 = (z1 ^ (z1 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                z1 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB);
+                z1 = z1 ^ (z1 >> 31);
+
+                let mut z2 = idx
+                    .wrapping_mul(0x517CC1B727220A95)
+                    .wrapping_add(0x9E3779B97F4A7C15);
+                z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94D049BB133111EB);
+                z2 = z2 ^ (z2 >> 31);
+
+                let rand_vol = (z1 % 1000000) as f64 / 1000000.0;
+                let rand_ratio = (z2 % 1000000) as f64 / 1000000.0;
+
+                let vol = 0.1 + rand_vol * 0.9;
+
+                let buy_ratio = if c.is_up {
+                    0.4 + rand_ratio * 0.5
+                } else {
+                    0.1 + rand_ratio * 0.5
+                };
+
+                let (r, g, b) = if buy_ratio >= 0.5 {
+                    let t = (buy_ratio - 0.5) * 2.0;
+                    (0.4 * (1.0 - t), 0.3 + 0.5 * t, 0.4 * (1.0 - t) * 0.3)
+                } else {
+                    let t = buy_ratio * 2.0;
+                    (0.7 - 0.3 * t, 0.1 + 0.2 * t, 0.1 * t * 0.3)
+                };
+
+                let mid_x = (c.x_open + c.x_close) / 2.0;
+                halcyon::plot::BarPoint {
+                    x: mid_x,
+                    y: vol,
+                    color: Some([r as f32, g as f32, b as f32, 0.5]),
+                }
+            })
+            .collect();
+
+        let mut vol_bars = halcyon::plot::BarSeries::new()
+            .with_style(halcyon::plot::BarStyle {
+                color: [0.3, 0.5, 1.0, 0.4],
+                width_fraction: 0.8,
+                baseline: 0.0,
+                viewport_fraction: Some(0.12),
+            })
+            .with_z_order(50)
+            .with_auto_scale_y(false);
+        vol_bars.set_points(volume_bars);
 
         let label_config = halcyon::plot::LabelConfig {
             font_size: 9.0,
@@ -149,7 +214,7 @@ impl DashboardScreen {
             ..halcyon::plot::LabelConfig::default()
         };
 
-        let plot = Plot::new()
+        let mut plot = Plot::new()
             .with_gpu_resources(gpu)
             .with_view_state(view_state)
             .with_data_bounds(halcyon::plot::DataBounds {
@@ -160,8 +225,48 @@ impl DashboardScreen {
             })
             .with_shared_x(shared_x)
             .with_probe(shared_probe)
-            .add_series(Box::new(candle_series))
-            .with_label_config(Some(label_config));
+            .with_render_pool(render_pool)
+            .add_series(Box::new(vol_bars))
+            .add_series(Box::new(candle_series));
+
+        // Fibonacci EMAs: 5, 8, 13, 21, 34, 55, 89, 144, 233
+        let ema_configs: &[(usize, [f32; 4])] = &[
+            (5, [1.0, 0.3, 0.3, 0.8]),
+            (8, [1.0, 0.5, 0.2, 0.8]),
+            (13, [1.0, 0.8, 0.0, 0.8]),
+            (21, [1.0, 1.0, 0.0, 0.8]),
+            (34, [0.5, 1.0, 0.2, 0.8]),
+            (55, [0.0, 1.0, 0.4, 0.8]),
+            (89, [0.0, 0.8, 1.0, 0.8]),
+            (144, [0.3, 0.5, 1.0, 0.8]),
+            (233, [0.7, 0.3, 1.0, 0.8]),
+        ];
+
+        for (z_offset, &(period, color)) in ema_configs.iter().enumerate() {
+            if candles.is_empty() {
+                continue;
+            }
+            let k = 2.0 / (period as f64 + 1.0);
+            let mut ema = (candles[0].body_top + candles[0].body_bottom) / 2.0;
+            let mut points = Vec::with_capacity(candles.len());
+
+            for c in &candles {
+                let price = (c.body_top + c.body_bottom) / 2.0;
+                ema = price * k + ema * (1.0 - k);
+                points.push(halcyon::plot::LinePoint {
+                    x: (c.x_open + c.x_close) / 2.0,
+                    y: ema,
+                });
+            }
+
+            let mut line = halcyon::plot::LineSeries::new()
+                .with_style(halcyon::plot::LineStyle { color, width: 1.0 })
+                .with_z_order(10 + z_offset as u32);
+            line.set_points(points);
+            plot = plot.add_series(Box::new(line));
+        }
+
+        plot = plot.with_label_config(Some(label_config));
 
         tree.add_child(parent, Box::new(plot), None, slot)
     }
@@ -175,6 +280,7 @@ impl DashboardScreen {
         slot: i16,
         shared_x: Arc<Mutex<AxisAuthority>>,
         shared_probe: Arc<Mutex<Probe>>,
+        render_pool: Arc<PlotRenderPool>,
     ) -> halcyon::core::widget_tree::NodeId {
         // Row split: Split(Split(c1, c2), Split(c3, c4))
         let row = tree.add_child(
@@ -213,6 +319,7 @@ impl DashboardScreen {
                     child_slot,
                     shared_x.clone(),
                     shared_probe.clone(),
+                    render_pool.clone(),
                 )
             })
             .collect();
@@ -248,6 +355,7 @@ impl Screen for DashboardScreen {
         let initial_x_span = 200.0 * 60.0;
         let shared_x = Arc::new(Mutex::new(AxisAuthority::new(0.0, initial_x_span)));
         let shared_probe = Arc::new(Mutex::new(Probe::new()));
+        let render_pool = Arc::new(PlotRenderPool::new());
 
         // 5 rows × 4 cols = 20 charts
         // Binary vertical split: Split(top3, bot2) ratio=0.6
@@ -276,6 +384,7 @@ impl Screen for DashboardScreen {
             0,
             shared_x.clone(),
             shared_probe.clone(),
+            render_pool.clone(),
         );
 
         // Mid 2 container (rows 2 and 3)
@@ -294,6 +403,7 @@ impl Screen for DashboardScreen {
             0,
             shared_x.clone(),
             shared_probe.clone(),
+            render_pool.clone(),
         );
         let row3 = Self::build_row(
             tree,
@@ -303,6 +413,7 @@ impl Screen for DashboardScreen {
             1,
             shared_x.clone(),
             shared_probe.clone(),
+            render_pool.clone(),
         );
 
         // Bottom 2 rows container
@@ -321,8 +432,9 @@ impl Screen for DashboardScreen {
             0,
             shared_x.clone(),
             shared_probe.clone(),
+            render_pool.clone(),
         );
-        let row5 = Self::build_row(tree, bot2, gpu, 4, 1, shared_x, shared_probe);
+        let row5 = Self::build_row(tree, bot2, gpu, 4, 1, shared_x, shared_probe, render_pool);
 
         // Wire up all the splits with correct children
         replace_widget!(

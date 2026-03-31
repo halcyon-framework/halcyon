@@ -12,6 +12,7 @@ pub mod axis_authority;
 pub mod grid;
 pub mod hit_proxy;
 pub mod probe;
+pub mod render_pool;
 mod renderer;
 pub mod series;
 pub mod transform;
@@ -22,6 +23,7 @@ use renderer::{PlotRenderer, RenderParams};
 pub use axis::{Axis, AxisKind, ScalePolicy};
 pub use axis_authority::AxisAuthority;
 pub use probe::Probe;
+pub use render_pool::PlotRenderPool;
 pub use series::Series;
 pub use series::SeriesInteraction;
 pub use series::bar::{BarPoint, BarSeries, BarStyle};
@@ -202,10 +204,12 @@ pub struct Plot {
     // GPU resources (set via with_gpu_resources)
     gpu: Option<GpuResources>,
 
-    /// Channel to worker thread.
-    worker_tx: Option<crossbeam_channel::Sender<renderer::WorkerMsg>>,
-    /// Worker thread handle.
-    worker_handle: Option<std::thread::JoinHandle<()>>,
+    /// Shared render pool.
+    render_pool: Option<Arc<PlotRenderPool>>,
+    /// Renderer wrapped in Arc<Mutex> for pool access.
+    renderer: Option<Arc<Mutex<PlotRenderer>>>,
+    /// Generation counter — bumped on any state change.
+    render_generation: u64,
     /// Hit-test proxies — main-thread data for interaction.
     hit_entries: Vec<hit_proxy::HitTestEntry>,
     /// Texture dimensions (needed on main thread for transforms).
@@ -261,8 +265,9 @@ impl Plot {
             crosshair_pos: None,
             box_selection: None,
             gpu: None,
-            worker_tx: None,
-            worker_handle: None,
+            render_pool: None,
+            renderer: None,
+            render_generation: 0,
             hit_entries: Vec::new(),
             texture_width: 0,
             texture_height: 0,
@@ -312,6 +317,11 @@ impl Plot {
 
     pub fn with_gpu_resources(mut self, gpu: GpuResources) -> Self {
         self.gpu = Some(gpu);
+        self
+    }
+
+    pub fn with_render_pool(mut self, pool: Arc<PlotRenderPool>) -> Self {
+        self.render_pool = Some(pool);
         self
     }
 
@@ -458,20 +468,17 @@ impl Plot {
 
         let pending = gpu.pending_registrations.clone();
 
-        if self.worker_tx.is_some() {
-            // Resize — send message to worker
+        if let Some(ref renderer_arc) = self.renderer {
+            // Resize existing
+            let reg =
+                render_pool::PlotRenderPool::resize(renderer_arc, width, height, self.texture_id);
+            if let Ok(mut queue) = pending.lock() {
+                queue.push(reg);
+            }
             self.texture_width = width;
             self.texture_height = height;
-            if let Some(ref tx) = self.worker_tx {
-                let _ = tx.send(renderer::WorkerMsg::Resize {
-                    width,
-                    height,
-                    texture_id: self.texture_id,
-                    pending_registrations: pending,
-                });
-            }
         } else {
-            // First init — build hit entries, spawn worker
+            // First init
             self.hit_entries = self
                 .pending_series
                 .iter()
@@ -493,29 +500,27 @@ impl Plot {
                 queue.push(reg);
             }
 
-            let (tx, rx) = crossbeam_channel::unbounded();
-            let rendered_vs = self.rendered_view_state.clone();
-            let handle = std::thread::Builder::new()
-                .name("plot-worker".into())
-                .spawn(move || {
-                    plot_renderer.run(rx, rendered_vs);
-                })
-                .expect("failed to spawn plot worker");
-
-            self.worker_tx = Some(tx);
-            self.worker_handle = Some(handle);
+            self.renderer = Some(Arc::new(Mutex::new(plot_renderer)));
             self.texture_width = width;
             self.texture_height = height;
+
+            if self.render_pool.is_none() {
+                self.render_pool = Some(Arc::new(PlotRenderPool::new()));
+            }
         }
 
         self.gpu_initialized = true;
         self.do_render();
     }
 
-    /// Build RenderParams from current Plot state and send to worker.
+    /// Build RenderParams from current Plot state and submit to pool.
     fn do_render(&mut self) {
-        let tx = match &self.worker_tx {
-            Some(tx) => tx,
+        let pool = match &self.render_pool {
+            Some(p) => p,
+            None => return,
+        };
+        let renderer = match &self.renderer {
+            Some(r) => r.clone(),
             None => return,
         };
 
@@ -524,6 +529,8 @@ impl Plot {
         if w == 0.0 || h == 0.0 {
             return;
         }
+
+        self.render_generation += 1;
 
         let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
         let crosshair_suppressed = self.is_crosshair_suppressed();
@@ -551,7 +558,12 @@ impl Plot {
             synced_crosshair_px,
         };
 
-        let _ = tx.send(renderer::WorkerMsg::Render(params));
+        pool.submit(
+            renderer,
+            params,
+            self.render_generation,
+            self.rendered_view_state.clone(),
+        );
     }
 
     /// True if local crosshair should be suppressed (another Plot owns probe).
@@ -838,7 +850,7 @@ impl Widget for Plot {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        if self.worker_tx.is_some() {
+        if self.renderer.is_some() {
             cx.scene.push_image(
                 rect,
                 self.texture_id,
@@ -1341,16 +1353,5 @@ impl Widget for Plot {
 
     fn needs_animation(&self) -> bool {
         self.gpu_initialized && !self.hit_entries.is_empty()
-    }
-}
-
-impl Drop for Plot {
-    fn drop(&mut self) {
-        if let Some(tx) = self.worker_tx.take() {
-            let _ = tx.send(renderer::WorkerMsg::Shutdown);
-        }
-        if let Some(handle) = self.worker_handle.take() {
-            let _ = handle.join();
-        }
     }
 }

@@ -5,7 +5,9 @@
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
-use halcyon::plot::{AxisAuthority, CandleSeries, Plot, Probe, RenderCandle, ViewState};
+use halcyon::plot::{
+    AxisAuthority, CandleSeries, Plot, PlotRenderPool, Probe, RenderCandle, ViewState,
+};
 use halcyon::prelude::*;
 use halcyon::replace_widget;
 use halcyon::widgets::split_pane::SplitPane;
@@ -128,6 +130,7 @@ impl PlotQuadScreen {
         slot: i16,
         shared_x: Arc<Mutex<AxisAuthority>>,
         shared_probe: Arc<Mutex<Probe>>,
+        render_pool: Arc<PlotRenderPool>,
     ) -> halcyon::core::widget_tree::NodeId {
         let candles = generate_candles(candle_count, base_price, seed_offset);
         let view_state = view_state_from_candles(&candles);
@@ -229,6 +232,7 @@ impl PlotQuadScreen {
             })
             .with_shared_x(shared_x)
             .with_probe(shared_probe)
+            .with_render_pool(render_pool)
             .add_series(Box::new(vol_bars))
             .add_series(Box::new(candle_series));
 
@@ -338,6 +342,7 @@ impl Screen for PlotQuadScreen {
         let initial_x_span = 200.0 * 60.0; // 200 candles × 60s interval
         let shared_x = Arc::new(Mutex::new(AxisAuthority::new(0.0, initial_x_span)));
         let shared_probe = Arc::new(Mutex::new(Probe::new()));
+        let render_pool = Arc::new(PlotRenderPool::new());
 
         // Build 4 charts with different data, shared X axis
         let chart1 = Self::build_chart(
@@ -350,6 +355,7 @@ impl Screen for PlotQuadScreen {
             0,
             shared_x.clone(),
             shared_probe.clone(),
+            render_pool.clone(),
         );
         let chart2 = Self::build_chart(
             tree,
@@ -361,6 +367,7 @@ impl Screen for PlotQuadScreen {
             1,
             shared_x.clone(),
             shared_probe.clone(),
+            render_pool.clone(),
         );
         let chart3 = Self::build_chart(
             tree,
@@ -372,6 +379,7 @@ impl Screen for PlotQuadScreen {
             0,
             shared_x.clone(),
             shared_probe.clone(),
+            render_pool.clone(),
         );
         let chart4 = Self::build_chart(
             tree,
@@ -383,6 +391,7 @@ impl Screen for PlotQuadScreen {
             1,
             shared_x,
             shared_probe,
+            render_pool,
         );
 
         // Replace SplitPanes with correct child NodeIds
