@@ -395,4 +395,10 @@ impl Series for LineSeries {
     fn interaction(&self) -> super::SeriesInteraction {
         self.interaction
     }
+
+    fn hit_proxy(&self) -> crate::plot::hit_proxy::HitProxy {
+        crate::plot::hit_proxy::HitProxy::Line {
+            points: self.points.clone(),
+        }
+    }
 }

@@ -400,4 +400,10 @@ impl Series for BarSeries {
     fn contributes_to_y_autoscale(&self) -> bool {
         self.auto_scale
     }
+
+    fn hit_proxy(&self) -> crate::plot::hit_proxy::HitProxy {
+        crate::plot::hit_proxy::HitProxy::Bar {
+            points: self.points.clone(),
+        }
+    }
 }

@@ -792,4 +792,10 @@ impl Series for CandleSeries {
     fn data_y_range(&self, x_min: f64, x_max: f64) -> Option<(f64, f64)> {
         self.visible_y_range(x_min, x_max)
     }
+
+    fn hit_proxy(&self) -> crate::plot::hit_proxy::HitProxy {
+        crate::plot::hit_proxy::HitProxy::Candle {
+            candles: self.candles.clone(),
+        }
+    }
 }

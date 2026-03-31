@@ -10,6 +10,7 @@
 pub mod axis;
 pub mod axis_authority;
 pub mod grid;
+pub mod hit_proxy;
 pub mod probe;
 mod renderer;
 pub mod series;
@@ -200,8 +201,19 @@ pub struct Plot {
 
     // GPU resources (set via with_gpu_resources)
     gpu: Option<GpuResources>,
-    /// GPU renderer. None before init_gpu, Some after.
-    renderer: Option<PlotRenderer>,
+
+    /// Channel to worker thread.
+    worker_tx: Option<std::sync::mpsc::Sender<renderer::WorkerMsg>>,
+    /// Worker thread handle.
+    worker_handle: Option<std::thread::JoinHandle<()>>,
+    /// Hit-test proxies — main-thread data for interaction.
+    hit_entries: Vec<hit_proxy::HitTestEntry>,
+    /// Texture dimensions (needed on main thread for transforms).
+    texture_width: u32,
+    texture_height: u32,
+    /// ViewState that the worker last rendered. Used by paint_axis_labels
+    /// to keep labels in sync with the texture content.
+    rendered_view_state: Arc<Mutex<Option<ViewState>>>,
 
     // Crosshair + box selection (input state — stays on Plot)
     crosshair_pos: Option<(f32, f32)>,
@@ -249,7 +261,12 @@ impl Plot {
             crosshair_pos: None,
             box_selection: None,
             gpu: None,
-            renderer: None,
+            worker_tx: None,
+            worker_handle: None,
+            hit_entries: Vec::new(),
+            texture_width: 0,
+            texture_height: 0,
+            rendered_view_state: Arc::new(Mutex::new(None)),
             texture_id: id.raw(),
             gpu_initialized: false,
             label_config: Some(LabelConfig::default()),
@@ -305,8 +322,12 @@ impl Plot {
     }
 
     /// Get a reference to the offscreen texture for registration.
+    ///
+    /// NOTE: With Phase 2b threading, the texture is owned by the worker.
+    /// Registration is handled via PendingImageRegistration. This returns
+    /// None; kept for API compatibility.
     pub fn offscreen_texture(&self) -> Option<&wgpu::Texture> {
-        self.renderer.as_ref().map(|r| r.texture())
+        None
     }
 
     /// Initialize GPU resources manually.
@@ -328,16 +349,11 @@ impl Plot {
 
     /// Register this Plot's offscreen texture with a WgpuRenderer.
     ///
-    /// Must be called after init_rendering(). Creates a TextureView
-    /// from the offscreen texture and registers it for image display.
-    /// The Plot retains ownership of the texture.
-    pub fn register_texture(&self, renderer: &mut crate::renderer::wgpu_renderer::WgpuRenderer) {
-        if let Some(r) = &self.renderer {
-            let view = r
-                .texture()
-                .create_view(&wgpu::TextureViewDescriptor::default());
-            renderer.register_image_from_view_nearest(self.texture_id, view);
-        }
+    /// NOTE: With Phase 2b threading, registration is handled via
+    /// PendingImageRegistration pushed during init_gpu/resize. This is
+    /// a no-op; kept for API compatibility.
+    pub fn register_texture(&self, _renderer: &mut crate::renderer::wgpu_renderer::WgpuRenderer) {
+        // Registration is now handled via pending_registrations in init_gpu.
     }
 
     /// Set crosshair position in screen-space pixels (within the
@@ -369,19 +385,16 @@ impl Plot {
     /// Queries each series for its Y range in the current X viewport,
     /// takes the union, and fits ViewState Y to that range.
     pub fn auto_scale_y(&mut self, padding: f64) {
-        let series = match &self.renderer {
-            Some(r) => r.series(),
-            None => return,
-        };
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
         let mut found = false;
 
-        for s in series {
-            if !s.contributes_to_y_autoscale() {
+        for entry in &self.hit_entries {
+            if !entry.meta.contributes_to_y_autoscale {
                 continue;
             }
-            if let Some((s_lo, s_hi)) = s.data_y_range(self.view_state.x_min, self.view_state.x_max)
+            if let Some((s_lo, s_hi)) =
+                entry.data_y_range(self.view_state.x_min, self.view_state.x_max)
             {
                 lo = lo.min(s_lo);
                 hi = hi.max(s_hi);
@@ -445,38 +458,72 @@ impl Plot {
 
         let pending = gpu.pending_registrations.clone();
 
-        if self.renderer.is_some() {
-            // Resize existing renderer
-            let reg = self
-                .renderer
-                .as_mut()
-                .unwrap()
-                .resize(width, height, self.texture_id);
-            if let Ok(mut queue) = pending.lock() {
-                queue.push(reg);
+        if self.worker_tx.is_some() {
+            // Resize — send message to worker
+            self.texture_width = width;
+            self.texture_height = height;
+            if let Some(ref tx) = self.worker_tx {
+                let _ = tx.send(renderer::WorkerMsg::Resize {
+                    width,
+                    height,
+                    texture_id: self.texture_id,
+                    pending_registrations: pending,
+                });
             }
         } else {
-            // First init — create renderer (moves pending series into renderer)
+            // First init — build hit entries, spawn worker
+            self.hit_entries = self
+                .pending_series
+                .iter()
+                .map(|s| hit_proxy::HitTestEntry {
+                    proxy: s.hit_proxy(),
+                    meta: hit_proxy::SeriesMeta {
+                        interaction: s.interaction(),
+                        z_order: s.z_order(),
+                        contributes_to_y_autoscale: s.contributes_to_y_autoscale(),
+                    },
+                })
+                .collect();
+
             let series = std::mem::take(&mut self.pending_series);
-            let (renderer, reg) = PlotRenderer::new(gpu, width, height, series, self.texture_id);
-            self.renderer = Some(renderer);
+            let (plot_renderer, reg) =
+                PlotRenderer::new(gpu, width, height, series, self.texture_id);
+
             if let Ok(mut queue) = pending.lock() {
                 queue.push(reg);
             }
+
+            let (tx, rx) = std::sync::mpsc::channel();
+            let rendered_vs = self.rendered_view_state.clone();
+            let handle = std::thread::Builder::new()
+                .name("plot-worker".into())
+                .spawn(move || {
+                    plot_renderer.run(rx, rendered_vs);
+                })
+                .expect("failed to spawn plot worker");
+
+            self.worker_tx = Some(tx);
+            self.worker_handle = Some(handle);
+            self.texture_width = width;
+            self.texture_height = height;
         }
 
         self.gpu_initialized = true;
-
-        // Render first frame so texture isn't blank
         self.do_render();
     }
 
-    /// Build RenderParams from current Plot state and delegate to PlotRenderer.
+    /// Build RenderParams from current Plot state and send to worker.
     fn do_render(&mut self) {
-        let (w, h) = match &self.renderer {
-            Some(r) => (r.texture_width as f32, r.texture_height as f32),
+        let tx = match &self.worker_tx {
+            Some(tx) => tx,
             None => return,
         };
+
+        let w = self.texture_width as f32;
+        let h = self.texture_height as f32;
+        if w == 0.0 || h == 0.0 {
+            return;
+        }
 
         let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
         let crosshair_suppressed = self.is_crosshair_suppressed();
@@ -487,11 +534,10 @@ impl Plot {
             .object_selection
             .iter()
             .filter_map(|sel| {
-                let series = self.renderer.as_ref()?.series();
-                if sel.series_index >= series.len() {
+                if sel.series_index >= self.hit_entries.len() {
                     return None;
                 }
-                series[sel.series_index].selection_rect(sel.hit.as_ref(), &phys_transform)
+                self.hit_entries[sel.series_index].selection_rect(sel.hit.as_ref(), &phys_transform)
             })
             .collect();
 
@@ -505,8 +551,7 @@ impl Plot {
             synced_crosshair_px,
         };
 
-        let renderer = self.renderer.as_mut().unwrap();
-        renderer.render(&params);
+        let _ = tx.send(renderer::WorkerMsg::Render(params));
     }
 
     /// True if local crosshair should be suppressed (another Plot owns probe).
@@ -659,14 +704,20 @@ impl Plot {
         let padding = 4.0_f32;
         let bg_layer: u32 = LAYER_CONTENT + 1;
 
-        let transform = Transform::from_view_state(&self.view_state, rect.width, rect.height);
+        // Use the ViewState that the worker last rendered, so labels
+        // match the texture content. Fall back to current if worker
+        // hasn't rendered yet.
+        let vs = self
+            .rendered_view_state
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .unwrap_or_else(|| self.view_state.clone());
+
+        let transform = Transform::from_view_state(&vs, rect.width, rect.height);
 
         // Y-axis labels (right edge)
-        let y_ticks = calculate_ticks(
-            self.view_state.y_min,
-            self.view_state.y_max,
-            config.y_tick_count,
-        );
+        let y_ticks = calculate_ticks(vs.y_min, vs.y_max, config.y_tick_count);
         for &tick in &y_ticks {
             let py = transform.y_to_px(tick);
 
@@ -702,11 +753,7 @@ impl Plot {
         }
 
         // X-axis labels (bottom edge)
-        let x_ticks = calculate_ticks(
-            self.view_state.x_min,
-            self.view_state.x_max,
-            config.x_tick_count,
-        );
+        let x_ticks = calculate_ticks(vs.x_min, vs.x_max, config.x_tick_count);
         for &tick in &x_ticks {
             let px = transform.x_to_px(tick);
 
@@ -780,10 +827,7 @@ impl Widget for Plot {
         if !self.gpu_initialized && self.gpu.is_some() && pw > 0 && ph > 0 {
             self.init_gpu(pw, ph);
         } else if self.gpu_initialized
-            && self
-                .renderer
-                .as_ref()
-                .map_or(true, |r| pw != r.texture_width || ph != r.texture_height)
+            && (pw != self.texture_width || ph != self.texture_height)
             && pw > 0
             && ph > 0
         {
@@ -794,7 +838,7 @@ impl Widget for Plot {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        if self.renderer.is_some() {
+        if self.worker_tx.is_some() {
             cx.scene.push_image(
                 rect,
                 self.texture_id,
@@ -891,13 +935,11 @@ impl Widget for Plot {
                                                 );
                                                 let sel = &self.object_selection[0];
                                                 let idx = sel.series_index;
-                                                let series =
-                                                    self.renderer.as_ref().unwrap().series();
-                                                if idx < series.len()
-                                                    && series[idx].interaction()
+                                                if idx < self.hit_entries.len()
+                                                    && self.hit_entries[idx].meta.interaction
                                                         == series::SeriesInteraction::Draggable
                                                 {
-                                                    if series[idx]
+                                                    if self.hit_entries[idx]
                                                         .hit_test(ax, ay, &transform)
                                                         .is_some()
                                                     {
@@ -932,8 +974,7 @@ impl Widget for Plot {
                                         let world_x = transform.px_to_x(lx);
                                         let world_y = transform.px_to_y(ly);
                                         let idx = drag.series_index;
-                                        let series = self.renderer.as_ref().unwrap().series();
-                                        if let Some(point_data) = series[idx].hit_test(
+                                        if let Some(point_data) = self.hit_entries[idx].hit_test(
                                             drag._initial_hit_x,
                                             drag._initial_hit_y,
                                             &transform,
@@ -1007,17 +1048,16 @@ impl Widget for Plot {
                                                 let y_max = world_y_bot.max(world_y_top);
 
                                                 // Collect all objects in range from selectable series
-                                                let series =
-                                                    self.renderer.as_ref().unwrap().series();
-                                                for idx in 0..series.len() {
-                                                    if series[idx].interaction()
+                                                for idx in 0..self.hit_entries.len() {
+                                                    if self.hit_entries[idx].meta.interaction
                                                         == series::SeriesInteraction::None
                                                     {
                                                         continue;
                                                     }
-                                                    let hits = series[idx].objects_in_range(
-                                                        world_x1, world_x2, y_min, y_max,
-                                                    );
+                                                    let hits = self.hit_entries[idx]
+                                                        .objects_in_range(
+                                                            world_x1, world_x2, y_min, y_max,
+                                                        );
                                                     for hit in hits {
                                                         self.object_selection.push(ObjectHit {
                                                             series_index: idx,
@@ -1057,9 +1097,8 @@ impl Widget for Plot {
                                                 Transform::from_view_state(&self.view_state, w, h);
                                             let world_x = transform.px_to_x(lx);
                                             let world_y = transform.px_to_y(ly);
-                                            let series = self.renderer.as_ref().unwrap().series();
-                                            if let Some(point_data) = series[drag.series_index]
-                                                .hit_test(
+                                            if let Some(point_data) =
+                                                self.hit_entries[drag.series_index].hit_test(
                                                     drag._initial_hit_x,
                                                     drag._initial_hit_y,
                                                     &transform,
@@ -1095,20 +1134,23 @@ impl Widget for Plot {
                                         let transform =
                                             Transform::from_view_state(&self.view_state, w, h);
 
-                                        let series = self.renderer.as_ref().unwrap().series();
-                                        let mut indices: Vec<usize> = (0..series.len()).collect();
+                                        let mut indices: Vec<usize> =
+                                            (0..self.hit_entries.len()).collect();
                                         indices.sort_by(|&a, &b| {
-                                            series[b].z_order().cmp(&series[a].z_order())
+                                            self.hit_entries[b]
+                                                .meta
+                                                .z_order
+                                                .cmp(&self.hit_entries[a].meta.z_order)
                                         });
 
                                         for &idx in &indices {
-                                            if series[idx].interaction()
+                                            if self.hit_entries[idx].meta.interaction
                                                 == series::SeriesInteraction::None
                                             {
                                                 continue;
                                             }
-                                            if let Some(hit) =
-                                                series[idx].hit_test(cx_pos, cy_pos, &transform)
+                                            if let Some(hit) = self.hit_entries[idx]
+                                                .hit_test(cx_pos, cy_pos, &transform)
                                             {
                                                 let world_x = transform.px_to_x(cx_pos);
                                                 let world_y = transform.px_to_y(cy_pos);
@@ -1117,8 +1159,8 @@ impl Widget for Plot {
                                                     self.object_selection.clear();
                                                 }
 
-                                                if let Some(hit2) =
-                                                    series[idx].hit_test(cx_pos, cy_pos, &transform)
+                                                if let Some(hit2) = self.hit_entries[idx]
+                                                    .hit_test(cx_pos, cy_pos, &transform)
                                                 {
                                                     self.object_selection.push(ObjectHit {
                                                         series_index: idx,
@@ -1298,10 +1340,17 @@ impl Widget for Plot {
     }
 
     fn needs_animation(&self) -> bool {
-        self.gpu_initialized
-            && self
-                .renderer
-                .as_ref()
-                .map_or(false, |r| !r.series().is_empty())
+        self.gpu_initialized && !self.hit_entries.is_empty()
+    }
+}
+
+impl Drop for Plot {
+    fn drop(&mut self) {
+        if let Some(tx) = self.worker_tx.take() {
+            let _ = tx.send(renderer::WorkerMsg::Shutdown);
+        }
+        if let Some(handle) = self.worker_handle.take() {
+            let _ = handle.join();
+        }
     }
 }

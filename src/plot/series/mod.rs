@@ -127,4 +127,8 @@ pub trait Series: Send + Sync {
         let _ = (x_min, x_max, y_min, y_max);
         Vec::new()
     }
+
+    /// Return a HitProxy snapshot of this series' data for main-thread
+    /// hit-testing. Called once at init time.
+    fn hit_proxy(&self) -> crate::plot::hit_proxy::HitProxy;
 }

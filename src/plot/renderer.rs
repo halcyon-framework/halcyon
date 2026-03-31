@@ -1,7 +1,7 @@
 // RFC-HAL-296 §22: PlotRenderer — GPU rendering engine for a single Plot.
 //
-// Phase 1: held by value on Plot (same thread).
-// Phase 2: moved to a worker thread with channel communication.
+// Phase 2b: moved to a worker thread. Plot sends WorkerMsg over an
+// mpsc channel; the worker owns the renderer and runs the GPU loop.
 
 use crate::plot::grid;
 use crate::plot::series::candle::Vertex as OverlayVertex;
@@ -9,7 +9,21 @@ use crate::plot::series::{PhysicalRect, Series};
 use crate::plot::transform::Transform;
 use crate::plot::view_state::ViewState;
 use crate::renderer::wgpu_renderer::GpuResources;
+use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
+
+/// Messages from the main thread to the plot worker.
+pub(crate) enum WorkerMsg {
+    Render(RenderParams),
+    Resize {
+        width: u32,
+        height: u32,
+        texture_id: u64,
+        pending_registrations:
+            Arc<Mutex<Vec<crate::renderer::wgpu_renderer::PendingImageRegistration>>>,
+    },
+    Shutdown,
+}
 
 /// Snapshot of Plot state needed to produce one frame.
 /// No references to Plot, no Arc, no Widget state.
@@ -236,16 +250,6 @@ impl PlotRenderer {
             view,
             nearest: true,
         }
-    }
-
-    /// Access the offscreen texture (for paint registration checks).
-    pub(crate) fn texture(&self) -> &wgpu::Texture {
-        &self.offscreen_texture
-    }
-
-    /// Access the data series.
-    pub(crate) fn series(&self) -> &[Box<dyn Series>] {
-        &self.series
     }
 
     /// Render one frame to the offscreen texture.
@@ -808,5 +812,60 @@ impl PlotRenderer {
         }
 
         self.gpu.queue.submit(std::iter::once(encoder.finish()));
+    }
+
+    /// Run the worker loop. Blocks until Shutdown is received.
+    pub(crate) fn run(
+        mut self,
+        rx: std::sync::mpsc::Receiver<WorkerMsg>,
+        rendered_view_state: Arc<Mutex<Option<ViewState>>>,
+    ) {
+        while let Ok(msg) = rx.recv() {
+            match msg {
+                WorkerMsg::Render(params) => {
+                    // Drain channel — only render the latest command.
+                    // During fast pan/zoom, dozens of stale commands may
+                    // have queued up. Skip all but the last.
+                    let mut latest = params;
+                    loop {
+                        match rx.try_recv() {
+                            Ok(WorkerMsg::Render(newer)) => {
+                                latest = newer;
+                            }
+                            Ok(WorkerMsg::Resize {
+                                width,
+                                height,
+                                texture_id,
+                                pending_registrations,
+                            }) => {
+                                let reg = self.resize(width, height, texture_id);
+                                if let Ok(mut queue) = pending_registrations.lock() {
+                                    queue.push(reg);
+                                }
+                            }
+                            Ok(WorkerMsg::Shutdown) => return,
+                            Err(_) => break, // Channel empty — render latest
+                        }
+                    }
+                    self.render(&latest);
+                    // Report which ViewState was rendered
+                    if let Ok(mut vs) = rendered_view_state.lock() {
+                        *vs = Some(latest.view_state);
+                    }
+                }
+                WorkerMsg::Resize {
+                    width,
+                    height,
+                    texture_id,
+                    pending_registrations,
+                } => {
+                    let reg = self.resize(width, height, texture_id);
+                    if let Ok(mut queue) = pending_registrations.lock() {
+                        queue.push(reg);
+                    }
+                }
+                WorkerMsg::Shutdown => break,
+            }
+        }
     }
 }
