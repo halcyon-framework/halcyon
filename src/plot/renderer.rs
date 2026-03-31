@@ -198,7 +198,6 @@ impl PlotRenderer {
         width: u32,
         height: u32,
         texture_id: u64,
-        series: &mut [Box<dyn Series>],
     ) -> crate::renderer::wgpu_renderer::PendingImageRegistration {
         self.offscreen_texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Plot Offscreen Texture"),
@@ -216,11 +215,6 @@ impl PlotRenderer {
         });
         self.texture_width = width;
         self.texture_height = height;
-
-        // Re-init series with potentially new format (defensive)
-        for s in series.iter_mut() {
-            s.init(&self.gpu.device, &self.gpu.queue, self.gpu.format);
-        }
 
         // Update overlay uniforms
         let uniform_data = [width as f32, height as f32];

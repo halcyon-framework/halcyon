@@ -448,7 +448,6 @@ impl Plot {
                 width,
                 height,
                 self.texture_id,
-                &mut self.series,
             );
             if let Ok(mut queue) = pending.lock() {
                 queue.push(reg);
