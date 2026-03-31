@@ -105,6 +105,27 @@ Escape always exits spotlight entirely regardless of mode.
 └─────────────────────────────────────────────┘
 ```
 
+## 3.4 Focus Mode Gating
+
+Spotlight only activates in NAVIGATION mode — when the widget has
+keyboard focus (blue border) but is NOT in capture mode (orange
+border). Once a widget is captured (clicked into), `f` belongs to
+the widget's domain (e.g., tool shortcut, find, text input).
+
+This is enforced by the spotlight handler checking
+`!widget.in_capture()` before activating. If the widget is
+captured, the `f` keystroke passes through to the widget's own
+input handling.
+
+| Focus State | `f` Behavior |
+|-------------|-------------|
+| Navigation focus (blue) | Spotlight toggle |
+| Capture focus (orange) | Passes to widget (tool shortcut, find, etc.) |
+| No focus | No-op |
+
+**INV-298-9:** Spotlight only fires in navigation mode. In capture
+mode, `f` passes through to the widget's domain.
+
 ---
 
 # 4. SpotlightManager
@@ -367,6 +388,10 @@ state. Accessed through AppContext.
 Spotlight entry does not change focus. Spotlight exit does not
 change focus.
 
+**INV-298-9:** Spotlight only fires in navigation mode (navigation
+focus, not capture focus). In capture mode, `f` passes through to
+the widget's domain.
+
 ---
 
 # 12. Acceptance Criteria
@@ -387,6 +412,8 @@ change focus.
 14. Spotlight action appears in Action Palette only for supporting widgets
 15. Dashboard is dimmed but visible behind scrim
 16. Spotlight works in both Focus and FullScreen modes
+17. `f` in navigation mode activates spotlight
+18. `f` in capture mode does NOT activate spotlight (passes to widget)
 
 ---
 
