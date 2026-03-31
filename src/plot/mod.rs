@@ -11,9 +11,12 @@ pub mod axis;
 pub mod axis_authority;
 pub mod grid;
 pub mod probe;
+mod renderer;
 pub mod series;
 pub mod transform;
 pub mod view_state;
+
+use renderer::{PlotRenderer, RenderParams};
 
 pub use axis::{Axis, AxisKind, ScalePolicy};
 pub use axis_authority::AxisAuthority;
@@ -33,7 +36,6 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::renderer::wgpu_renderer::GpuResources;
 use crate::utils::id::WidgetInternalId;
-use series::PhysicalRect;
 use std::sync::{Arc, Mutex};
 
 /// RFC-HAL-296: Optional bounds that constrain panning and zooming.
@@ -198,20 +200,15 @@ pub struct Plot {
 
     // GPU resources (set via with_gpu_resources)
     gpu: Option<GpuResources>,
+    /// GPU renderer. None before init_gpu, Some after.
+    renderer: Option<PlotRenderer>,
 
-    // Crosshair + box selection
+    // Crosshair + box selection (input state — stays on Plot)
     crosshair_pos: Option<(f32, f32)>,
     box_selection: Option<(f32, f32, f32, f32)>,
-    crosshair_pipeline: Option<wgpu::RenderPipeline>,
-    crosshair_uniform_buffer: Option<wgpu::Buffer>,
-    crosshair_bind_group: Option<wgpu::BindGroup>,
-    crosshair_buffer: Option<wgpu::Buffer>,
 
-    // Offscreen texture (single — shared queue serializes GPU work)
+    // Offscreen texture identity
     texture_id: u64,
-    offscreen_texture: Option<wgpu::Texture>,
-    texture_width: u32,
-    texture_height: u32,
     gpu_initialized: bool,
 
     /// Axis label configuration. None = labels disabled.
@@ -251,15 +248,9 @@ impl Plot {
             series_drag: None,
             crosshair_pos: None,
             box_selection: None,
-            crosshair_pipeline: None,
-            crosshair_uniform_buffer: None,
-            crosshair_bind_group: None,
-            crosshair_buffer: None,
             gpu: None,
+            renderer: None,
             texture_id: id.raw(),
-            offscreen_texture: None,
-            texture_width: 0,
-            texture_height: 0,
             gpu_initialized: false,
             label_config: Some(LabelConfig::default()),
         }
@@ -315,7 +306,7 @@ impl Plot {
 
     /// Get a reference to the offscreen texture for registration.
     pub fn offscreen_texture(&self) -> Option<&wgpu::Texture> {
-        self.offscreen_texture.as_ref()
+        self.renderer.as_ref().map(|r| r.texture())
     }
 
     /// Initialize GPU resources manually.
@@ -332,7 +323,7 @@ impl Plot {
     /// Called automatically by update() in the Widget framework.
     /// Call manually for low-level (non-Widget) usage.
     pub fn render(&mut self) {
-        self.render_to_texture();
+        self.do_render();
     }
 
     /// Register this Plot's offscreen texture with a WgpuRenderer.
@@ -341,8 +332,10 @@ impl Plot {
     /// from the offscreen texture and registers it for image display.
     /// The Plot retains ownership of the texture.
     pub fn register_texture(&self, renderer: &mut crate::renderer::wgpu_renderer::WgpuRenderer) {
-        if let Some(tex) = &self.offscreen_texture {
-            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        if let Some(r) = &self.renderer {
+            let view = r
+                .texture()
+                .create_view(&wgpu::TextureViewDescriptor::default());
             renderer.register_image_from_view_nearest(self.texture_id, view);
         }
     }
@@ -443,183 +436,82 @@ impl Plot {
 
     fn init_gpu(&mut self, width: u32, height: u32) {
         let gpu = match &self.gpu {
-            Some(g) => g,
-            None => return,
-        };
-
-        let create_tex = |label| {
-            gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: gpu.format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-        };
-
-        self.offscreen_texture = Some(create_tex("Plot Offscreen Texture"));
-        self.texture_width = width;
-        self.texture_height = height;
-
-        for series in &mut self.series {
-            series.init(&gpu.device, &gpu.queue, gpu.format);
-        }
-
-        // Crosshair overlay pipeline
-        let crosshair_shader = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("Plot Crosshair Shader"),
-                source: wgpu::ShaderSource::Wgsl(
-                    crate::plot::series::candle::OVERLAY_SHADER.into(),
-                ),
-            });
-
-        use wgpu::util::DeviceExt;
-
-        let ch_uniform_data = [width as f32, height as f32];
-        let ch_uniform_buffer = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Plot Crosshair Uniforms"),
-                contents: bytemuck::cast_slice(&ch_uniform_data),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            });
-
-        let ch_bgl = gpu
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Plot Crosshair BGL"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            });
-
-        let ch_bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Plot Crosshair BG"),
-            layout: &ch_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: ch_uniform_buffer.as_entire_binding(),
-            }],
-        });
-
-        let ch_pipeline_layout =
-            gpu.device
-                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("Plot Crosshair Pipeline Layout"),
-                    bind_group_layouts: &[&ch_bgl],
-                    push_constant_ranges: &[],
-                });
-
-        use crate::plot::series::candle::Vertex as OverlayVertex;
-
-        let ch_pipeline = gpu
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Plot Crosshair Pipeline"),
-                layout: Some(&ch_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &crosshair_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[OverlayVertex::desc()],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &crosshair_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: gpu.format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview: None,
-                cache: None,
-            });
-
-        self.crosshair_pipeline = Some(ch_pipeline);
-        self.crosshair_uniform_buffer = Some(ch_uniform_buffer);
-        self.crosshair_bind_group = Some(ch_bind_group);
-
-        // Clone Arc before gpu borrow ends
-        let pending = gpu.pending_registrations.clone();
-
-        self.gpu_initialized = true;
-
-        // Queue texture registration for the frame loop to drain
-        if let Some(tex) = &self.offscreen_texture {
-            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-            if let Ok(mut queue) = pending.lock() {
-                queue.push(crate::renderer::wgpu_renderer::PendingImageRegistration {
-                    texture_id: self.texture_id,
-                    view,
-                    nearest: true,
-                });
-            }
-        }
-
-        // Render first frame so texture isn't blank
-        self.render_to_texture();
-    }
-
-    fn render_to_texture(&mut self) {
-        let gpu = match &self.gpu {
             Some(g) => g.clone(),
             None => return,
         };
-        let tex = match &self.offscreen_texture {
-            Some(t) => t,
+
+        let pending = gpu.pending_registrations.clone();
+
+        if self.renderer.is_some() {
+            // Resize existing renderer
+            let reg = self.renderer.as_mut().unwrap().resize(
+                width,
+                height,
+                self.texture_id,
+                &mut self.series,
+            );
+            if let Ok(mut queue) = pending.lock() {
+                queue.push(reg);
+            }
+        } else {
+            // First init — create renderer
+            let (renderer, reg) =
+                PlotRenderer::new(gpu, width, height, &mut self.series, self.texture_id);
+            self.renderer = Some(renderer);
+            if let Ok(mut queue) = pending.lock() {
+                queue.push(reg);
+            }
+        }
+
+        self.gpu_initialized = true;
+
+        // Render first frame so texture isn't blank
+        self.do_render();
+    }
+
+    /// Build RenderParams from current Plot state and delegate to PlotRenderer.
+    fn do_render(&mut self) {
+        // Read texture dimensions (immutable borrow, then drop)
+        let (w, h) = match &self.renderer {
+            Some(r) => (r.texture_width as f32, r.texture_height as f32),
             None => return,
         };
 
-        let viewport = PhysicalRect {
-            x: 0,
-            y: 0,
-            width: self.texture_width,
-            height: self.texture_height,
+        let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
+
+        // Build params while self is only immutably borrowed
+        let crosshair_suppressed = self.is_crosshair_suppressed();
+        let synced_crosshair_px = self.compute_synced_crosshair(w, h);
+
+        // Pre-compute selection highlight rects in physical pixels
+        let phys_transform = Transform::from_view_state(&self.view_state, w, h);
+        let selection_rects: Vec<[f32; 4]> = self
+            .object_selection
+            .iter()
+            .filter(|sel| sel.series_index < self.series.len())
+            .filter_map(|sel| {
+                self.series[sel.series_index].selection_rect(sel.hit.as_ref(), &phys_transform)
+            })
+            .collect();
+
+        let params = RenderParams {
+            view_state: self.view_state.clone(),
+            scale_factor: sf,
+            crosshair_pos: self.crosshair_pos,
+            crosshair_suppressed,
+            box_selection: self.box_selection,
+            selection_rects,
+            synced_crosshair_px,
         };
 
-        let transform = Transform::from_view_state(
-            &self.view_state,
-            self.texture_width as f32,
-            self.texture_height as f32,
-        );
+        // Now take mutable borrows for the render call
+        let renderer = self.renderer.as_mut().unwrap();
+        renderer.render(&params, &mut self.series);
+    }
 
-        // Prepare all series
-        for series in &mut self.series {
-            series.prepare(&gpu.device, &gpu.queue, &transform, viewport);
-        }
-
-        // Collect indices sorted by z_order
-        let mut order: Vec<usize> = (0..self.series.len()).collect();
-        order.sort_by_key(|&i| self.series[i].z_order());
-
-        // Suppress stale local crosshair if another Plot owns the probe
-        let local_crosshair_suppressed = if let Some(ref probe_arc) = self.probe {
+    /// True if local crosshair should be suppressed (another Plot owns probe).
+    fn is_crosshair_suppressed(&self) -> bool {
+        if let Some(ref probe_arc) = self.probe {
             if let Ok(probe) = probe_arc.lock() {
                 probe.is_active() && !probe.is_from(self.id)
             } else {
@@ -627,651 +519,21 @@ impl Plot {
             }
         } else {
             false
-        };
-
-        // Build crosshair vertices and upload buffer BEFORE render pass
-        let crosshair_vertex_count = if !local_crosshair_suppressed {
-            if let Some((cx, cy)) = self.crosshair_pos {
-                let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
-                let cx = cx * sf;
-                let cy = cy * sf;
-                if self.crosshair_pipeline.is_some() {
-                    use crate::plot::series::candle::Vertex as OV;
-                    let w = self.texture_width as f32;
-                    let h = self.texture_height as f32;
-                    let lw = 1.0_f32;
-                    let color = [0.8_f32, 0.8, 0.8, 0.7];
-
-                    let verts = [
-                        // Horizontal line
-                        OV {
-                            position: [0.0, cy - lw * 0.5],
-                            color,
-                        },
-                        OV {
-                            position: [w, cy - lw * 0.5],
-                            color,
-                        },
-                        OV {
-                            position: [0.0, cy + lw * 0.5],
-                            color,
-                        },
-                        OV {
-                            position: [0.0, cy + lw * 0.5],
-                            color,
-                        },
-                        OV {
-                            position: [w, cy - lw * 0.5],
-                            color,
-                        },
-                        OV {
-                            position: [w, cy + lw * 0.5],
-                            color,
-                        },
-                        // Vertical line
-                        OV {
-                            position: [cx - lw * 0.5, 0.0],
-                            color,
-                        },
-                        OV {
-                            position: [cx + lw * 0.5, 0.0],
-                            color,
-                        },
-                        OV {
-                            position: [cx - lw * 0.5, h],
-                            color,
-                        },
-                        OV {
-                            position: [cx - lw * 0.5, h],
-                            color,
-                        },
-                        OV {
-                            position: [cx + lw * 0.5, 0.0],
-                            color,
-                        },
-                        OV {
-                            position: [cx + lw * 0.5, h],
-                            color,
-                        },
-                    ];
-
-                    let ch_data = bytemuck::cast_slice(&verts);
-                    let needed = ch_data.len() as u64;
-                    match &self.crosshair_buffer {
-                        Some(buf) if buf.size() >= needed => {
-                            gpu.queue.write_buffer(buf, 0, ch_data);
-                        }
-                        _ => {
-                            use wgpu::util::DeviceExt;
-                            self.crosshair_buffer = Some(gpu.device.create_buffer_init(
-                                &wgpu::util::BufferInitDescriptor {
-                                    label: Some("Plot Crosshair Buffer"),
-                                    contents: ch_data,
-                                    usage: wgpu::BufferUsages::VERTEX
-                                        | wgpu::BufferUsages::COPY_DST,
-                                },
-                            ));
-                        }
-                    }
-
-                    // Update crosshair uniforms
-                    if let Some(ref buf) = self.crosshair_uniform_buffer {
-                        let data = [w, h];
-                        gpu.queue.write_buffer(buf, 0, bytemuck::cast_slice(&data));
-                    }
-
-                    12u32
-                } else {
-                    0
-                }
-            } else {
-                0
-            }
-        } else {
-            0
-        };
-
-        // Synced crosshair from shared Probe (other Plots)
-        // Only draws vertical line at the Probe's world X position.
-        // Self-suppressed: if this Plot is the source, skip.
-        let synced_crosshair_count = if let Some(ref probe_arc) = self.probe {
-            if let Ok(probe) = probe_arc.lock() {
-                if probe.is_active() && !probe.is_from(self.id) {
-                    if let Some(world_x) = probe.x {
-                        let w = self.texture_width as f32;
-                        let h = self.texture_height as f32;
-                        let transform = Transform::from_view_state(&self.view_state, w, h);
-                        let px = transform.x_to_px(world_x);
-
-                        if px >= 0.0 && px <= w {
-                            use crate::plot::series::candle::Vertex as OV;
-                            let lw = 1.0_f32;
-                            let color = [0.5_f32, 0.5, 0.5, 0.5];
-
-                            let verts = [
-                                OV {
-                                    position: [px - lw * 0.5, 0.0],
-                                    color,
-                                },
-                                OV {
-                                    position: [px + lw * 0.5, 0.0],
-                                    color,
-                                },
-                                OV {
-                                    position: [px - lw * 0.5, h],
-                                    color,
-                                },
-                                OV {
-                                    position: [px - lw * 0.5, h],
-                                    color,
-                                },
-                                OV {
-                                    position: [px + lw * 0.5, 0.0],
-                                    color,
-                                },
-                                OV {
-                                    position: [px + lw * 0.5, h],
-                                    color,
-                                },
-                            ];
-
-                            let data = bytemuck::cast_slice(&verts);
-                            use wgpu::util::DeviceExt;
-                            Some((
-                                gpu.device
-                                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                                        label: Some("Plot Synced Crosshair"),
-                                        contents: data,
-                                        usage: wgpu::BufferUsages::VERTEX,
-                                    }),
-                                6u32,
-                            ))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        // Build box selection vertices (4 edges × 6 vertices = 24)
-        let box_vertex_count = if let Some((bx1, by1, bx2, by2)) = self.box_selection {
-            let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
-            let bx1 = bx1 * sf;
-            let by1 = by1 * sf;
-            let bx2 = bx2 * sf;
-            let by2 = by2 * sf;
-            if self.crosshair_pipeline.is_some() {
-                use crate::plot::series::candle::Vertex as OV;
-                let lw = 2.0_f32;
-                let color = [0.2_f32, 0.5, 1.0, 0.5];
-
-                let left = bx1.min(bx2);
-                let right = bx1.max(bx2);
-                let top = by1.min(by2);
-                let bottom = by1.max(by2);
-
-                let mut verts = Vec::with_capacity(24);
-                // Top edge (horizontal)
-                verts.push(OV {
-                    position: [left, top - lw * 0.5],
-                    color,
-                });
-                verts.push(OV {
-                    position: [right, top - lw * 0.5],
-                    color,
-                });
-                verts.push(OV {
-                    position: [left, top + lw * 0.5],
-                    color,
-                });
-                verts.push(OV {
-                    position: [left, top + lw * 0.5],
-                    color,
-                });
-                verts.push(OV {
-                    position: [right, top - lw * 0.5],
-                    color,
-                });
-                verts.push(OV {
-                    position: [right, top + lw * 0.5],
-                    color,
-                });
-                // Bottom edge (horizontal)
-                verts.push(OV {
-                    position: [left, bottom - lw * 0.5],
-                    color,
-                });
-                verts.push(OV {
-                    position: [right, bottom - lw * 0.5],
-                    color,
-                });
-                verts.push(OV {
-                    position: [left, bottom + lw * 0.5],
-                    color,
-                });
-                verts.push(OV {
-                    position: [left, bottom + lw * 0.5],
-                    color,
-                });
-                verts.push(OV {
-                    position: [right, bottom - lw * 0.5],
-                    color,
-                });
-                verts.push(OV {
-                    position: [right, bottom + lw * 0.5],
-                    color,
-                });
-                // Left edge (vertical)
-                verts.push(OV {
-                    position: [left - lw * 0.5, top],
-                    color,
-                });
-                verts.push(OV {
-                    position: [left + lw * 0.5, top],
-                    color,
-                });
-                verts.push(OV {
-                    position: [left - lw * 0.5, bottom],
-                    color,
-                });
-                verts.push(OV {
-                    position: [left - lw * 0.5, bottom],
-                    color,
-                });
-                verts.push(OV {
-                    position: [left + lw * 0.5, top],
-                    color,
-                });
-                verts.push(OV {
-                    position: [left + lw * 0.5, bottom],
-                    color,
-                });
-                // Right edge (vertical)
-                verts.push(OV {
-                    position: [right - lw * 0.5, top],
-                    color,
-                });
-                verts.push(OV {
-                    position: [right + lw * 0.5, top],
-                    color,
-                });
-                verts.push(OV {
-                    position: [right - lw * 0.5, bottom],
-                    color,
-                });
-                verts.push(OV {
-                    position: [right - lw * 0.5, bottom],
-                    color,
-                });
-                verts.push(OV {
-                    position: [right + lw * 0.5, top],
-                    color,
-                });
-                verts.push(OV {
-                    position: [right + lw * 0.5, bottom],
-                    color,
-                });
-
-                // Reuse crosshair buffer logic — append after crosshair data
-                // For simplicity, use a separate buffer path via the crosshair buffer
-                // by building combined vertices
-                let ch_data = bytemuck::cast_slice(&verts);
-                let needed = ch_data.len() as u64;
-
-                // Use a dedicated section of the crosshair buffer or create new
-                // For now, write box verts right after crosshair verts in the same buffer
-                // Actually, simpler: just extend crosshair buffer approach
-                // We'll draw box selection in a separate draw call after crosshair
-
-                // Store box verts temporarily — we'll use the crosshair pipeline
-                // Just need the buffer. Reuse crosshair_buffer by making it larger.
-                // Simplest: grow the crosshair buffer to hold both.
-
-                // Actually, let's just append to the existing crosshair buffer approach.
-                // The crosshair buffer already has 12 verts. We'll make it hold 12+24=36.
-                // But the crosshair_buffer was already written above. Let's use a second
-                // small buffer allocation via queue. Given we already have the pipeline,
-                // just create a temp buffer for box selection.
-                // Cleanest: store in crosshair_buffer with offset.
-
-                // Simplest pragmatic approach: overwrite crosshair_buffer with combined data
-                // since both use the same pipeline and bind group.
-                // But that would break the crosshair draw. Let's just do two draws.
-
-                // Actually: just queue.write_buffer the box verts into a portion of
-                // crosshair_buffer after the crosshair verts. But the buffer may not
-                // be big enough. Let's just use a simple approach: build one combined
-                // vertex array for all overlay draws (crosshair + box) and upload once.
-
-                // This is getting complex. Simplest: create the buffer fresh each frame
-                // (box selection is transient, not worth optimizing).
-                use wgpu::util::DeviceExt;
-                let box_buf = gpu
-                    .device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Plot Box Selection Buffer"),
-                        contents: ch_data,
-                        usage: wgpu::BufferUsages::VERTEX,
-                    });
-                // Store temporarily — we can't store on self because of borrow issues.
-                // Instead, return the buffer from this block.
-                // Actually... let's just store it and draw it.
-                // We need to pass it to the render pass. Use a local variable.
-
-                // Return the buffer + count from this block
-                Some((box_buf, 24u32))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        // Build selection highlight overlay vertices
-        let selection_highlight =
-            if !self.object_selection.is_empty() && self.crosshair_pipeline.is_some() {
-                use crate::plot::series::candle::Vertex as OV;
-
-                let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
-                let w = self.texture_width as f32;
-                let h = self.texture_height as f32;
-                let phys_transform = Transform::from_view_state(&self.view_state, w, h);
-
-                let mut verts: Vec<OV> = Vec::new();
-
-                for sel in &self.object_selection {
-                    if sel.series_index >= self.series.len() {
-                        continue;
-                    }
-                    if let Some(rect) = self.series[sel.series_index]
-                        .selection_rect(sel.hit.as_ref(), &phys_transform)
-                    {
-                        let (x1, y1, x2, y2) = (rect[0], rect[1], rect[2], rect[3]);
-
-                        // Semi-transparent fill wash — "lights up" the candle
-                        let fill_color = [0.4_f32, 0.8, 1.0, 0.12];
-                        verts.push(OV {
-                            position: [x1, y1],
-                            color: fill_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y1],
-                            color: fill_color,
-                        });
-                        verts.push(OV {
-                            position: [x1, y2],
-                            color: fill_color,
-                        });
-                        verts.push(OV {
-                            position: [x1, y2],
-                            color: fill_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y1],
-                            color: fill_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y2],
-                            color: fill_color,
-                        });
-
-                        // Thin bright border for definition (1px)
-                        let bw = 1.0_f32;
-                        let border_color = [0.4_f32, 0.85, 1.0, 0.5];
-                        // Top
-                        verts.push(OV {
-                            position: [x1, y1],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y1],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x1, y1 + bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x1, y1 + bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y1],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y1 + bw],
-                            color: border_color,
-                        });
-                        // Bottom
-                        verts.push(OV {
-                            position: [x1, y2 - bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y2 - bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x1, y2],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x1, y2],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y2 - bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y2],
-                            color: border_color,
-                        });
-                        // Left
-                        verts.push(OV {
-                            position: [x1, y1 + bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x1 + bw, y1 + bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x1, y2 - bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x1, y2 - bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x1 + bw, y1 + bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x1 + bw, y2 - bw],
-                            color: border_color,
-                        });
-                        // Right
-                        verts.push(OV {
-                            position: [x2 - bw, y1 + bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y1 + bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x2 - bw, y2 - bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x2 - bw, y2 - bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y1 + bw],
-                            color: border_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y2 - bw],
-                            color: border_color,
-                        });
-                    }
-                }
-
-                if !verts.is_empty() {
-                    let data = bytemuck::cast_slice(&verts);
-                    use wgpu::util::DeviceExt;
-                    Some((
-                        gpu.device
-                            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                                label: Some("Plot Selection Highlight"),
-                                contents: data,
-                                usage: wgpu::BufferUsages::VERTEX,
-                            }),
-                        verts.len() as u32,
-                    ))
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
-        // Build grid line vertices
-        let grid_buffer = {
-            let grid_verts = grid::build_grid_vertices(
-                &transform,
-                self.texture_width as f32,
-                self.texture_height as f32,
-                6,
-                4,
-            );
-            if !grid_verts.is_empty() {
-                let data = bytemuck::cast_slice(&grid_verts);
-                use wgpu::util::DeviceExt;
-                Some((
-                    gpu.device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("Plot Grid Buffer"),
-                            contents: data,
-                            usage: wgpu::BufferUsages::VERTEX,
-                        }),
-                    grid_verts.len() as u32,
-                ))
-            } else {
-                None
-            }
-        };
-
-        // Create render pass on offscreen texture
-        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Plot Encoder"),
-            });
-
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Plot Render Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.0,
-                            g: 0.0,
-                            b: 0.0,
-                            a: 1.0,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                occlusion_query_set: None,
-                timestamp_writes: None,
-            });
-
-            // Draw grid lines behind data
-            if let Some((ref buf, count)) = grid_buffer {
-                if let (Some(pipeline), Some(bind_group)) =
-                    (&self.crosshair_pipeline, &self.crosshair_bind_group)
-                {
-                    pass.set_pipeline(pipeline);
-                    pass.set_bind_group(0, bind_group, &[]);
-                    pass.set_vertex_buffer(0, buf.slice(..));
-                    pass.draw(0..count, 0..1);
-                }
-            }
-
-            for &idx in &order {
-                self.series[idx].render(&mut pass, viewport);
-            }
-
-            // Draw selection highlight
-            if let Some((ref sel_buf, sel_count)) = selection_highlight {
-                if let (Some(pipeline), Some(bind_group)) =
-                    (&self.crosshair_pipeline, &self.crosshair_bind_group)
-                {
-                    pass.set_pipeline(pipeline);
-                    pass.set_bind_group(0, bind_group, &[]);
-                    pass.set_vertex_buffer(0, sel_buf.slice(..));
-                    pass.draw(0..sel_count, 0..1);
-                }
-            }
-
-            // Render crosshair on top of series
-            if crosshair_vertex_count > 0 {
-                if let (Some(pipeline), Some(bind_group), Some(buf)) = (
-                    &self.crosshair_pipeline,
-                    &self.crosshair_bind_group,
-                    &self.crosshair_buffer,
-                ) {
-                    pass.set_pipeline(pipeline);
-                    pass.set_bind_group(0, bind_group, &[]);
-                    pass.set_vertex_buffer(0, buf.slice(..));
-                    pass.draw(0..crosshair_vertex_count, 0..1);
-                }
-            }
-
-            // Draw synced crosshair (from shared Probe)
-            if let Some((ref sync_buf, sync_count)) = synced_crosshair_count {
-                if let (Some(pipeline), Some(bind_group)) =
-                    (&self.crosshair_pipeline, &self.crosshair_bind_group)
-                {
-                    pass.set_pipeline(pipeline);
-                    pass.set_bind_group(0, bind_group, &[]);
-                    pass.set_vertex_buffer(0, sync_buf.slice(..));
-                    pass.draw(0..sync_count, 0..1);
-                }
-            }
-
-            // Render box selection outline
-            if let Some((ref box_buf, box_count)) = box_vertex_count {
-                if let (Some(pipeline), Some(bind_group)) =
-                    (&self.crosshair_pipeline, &self.crosshair_bind_group)
-                {
-                    pass.set_pipeline(pipeline);
-                    pass.set_bind_group(0, bind_group, &[]);
-                    pass.set_vertex_buffer(0, box_buf.slice(..));
-                    pass.draw(0..box_count, 0..1);
-                }
-            }
         }
+    }
 
-        gpu.queue.submit(std::iter::once(encoder.finish()));
+    /// Compute synced crosshair physical-pixel X from shared Probe.
+    /// Returns None if no probe, probe inactive, self-sourced, or out of viewport.
+    fn compute_synced_crosshair(&self, w: f32, h: f32) -> Option<f32> {
+        let probe_arc = self.probe.as_ref()?;
+        let probe = probe_arc.lock().ok()?;
+        if !probe.is_active() || probe.is_from(self.id) {
+            return None;
+        }
+        let world_x = probe.x?;
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let px = transform.x_to_px(world_x);
+        if px >= 0.0 && px <= w { Some(px) } else { None }
     }
 
     /// Constrain view state to data bounds.
@@ -1496,7 +758,7 @@ impl Widget for Plot {
         self.sync_from_authorities();
 
         if self.gpu_initialized {
-            self.render_to_texture();
+            self.do_render();
         }
     }
 
@@ -1518,7 +780,10 @@ impl Widget for Plot {
         if !self.gpu_initialized && self.gpu.is_some() && pw > 0 && ph > 0 {
             self.init_gpu(pw, ph);
         } else if self.gpu_initialized
-            && (pw != self.texture_width || ph != self.texture_height)
+            && self
+                .renderer
+                .as_ref()
+                .map_or(true, |r| pw != r.texture_width || ph != r.texture_height)
             && pw > 0
             && ph > 0
         {
@@ -1529,7 +794,7 @@ impl Widget for Plot {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        if self.offscreen_texture.is_some() {
+        if self.renderer.is_some() {
             cx.scene.push_image(
                 rect,
                 self.texture_id,

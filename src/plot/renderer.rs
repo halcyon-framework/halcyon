@@ -1,0 +1,812 @@
+// RFC-HAL-296 §22: PlotRenderer — GPU rendering engine for a single Plot.
+//
+// Phase 1: held by value on Plot (same thread).
+// Phase 2: moved to a worker thread with channel communication.
+
+use crate::plot::grid;
+use crate::plot::series::candle::Vertex as OverlayVertex;
+use crate::plot::series::{PhysicalRect, Series};
+use crate::plot::transform::Transform;
+use crate::plot::view_state::ViewState;
+use crate::renderer::wgpu_renderer::GpuResources;
+use wgpu::util::DeviceExt;
+
+/// Snapshot of Plot state needed to produce one frame.
+/// No references to Plot, no Arc, no Widget state.
+pub(crate) struct RenderParams {
+    pub view_state: ViewState,
+    pub scale_factor: f32,
+
+    /// Local crosshair position in logical pixels. None = hidden.
+    pub crosshair_pos: Option<(f32, f32)>,
+    /// True if local crosshair should be suppressed (another Plot owns probe).
+    pub crosshair_suppressed: bool,
+
+    /// Box selection corners in logical pixels. None = no box.
+    pub box_selection: Option<(f32, f32, f32, f32)>,
+
+    /// Pre-computed selection highlight rects in PHYSICAL pixels.
+    pub selection_rects: Vec<[f32; 4]>,
+
+    /// Synced crosshair from shared Probe — physical-pixel X position.
+    /// None if no probe, probe inactive, or self-sourced.
+    pub synced_crosshair_px: Option<f32>,
+}
+
+/// RFC-HAL-296 §22: GPU rendering engine for a single Plot.
+///
+/// Owns the offscreen texture, overlay pipeline, and all GPU buffers.
+/// Receives render parameters from Plot; produces completed frames.
+pub(crate) struct PlotRenderer {
+    gpu: GpuResources,
+
+    // Offscreen texture
+    offscreen_texture: wgpu::Texture,
+    pub(crate) texture_width: u32,
+    pub(crate) texture_height: u32,
+
+    // Overlay pipeline (crosshair, grid, selection, box selection)
+    overlay_pipeline: wgpu::RenderPipeline,
+    overlay_uniform_buffer: wgpu::Buffer,
+    overlay_bind_group: wgpu::BindGroup,
+
+    // Reusable vertex buffer for overlays (crosshair, etc.)
+    overlay_buffer: Option<wgpu::Buffer>,
+}
+
+impl PlotRenderer {
+    /// Create a new PlotRenderer with initialized GPU resources.
+    ///
+    /// Returns the renderer AND a PendingImageRegistration for Plot to queue.
+    pub(crate) fn new(
+        gpu: GpuResources,
+        width: u32,
+        height: u32,
+        series: &mut [Box<dyn Series>],
+        texture_id: u64,
+    ) -> (
+        Self,
+        crate::renderer::wgpu_renderer::PendingImageRegistration,
+    ) {
+        let offscreen_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Plot Offscreen Texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: gpu.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+
+        for s in series.iter_mut() {
+            s.init(&gpu.device, &gpu.queue, gpu.format);
+        }
+
+        // Overlay pipeline
+        let overlay_shader = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Plot Overlay Shader"),
+                source: wgpu::ShaderSource::Wgsl(
+                    crate::plot::series::candle::OVERLAY_SHADER.into(),
+                ),
+            });
+
+        let uniform_data = [width as f32, height as f32];
+        let overlay_uniform_buffer =
+            gpu.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Plot Overlay Uniforms"),
+                    contents: bytemuck::cast_slice(&uniform_data),
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                });
+
+        let bgl = gpu
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Plot Overlay BGL"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
+        let overlay_bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Plot Overlay BG"),
+            layout: &bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: overlay_uniform_buffer.as_entire_binding(),
+            }],
+        });
+
+        let pipeline_layout = gpu
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Plot Overlay Pipeline Layout"),
+                bind_group_layouts: &[&bgl],
+                push_constant_ranges: &[],
+            });
+
+        let overlay_pipeline = gpu
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Plot Overlay Pipeline"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &overlay_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[OverlayVertex::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &overlay_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: gpu.format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+
+        let view = offscreen_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let reg = crate::renderer::wgpu_renderer::PendingImageRegistration {
+            texture_id,
+            view,
+            nearest: true,
+        };
+
+        let renderer = Self {
+            gpu,
+            offscreen_texture,
+            texture_width: width,
+            texture_height: height,
+            overlay_pipeline,
+            overlay_uniform_buffer,
+            overlay_bind_group,
+            overlay_buffer: None,
+        };
+
+        (renderer, reg)
+    }
+
+    /// Resize the offscreen texture. Returns a new PendingImageRegistration.
+    pub(crate) fn resize(
+        &mut self,
+        width: u32,
+        height: u32,
+        texture_id: u64,
+        series: &mut [Box<dyn Series>],
+    ) -> crate::renderer::wgpu_renderer::PendingImageRegistration {
+        self.offscreen_texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Plot Offscreen Texture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.gpu.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        self.texture_width = width;
+        self.texture_height = height;
+
+        // Re-init series with potentially new format (defensive)
+        for s in series.iter_mut() {
+            s.init(&self.gpu.device, &self.gpu.queue, self.gpu.format);
+        }
+
+        // Update overlay uniforms
+        let uniform_data = [width as f32, height as f32];
+        self.gpu.queue.write_buffer(
+            &self.overlay_uniform_buffer,
+            0,
+            bytemuck::cast_slice(&uniform_data),
+        );
+
+        let view = self
+            .offscreen_texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        crate::renderer::wgpu_renderer::PendingImageRegistration {
+            texture_id,
+            view,
+            nearest: true,
+        }
+    }
+
+    /// Access the offscreen texture (for paint registration checks).
+    pub(crate) fn texture(&self) -> &wgpu::Texture {
+        &self.offscreen_texture
+    }
+
+    /// Render one frame to the offscreen texture.
+    ///
+    /// Series are passed as &mut because prepare() needs &mut self.
+    /// In Phase 2, series will move INTO the renderer.
+    pub(crate) fn render(&mut self, params: &RenderParams, series: &mut [Box<dyn Series>]) {
+        let viewport = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: self.texture_width,
+            height: self.texture_height,
+        };
+
+        let transform = Transform::from_view_state(
+            &params.view_state,
+            self.texture_width as f32,
+            self.texture_height as f32,
+        );
+
+        // Prepare all series
+        for s in series.iter_mut() {
+            s.prepare(&self.gpu.device, &self.gpu.queue, &transform, viewport);
+        }
+
+        // Collect indices sorted by z_order
+        let mut order: Vec<usize> = (0..series.len()).collect();
+        order.sort_by_key(|&i| series[i].z_order());
+
+        let sf = params.scale_factor;
+        let w = self.texture_width as f32;
+        let h = self.texture_height as f32;
+
+        // Build crosshair vertices
+        let crosshair_vertex_count = if !params.crosshair_suppressed {
+            if let Some((cx, cy)) = params.crosshair_pos {
+                let cx = cx * sf;
+                let cy = cy * sf;
+                let lw = 1.0_f32;
+                let color = [0.8_f32, 0.8, 0.8, 0.7];
+
+                let verts = [
+                    // Horizontal line
+                    OverlayVertex {
+                        position: [0.0, cy - lw * 0.5],
+                        color,
+                    },
+                    OverlayVertex {
+                        position: [w, cy - lw * 0.5],
+                        color,
+                    },
+                    OverlayVertex {
+                        position: [0.0, cy + lw * 0.5],
+                        color,
+                    },
+                    OverlayVertex {
+                        position: [0.0, cy + lw * 0.5],
+                        color,
+                    },
+                    OverlayVertex {
+                        position: [w, cy - lw * 0.5],
+                        color,
+                    },
+                    OverlayVertex {
+                        position: [w, cy + lw * 0.5],
+                        color,
+                    },
+                    // Vertical line
+                    OverlayVertex {
+                        position: [cx - lw * 0.5, 0.0],
+                        color,
+                    },
+                    OverlayVertex {
+                        position: [cx + lw * 0.5, 0.0],
+                        color,
+                    },
+                    OverlayVertex {
+                        position: [cx - lw * 0.5, h],
+                        color,
+                    },
+                    OverlayVertex {
+                        position: [cx - lw * 0.5, h],
+                        color,
+                    },
+                    OverlayVertex {
+                        position: [cx + lw * 0.5, 0.0],
+                        color,
+                    },
+                    OverlayVertex {
+                        position: [cx + lw * 0.5, h],
+                        color,
+                    },
+                ];
+
+                let ch_data = bytemuck::cast_slice(&verts);
+                let needed = ch_data.len() as u64;
+                match &self.overlay_buffer {
+                    Some(buf) if buf.size() >= needed => {
+                        self.gpu.queue.write_buffer(buf, 0, ch_data);
+                    }
+                    _ => {
+                        self.overlay_buffer = Some(self.gpu.device.create_buffer_init(
+                            &wgpu::util::BufferInitDescriptor {
+                                label: Some("Plot Overlay Buffer"),
+                                contents: ch_data,
+                                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                            },
+                        ));
+                    }
+                }
+
+                // Update overlay uniforms
+                let data = [w, h];
+                self.gpu.queue.write_buffer(
+                    &self.overlay_uniform_buffer,
+                    0,
+                    bytemuck::cast_slice(&data),
+                );
+
+                12u32
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+
+        // Synced crosshair from shared Probe
+        let synced_crosshair_buffer = if let Some(px) = params.synced_crosshair_px {
+            let lw = 1.0_f32;
+            let color = [0.5_f32, 0.5, 0.5, 0.5];
+
+            let verts = [
+                OverlayVertex {
+                    position: [px - lw * 0.5, 0.0],
+                    color,
+                },
+                OverlayVertex {
+                    position: [px + lw * 0.5, 0.0],
+                    color,
+                },
+                OverlayVertex {
+                    position: [px - lw * 0.5, h],
+                    color,
+                },
+                OverlayVertex {
+                    position: [px - lw * 0.5, h],
+                    color,
+                },
+                OverlayVertex {
+                    position: [px + lw * 0.5, 0.0],
+                    color,
+                },
+                OverlayVertex {
+                    position: [px + lw * 0.5, h],
+                    color,
+                },
+            ];
+
+            let data = bytemuck::cast_slice(&verts);
+            Some((
+                self.gpu
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Plot Synced Crosshair"),
+                        contents: data,
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                6u32,
+            ))
+        } else {
+            None
+        };
+
+        // Box selection vertices
+        let box_selection_buffer = if let Some((bx1, by1, bx2, by2)) = params.box_selection {
+            let bx1 = bx1 * sf;
+            let by1 = by1 * sf;
+            let bx2 = bx2 * sf;
+            let by2 = by2 * sf;
+
+            let lw = 2.0_f32;
+            let color = [0.2_f32, 0.5, 1.0, 0.5];
+
+            let left = bx1.min(bx2);
+            let right = bx1.max(bx2);
+            let top = by1.min(by2);
+            let bottom = by1.max(by2);
+
+            let mut verts = Vec::with_capacity(24);
+            // Top edge
+            verts.push(OverlayVertex {
+                position: [left, top - lw * 0.5],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [right, top - lw * 0.5],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [left, top + lw * 0.5],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [left, top + lw * 0.5],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [right, top - lw * 0.5],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [right, top + lw * 0.5],
+                color,
+            });
+            // Bottom edge
+            verts.push(OverlayVertex {
+                position: [left, bottom - lw * 0.5],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [right, bottom - lw * 0.5],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [left, bottom + lw * 0.5],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [left, bottom + lw * 0.5],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [right, bottom - lw * 0.5],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [right, bottom + lw * 0.5],
+                color,
+            });
+            // Left edge
+            verts.push(OverlayVertex {
+                position: [left - lw * 0.5, top],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [left + lw * 0.5, top],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [left - lw * 0.5, bottom],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [left - lw * 0.5, bottom],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [left + lw * 0.5, top],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [left + lw * 0.5, bottom],
+                color,
+            });
+            // Right edge
+            verts.push(OverlayVertex {
+                position: [right - lw * 0.5, top],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [right + lw * 0.5, top],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [right - lw * 0.5, bottom],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [right - lw * 0.5, bottom],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [right + lw * 0.5, top],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [right + lw * 0.5, bottom],
+                color,
+            });
+
+            let data = bytemuck::cast_slice(&verts);
+            Some((
+                self.gpu
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Plot Box Selection Buffer"),
+                        contents: data,
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                24u32,
+            ))
+        } else {
+            None
+        };
+
+        // Selection highlight vertices
+        let selection_highlight = if !params.selection_rects.is_empty() {
+            let mut verts: Vec<OverlayVertex> = Vec::new();
+
+            for &rect in &params.selection_rects {
+                let (x1, y1, x2, y2) = (rect[0], rect[1], rect[2], rect[3]);
+
+                // Semi-transparent fill wash
+                let fill_color = [0.4_f32, 0.8, 1.0, 0.12];
+                verts.push(OverlayVertex {
+                    position: [x1, y1],
+                    color: fill_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2, y1],
+                    color: fill_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x1, y2],
+                    color: fill_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x1, y2],
+                    color: fill_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2, y1],
+                    color: fill_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2, y2],
+                    color: fill_color,
+                });
+
+                // Thin bright border (1px)
+                let bw = 1.0_f32;
+                let border_color = [0.4_f32, 0.85, 1.0, 0.5];
+                // Top
+                verts.push(OverlayVertex {
+                    position: [x1, y1],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2, y1],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x1, y1 + bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x1, y1 + bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2, y1],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2, y1 + bw],
+                    color: border_color,
+                });
+                // Bottom
+                verts.push(OverlayVertex {
+                    position: [x1, y2 - bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2, y2 - bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x1, y2],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x1, y2],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2, y2 - bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2, y2],
+                    color: border_color,
+                });
+                // Left
+                verts.push(OverlayVertex {
+                    position: [x1, y1 + bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x1 + bw, y1 + bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x1, y2 - bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x1, y2 - bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x1 + bw, y1 + bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x1 + bw, y2 - bw],
+                    color: border_color,
+                });
+                // Right
+                verts.push(OverlayVertex {
+                    position: [x2 - bw, y1 + bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2, y1 + bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2 - bw, y2 - bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2 - bw, y2 - bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2, y1 + bw],
+                    color: border_color,
+                });
+                verts.push(OverlayVertex {
+                    position: [x2, y2 - bw],
+                    color: border_color,
+                });
+            }
+
+            if !verts.is_empty() {
+                let data = bytemuck::cast_slice(&verts);
+                Some((
+                    self.gpu
+                        .device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Plot Selection Highlight"),
+                            contents: data,
+                            usage: wgpu::BufferUsages::VERTEX,
+                        }),
+                    verts.len() as u32,
+                ))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        // Grid lines
+        let grid_buffer = {
+            let grid_verts = grid::build_grid_vertices(&transform, w, h, 6, 4);
+            if !grid_verts.is_empty() {
+                let data = bytemuck::cast_slice(&grid_verts);
+                Some((
+                    self.gpu
+                        .device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Plot Grid Buffer"),
+                            contents: data,
+                            usage: wgpu::BufferUsages::VERTEX,
+                        }),
+                    grid_verts.len() as u32,
+                ))
+            } else {
+                None
+            }
+        };
+
+        // Render pass
+        let view = self
+            .offscreen_texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Plot Encoder"),
+            });
+
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Plot Render Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+
+            // Draw grid lines behind data
+            if let Some((ref buf, count)) = grid_buffer {
+                pass.set_pipeline(&self.overlay_pipeline);
+                pass.set_bind_group(0, &self.overlay_bind_group, &[]);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                pass.draw(0..count, 0..1);
+            }
+
+            // Series
+            for &idx in &order {
+                series[idx].render(&mut pass, viewport);
+            }
+
+            // Selection highlight
+            if let Some((ref sel_buf, sel_count)) = selection_highlight {
+                pass.set_pipeline(&self.overlay_pipeline);
+                pass.set_bind_group(0, &self.overlay_bind_group, &[]);
+                pass.set_vertex_buffer(0, sel_buf.slice(..));
+                pass.draw(0..sel_count, 0..1);
+            }
+
+            // Synced crosshair
+            if let Some((ref sync_buf, sync_count)) = synced_crosshair_buffer {
+                pass.set_pipeline(&self.overlay_pipeline);
+                pass.set_bind_group(0, &self.overlay_bind_group, &[]);
+                pass.set_vertex_buffer(0, sync_buf.slice(..));
+                pass.draw(0..sync_count, 0..1);
+            }
+
+            // Local crosshair
+            if crosshair_vertex_count > 0 {
+                if let Some(ref buf) = self.overlay_buffer {
+                    pass.set_pipeline(&self.overlay_pipeline);
+                    pass.set_bind_group(0, &self.overlay_bind_group, &[]);
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    pass.draw(0..crosshair_vertex_count, 0..1);
+                }
+            }
+
+            // Box selection outline
+            if let Some((ref box_buf, box_count)) = box_selection_buffer {
+                pass.set_pipeline(&self.overlay_pipeline);
+                pass.set_bind_group(0, &self.overlay_bind_group, &[]);
+                pass.set_vertex_buffer(0, box_buf.slice(..));
+                pass.draw(0..box_count, 0..1);
+            }
+        }
+
+        self.gpu.queue.submit(std::iter::once(encoder.finish()));
+    }
+}
