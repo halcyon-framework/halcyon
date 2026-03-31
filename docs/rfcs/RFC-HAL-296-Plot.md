@@ -1092,33 +1092,33 @@ box selection, overlay lines.
 
 - Simple passthrough: pixel coords → NDC, vertex color → output.
 
-**CandleInstance** (112 bytes, bytemuck::Pod):
+**CandleInstance** (64 bytes, bytemuck::Pod):
 ```rust
 pub struct CandleInstance {
-    pub body_rect: [f32; 4],        // x1, y1, x2, y2 screen pixels
-    pub wick_data: [f32; 3],        // wick_x, wick_top, wick_bottom
-    pub body_color: [f32; 4],       // RGBA
-    pub is_selected: u32,
-    pub is_hovered: u32,
-    pub border_color: [f32; 4],
-    pub border_px: f32,
-    pub selection_color: [f32; 4],
-    pub selection_px: f32,
-    pub _padding: [f32; 3],
+    pub body_rect: [f32; 4],    // x1, y1, x2, y2 screen pixels
+    pub wick_x: f32,            // wick center x in pixels
+    pub wick_top: f32,          // wick top y in pixels
+    pub wick_bottom: f32,       // wick bottom y in pixels
+    pub body_color: [f32; 4],   // candle body RGBA
+    pub border_color: [f32; 4], // border RGBA (alpha 0 = no border)
+    pub border_px: f32,         // border width in pixels (0 = no border)
 }
 ```
 
+CandleInstance is pure rendering geometry. Selection state (highlight,
+outline) is handled by the overlay system — Plot draws selection rects
+as separate vertices in the crosshair/overlay pipeline, not as per-instance
+GPU attributes. This keeps the instance struct minimal and the shader
+simple (5 vertex attributes, 5 varyings, 2-branch fragment shader).
+
 **Draw order within the render pass:**
 
-1. Heatmap cells (heatmap pipeline, colored rects — lowest z)
-2. Wicks (overlay pipeline, thin rects)
-3. Candle bodies (candle pipeline, instanced)
-4. Volume bars (overlay pipeline)
-5. Horizontal levels (overlay pipeline)
-6. Indicator lines (overlay pipeline)
-7. Selection highlight (overlay pipeline)
-8. Box selection rectangle (overlay pipeline)
-9. Crosshair (overlay pipeline, always on top)
+1. Grid lines (overlay pipeline)
+2. Series in z_order (bars → candles → lines)
+3. Selection highlight (overlay pipeline, cyan fill + border)
+4. Synced crosshair (overlay pipeline, from shared Probe)
+5. Local crosshair (overlay pipeline)
+6. Box selection rectangle (overlay pipeline)
 
 **INV-296-GPU1:** Viewport culling on CPU before GPU upload. Only
 candles within the viewport's X range are sent to the GPU.
@@ -1398,3 +1398,305 @@ modify Series data. It is overlay-only.
 | F — Sovereignty | Preserved. Plot renders to its own texture. Halcyon orchestrates display. |
 
 No permanent invariants weakened.
+
+---
+
+# 22. Threaded Plot Rendering
+
+## 22.1 Problem
+
+`render_to_texture()` runs on the main thread during `Widget::update()`.
+For 500K candles, geometry building alone takes measurable time. With
+4 charts (quad demo), this is 4× the cost per frame. With 20+ small
+charts in a dashboard, the main thread is dominated by chart rendering
+while UI responsiveness suffers.
+
+## 22.2 Architecture: Plot/PlotRenderer Split
+
+The widget splits into two halves:
+
+**Plot (main thread)** — the Widget. Handles events, updates ViewState,
+paints the image quad, manages selection state, runs hit-testing.
+Lightweight. Never blocks.
+
+**PlotRenderer (worker thread)** — the GPU producer. Owns Series,
+pipelines, offscreen textures. Receives render commands. Produces
+completed frames. Never touches Widget state.
+
+```
+Main thread                          Worker thread
+┌─────────────┐                      ┌──────────────────┐
+│    Plot      │     RenderCmd       │  PlotRenderer    │
+│  (Widget)    │────────────────────→│                  │
+│              │                     │  Series[]        │
+│  ViewState   │     texture_id      │  Pipelines       │
+│  Selection   │←────────────────────│  Textures (×2)   │
+│  Events      │   (atomic swap)     │  Overlay buffers │
+│  HitIndex    │                     │                  │
+└─────────────┘                      └──────────────────┘
+```
+
+## 22.3 Render Command
+
+Plot sends a snapshot each frame. Cheap — no allocations, no GPU state.
+
+```rust
+/// Everything the worker needs to produce one frame.
+/// All values are POD or pre-computed. No references.
+struct RenderCmd {
+    /// Viewport state (5 f64 values).
+    view_state: ViewState,
+
+    /// Texture dimensions (physical pixels).
+    width: u32,
+    height: u32,
+
+    /// Crosshair position in physical pixels. None = hidden.
+    crosshair: Option<(f32, f32)>,
+
+    /// Box selection in physical pixels. None = hidden.
+    box_selection: Option<(f32, f32, f32, f32)>,
+
+    /// Pre-computed selection highlight rects in physical pixels.
+    /// Computed on main thread from selection_rect() calls.
+    /// Worker just draws these — no hit data needed.
+    selection_rects: Vec<[f32; 4]>,
+
+    /// Generation counter. Worker skips if same as last rendered.
+    generation: u64,
+}
+```
+
+## 22.4 Double-Buffered Textures
+
+Two offscreen textures per PlotRenderer: front and back.
+
+- Worker renders to back texture, then swaps (atomic index)
+- Main thread always reads front texture via `push_image(front_id)`
+- No tearing, no synchronization stalls
+- One frame of latency (acceptable — 120fps = 8ms)
+
+```rust
+struct DoubleBuffer {
+    textures: [wgpu::Texture; 2],
+    texture_ids: [u64; 2],
+    /// 0 or 1. Swapped atomically after worker completes a frame.
+    front: AtomicUsize,
+}
+
+impl DoubleBuffer {
+    fn front_id(&self) -> u64 {
+        self.texture_ids[self.front.load(Ordering::Acquire)]
+    }
+    fn back_texture(&self) -> &wgpu::Texture {
+        let back = 1 - self.front.load(Ordering::Acquire);
+        &self.textures[back]
+    }
+    fn swap(&self) {
+        let old = self.front.load(Ordering::Acquire);
+        self.front.store(1 - old, Ordering::Release);
+    }
+}
+```
+
+Both textures registered with Halcyon's renderer at init time.
+Plot::paint() uses `front_id()` which may alternate between frames.
+
+## 22.5 Series Data Sharing
+
+Series data (candles, points, bars) must be readable on the main
+thread for hit-testing, data_y_range, and objects_in_range, while
+also readable on the worker for geometry building.
+
+**Solution: Read-only data snapshot on main thread.**
+
+The consumer calls `plot.set_candles(data)` which:
+1. Updates a local `Arc<Vec<RenderCandle>>` on Plot (for hit-testing)
+2. Sends the new data to the worker via channel
+
+The worker owns the actual Series objects. It receives data updates
+and calls `series.set_candles()` on its copy. No shared mutable
+state. No RwLock contention.
+
+Hit-testing on the main thread uses the local Arc snapshot — same
+data, no GPU state needed. CandleSeries::hit_test is pure coordinate
+math over the candle Vec.
+
+```rust
+impl Plot {
+    /// Consumer API: update candle data.
+    /// Updates local hit-test snapshot AND sends to worker.
+    pub fn set_candles(&mut self, series_index: usize, candles: Vec<RenderCandle>) {
+        // Local snapshot for hit-testing
+        self.hit_data[series_index] = Arc::new(candles.clone());
+        // Send to worker
+        self.render_tx.send(WorkerMsg::UpdateData {
+            series_index,
+            data: SeriesData::Candles(candles),
+        }).ok();
+        // Bump generation so worker re-renders
+        self.generation += 1;
+    }
+}
+```
+
+## 22.6 PlotRenderPool
+
+Shared across all Plots in the application. Owns the worker threads.
+
+```rust
+pub struct PlotRenderPool {
+    workers: Vec<JoinHandle<()>>,
+    job_tx: crossbeam::channel::Sender<RenderJob>,
+}
+
+struct RenderJob {
+    renderer_id: u64,
+    cmd: RenderCmd,
+    /// Channel to signal completion (texture swapped).
+    done_tx: oneshot::Sender<()>,
+}
+```
+
+**Pool sizing:**
+
+```rust
+fn pool_size(plot_count: usize) -> usize {
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    // Reserve 2 cores: main thread + GPU driver
+    let available = cpus.saturating_sub(2).max(1);
+    // Cap at 4 workers — diminishing returns beyond this
+    available.min(4).min(plot_count)
+}
+```
+
+| Plots | CPUs | Pool size |
+|-------|------|-----------|
+| 1     | 8    | 1         |
+| 4     | 8    | 4         |
+| 20    | 8    | 4         |
+| 4     | 4    | 2         |
+| 1     | 2    | 1         |
+
+Workers use work-stealing: any worker can render any Plot. No affinity.
+This naturally balances load when some charts are idle (off-screen,
+unchanged data, occluded by other UI).
+
+## 22.7 Dirty Tracking
+
+Workers skip rendering when nothing changed. Each Plot maintains
+a generation counter incremented on:
+
+- ViewState change (pan, zoom, axis authority sync)
+- Data update (set_candles, set_points)
+- Selection change (object_selection modified)
+- Crosshair movement
+- Resize
+
+Worker compares its last-rendered generation against the command's
+generation. If equal, skip. This means idle charts consume zero
+worker time — critical for 20+ chart dashboards where most charts
+are static at any given moment.
+
+## 22.8 Lifecycle
+
+```
+1. Plot::new()
+   → PlotRenderer created but not started
+   → No worker thread yet
+
+2. Plot::init_gpu()
+   → PlotRenderer initializes pipelines, double-buffer textures
+   → Registers both textures with Halcyon renderer
+   → PlotRenderer moved to pool (spawns or reuses worker)
+
+3. Plot::update() (every frame)
+   → Build RenderCmd from current state
+   → Send to worker via channel (non-blocking)
+   → Worker picks up, renders, swaps
+
+4. Plot::paint() (every frame)
+   → push_image(double_buffer.front_id())
+   → May show previous frame if worker hasn't finished — acceptable
+
+5. Plot dropped
+   → Worker notified via channel close
+   → Worker cleans up GPU resources
+   → Thread returns to pool
+```
+
+## 22.9 Hit-Testing Without Series Access
+
+Plot keeps lightweight hit-test data on the main thread:
+
+```rust
+/// Per-series hit-test data. Kept in sync with worker's Series.
+enum HitTestData {
+    Candles(Arc<Vec<RenderCandle>>),
+    Lines(Arc<Vec<LinePoint>>),
+    Bars(Arc<Vec<BarPoint>>),
+    None, // Non-interactive series
+}
+```
+
+Hit-test methods (hit_test, objects_in_range, data_y_range,
+selection_rect) operate on this local data. No cross-thread
+communication. No latency. Same algorithms as current Series
+implementations, just operating on the snapshot.
+
+## 22.10 Migration Path
+
+The threading architecture is additive — it doesn't break the
+current synchronous path.
+
+**Phase 1: PlotRenderer extraction.** Move all GPU state and
+render_to_texture logic into a separate struct. Plot holds a
+PlotRenderer by value. Everything still runs on main thread.
+This is pure refactoring — no threading yet.
+
+**Phase 2: Channel + worker.** PlotRenderer moves to a worker
+thread. Plot communicates via channels. Double-buffer textures.
+Hit-test data snapshots.
+
+**Phase 3: Pool.** Shared PlotRenderPool. Dynamic sizing. Dirty
+tracking. Work stealing.
+
+Each phase is independently testable. Phase 1 has zero behavioral
+change. Phase 2 adds one frame of latency. Phase 3 is optimization.
+
+## 22.11 Invariants
+
+**INV-296-THR1:** Plot::paint() never blocks on worker completion.
+It reads the latest completed texture. If the worker hasn't finished,
+the previous frame is displayed.
+
+**INV-296-THR2:** Hit-testing operates on main-thread data snapshots.
+No cross-thread calls during handle_event.
+
+**INV-296-THR3:** Series data updates are ordered. If the consumer
+calls set_candles() twice, the worker sees both updates in order.
+
+**INV-296-THR4:** Worker threads do not touch Widget state,
+WidgetTree, AppState, or any Halcyon-owned structures. They operate
+exclusively on PlotRenderer-owned GPU resources.
+
+**INV-296-THR5:** Pool size is bounded. Never more than
+`min(cpu_count - 2, 4)` worker threads regardless of Plot count.
+
+**INV-296-THR6:** Idle Plots (unchanged generation) consume zero
+worker time. Only dirty Plots are rendered.
+
+## 22.12 Acceptance Criteria
+
+29. render_to_texture logic fully contained in PlotRenderer struct
+30. PlotRenderer is Send (can be moved to worker thread)
+31. Double-buffered textures show no tearing or visual glitch
+32. Hit-testing works identically to synchronous path
+33. 4-chart quad demo runs with render pool
+34. 20-chart dashboard demo maintains 60fps UI responsiveness
+35. CPU utilization shows work distributed across cores
+36. Idle charts show zero worker CPU usage
+37. Data updates (set_candles) propagate to worker correctly
+38. Plot drop cleans up worker resources without leak
