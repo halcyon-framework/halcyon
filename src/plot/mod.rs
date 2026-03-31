@@ -1686,6 +1686,38 @@ impl Widget for Plot {
                         self.handle_reset_view();
                         true
                     }
+                    KeyCode::Character('=') | KeyCode::Character('+') => {
+                        // PLOT_ZOOM_IN: zoom in at viewport center
+                        let w = self.layout_rect.width;
+                        let h = self.layout_rect.height;
+                        if w > 0.0 && h > 0.0 {
+                            let transform = Transform::from_view_state(&self.view_state, w, h);
+                            let center_x = transform.px_to_x(w / 2.0);
+                            let center_y = transform.px_to_y(h / 2.0);
+                            self.view_state.zoom(1.2, center_x, center_y);
+                            self.view_state.follow_latest = false;
+                            self.constrain_to_bounds();
+                            self.auto_scale_y(0.05);
+                            self.push_to_authorities();
+                        }
+                        true
+                    }
+                    KeyCode::Character('-') => {
+                        // PLOT_ZOOM_OUT: zoom out from viewport center
+                        let w = self.layout_rect.width;
+                        let h = self.layout_rect.height;
+                        if w > 0.0 && h > 0.0 {
+                            let transform = Transform::from_view_state(&self.view_state, w, h);
+                            let center_x = transform.px_to_x(w / 2.0);
+                            let center_y = transform.px_to_y(h / 2.0);
+                            self.view_state.zoom(0.8, center_x, center_y);
+                            self.view_state.follow_latest = false;
+                            self.constrain_to_bounds();
+                            self.auto_scale_y(0.05);
+                            self.push_to_authorities();
+                        }
+                        true
+                    }
                     _ => false,
                 }
             }
