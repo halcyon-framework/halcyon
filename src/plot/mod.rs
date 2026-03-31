@@ -43,73 +43,80 @@ use crate::utils::id::WidgetInternalId;
 use std::sync::{Arc, Mutex};
 
 /// Plot action IDs (reserved range 2000–2099).
+/// Plot action IDs — re-exports from ActionId for convenience.
+/// Canonical definitions live in `runtime::actions::ActionId`.
 pub mod plot_actions {
-    use crate::runtime::actions::ActionId;
+    pub use crate::runtime::actions::ActionId;
 
-    pub const TOOL_POINTER: ActionId = ActionId(2000);
-    pub const TOOL_MEASURE: ActionId = ActionId(2001);
-    pub const TOOL_HLINE: ActionId = ActionId(2002);
-    pub const TOOL_RECT: ActionId = ActionId(2003);
-    pub const TOOL_TRENDLINE: ActionId = ActionId(2004);
-    pub const TOOL_FIBONACCI: ActionId = ActionId(2005);
+    pub const TOOL_POINTER: ActionId = ActionId::PLOT_TOOL_POINTER;
+    pub const TOOL_MEASURE: ActionId = ActionId::PLOT_TOOL_MEASURE;
+    pub const TOOL_HLINE: ActionId = ActionId::PLOT_TOOL_HLINE;
+    pub const TOOL_RECT: ActionId = ActionId::PLOT_TOOL_RECT;
+    pub const TOOL_TRENDLINE: ActionId = ActionId::PLOT_TOOL_TRENDLINE;
+    pub const TOOL_FIBONACCI: ActionId = ActionId::PLOT_TOOL_FIBONACCI;
 
-    pub const CLEAR_SELECTION: ActionId = ActionId(2010);
-    pub const RESET_VIEW: ActionId = ActionId(2011);
-    pub const ZOOM_IN: ActionId = ActionId(2012);
-    pub const ZOOM_OUT: ActionId = ActionId(2013);
-    pub const TOGGLE_TOOLBAR: ActionId = ActionId(2014);
+    pub const CLEAR_SELECTION: ActionId = ActionId::PLOT_CLEAR;
+    pub const RESET_VIEW: ActionId = ActionId::PLOT_RESET_VIEW;
+    pub const ZOOM_IN: ActionId = ActionId::PLOT_ZOOM_IN;
+    pub const ZOOM_OUT: ActionId = ActionId::PLOT_ZOOM_OUT;
+    pub const TOGGLE_TOOLBAR: ActionId = ActionId::PLOT_TOGGLE_TOOLBAR;
 }
 
 /// Register all Plot actions with the application's ActionRegistry.
+///
+/// Called once during App setup. All Plot actions are Widget-scoped —
+/// they fire only when a Plot has focus. Tool actions (2000-2014)
+/// are for capture mode (user clicked into chart). Spotlight (300)
+/// is navigation-mode only.
 pub fn register_plot_actions(registry: &mut crate::runtime::actions::ActionRegistry) {
     use crate::core::event::KeyCode;
-    use crate::runtime::actions::{Action, ActionScope, Shortcut};
+    use crate::runtime::actions::{Action, ActionId, ActionScope, Shortcut};
 
     registry.add(Action {
-        id: plot_actions::CLEAR_SELECTION,
-        name: "Plot: Clear Selection",
-        description: "Clear selection and deactivate tool",
-        category: "Chart",
+        id: ActionId::PLOT_CLEAR,
+        name: "Clear Selection",
+        description: "Clear selection or deactivate active tool",
+        category: "Chart Tools",
         shortcut: Some(Shortcut::key_only(KeyCode::Escape)),
         scope: ActionScope::Widget,
         handler: |_cx| {},
     });
 
     registry.add(Action {
-        id: plot_actions::RESET_VIEW,
-        name: "Plot: Reset View",
-        description: "Reset to initial viewport and re-enable auto-follow",
-        category: "Chart",
+        id: ActionId::PLOT_RESET_VIEW,
+        name: "Reset View",
+        description: "Reset chart to default view and re-enable auto-follow",
+        category: "Chart Tools",
         shortcut: Some(Shortcut::key_only(KeyCode::Home)),
         scope: ActionScope::Widget,
         handler: |_cx| {},
     });
 
     registry.add(Action {
-        id: plot_actions::ZOOM_IN,
-        name: "Plot: Zoom In",
-        description: "Zoom in at viewport center",
-        category: "Chart",
+        id: ActionId::PLOT_ZOOM_IN,
+        name: "Zoom In",
+        description: "Zoom chart in at viewport center",
+        category: "Chart Tools",
         shortcut: Some(Shortcut::key_only(KeyCode::Character('='))),
         scope: ActionScope::Widget,
         handler: |_cx| {},
     });
 
     registry.add(Action {
-        id: plot_actions::ZOOM_OUT,
-        name: "Plot: Zoom Out",
-        description: "Zoom out from viewport center",
-        category: "Chart",
+        id: ActionId::PLOT_ZOOM_OUT,
+        name: "Zoom Out",
+        description: "Zoom chart out from viewport center",
+        category: "Chart Tools",
         shortcut: Some(Shortcut::key_only(KeyCode::Character('-'))),
         scope: ActionScope::Widget,
         handler: |_cx| {},
     });
 
     registry.add(Action {
-        id: plot_actions::TOGGLE_TOOLBAR,
-        name: "Plot: Toggle Toolbar",
+        id: ActionId::PLOT_TOGGLE_TOOLBAR,
+        name: "Toggle Toolbar",
         description: "Show or hide chart tool toolbar",
-        category: "Chart",
+        category: "Chart Tools",
         shortcut: Some(Shortcut::key_only(KeyCode::Character('/'))),
         scope: ActionScope::Widget,
         handler: |_cx| {},
@@ -1672,12 +1679,14 @@ impl Widget for Plot {
             }
             Event::Key(ke) if ke.is_down && !ke.is_repeat => {
                 use crate::core::event::KeyCode;
-                // Action dispatch via default bindings.
-                // When EventContext gains ActionRegistry access, this
-                // will use registry.lookup() instead of direct KeyCode match.
+                // TODO(RFC-297): Replace raw KeyCode matching with ActionId dispatch.
+                // When the event router delivers resolved ActionIds to widgets,
+                // match on ActionId::PLOT_CLEAR etc. instead of KeyCode::Escape.
+                // The BindingRegistry already maps these (registered in
+                // register_plot_actions). INV-297-9.
                 match ke.key_code {
                     KeyCode::Escape => {
-                        // ActionId 2010: Clear Selection
+                        // ActionId::PLOT_CLEAR: Clear Selection
                         if !self.object_selection.is_empty() {
                             self.object_selection.clear();
                             self.pending_events

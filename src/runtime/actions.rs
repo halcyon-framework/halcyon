@@ -47,6 +47,33 @@ impl ActionId {
     // -- Activation (RFC-HAL-176 §5.4) --
     pub const ACTIVATE: Self = Self(130);
 
+    // -- Widget Spotlight (RFC-HAL-298) --
+    // Navigation-mode only. Does not fire in capture mode.
+    pub const SPOTLIGHT_TOGGLE: Self = Self(300);
+
+    // -- Plot actions (RFC-HAL-297) --
+    // Range 2000-2099 reserved for Plot/Chart tools.
+    // 2000-2009: Tool activation
+    pub const PLOT_TOOL_POINTER: Self = Self(2000);
+    pub const PLOT_TOOL_MEASURE: Self = Self(2001);
+    pub const PLOT_TOOL_HLINE: Self = Self(2002);
+    pub const PLOT_TOOL_RECT: Self = Self(2003);
+    pub const PLOT_TOOL_TRENDLINE: Self = Self(2004);
+    pub const PLOT_TOOL_FIBONACCI: Self = Self(2005);
+
+    // 2010-2019: Plot navigation/view actions
+    /// Clear selection / deactivate tool.
+    pub const PLOT_CLEAR: Self = Self(2010);
+    /// Reset view to default (Home or double-click). Re-enables auto-follow.
+    pub const PLOT_RESET_VIEW: Self = Self(2011);
+    /// Zoom in at viewport center.
+    pub const PLOT_ZOOM_IN: Self = Self(2012);
+    /// Zoom out from viewport center.
+    pub const PLOT_ZOOM_OUT: Self = Self(2013);
+    /// Toggle toolbar visibility.
+    pub const PLOT_TOGGLE_TOOLBAR: Self = Self(2014);
+    // 2020-2049: Reserved for consumer-defined tool actions.
+
     /// Check if this is an engine-level action that the event router handles.
     pub fn is_engine_action(self) -> bool {
         self.0 >= 100 && self.0 < 200
