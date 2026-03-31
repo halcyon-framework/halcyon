@@ -997,113 +997,36 @@ impl Plot {
                     {
                         let (x1, y1, x2, y2) = (rect[0], rect[1], rect[2], rect[3]);
 
-                        // Outer glow: 4px wide, dim amber, low alpha
-                        let glow_w = 4.0_f32;
-                        let glow_color = [1.0_f32, 0.85, 0.3, 0.15];
-                        // Top
-                        verts.push(OV {
-                            position: [x1 - glow_w, y1 - glow_w],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x2 + glow_w, y1 - glow_w],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x1 - glow_w, y1],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x1 - glow_w, y1],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x2 + glow_w, y1 - glow_w],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x2 + glow_w, y1],
-                            color: glow_color,
-                        });
-                        // Bottom
-                        verts.push(OV {
-                            position: [x1 - glow_w, y2],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x2 + glow_w, y2],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x1 - glow_w, y2 + glow_w],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x1 - glow_w, y2 + glow_w],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x2 + glow_w, y2],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x2 + glow_w, y2 + glow_w],
-                            color: glow_color,
-                        });
-                        // Left
-                        verts.push(OV {
-                            position: [x1 - glow_w, y1],
-                            color: glow_color,
-                        });
+                        // Semi-transparent fill wash — "lights up" the candle
+                        let fill_color = [0.4_f32, 0.8, 1.0, 0.12];
                         verts.push(OV {
                             position: [x1, y1],
-                            color: glow_color,
+                            color: fill_color,
                         });
                         verts.push(OV {
-                            position: [x1 - glow_w, y2],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x1 - glow_w, y2],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x1, y1],
-                            color: glow_color,
+                            position: [x2, y1],
+                            color: fill_color,
                         });
                         verts.push(OV {
                             position: [x1, y2],
-                            color: glow_color,
+                            color: fill_color,
                         });
-                        // Right
+                        verts.push(OV {
+                            position: [x1, y2],
+                            color: fill_color,
+                        });
                         verts.push(OV {
                             position: [x2, y1],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x2 + glow_w, y1],
-                            color: glow_color,
+                            color: fill_color,
                         });
                         verts.push(OV {
                             position: [x2, y2],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x2, y2],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x2 + glow_w, y1],
-                            color: glow_color,
-                        });
-                        verts.push(OV {
-                            position: [x2 + glow_w, y2],
-                            color: glow_color,
+                            color: fill_color,
                         });
 
-                        // Inner border: 1.5px wide, brighter amber
-                        let bw = 1.5_f32;
-                        let border_color = [1.0_f32, 0.85, 0.3, 0.6];
+                        // Thin bright border for definition (1px)
+                        let bw = 1.0_f32;
+                        let border_color = [0.4_f32, 0.85, 1.0, 0.5];
                         // Top
                         verts.push(OV {
                             position: [x1, y1],
@@ -1797,37 +1720,64 @@ impl Widget for Plot {
 
                                 if self.drag_threshold_exceeded {
                                     if self.primary_down_shift {
-                                        // Shift+drag: emit range selection if box large enough
+                                        // Shift+drag completed: select all objects in range
+                                        let w = self.layout_rect.width;
+                                        let h = self.layout_rect.height;
+
                                         if let Some((bx1, by1, bx2, by2)) = self.box_selection {
-                                            let bw = (bx2 - bx1).abs();
-                                            let bh = (by2 - by1).abs();
-                                            if bw >= 20.0 && bh >= 20.0 {
-                                                let w = self.layout_rect.width;
-                                                let h = self.layout_rect.height;
+                                            if w > 0.0 && h > 0.0 {
                                                 let transform = Transform::from_view_state(
                                                     &self.view_state,
                                                     w,
                                                     h,
                                                 );
-                                                let x1 = transform.px_to_x(bx1.min(bx2));
-                                                let x2 = transform.px_to_x(bx1.max(bx2));
-                                                let y_top = transform.px_to_y(by1.min(by2));
-                                                let y_bot = transform.px_to_y(by1.max(by2));
-                                                self.pending_events.push(
-                                                    PlotSelectionEvent::RangeSelected(
-                                                        RangeSelection {
-                                                            x_min: x1,
-                                                            x_max: x2,
-                                                            y_min: y_bot,
-                                                            y_max: y_top,
-                                                        },
-                                                    ),
-                                                );
-                                                handled_as_drag = true;
+                                                let world_x1 = transform.px_to_x(bx1.min(bx2));
+                                                let world_x2 = transform.px_to_x(bx1.max(bx2));
+                                                let world_y_top = transform.px_to_y(by1.min(by2));
+                                                let world_y_bot = transform.px_to_y(by1.max(by2));
+                                                let y_min = world_y_bot.min(world_y_top);
+                                                let y_max = world_y_bot.max(world_y_top);
+
+                                                // Collect all objects in range from selectable series
+                                                for idx in 0..self.series.len() {
+                                                    if self.series[idx].interaction()
+                                                        == series::SeriesInteraction::None
+                                                    {
+                                                        continue;
+                                                    }
+                                                    let hits = self.series[idx].objects_in_range(
+                                                        world_x1, world_x2, y_min, y_max,
+                                                    );
+                                                    for hit in hits {
+                                                        self.object_selection.push(ObjectHit {
+                                                            series_index: idx,
+                                                            hit,
+                                                            world_x: (world_x1 + world_x2) / 2.0,
+                                                            world_y: (y_min + y_max) / 2.0,
+                                                        });
+                                                    }
+                                                }
+
+                                                // Also emit RangeSelected event
+                                                let bw = (bx2 - bx1).abs();
+                                                let bh = (by2 - by1).abs();
+                                                if bw >= 10.0 && bh >= 10.0 {
+                                                    self.pending_events.push(
+                                                        PlotSelectionEvent::RangeSelected(
+                                                            RangeSelection {
+                                                                x_min: world_x1,
+                                                                x_max: world_x2,
+                                                                y_min,
+                                                                y_max,
+                                                            },
+                                                        ),
+                                                    );
+                                                }
                                             }
-                                            // else: box too small → fall through to click
                                         }
+
                                         self.box_selection = None;
+                                        handled_as_drag = true;
                                     } else if let Some(drag) = self.series_drag.take() {
                                         // Series drag completed
                                         let w = self.layout_rect.width;

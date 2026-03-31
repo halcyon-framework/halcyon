@@ -767,6 +767,24 @@ impl Series for CandleSeries {
         Some([x1, y_top, x2, y_bot])
     }
 
+    fn objects_in_range(
+        &self,
+        x_min: f64,
+        x_max: f64,
+        y_min: f64,
+        y_max: f64,
+    ) -> Vec<Box<dyn std::any::Any>> {
+        let mut results: Vec<Box<dyn std::any::Any>> = Vec::new();
+        for (i, c) in self.candles.iter().enumerate() {
+            // Candle overlaps range if its X span intersects and its
+            // high-low span intersects the Y range
+            if c.x_close >= x_min && c.x_open <= x_max && c.high >= y_min && c.low <= y_max {
+                results.push(Box::new(i));
+            }
+        }
+        results
+    }
+
     fn interaction(&self) -> super::SeriesInteraction {
         super::SeriesInteraction::Selectable
     }

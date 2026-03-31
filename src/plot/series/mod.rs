@@ -109,4 +109,22 @@ pub trait Series: Send + Sync {
         let _ = (hit, transform);
         None
     }
+
+    /// Find all objects within a world-coordinate range.
+    ///
+    /// Used for box selection. Returns a Vec of hit data (same type
+    /// as hit_test returns) for all objects that overlap the given
+    /// world-coordinate rectangle.
+    ///
+    /// Default: empty (no range selection support).
+    fn objects_in_range(
+        &self,
+        x_min: f64,
+        x_max: f64,
+        y_min: f64,
+        y_max: f64,
+    ) -> Vec<Box<dyn std::any::Any>> {
+        let _ = (x_min, x_max, y_min, y_max);
+        Vec::new()
+    }
 }
