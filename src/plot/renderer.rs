@@ -52,6 +52,9 @@ pub(crate) struct PlotRenderer {
 
     // Reusable vertex buffer for overlays (crosshair, etc.)
     overlay_buffer: Option<wgpu::Buffer>,
+
+    // Data series
+    series: Vec<Box<dyn Series>>,
 }
 
 impl PlotRenderer {
@@ -62,7 +65,7 @@ impl PlotRenderer {
         gpu: GpuResources,
         width: u32,
         height: u32,
-        series: &mut [Box<dyn Series>],
+        mut series: Vec<Box<dyn Series>>,
         texture_id: u64,
     ) -> (
         Self,
@@ -187,6 +190,7 @@ impl PlotRenderer {
             overlay_uniform_buffer,
             overlay_bind_group,
             overlay_buffer: None,
+            series,
         };
 
         (renderer, reg)
@@ -239,11 +243,13 @@ impl PlotRenderer {
         &self.offscreen_texture
     }
 
+    /// Access the data series.
+    pub(crate) fn series(&self) -> &[Box<dyn Series>] {
+        &self.series
+    }
+
     /// Render one frame to the offscreen texture.
-    ///
-    /// Series are passed as &mut because prepare() needs &mut self.
-    /// In Phase 2, series will move INTO the renderer.
-    pub(crate) fn render(&mut self, params: &RenderParams, series: &mut [Box<dyn Series>]) {
+    pub(crate) fn render(&mut self, params: &RenderParams) {
         let viewport = PhysicalRect {
             x: 0,
             y: 0,
@@ -258,13 +264,13 @@ impl PlotRenderer {
         );
 
         // Prepare all series
-        for s in series.iter_mut() {
+        for s in self.series.iter_mut() {
             s.prepare(&self.gpu.device, &self.gpu.queue, &transform, viewport);
         }
 
         // Collect indices sorted by z_order
-        let mut order: Vec<usize> = (0..series.len()).collect();
-        order.sort_by_key(|&i| series[i].z_order());
+        let mut order: Vec<usize> = (0..self.series.len()).collect();
+        order.sort_by_key(|&i| self.series[i].z_order());
 
         let sf = params.scale_factor;
         let w = self.texture_width as f32;
@@ -763,7 +769,7 @@ impl PlotRenderer {
 
             // Series
             for &idx in &order {
-                series[idx].render(&mut pass, viewport);
+                self.series[idx].render(&mut pass, viewport);
             }
 
             // Selection highlight

@@ -167,8 +167,8 @@ pub struct Plot {
     // Pan/zoom constraints
     data_bounds: DataBounds,
 
-    // Data visualization
-    series: Vec<Box<dyn Series>>,
+    // Data visualization (pending until GPU init moves them to renderer)
+    pending_series: Vec<Box<dyn Series>>,
 
     // Widget state
     focused: bool,
@@ -231,7 +231,7 @@ impl Plot {
             probe: None,
             cached_probe_generation: 0,
             data_bounds: DataBounds::default(),
-            series: Vec::new(),
+            pending_series: Vec::new(),
             focused: false,
             in_capture: false,
             is_dragging: false,
@@ -369,16 +369,19 @@ impl Plot {
     /// Queries each series for its Y range in the current X viewport,
     /// takes the union, and fits ViewState Y to that range.
     pub fn auto_scale_y(&mut self, padding: f64) {
+        let series = match &self.renderer {
+            Some(r) => r.series(),
+            None => return,
+        };
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
         let mut found = false;
 
-        for series in &self.series {
-            if !series.contributes_to_y_autoscale() {
+        for s in series {
+            if !s.contributes_to_y_autoscale() {
                 continue;
             }
-            if let Some((s_lo, s_hi)) =
-                series.data_y_range(self.view_state.x_min, self.view_state.x_max)
+            if let Some((s_lo, s_hi)) = s.data_y_range(self.view_state.x_min, self.view_state.x_max)
             {
                 lo = lo.min(s_lo);
                 hi = hi.max(s_hi);
@@ -420,7 +423,7 @@ impl Plot {
 
     /// Add a data visualization series.
     pub fn add_series(mut self, series: Box<dyn Series>) -> Self {
-        self.series.push(series);
+        self.pending_series.push(series);
         self
     }
 
@@ -444,18 +447,18 @@ impl Plot {
 
         if self.renderer.is_some() {
             // Resize existing renderer
-            let reg = self.renderer.as_mut().unwrap().resize(
-                width,
-                height,
-                self.texture_id,
-            );
+            let reg = self
+                .renderer
+                .as_mut()
+                .unwrap()
+                .resize(width, height, self.texture_id);
             if let Ok(mut queue) = pending.lock() {
                 queue.push(reg);
             }
         } else {
-            // First init — create renderer
-            let (renderer, reg) =
-                PlotRenderer::new(gpu, width, height, &mut self.series, self.texture_id);
+            // First init — create renderer (moves pending series into renderer)
+            let series = std::mem::take(&mut self.pending_series);
+            let (renderer, reg) = PlotRenderer::new(gpu, width, height, series, self.texture_id);
             self.renderer = Some(renderer);
             if let Ok(mut queue) = pending.lock() {
                 queue.push(reg);
@@ -470,26 +473,25 @@ impl Plot {
 
     /// Build RenderParams from current Plot state and delegate to PlotRenderer.
     fn do_render(&mut self) {
-        // Read texture dimensions (immutable borrow, then drop)
         let (w, h) = match &self.renderer {
             Some(r) => (r.texture_width as f32, r.texture_height as f32),
             None => return,
         };
 
         let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
-
-        // Build params while self is only immutably borrowed
         let crosshair_suppressed = self.is_crosshair_suppressed();
         let synced_crosshair_px = self.compute_synced_crosshair(w, h);
 
-        // Pre-compute selection highlight rects in physical pixels
         let phys_transform = Transform::from_view_state(&self.view_state, w, h);
         let selection_rects: Vec<[f32; 4]> = self
             .object_selection
             .iter()
-            .filter(|sel| sel.series_index < self.series.len())
             .filter_map(|sel| {
-                self.series[sel.series_index].selection_rect(sel.hit.as_ref(), &phys_transform)
+                let series = self.renderer.as_ref()?.series();
+                if sel.series_index >= series.len() {
+                    return None;
+                }
+                series[sel.series_index].selection_rect(sel.hit.as_ref(), &phys_transform)
             })
             .collect();
 
@@ -503,9 +505,8 @@ impl Plot {
             synced_crosshair_px,
         };
 
-        // Now take mutable borrows for the render call
         let renderer = self.renderer.as_mut().unwrap();
-        renderer.render(&params, &mut self.series);
+        renderer.render(&params);
     }
 
     /// True if local crosshair should be suppressed (another Plot owns probe).
@@ -890,11 +891,13 @@ impl Widget for Plot {
                                                 );
                                                 let sel = &self.object_selection[0];
                                                 let idx = sel.series_index;
-                                                if idx < self.series.len()
-                                                    && self.series[idx].interaction()
+                                                let series =
+                                                    self.renderer.as_ref().unwrap().series();
+                                                if idx < series.len()
+                                                    && series[idx].interaction()
                                                         == series::SeriesInteraction::Draggable
                                                 {
-                                                    if self.series[idx]
+                                                    if series[idx]
                                                         .hit_test(ax, ay, &transform)
                                                         .is_some()
                                                     {
@@ -929,7 +932,8 @@ impl Widget for Plot {
                                         let world_x = transform.px_to_x(lx);
                                         let world_y = transform.px_to_y(ly);
                                         let idx = drag.series_index;
-                                        if let Some(point_data) = self.series[idx].hit_test(
+                                        let series = self.renderer.as_ref().unwrap().series();
+                                        if let Some(point_data) = series[idx].hit_test(
                                             drag._initial_hit_x,
                                             drag._initial_hit_y,
                                             &transform,
@@ -1003,13 +1007,15 @@ impl Widget for Plot {
                                                 let y_max = world_y_bot.max(world_y_top);
 
                                                 // Collect all objects in range from selectable series
-                                                for idx in 0..self.series.len() {
-                                                    if self.series[idx].interaction()
+                                                let series =
+                                                    self.renderer.as_ref().unwrap().series();
+                                                for idx in 0..series.len() {
+                                                    if series[idx].interaction()
                                                         == series::SeriesInteraction::None
                                                     {
                                                         continue;
                                                     }
-                                                    let hits = self.series[idx].objects_in_range(
+                                                    let hits = series[idx].objects_in_range(
                                                         world_x1, world_x2, y_min, y_max,
                                                     );
                                                     for hit in hits {
@@ -1051,7 +1057,8 @@ impl Widget for Plot {
                                                 Transform::from_view_state(&self.view_state, w, h);
                                             let world_x = transform.px_to_x(lx);
                                             let world_y = transform.px_to_y(ly);
-                                            if let Some(point_data) = self.series[drag.series_index]
+                                            let series = self.renderer.as_ref().unwrap().series();
+                                            if let Some(point_data) = series[drag.series_index]
                                                 .hit_test(
                                                     drag._initial_hit_x,
                                                     drag._initial_hit_y,
@@ -1088,20 +1095,20 @@ impl Widget for Plot {
                                         let transform =
                                             Transform::from_view_state(&self.view_state, w, h);
 
-                                        let mut indices: Vec<usize> =
-                                            (0..self.series.len()).collect();
+                                        let series = self.renderer.as_ref().unwrap().series();
+                                        let mut indices: Vec<usize> = (0..series.len()).collect();
                                         indices.sort_by(|&a, &b| {
-                                            self.series[b].z_order().cmp(&self.series[a].z_order())
+                                            series[b].z_order().cmp(&series[a].z_order())
                                         });
 
                                         for &idx in &indices {
-                                            if self.series[idx].interaction()
+                                            if series[idx].interaction()
                                                 == series::SeriesInteraction::None
                                             {
                                                 continue;
                                             }
-                                            if let Some(hit) = self.series[idx]
-                                                .hit_test(cx_pos, cy_pos, &transform)
+                                            if let Some(hit) =
+                                                series[idx].hit_test(cx_pos, cy_pos, &transform)
                                             {
                                                 let world_x = transform.px_to_x(cx_pos);
                                                 let world_y = transform.px_to_y(cy_pos);
@@ -1110,8 +1117,8 @@ impl Widget for Plot {
                                                     self.object_selection.clear();
                                                 }
 
-                                                if let Some(hit2) = self.series[idx]
-                                                    .hit_test(cx_pos, cy_pos, &transform)
+                                                if let Some(hit2) =
+                                                    series[idx].hit_test(cx_pos, cy_pos, &transform)
                                                 {
                                                     self.object_selection.push(ObjectHit {
                                                         series_index: idx,
@@ -1291,6 +1298,10 @@ impl Widget for Plot {
     }
 
     fn needs_animation(&self) -> bool {
-        self.gpu_initialized && !self.series.is_empty()
+        self.gpu_initialized
+            && self
+                .renderer
+                .as_ref()
+                .map_or(false, |r| !r.series().is_empty())
     }
 }
