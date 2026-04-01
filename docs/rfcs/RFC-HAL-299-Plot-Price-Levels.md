@@ -1,0 +1,750 @@
+# RFC-HAL-299: **Plot Price Levels, Order Markers & Tags**
+
+### *Persistent Horizontal Markers, Draggable Order Lines, and Custom Tags for Plot Widgets*
+
+**Author:** JC
+**Status:** Draft
+**Depends on:**
+
+* RFC-HAL-002 (Constitution & Architectural Invariants)
+* RFC-HAL-296 (Plot — Coordinate-Authority Rendering System)
+* RFC-HAL-297 (Plot Tool System — DrawHorizontalLine produces PriceLevels)
+
+---
+
+# 1. Purpose
+
+This RFC defines the system for rendering persistent horizontal
+price lines, order markers, and arbitrary positioned tags inside
+the Plot widget. These are the primary mechanism for displaying
+orders, alerts, support/resistance levels, and any consumer-defined
+annotations that live at specific price coordinates.
+
+Price levels are rendered inside the offscreen texture — they
+pan and zoom with the chart, scroll out of view when the price
+moves off-screen, and are hit-testable for interaction.
+
+---
+
+# 2. Problem
+
+Trading applications need to display orders, price alerts, and
+reference levels directly on the chart. These are not Series data
+(they don't have X extents like candles or continuous Y values
+like lines). They are horizontal markers at specific Y coordinates
+that span the full viewport width, each with an identifying tag
+showing price, metadata, and grouping.
+
+Orders additionally need to be draggable — the user grabs a line
+and moves it to a new price, which emits a proposed-move event
+that the consumer's backend confirms or rejects.
+
+No existing Plot primitive handles this. Series are for data
+visualization. Annotations (RFC-296 §8) are for world-anchored
+Halcyon widgets above the texture. Price levels need to be inside
+the texture (GPU-rendered, overlay pass) for correct pan/zoom
+behavior and efficient rendering of potentially dozens of levels.
+
+---
+
+# 3. Architecture
+
+```
+┌─────────────────────────────────────────────────┐
+│  Consumer                                        │
+│  - Adds/removes/updates PriceLevels              │
+│  - Optionally uses OrderMarker helper            │
+│  - Polls PriceLevelEvents                        │
+│  - Owns backend confirmation logic               │
+├─────────────────────────────────────────────────┤
+│  Plot                                            │
+│  - Stores Vec<PriceLevel>                        │
+│  - Renders lines + tags in overlay pass          │
+│  - Handles hover/click/drag interaction          │
+│  - Emits PriceLevelEvents                        │
+├─────────────────────────────────────────────────┤
+│  GPU Overlay Pass                                │
+│  - Horizontal lines (full viewport width)        │
+│  - Tag rectangles (rounded rect background)      │
+│  - Tag text (glyph atlas, same as axis labels)   │
+│  - Drawn after series, before crosshair          │
+└─────────────────────────────────────────────────┘
+```
+
+---
+
+# 4. PriceLevel
+
+The core rendering primitive. A horizontal line at a world Y
+coordinate with an attached tag containing consumer-defined content.
+
+```rust
+pub struct PriceLevel {
+    /// Unique identifier for update/removal.
+    pub id: u64,
+
+    /// World Y coordinate (price).
+    pub y: f64,
+
+    /// Line and tag color.
+    pub color: [f32; 4],
+
+    /// Line rendering style.
+    pub line_style: PriceLevelLine,
+
+    /// Which side of the viewport the tag anchors to.
+    pub tag_side: TagSide,
+
+    /// Tag content — consumer-defined text lines.
+    /// Each line renders on a new row inside the tag rectangle.
+    pub tag: Vec<TagLine>,
+
+    /// Whether this level can be dragged to a new price.
+    pub draggable: bool,
+
+    /// Optional group identifier for batch operations and
+    /// visual grouping (e.g., "Grid-A", "Manual", "Alerts").
+    pub group: Option<String>,
+}
+
+/// Line rendering style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriceLevelLine {
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+/// Tag anchor position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagSide {
+    /// Tag anchored to right edge of viewport (default).
+    Right,
+    /// Tag anchored to left edge.
+    Left,
+}
+
+impl Default for TagSide {
+    fn default() -> Self {
+        Self::Right
+    }
+}
+
+impl Default for PriceLevel {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            y: 0.0,
+            color: [0.5, 0.5, 0.5, 0.8],
+            line_style: PriceLevelLine::Solid,
+            tag_side: TagSide::Right,
+            tag: Vec::new(),
+            draggable: false,
+            group: None,
+        }
+    }
+}
+```
+
+## 4.1 TagLine
+
+A single line of text inside a tag. Consumer controls content,
+color, and emphasis.
+
+```rust
+pub struct TagLine {
+    /// Text content for this line.
+    pub text: String,
+
+    /// Color override. None = inherit from PriceLevel.color.
+    /// Use for highlighting specific values (green for profit,
+    /// red for loss, etc.)
+    pub color: Option<[f32; 4]>,
+
+    /// Dimmed rendering (reduced opacity). Used for metadata,
+    /// secondary information, group labels.
+    pub dimmed: bool,
+}
+
+impl TagLine {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            color: None,
+            dimmed: false,
+        }
+    }
+
+    pub fn color(mut self, color: [f32; 4]) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    pub fn dimmed(mut self) -> Self {
+        self.dimmed = true;
+        self
+    }
+}
+```
+
+## 4.2 Visual Specification
+
+**Line:**
+- Full viewport width (left edge to right edge of chart area)
+- 1px thick at normal DPI, 2px at 2× DPI
+- Color from `PriceLevel.color`
+- Dashed/dotted patterns rendered as GPU line segments with gaps
+
+**Tag:**
+- Small rounded rectangle (4px corner radius)
+- Background: `PriceLevel.color` at 80% opacity
+- Anchored to the specified side of the viewport
+- Margin: 4px from viewport edge
+- Padding: 6px horizontal, 3px vertical
+- Text lines stack vertically with 2px line spacing
+- Font: same as axis labels (glyph atlas rendering)
+- Font size: 10px (slightly smaller than default axis labels)
+- Dimmed lines render at 60% opacity
+
+**Hover state (draggable levels only):**
+- Line brightens (alpha → 1.0)
+- Tag gets a 1px white border
+- Cursor changes to vertical resize (GrabV / RowResize)
+
+**Drag state:**
+- Line and tag follow cursor Y position
+- Ghost line at original Y position: dashed, 50% opacity
+- Tag text updates to show the proposed new price
+
+---
+
+# 5. Consumer API
+
+## 5.1 Add / Remove / Update
+
+```rust
+impl Plot {
+    /// Add a price level. If a level with this ID already exists,
+    /// it is replaced.
+    pub fn add_price_level(&mut self, level: PriceLevel);
+
+    /// Remove a price level by ID. No-op if not found.
+    pub fn remove_price_level(&mut self, id: u64);
+
+    /// Update a price level. Calls the closure with a mutable
+    /// reference to the level if found.
+    pub fn update_price_level(&mut self, id: u64, f: impl FnOnce(&mut PriceLevel));
+
+    /// Remove all price levels in a group.
+    pub fn remove_group(&mut self, group: &str);
+
+    /// Remove all price levels.
+    pub fn clear_price_levels(&mut self);
+
+    /// Get pending price level events (drains queue).
+    pub fn take_price_level_events(&mut self) -> Vec<PriceLevelEvent>;
+}
+```
+
+## 5.2 Live Updates via DataUpdate Channel
+
+Price levels can also be managed through the existing DataUpdate
+channel for thread-safe updates from background threads:
+
+```rust
+pub enum DataUpdate {
+    // ... existing variants ...
+
+    /// Add or replace a price level.
+    AddPriceLevel(PriceLevel),
+    /// Remove a price level by ID.
+    RemovePriceLevel(u64),
+    /// Update a price level's Y coordinate (e.g., order price changed).
+    UpdatePriceLevelY { id: u64, y: f64 },
+}
+```
+
+---
+
+# 6. Events
+
+```rust
+/// Events emitted by price level interaction.
+pub enum PriceLevelEvent {
+    /// A draggable level was moved to a new price.
+    /// Consumer should confirm or reject the move.
+    Moved {
+        id: u64,
+        old_y: f64,
+        new_y: f64,
+    },
+
+    /// A level was clicked (not dragged).
+    Clicked {
+        id: u64,
+    },
+
+    /// Pointer entered a level's hover zone.
+    HoverEnter {
+        id: u64,
+    },
+
+    /// Pointer left a level's hover zone.
+    HoverLeave {
+        id: u64,
+    },
+}
+```
+
+## 6.1 Drag Confirmation Protocol
+
+After a `PriceLevelEvent::Moved` event, the level is in a
+**pending** visual state — it shows at the new Y position but
+with a subtle "pending" indicator (pulsing opacity or dashed
+border). The consumer has two options:
+
+```rust
+// Accept: update the level to the new price
+plot.update_price_level(order_id, |level| {
+    level.y = new_price;
+    level.tag = vec![
+        TagLine::new(format!("BUY {:.2}", new_price)),
+        TagLine::new("Confirmed").dimmed(),
+    ];
+});
+
+// Reject: snap back to original price
+plot.update_price_level(order_id, |level| {
+    level.y = original_price;
+});
+```
+
+If neither is called within a reasonable time, the level stays at
+the new position. There is no automatic snap-back — the consumer
+owns the decision entirely.
+
+---
+
+# 7. Drag Interaction
+
+## 7.1 Hit Zone
+
+A draggable price level has a hit zone extending 5px above and
+below the line. The tag rectangle is also part of the hit zone.
+
+Hit testing priority: price levels are tested BEFORE series
+(they float above data). If a click is on a level's hit zone,
+the level handles it. Otherwise, fallthrough to series hit-test
+or default pan/zoom.
+
+## 7.2 Drag Mechanics
+
+- **Down** on hit zone: begin drag. Record original Y. Suppress
+  pan/zoom.
+- **Move** during drag: line and tag follow cursor Y. Ghost at
+  original position. Tag text updates to show proposed price.
+- **Up**: emit `PriceLevelEvent::Moved { id, old_y, new_y }`.
+  Level stays at new position until consumer confirms or rejects.
+- **Escape during drag**: cancel. Snap back to original Y. No
+  event emitted.
+
+## 7.3 Y-Only Constraint
+
+Drag is constrained to vertical movement only. The cursor can
+move horizontally without affecting the level's position. This
+matches the natural expectation — you're adjusting a price, not
+a time.
+
+## 7.4 Snap to Tick
+
+Optional: the consumer can provide a snap function that quantizes
+the proposed Y to valid price increments (tick size):
+
+```rust
+plot.set_price_level_snap(|y: f64| -> f64 {
+    let tick = 0.01;
+    (y / tick).round() * tick
+});
+```
+
+During drag, the level snaps to the nearest valid tick. The
+`PriceLevelEvent::Moved` contains the snapped price.
+
+---
+
+# 8. OrderMarker (Consumer-Side Convenience)
+
+`OrderMarker` is NOT part of Plot. It's a domain-side helper that
+maps order semantics to PriceLevel visuals. The consumer can use
+it or build PriceLevels directly.
+
+```rust
+/// Domain helper: converts order semantics to PriceLevel visual.
+/// NOT inside the Plot module — this is consumer/app code.
+pub struct OrderMarker {
+    pub id: u64,
+    pub price: f64,
+    pub side: Side,
+    pub qty: f64,
+    pub filled_qty: f64,
+    pub order_type: OrderType,
+    pub label: Option<String>,
+}
+
+pub enum Side { Buy, Sell }
+pub enum OrderType { Limit, Stop, StopLimit, Market }
+
+impl From<OrderMarker> for PriceLevel {
+    fn from(order: OrderMarker) -> PriceLevel {
+        let color = match order.side {
+            Side::Buy => [0.2, 0.7, 0.3, 0.85],   // green
+            Side::Sell => [0.8, 0.25, 0.2, 0.85],  // red
+        };
+
+        let line_style = match order.order_type {
+            OrderType::Limit => PriceLevelLine::Solid,
+            OrderType::Stop | OrderType::StopLimit => PriceLevelLine::Dashed,
+            OrderType::Market => PriceLevelLine::Dotted,
+        };
+
+        let side_str = match order.side {
+            Side::Buy => "BUY",
+            Side::Sell => "SELL",
+        };
+
+        let mut tag = vec![
+            TagLine::new(format!("{} {:.2}", side_str, order.price)),
+        ];
+
+        // Quantity / fill state
+        if order.filled_qty > 0.0 {
+            tag.push(TagLine::new(
+                format!("{:.4}/{:.4}", order.filled_qty, order.qty),
+            ));
+        } else {
+            tag.push(TagLine::new(format!("{:.4}", order.qty)));
+        }
+
+        // Custom label (strategy, grid, etc.)
+        if let Some(label) = &order.label {
+            tag.push(TagLine::new(label.clone()).dimmed());
+        }
+
+        PriceLevel {
+            id: order.id,
+            y: order.price,
+            color,
+            line_style,
+            tag,
+            draggable: true,
+            group: order.label.clone(),
+            ..Default::default()
+        }
+    }
+}
+```
+
+---
+
+# 9. PlotTag (Freestanding Labels)
+
+Arbitrary positioned labels at world coordinates. Same rendering
+machinery as price level tags but without the horizontal line.
+Positioned at an (x, y) world coordinate with an anchor direction.
+
+```rust
+pub struct PlotTag {
+    /// Unique identifier.
+    pub id: u64,
+
+    /// World X coordinate.
+    pub x: f64,
+
+    /// World Y coordinate.
+    pub y: f64,
+
+    /// Tag content lines.
+    pub tag: Vec<TagLine>,
+
+    /// Background color.
+    pub color: [f32; 4],
+
+    /// Where the tag sits relative to the anchor point.
+    pub anchor: TagAnchor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagAnchor {
+    /// Tag above the point, centered horizontally.
+    Above,
+    /// Tag below the point.
+    Below,
+    /// Tag to the right of the point.
+    Right,
+    /// Tag to the left of the point.
+    Left,
+}
+
+impl Default for TagAnchor {
+    fn default() -> Self {
+        Self::Above
+    }
+}
+
+impl Plot {
+    /// Add a freestanding tag at world coordinates.
+    pub fn add_tag(&mut self, tag: PlotTag);
+
+    /// Remove a tag by ID.
+    pub fn remove_tag(&mut self, id: u64);
+
+    /// Update a tag.
+    pub fn update_tag(&mut self, id: u64, f: impl FnOnce(&mut PlotTag));
+
+    /// Remove all tags.
+    pub fn clear_tags(&mut self);
+}
+```
+
+PlotTags are useful for:
+- Trade entry/exit markers ("Entry @ 101.50")
+- Event labels ("Earnings", "Fed Decision")
+- Strategy annotations ("Signal: RSI Divergence")
+- Debug markers during development
+
+---
+
+# 10. Rendering
+
+## 10.1 Render Order (within offscreen texture)
+
+```
+1. Grid lines                   (z: 0)
+2. Bar series (volume)          (z: 50)
+3. Line series (EMAs)           (z: 10-30)
+4. Candle series                (z: 100)
+5. Price level lines            (z: 200)
+6. Price level tags             (z: 201)
+7. PlotTags                     (z: 202)
+8. Selection highlights         (z: 250)
+9. Tool overlays                (z: 260)
+10. Crosshair                   (z: 300)
+```
+
+Price levels render above all data series but below the crosshair
+and selection system.
+
+## 10.2 Line Rendering
+
+Lines use the existing overlay pipeline (same as crosshair and
+grid). Solid lines are simple quads. Dashed and dotted lines are
+sequences of short quads with gaps computed from the line style.
+
+```rust
+fn build_level_line_vertices(
+    y_px: f32,
+    viewport_w: f32,
+    color: [f32; 4],
+    style: PriceLevelLine,
+    scale_factor: f32,
+) -> Vec<Vertex> {
+    let thickness = if scale_factor > 1.5 { 2.0 } else { 1.0 };
+    match style {
+        PriceLevelLine::Solid => {
+            // Single full-width quad
+            vec![/* one rect from x=0 to x=viewport_w */]
+        }
+        PriceLevelLine::Dashed => {
+            // 8px on, 4px off pattern
+            let dash = 8.0;
+            let gap = 4.0;
+            // Generate quads
+        }
+        PriceLevelLine::Dotted => {
+            // 2px on, 3px off pattern
+        }
+    }
+}
+```
+
+## 10.3 Tag Rendering
+
+Tags are rendered as:
+1. Rounded rectangle background (4 corner quads + fill)
+2. Text lines via the glyph atlas
+
+Tag dimensions are computed from text content:
+- Width = max line width + 2 × horizontal padding
+- Height = (line count × line height) + 2 × vertical padding
+
+Text rendering uses the same glyph atlas and text pipeline as
+axis labels (`paint_axis_labels`). The tag text is submitted as
+GPU quads with atlas UVs.
+
+## 10.4 Threading Considerations
+
+Price levels and tags are stored on the main-thread Plot struct.
+They are included in `RenderParams` as pre-computed vertex data.
+The worker thread renders them without knowing the domain semantics.
+
+Add to RenderParams:
+
+```rust
+pub struct RenderParams {
+    // ... existing fields ...
+
+    /// Pre-computed price level line vertices.
+    pub level_vertices: Vec<Vertex>,
+
+    /// Pre-computed tag background + text vertices.
+    pub tag_vertices: Vec<Vertex>,
+    pub tag_text_quads: Vec<TextQuad>,
+}
+```
+
+The main thread computes all level geometry (lines, tag backgrounds,
+text quads) during `do_render()` and passes them as vertex data.
+The worker renders them in the overlay pass.
+
+---
+
+# 11. Hit Proxy Integration
+
+Price levels need hit-testing on the main thread (same as Series).
+Since levels are stored directly on Plot (not inside the renderer),
+no HitProxy mirror is needed — the main thread accesses them
+directly.
+
+Hit-test order in `handle_event`:
+1. Price levels (draggable first, then non-draggable for click)
+2. Series (via hit_entries)
+3. Default handler (pan/zoom/select)
+
+```rust
+fn hit_test_price_levels(
+    &self,
+    screen_y: f32,
+    transform: &Transform,
+) -> Option<u64> {
+    let threshold = 5.0; // 5px hit zone
+    for level in &self.price_levels {
+        let level_py = transform.y_to_px(level.y);
+        if (screen_y - level_py).abs() <= threshold {
+            return Some(level.id);
+        }
+    }
+    None
+}
+```
+
+---
+
+# 12. Invariants
+
+**INV-299-1:** Price levels are stored on Plot (main thread). They
+are NOT stored inside PlotRenderer. The renderer receives
+pre-computed vertices via RenderParams.
+
+**INV-299-2:** PriceLevelEvent::Moved is a proposal, not a command.
+The consumer owns the decision to accept or reject. Plot never
+auto-confirms a drag.
+
+**INV-299-3:** Price level hit-testing takes priority over series
+hit-testing. A click on a level line is handled by the level
+system, not by CandleSeries.
+
+**INV-299-4:** Drag is Y-only constrained. Horizontal cursor
+movement during drag does not affect the level's position.
+
+**INV-299-5:** Escape during drag cancels the drag and restores
+the original Y. No event is emitted.
+
+**INV-299-6:** OrderMarker is consumer-side code. Plot has no
+knowledge of orders, sides, quantities, or order types. Plot
+only knows PriceLevel.
+
+**INV-299-7:** Tag content is entirely consumer-defined. Plot
+does not interpret, format, or modify TagLine content. The
+consumer controls all text, color, and emphasis.
+
+**INV-299-8:** Price levels render inside the offscreen texture
+(overlay pass). They are NOT Halcyon widgets above the texture.
+They pan and zoom with the chart content.
+
+**INV-299-9:** PlotTags at world coordinates are hidden when
+scrolled out of the viewport. No paint, no hit-test.
+
+**INV-299-10:** Price level vertex data is computed on the main
+thread and passed to the worker via RenderParams. The worker
+does not access PriceLevel structs.
+
+---
+
+# 13. Acceptance Criteria
+
+1. PriceLevel renders a horizontal line spanning the viewport
+2. Tag renders at the specified side with consumer-defined content
+3. Multiple TagLines stack vertically inside the tag
+4. Dimmed TagLines render at reduced opacity
+5. Color-coded TagLines override the level color
+6. Draggable levels show grab cursor on hover
+7. Drag moves line + tag, ghost shows original position
+8. PriceLevelEvent::Moved fires on drag release
+9. Escape cancels drag, restores original position
+10. Dashed and dotted line styles render correctly
+11. Price levels pan/zoom with the chart
+12. Levels outside the visible Y range are not rendered
+13. Level hit-testing takes priority over series hit-testing
+14. add/remove/update/clear API works correctly
+15. Live updates via DataUpdate channel work
+16. PlotTag renders at world coordinates with correct anchor
+17. PlotTag hidden when scrolled out of viewport
+18. OrderMarker converts to correct PriceLevel visual
+19. Snap-to-tick quantizes drag position
+20. Tag text uses glyph atlas (same quality as axis labels)
+
+---
+
+# 14. Consistency Matrix (RFC-HAL-002A Required)
+
+| Pillar | Status |
+|--------|--------|
+| A — Retained-Mode Ownership | Preserved. PriceLevels owned by Plot. No external references. |
+| B — Phase Separation | Preserved. Vertex computation in update/do_render. Rendering in paint. |
+| C — ID-based Identity | Preserved. Levels identified by u64 id. No references. |
+| D — Pure Data | Preserved. PriceLevel, TagLine, PriceLevelEvent are pure data. |
+| E — GPU-First | Preserved. Lines and tags are GPU-rendered vertices in overlay pass. |
+| F — Sovereignty | Preserved. Level interaction handled by Plot, not OS. |
+
+No permanent invariants weakened.
+
+---
+
+# 15. Relationship to Other RFCs
+
+- **RFC-296 §7 (Selection):** Level click does not interfere with
+  object selection. They are separate interaction domains.
+
+- **RFC-296 §8 (Annotations):** World-anchored annotations are
+  Halcyon widgets above the texture. Price levels are GPU elements
+  inside the texture. Different mechanisms for different needs.
+
+- **RFC-297 (Tool System):** DrawHorizontalLine tool produces a
+  `ToolOutput::Annotation(AnnotationData::HorizontalLine { y })`
+  which the consumer converts to a PriceLevel. The tool creates;
+  PriceLevel renders.
+
+- **RFC-296 §22 (Threading):** Level vertices are pre-computed on
+  the main thread and included in RenderParams. No threading
+  changes needed.
+
+---
+
+# 16. Non-Goals
+
+- Vertical price levels (vertical lines at X coordinates — future)
+- Price level persistence to disk (consumer responsibility)
+- Level-to-level distance measurement (use MeasureTool)
+- Animated level transitions (level snaps to new Y immediately)
+- Level grouping visual (bracket, brace) — future
+- Right-click context menu on levels — future, uses Halcyon popup
