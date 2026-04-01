@@ -412,3 +412,365 @@ impl PlotTool for MeasureTool {
         verts
     }
 }
+
+/// Click at a Y level to emit a horizontal line annotation.
+/// The consumer converts this to a PriceLevel (RFC-299).
+pub struct HorizontalLineTool {
+    /// World Y position during gesture (for preview line).
+    preview_y: Option<f64>,
+}
+
+impl HorizontalLineTool {
+    pub fn new() -> Self {
+        Self { preview_y: None }
+    }
+}
+
+impl PlotTool for HorizontalLineTool {
+    fn id(&self) -> &str {
+        "hline"
+    }
+    fn name(&self) -> &str {
+        "Horizontal Line"
+    }
+
+    fn handle_gesture(
+        &mut self,
+        phase: GesturePhase,
+        _sx: f32,
+        sy: f32,
+        transform: &Transform,
+        _modifiers: Modifiers,
+    ) -> GestureResult {
+        match phase {
+            GesturePhase::Down => {
+                self.preview_y = Some(transform.px_to_y(sy));
+                GestureResult::Handled
+            }
+            GesturePhase::Move => {
+                self.preview_y = Some(transform.px_to_y(sy));
+                GestureResult::Handled
+            }
+            GesturePhase::Up => {
+                let world_y = transform.px_to_y(sy);
+                self.preview_y = None;
+                GestureResult::Output(ToolOutput::Annotation(AnnotationData::HorizontalLine {
+                    y: world_y,
+                }))
+            }
+            GesturePhase::Cancel => {
+                self.preview_y = None;
+                GestureResult::Handled
+            }
+        }
+    }
+
+    fn deactivate(&mut self) {
+        self.preview_y = None;
+    }
+
+    fn overlay_vertices(
+        &self,
+        transform: &Transform,
+        viewport_w: f32,
+        _viewport_h: f32,
+    ) -> Vec<OverlayVertex> {
+        let world_y = match self.preview_y {
+            Some(y) => y,
+            None => return Vec::new(),
+        };
+
+        let y = transform.y_to_px(world_y);
+        let mut verts = Vec::new();
+        let color = [0.8, 0.8, 0.8, 0.6];
+        let thickness = 1.0_f32;
+
+        let dash = 8.0_f32;
+        let gap = 4.0_f32;
+        let mut x = 0.0_f32;
+        while x < viewport_w {
+            let end = (x + dash).min(viewport_w);
+            let y1 = y - thickness / 2.0;
+            let y2 = y + thickness / 2.0;
+            verts.push(OverlayVertex {
+                position: [x, y1],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [end, y1],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [x, y2],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [x, y2],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [end, y1],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [end, y2],
+                color,
+            });
+            x += dash + gap;
+        }
+        verts
+    }
+}
+
+/// Drag to define a rectangle in world coordinates.
+/// Emits AnnotationData::Rectangle. Consumer creates a PlotRegion.
+pub struct DrawRectTool {
+    start: Option<(f64, f64)>,
+    end: Option<(f64, f64)>,
+    /// Logical pixel positions for minimum-size check.
+    start_px: Option<(f32, f32)>,
+    end_px: Option<(f32, f32)>,
+}
+
+impl DrawRectTool {
+    pub fn new() -> Self {
+        Self {
+            start: None,
+            end: None,
+            start_px: None,
+            end_px: None,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.start = None;
+        self.end = None;
+        self.start_px = None;
+        self.end_px = None;
+    }
+}
+
+impl PlotTool for DrawRectTool {
+    fn id(&self) -> &str {
+        "rect"
+    }
+    fn name(&self) -> &str {
+        "Rectangle"
+    }
+
+    fn handle_gesture(
+        &mut self,
+        phase: GesturePhase,
+        sx: f32,
+        sy: f32,
+        transform: &Transform,
+        _modifiers: Modifiers,
+    ) -> GestureResult {
+        match phase {
+            GesturePhase::Down => {
+                let wx = transform.px_to_x(sx);
+                let wy = transform.px_to_y(sy);
+                self.start = Some((wx, wy));
+                self.end = Some((wx, wy));
+                self.start_px = Some((sx, sy));
+                self.end_px = Some((sx, sy));
+                GestureResult::Handled
+            }
+            GesturePhase::Move => {
+                let wx = transform.px_to_x(sx);
+                let wy = transform.px_to_y(sy);
+                self.end = Some((wx, wy));
+                self.end_px = Some((sx, sy));
+                GestureResult::Handled
+            }
+            GesturePhase::Up => {
+                if let (Some((sx_px, sy_px)), Some((ex_px, ey_px))) = (self.start_px, self.end_px) {
+                    if (ex_px - sx_px).abs() >= 5.0 && (ey_px - sy_px).abs() >= 5.0 {
+                        if let (Some((sw_x, sw_y)), Some((ew_x, ew_y))) = (self.start, self.end) {
+                            self.clear();
+                            return GestureResult::Output(ToolOutput::Annotation(
+                                AnnotationData::Rectangle {
+                                    x_min: sw_x.min(ew_x),
+                                    x_max: sw_x.max(ew_x),
+                                    y_min: sw_y.min(ew_y),
+                                    y_max: sw_y.max(ew_y),
+                                },
+                            ));
+                        }
+                    }
+                }
+                self.clear();
+                GestureResult::Handled
+            }
+            GesturePhase::Cancel => {
+                self.clear();
+                GestureResult::Handled
+            }
+        }
+    }
+
+    fn deactivate(&mut self) {
+        self.clear();
+    }
+
+    fn overlay_vertices(
+        &self,
+        transform: &Transform,
+        _viewport_w: f32,
+        _viewport_h: f32,
+    ) -> Vec<OverlayVertex> {
+        let (sw_x, sw_y) = match self.start {
+            Some(p) => p,
+            None => return Vec::new(),
+        };
+        let (ew_x, ew_y) = match self.end {
+            Some(p) => p,
+            None => return Vec::new(),
+        };
+
+        // Convert to physical pixels
+        let px1 = transform.x_to_px(sw_x);
+        let py1 = transform.y_to_px(sw_y);
+        let px2 = transform.x_to_px(ew_x);
+        let py2 = transform.y_to_px(ew_y);
+
+        let x1 = px1.min(px2);
+        let x2 = px1.max(px2);
+        let y1 = py1.min(py2);
+        let y2 = py1.max(py2);
+
+        let mut verts = Vec::new();
+        let fill_color = [0.3_f32, 0.5, 1.0, 0.1];
+        let border_color = [0.3_f32, 0.5, 1.0, 0.6];
+        let t = 1.0_f32;
+
+        // Fill
+        verts.push(OverlayVertex {
+            position: [x1, y1],
+            color: fill_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2, y1],
+            color: fill_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x1, y2],
+            color: fill_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x1, y2],
+            color: fill_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2, y1],
+            color: fill_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2, y2],
+            color: fill_color,
+        });
+
+        // Top
+        verts.push(OverlayVertex {
+            position: [x1, y1],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2, y1],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x1, y1 + t],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x1, y1 + t],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2, y1],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2, y1 + t],
+            color: border_color,
+        });
+        // Bottom
+        verts.push(OverlayVertex {
+            position: [x1, y2 - t],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2, y2 - t],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x1, y2],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x1, y2],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2, y2 - t],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2, y2],
+            color: border_color,
+        });
+        // Left
+        verts.push(OverlayVertex {
+            position: [x1, y1],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x1 + t, y1],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x1, y2],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x1, y2],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x1 + t, y1],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x1 + t, y2],
+            color: border_color,
+        });
+        // Right
+        verts.push(OverlayVertex {
+            position: [x2 - t, y1],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2, y1],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2 - t, y2],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2 - t, y2],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2, y1],
+            color: border_color,
+        });
+        verts.push(OverlayVertex {
+            position: [x2, y2],
+            color: border_color,
+        });
+
+        verts
+    }
+}

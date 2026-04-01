@@ -522,6 +522,8 @@ impl Screen for LiveScreen {
                 group: Some("ranges".into()),
             })
             .with_tool(Box::new(halcyon::plot::tool::MeasureTool::new()))
+            .with_tool(Box::new(halcyon::plot::tool::HorizontalLineTool::new()))
+            .with_tool(Box::new(halcyon::plot::tool::DrawRectTool::new()))
             .with_data_channel();
 
         // Spawn ticker thread that pushes updates via data_tx

@@ -2833,6 +2833,14 @@ impl Widget for Plot {
                         self.activate_tool("measure");
                         true
                     }
+                    "h" | "H" => {
+                        self.activate_tool("hline");
+                        true
+                    }
+                    "r" | "R" => {
+                        self.activate_tool("rect");
+                        true
+                    }
                     "1" => {
                         self.activate_tool("pointer");
                         true
