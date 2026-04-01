@@ -180,7 +180,7 @@ impl LiveState {
     }
 
     fn view_state_for_latest(&self) -> ViewState {
-        let visible_count = 80usize;
+        let visible_count = 100usize;
         let n = self.candles.len();
         let start = if n > visible_count {
             n - visible_count

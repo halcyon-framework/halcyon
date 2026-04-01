@@ -2684,6 +2684,16 @@ impl Widget for Plot {
                             self.constrain_to_bounds();
                             self.auto_scale_y(self.y_padding);
                             self.push_to_authorities();
+                        } else if (cfg!(target_os = "macos") && pe.modifiers.meta)
+                            || (cfg!(not(target_os = "macos")) && pe.modifiers.alt)
+                        {
+                            // Cmd+scroll (macOS) / Alt+scroll (Linux/Windows): Y-only zoom
+                            let transform = Transform::from_view_state(&self.view_state, w, h);
+                            let center_y = transform.px_to_y(ly);
+                            let factor = if delta_y > 0.0 { 1.2 } else { 0.8 };
+                            self.view_state.zoom_y(factor, center_y);
+                            self.manual_y = true;
+                            self.push_to_authorities();
                         } else {
                             // Normal: zoom at cursor position
                             let transform = Transform::from_view_state(&self.view_state, w, h);
