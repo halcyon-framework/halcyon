@@ -348,6 +348,11 @@ pub struct Plot {
 
     /// True while Space key is held. Used for Space+scroll horizontal pan.
     space_held: bool,
+    /// True when user has manually positioned Y via Space+drag.
+    /// Suppresses auto_scale_y until reset (Home / double-click).
+    manual_y: bool,
+    /// Y auto-scale padding fraction. Default 0.15 (15% each side).
+    y_padding: f64,
     /// Last Space press time for double-Space → reset view detection.
     last_space_press: Option<std::time::Instant>,
 
@@ -450,6 +455,8 @@ impl Plot {
             box_zoom_active: false,
             box_zoom_start: None,
             space_held: false,
+            manual_y: false,
+            y_padding: 0.15,
             last_space_press: None,
             hidden_series: std::collections::HashSet::new(),
             initial_x_span: 0.0,
@@ -599,11 +606,21 @@ impl Plot {
         self
     }
 
+    /// Set Y auto-scale padding fraction. Default is 0.15 (15% each side).
+    /// 0.0 = tight fit, 0.5 = very loose.
+    pub fn with_y_padding(mut self, fraction: f64) -> Self {
+        self.y_padding = fraction;
+        self
+    }
+
     /// Auto-scale Y axis to fit visible data across all series.
     ///
     /// Queries each series for its Y range in the current X viewport,
     /// takes the union, and fits ViewState Y to that range.
     pub fn auto_scale_y(&mut self, padding: f64) {
+        if self.manual_y {
+            return;
+        }
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
         let mut found = false;
@@ -1555,7 +1572,7 @@ impl Plot {
             false
         };
         if x_changed {
-            self.auto_scale_y(0.05);
+            self.auto_scale_y(self.y_padding);
         }
         if let Some(ref authority) = self.shared_y {
             if let Ok(auth) = authority.lock() {
@@ -1608,6 +1625,7 @@ impl Plot {
     }
 
     fn handle_reset_view(&mut self) {
+        self.manual_y = false;
         // Find the latest X from hit proxies
         let mut latest_x = f64::NEG_INFINITY;
         for entry in &self.hit_entries {
@@ -1629,7 +1647,7 @@ impl Plot {
         }
 
         self.view_state.follow_latest = true;
-        self.auto_scale_y(0.05);
+        self.auto_scale_y(self.y_padding);
         self.constrain_to_bounds();
         self.push_to_authorities();
     }
@@ -1981,7 +1999,7 @@ impl Widget for Plot {
                 self.view_state.x_min = self.view_state.x_max - span;
             }
 
-            self.auto_scale_y(0.05);
+            self.auto_scale_y(self.y_padding);
             self.constrain_to_bounds();
         }
 
@@ -2304,18 +2322,34 @@ impl Widget for Plot {
                                         }
                                     }
                                 } else if self.is_dragging {
-                                    if let Some((prev_x, _)) = self.drag_prev_pos {
+                                    if let Some((prev_x, prev_y)) = self.drag_prev_pos {
                                         let w = self.layout_rect.width;
-                                        if w > 0.0 {
+                                        let h = self.layout_rect.height;
+                                        if w > 0.0 && h > 0.0 {
                                             let dx = lx - prev_x;
-                                            if dx.abs() > 0.0 {
+                                            let dy = ly - prev_y;
+
+                                            if self.space_held {
+                                                // Space+drag: free pan (both X and Y)
+                                                let world_dx = -(dx as f64 / w as f64)
+                                                    * self.view_state.x_span();
+                                                let world_dy = (dy as f64 / h as f64)
+                                                    * self.view_state.y_span();
+                                                self.view_state.pan(world_dx, world_dy);
+                                                self.view_state.follow_latest = false;
+                                                self.manual_y = true;
+                                                self.constrain_to_bounds();
+                                                self.push_to_authorities();
+                                            } else if dx.abs() > 0.0 {
+                                                // Normal drag: X-only pan + auto-scale Y
                                                 let prev_x_min = self.view_state.x_min;
                                                 let world_dx = -(dx as f64 / w as f64)
                                                     * self.view_state.x_span();
                                                 self.view_state.pan(world_dx, 0.0);
+                                                self.view_state.follow_latest = false;
                                                 self.constrain_to_bounds();
                                                 if self.view_state.x_min != prev_x_min {
-                                                    self.auto_scale_y(0.05);
+                                                    self.auto_scale_y(self.y_padding);
                                                 }
                                                 self.push_to_authorities();
                                             }
@@ -2648,7 +2682,7 @@ impl Widget for Plot {
                             self.view_state.pan(pan_amount, 0.0);
                             self.view_state.follow_latest = false;
                             self.constrain_to_bounds();
-                            self.auto_scale_y(0.05);
+                            self.auto_scale_y(self.y_padding);
                             self.push_to_authorities();
                         } else {
                             // Normal: zoom at cursor position
@@ -2658,7 +2692,7 @@ impl Widget for Plot {
                             let factor = if delta_y > 0.0 { 1.2 } else { 0.8 };
                             self.view_state.zoom(factor, center_x, center_y);
                             self.constrain_to_bounds();
-                            self.auto_scale_y(0.05);
+                            self.auto_scale_y(self.y_padding);
                             self.push_to_authorities();
                         }
                         true
@@ -2695,7 +2729,7 @@ impl Widget for Plot {
                             self.view_state.zoom(1.2, center_x, center_y);
                             self.view_state.follow_latest = false;
                             self.constrain_to_bounds();
-                            self.auto_scale_y(0.05);
+                            self.auto_scale_y(self.y_padding);
                             self.push_to_authorities();
                         }
                         true
@@ -2711,7 +2745,7 @@ impl Widget for Plot {
                             self.view_state.zoom(0.8, center_x, center_y);
                             self.view_state.follow_latest = false;
                             self.constrain_to_bounds();
-                            self.auto_scale_y(0.05);
+                            self.auto_scale_y(self.y_padding);
                             self.push_to_authorities();
                         }
                         true
@@ -2760,7 +2794,7 @@ impl Widget for Plot {
                             self.view_state.zoom(1.2, center_x, center_y);
                             self.view_state.follow_latest = false;
                             self.constrain_to_bounds();
-                            self.auto_scale_y(0.05);
+                            self.auto_scale_y(self.y_padding);
                             self.push_to_authorities();
                         }
                         true
@@ -2775,7 +2809,7 @@ impl Widget for Plot {
                             self.view_state.zoom(0.8, center_x, center_y);
                             self.view_state.follow_latest = false;
                             self.constrain_to_bounds();
-                            self.auto_scale_y(0.05);
+                            self.auto_scale_y(self.y_padding);
                             self.push_to_authorities();
                         }
                         true
