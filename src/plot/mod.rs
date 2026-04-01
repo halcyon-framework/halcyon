@@ -29,6 +29,7 @@ pub use render_pool::PlotRenderPool;
 pub use series::Series;
 pub use series::SeriesData;
 pub use series::SeriesInteraction;
+pub use series::area::{AreaPoint, AreaSeries, AreaStyle};
 pub use series::bar::{BarPoint, BarSeries, BarStyle};
 pub use series::candle::{CandleSeries, RenderCandle};
 pub use series::line::{LinePoint, LineSeries, LineStyle};
@@ -732,52 +733,6 @@ impl Plot {
             .with_auto_scale_y(false);
         vol_series.set_points(bars);
         self.add_series(Box::new(vol_series))
-    }
-
-    /// Convenience: add a single EMA line computed from candle data.
-    ///
-    /// `period` is the EMA lookback window. Price is the midpoint
-    /// of body_top and body_bottom (close proxy).
-    pub fn with_ema(
-        self,
-        candles: &[RenderCandle],
-        period: usize,
-        color: [f32; 4],
-        z_order: u32,
-    ) -> Self {
-        if candles.is_empty() {
-            return self;
-        }
-
-        let k = 2.0 / (period as f64 + 1.0);
-        let mut ema = (candles[0].body_top + candles[0].body_bottom) / 2.0;
-        let mut points = Vec::with_capacity(candles.len());
-
-        for c in candles {
-            let price = (c.body_top + c.body_bottom) / 2.0;
-            ema = price * k + ema * (1.0 - k);
-            points.push(LinePoint {
-                x: (c.x_open + c.x_close) / 2.0,
-                y: ema,
-            });
-        }
-
-        let mut line = LineSeries::new()
-            .with_style(LineStyle { color, width: 1.5 })
-            .with_z_order(z_order);
-        line.set_points(points);
-        self.add_series(Box::new(line))
-    }
-
-    /// Convenience: add a fan of EMA lines (e.g. Fibonacci periods).
-    ///
-    /// Each entry is `(period, color)`. Z-order is auto-assigned
-    /// starting at 10.
-    pub fn with_ema_fan(mut self, candles: &[RenderCandle], emas: &[(usize, [f32; 4])]) -> Self {
-        for (i, &(period, color)) in emas.iter().enumerate() {
-            self = self.with_ema(candles, period, color, 10 + i as u32);
-        }
-        self
     }
 
     /// Create a data channel for live updates.
