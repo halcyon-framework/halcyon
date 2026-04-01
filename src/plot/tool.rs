@@ -1,0 +1,378 @@
+// RFC-HAL-297: Plot Tool System — trait, types, built-in tools.
+
+use crate::core::event::Modifiers;
+use crate::plot::series::candle::Vertex as OverlayVertex;
+use crate::plot::transform::Transform;
+
+/// Phase of a pointer gesture within a tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GesturePhase {
+    Down,
+    Move,
+    Up,
+    Cancel,
+}
+
+/// Result of tool gesture handling.
+pub enum GestureResult {
+    /// Tool consumed the event.
+    Handled,
+    /// Tool consumed the event and produced output.
+    Output(ToolOutput),
+    /// Tool did not handle — fall through to default.
+    Passthrough,
+}
+
+/// Output produced by a completed tool gesture.
+pub enum ToolOutput {
+    Measurement(MeasureResult),
+    Annotation(AnnotationData),
+    Custom(Box<dyn std::any::Any + Send>),
+}
+
+/// Result of a completed measurement gesture.
+#[derive(Debug, Clone)]
+pub struct MeasureResult {
+    pub start_x: f64,
+    pub start_y: f64,
+    pub end_x: f64,
+    pub end_y: f64,
+    pub y_distance: f64,
+    pub y_percent: f64,
+    pub x_distance: f64,
+}
+
+/// Geometry describing an annotation produced by a tool.
+pub enum AnnotationData {
+    HorizontalLine {
+        y: f64,
+    },
+    VerticalLine {
+        x: f64,
+    },
+    Rectangle {
+        x_min: f64,
+        x_max: f64,
+        y_min: f64,
+        y_max: f64,
+    },
+    TrendLine {
+        start: (f64, f64),
+        end: (f64, f64),
+    },
+    FibonacciRetracement {
+        top: f64,
+        bottom: f64,
+        x_start: f64,
+        x_end: f64,
+    },
+    Text {
+        position: (f64, f64),
+        content: String,
+    },
+    Custom(Box<dyn std::any::Any + Send>),
+}
+
+/// INV-297-1: Tools do not mutate ViewState, Series, or selection.
+/// They produce ToolOutput only.
+pub trait PlotTool: Send + Sync {
+    fn id(&self) -> &str;
+    fn name(&self) -> &str;
+
+    fn handle_gesture(
+        &mut self,
+        phase: GesturePhase,
+        screen_x: f32,
+        screen_y: f32,
+        transform: &Transform,
+        modifiers: Modifiers,
+    ) -> GestureResult;
+
+    fn deactivate(&mut self) {}
+
+    fn overlay_vertices(
+        &self,
+        transform: &Transform,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) -> Vec<OverlayVertex> {
+        let _ = (transform, viewport_w, viewport_h);
+        Vec::new()
+    }
+
+    /// Text label to render during gesture.
+    /// Returns (text, screen_x, screen_y) or None.
+    fn gesture_label(&self) -> Option<(String, f32, f32)> {
+        None
+    }
+}
+
+/// Default tool — all events pass through to Plot's default handler.
+pub struct PointerTool;
+
+impl PlotTool for PointerTool {
+    fn id(&self) -> &str {
+        "pointer"
+    }
+    fn name(&self) -> &str {
+        "Pointer"
+    }
+
+    fn handle_gesture(
+        &mut self,
+        _phase: GesturePhase,
+        _sx: f32,
+        _sy: f32,
+        _transform: &Transform,
+        _modifiers: Modifiers,
+    ) -> GestureResult {
+        GestureResult::Passthrough
+    }
+}
+
+/// Drag between two points to measure distance and percentage.
+pub struct MeasureTool {
+    start: Option<(f64, f64)>,
+    end: Option<(f64, f64)>,
+    start_px: Option<(f32, f32)>,
+    end_px: Option<(f32, f32)>,
+}
+
+impl MeasureTool {
+    pub fn new() -> Self {
+        Self {
+            start: None,
+            end: None,
+            start_px: None,
+            end_px: None,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.start = None;
+        self.end = None;
+        self.start_px = None;
+        self.end_px = None;
+    }
+}
+
+impl PlotTool for MeasureTool {
+    fn id(&self) -> &str {
+        "measure"
+    }
+    fn name(&self) -> &str {
+        "Measure"
+    }
+
+    fn handle_gesture(
+        &mut self,
+        phase: GesturePhase,
+        sx: f32,
+        sy: f32,
+        transform: &Transform,
+        _modifiers: Modifiers,
+    ) -> GestureResult {
+        match phase {
+            GesturePhase::Down => {
+                let wx = transform.px_to_x(sx);
+                let wy = transform.px_to_y(sy);
+                self.start = Some((wx, wy));
+                self.end = Some((wx, wy));
+                self.start_px = Some((sx, sy));
+                self.end_px = Some((sx, sy));
+                GestureResult::Handled
+            }
+            GesturePhase::Move => {
+                let wx = transform.px_to_x(sx);
+                let wy = transform.px_to_y(sy);
+                self.end = Some((wx, wy));
+                self.end_px = Some((sx, sy));
+                GestureResult::Handled
+            }
+            GesturePhase::Up => {
+                if let (Some((sx_w, sy_w)), Some((ex_w, ey_w))) = (self.start, self.end) {
+                    let y_dist = ey_w - sy_w;
+                    let y_pct = if sy_w.abs() > f64::EPSILON {
+                        y_dist / sy_w
+                    } else {
+                        0.0
+                    };
+                    let result = MeasureResult {
+                        start_x: sx_w,
+                        start_y: sy_w,
+                        end_x: ex_w,
+                        end_y: ey_w,
+                        y_distance: y_dist,
+                        y_percent: y_pct,
+                        x_distance: ex_w - sx_w,
+                    };
+                    self.clear();
+                    GestureResult::Output(ToolOutput::Measurement(result))
+                } else {
+                    self.clear();
+                    GestureResult::Handled
+                }
+            }
+            GesturePhase::Cancel => {
+                self.clear();
+                GestureResult::Handled
+            }
+        }
+    }
+
+    fn deactivate(&mut self) {
+        self.clear();
+    }
+
+    fn gesture_label(&self) -> Option<(String, f32, f32)> {
+        let (sx_w, sy_w) = self.start?;
+        let (ex_w, ey_w) = self.end?;
+        let (spx, spy) = self.start_px?;
+        let (epx, epy) = self.end_px?;
+
+        let y_dist = ey_w - sy_w;
+        let y_pct = if sy_w.abs() > f64::EPSILON {
+            (y_dist / sy_w) * 100.0
+        } else {
+            0.0
+        };
+        let x_dist = ex_w - sx_w;
+
+        let label = format!("{:+.2} ({:+.1}%) | dx: {:.1}", y_dist, y_pct, x_dist);
+        let mid_x = (spx + epx) / 2.0;
+        let mid_y = (spy + epy) / 2.0 - 12.0;
+
+        Some((label, mid_x, mid_y))
+    }
+
+    fn overlay_vertices(
+        &self,
+        _transform: &Transform,
+        _viewport_w: f32,
+        _viewport_h: f32,
+    ) -> Vec<OverlayVertex> {
+        let (sx, sy) = match self.start_px {
+            Some(p) => p,
+            None => return Vec::new(),
+        };
+        let (ex, ey) = match self.end_px {
+            Some(p) => p,
+            None => return Vec::new(),
+        };
+
+        let mut verts = Vec::new();
+        let color = [1.0_f32, 1.0, 1.0, 0.8];
+        let thickness = 1.0_f32;
+
+        let dx = ex - sx;
+        let dy = ey - sy;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1.0 {
+            return verts;
+        }
+
+        let nx = -dy / len * thickness / 2.0;
+        let ny = dx / len * thickness / 2.0;
+
+        // Dashed diagonal line: 6px on, 4px off
+        let dash = 6.0_f32;
+        let gap = 4.0_f32;
+        let segment = dash + gap;
+        let num_segments = (len / segment).ceil() as usize;
+
+        for i in 0..num_segments {
+            let t_start = (i as f32 * segment) / len;
+            let t_end = ((i as f32 * segment + dash) / len).min(1.0);
+
+            let x1 = sx + dx * t_start;
+            let y1 = sy + dy * t_start;
+            let x2 = sx + dx * t_end;
+            let y2 = sy + dy * t_end;
+
+            verts.push(OverlayVertex {
+                position: [x1 + nx, y1 + ny],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [x2 + nx, y2 + ny],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [x1 - nx, y1 - ny],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [x1 - nx, y1 - ny],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [x2 + nx, y2 + ny],
+                color,
+            });
+            verts.push(OverlayVertex {
+                position: [x2 - nx, y2 - ny],
+                color,
+            });
+        }
+
+        // Horizontal + vertical guide lines
+        let guide_color = [0.5_f32, 0.5, 0.5, 0.4];
+        let gt = 1.0_f32;
+
+        // Horizontal guide at start_y
+        let (hx1, hx2) = if sx < ex { (sx, ex) } else { (ex, sx) };
+        verts.push(OverlayVertex {
+            position: [hx1, sy],
+            color: guide_color,
+        });
+        verts.push(OverlayVertex {
+            position: [hx2, sy],
+            color: guide_color,
+        });
+        verts.push(OverlayVertex {
+            position: [hx1, sy + gt],
+            color: guide_color,
+        });
+        verts.push(OverlayVertex {
+            position: [hx1, sy + gt],
+            color: guide_color,
+        });
+        verts.push(OverlayVertex {
+            position: [hx2, sy],
+            color: guide_color,
+        });
+        verts.push(OverlayVertex {
+            position: [hx2, sy + gt],
+            color: guide_color,
+        });
+
+        // Vertical guide at end_x
+        let (vy1, vy2) = if sy < ey { (sy, ey) } else { (ey, sy) };
+        verts.push(OverlayVertex {
+            position: [ex, vy1],
+            color: guide_color,
+        });
+        verts.push(OverlayVertex {
+            position: [ex + gt, vy1],
+            color: guide_color,
+        });
+        verts.push(OverlayVertex {
+            position: [ex, vy2],
+            color: guide_color,
+        });
+        verts.push(OverlayVertex {
+            position: [ex, vy2],
+            color: guide_color,
+        });
+        verts.push(OverlayVertex {
+            position: [ex + gt, vy1],
+            color: guide_color,
+        });
+        verts.push(OverlayVertex {
+            position: [ex + gt, vy2],
+            color: guide_color,
+        });
+
+        verts
+    }
+}

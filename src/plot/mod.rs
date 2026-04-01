@@ -16,6 +16,7 @@ pub mod probe;
 pub mod render_pool;
 mod renderer;
 pub mod series;
+pub mod tool;
 pub mod transform;
 pub mod view_state;
 
@@ -37,6 +38,7 @@ pub use view_state::ViewState;
 pub use price_level::{
     PlotRegion, PlotTag, PriceLevel, PriceLevelEvent, PriceLevelLine, TagAnchor, TagLine, TagSide,
 };
+pub use tool::{AnnotationData, GesturePhase, GestureResult, MeasureResult, PlotTool, ToolOutput};
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -411,6 +413,14 @@ pub struct Plot {
     tags: Vec<PlotTag>,
     /// RFC-HAL-299 §17: Highlighted zones at world coordinates.
     regions: Vec<PlotRegion>,
+    /// RFC-HAL-297: Registered tools (index 0 = Pointer, always present).
+    tools: Vec<Box<dyn PlotTool>>,
+    /// Index into tools Vec for the currently active tool.
+    active_tool_index: usize,
+    /// Whether a tool gesture is in progress (tool claimed Down).
+    tool_gesture_active: bool,
+    /// Pending tool outputs for consumer polling.
+    pending_tool_outputs: Vec<ToolOutput>,
 }
 
 impl Plot {
@@ -468,6 +478,10 @@ impl Plot {
             level_snap_fn: None,
             tags: Vec::new(),
             regions: Vec::new(),
+            tools: vec![Box::new(tool::PointerTool)],
+            active_tool_index: 0,
+            tool_gesture_active: false,
+            pending_tool_outputs: Vec::new(),
         }
     }
 
@@ -911,6 +925,33 @@ impl Plot {
         self
     }
 
+    /// Register a tool. Returns self for builder chaining.
+    pub fn with_tool(mut self, tool: Box<dyn PlotTool>) -> Self {
+        self.tools.push(tool);
+        self
+    }
+
+    /// Activate a tool by ID string. No-op if not found.
+    pub fn activate_tool(&mut self, id: &str) {
+        if let Some(idx) = self.tools.iter().position(|t| t.id() == id) {
+            if self.active_tool_index != idx {
+                self.tools[self.active_tool_index].deactivate();
+                self.active_tool_index = idx;
+                self.tool_gesture_active = false;
+            }
+        }
+    }
+
+    /// Get pending tool outputs (drains queue).
+    pub fn take_tool_outputs(&mut self) -> Vec<ToolOutput> {
+        std::mem::take(&mut self.pending_tool_outputs)
+    }
+
+    /// Get the active tool's ID.
+    pub fn active_tool_id(&self) -> &str {
+        self.tools[self.active_tool_index].id()
+    }
+
     /// Push new data to a series. Updates both the main-thread hit
     /// proxy and the worker's Series data.
     pub fn update_series_data(&mut self, series_index: usize, data: series::SeriesData) {
@@ -1208,6 +1249,13 @@ impl Plot {
 
         let level_vertices = self.build_level_vertices(w, h, sf);
 
+        let tool_overlay_vertices = if self.active_tool_index > 0 {
+            let phys_transform2 = Transform::from_view_state(&self.view_state, w, h);
+            self.tools[self.active_tool_index].overlay_vertices(&phys_transform2, w, h)
+        } else {
+            Vec::new()
+        };
+
         let params = RenderParams {
             view_state: self.view_state.clone(),
             scale_factor: sf,
@@ -1218,6 +1266,7 @@ impl Plot {
             synced_crosshair_px,
             hidden_series: self.hidden_series.clone(),
             level_vertices,
+            tool_overlay_vertices,
         };
 
         pool.submit(
@@ -2029,11 +2078,23 @@ impl Widget for Plot {
             self.paint_axis_labels(cx, rect);
         }
 
-        if (!self.price_levels.is_empty() || !self.tags.is_empty())
+        if (!self.price_levels.is_empty() || !self.tags.is_empty() || !self.regions.is_empty())
             && rect.width > 0.0
             && rect.height > 0.0
         {
             self.paint_level_tags(cx, rect);
+        }
+
+        // Tool gesture label
+        if self.tool_gesture_active && self.active_tool_index > 0 {
+            if let Some((label, lx, ly)) = self.tools[self.active_tool_index].gesture_label() {
+                let color = crate::core::paint::Color::from_linear(1.0, 1.0, 1.0, 0.9);
+                let font_size = 11.0;
+                let (tw, _) = cx.text_engine.measure(&label, font_size);
+                let run = cx.text_engine.shape(&label, font_size);
+                cx.text_engine
+                    .draw(&run, rect.x + lx - tw / 2.0, rect.y + ly, color, cx.scene);
+            }
         }
     }
 
@@ -2088,6 +2149,40 @@ impl Widget for Plot {
                                     }
                                 }
 
+                                // RFC-HAL-297: Route through active tool
+                                if self.active_tool_index > 0 {
+                                    let w = self.layout_rect.width;
+                                    let h = self.layout_rect.height;
+                                    if w > 0.0 && h > 0.0 {
+                                        let transform =
+                                            Transform::from_view_state(&self.view_state, w, h);
+                                        let result = self.tools[self.active_tool_index]
+                                            .handle_gesture(
+                                                tool::GesturePhase::Down,
+                                                lx,
+                                                ly,
+                                                &transform,
+                                                pe.modifiers,
+                                            );
+                                        match result {
+                                            tool::GestureResult::Handled => {
+                                                self.tool_gesture_active = true;
+                                                self.in_capture = true;
+                                                cx.capture_pointer(PointerButton::Primary);
+                                                cx.request_keyboard_capture();
+                                                self.render_generation += 1;
+                                                return true;
+                                            }
+                                            tool::GestureResult::Output(output) => {
+                                                self.pending_tool_outputs.push(output);
+                                                self.render_generation += 1;
+                                                return true;
+                                            }
+                                            tool::GestureResult::Passthrough => {}
+                                        }
+                                    }
+                                }
+
                                 // Record anchor — don't commit to any mode yet.
                                 // Move decides: pan or range-select (if Shift).
                                 // Up without movement = click → hit-test.
@@ -2120,6 +2215,27 @@ impl Widget for Plot {
                             && self.level_drag.is_none()
                         {
                             self.crosshair_pos = None;
+                        }
+
+                        // RFC-HAL-297: Tool gesture in progress
+                        if self.tool_gesture_active {
+                            let w = self.layout_rect.width;
+                            let h = self.layout_rect.height;
+                            if w > 0.0 && h > 0.0 {
+                                let transform = Transform::from_view_state(&self.view_state, w, h);
+                                let result = self.tools[self.active_tool_index].handle_gesture(
+                                    tool::GesturePhase::Move,
+                                    lx,
+                                    ly,
+                                    &transform,
+                                    pe.modifiers,
+                                );
+                                if let tool::GestureResult::Output(output) = result {
+                                    self.pending_tool_outputs.push(output);
+                                }
+                                self.render_generation += 1;
+                            }
+                            return true;
                         }
 
                         // RFC-HAL-299: Level drag in progress
@@ -2281,6 +2397,31 @@ impl Widget for Plot {
 
                     PointerEventKind::Up => match pe.button {
                         Some(PointerButton::Primary) => {
+                            // RFC-HAL-297: Complete tool gesture
+                            if self.tool_gesture_active {
+                                let w = self.layout_rect.width;
+                                let h = self.layout_rect.height;
+                                if w > 0.0 && h > 0.0 {
+                                    let transform =
+                                        Transform::from_view_state(&self.view_state, w, h);
+                                    let result = self.tools[self.active_tool_index].handle_gesture(
+                                        tool::GesturePhase::Up,
+                                        lx,
+                                        ly,
+                                        &transform,
+                                        pe.modifiers,
+                                    );
+                                    if let tool::GestureResult::Output(output) = result {
+                                        self.pending_tool_outputs.push(output);
+                                    }
+                                }
+                                self.tool_gesture_active = false;
+                                self.in_capture = false;
+                                cx.release_pointer();
+                                self.render_generation += 1;
+                                return true;
+                            }
+
                             // RFC-HAL-299: Complete level drag
                             if let Some(drag) = self.level_drag.take() {
                                 let new_y = drag.current_y;
@@ -2688,6 +2829,14 @@ impl Widget for Plot {
                         self.render_generation += 1;
                         true
                     }
+                    "m" | "M" => {
+                        self.activate_tool("measure");
+                        true
+                    }
+                    "1" => {
+                        self.activate_tool("pointer");
+                        true
+                    }
                     _ => false,
                 }
             }
@@ -2738,7 +2887,32 @@ impl Widget for Plot {
     }
 
     fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
-        // Cancel level drag first
+        // RFC-HAL-297: Cancel tool gesture, then deactivate tool
+        if self.tool_gesture_active {
+            let transform = Transform::from_view_state(
+                &self.view_state,
+                self.layout_rect.width,
+                self.layout_rect.height,
+            );
+            self.tools[self.active_tool_index].handle_gesture(
+                tool::GesturePhase::Cancel,
+                0.0,
+                0.0,
+                &transform,
+                crate::core::event::Modifiers::default(),
+            );
+            self.tool_gesture_active = false;
+            self.render_generation += 1;
+            return true;
+        }
+        if self.active_tool_index > 0 {
+            self.tools[self.active_tool_index].deactivate();
+            self.active_tool_index = 0;
+            self.render_generation += 1;
+            return true;
+        }
+
+        // Cancel level drag
         if let Some(drag) = self.level_drag.take() {
             if let Some(level) = self.price_levels.iter_mut().find(|l| l.id == drag.level_id) {
                 level.y = drag.original_y;
