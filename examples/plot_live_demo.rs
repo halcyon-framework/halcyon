@@ -494,10 +494,6 @@ impl Screen for LiveScreen {
                 draggable: true,
                 ..Default::default()
             })
-            .with_price_level_snap(|y: f64| {
-                let tick = 0.25;
-                (y / tick).round() * tick
-            })
             .with_tag(PlotTag {
                 id: 100,
                 x: 5400.0,

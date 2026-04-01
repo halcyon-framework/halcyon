@@ -1127,16 +1127,35 @@ impl Plot {
             }
 
             let y_px = transform.y_to_px(level.y);
-            let color = level.color;
+
+            let is_hovered = self.hovered_level == Some(level.id) && level.draggable;
+            let is_dragging = self
+                .level_drag
+                .as_ref()
+                .map(|d| d.level_id == level.id)
+                .unwrap_or(false);
+            let emphasized = is_hovered || is_dragging;
+
+            // Thicker + brighter on hover/drag
+            let line_thick = if emphasized {
+                thickness + 2.0
+            } else {
+                thickness
+            };
+            let color = if emphasized {
+                [level.color[0], level.color[1], level.color[2], 1.0]
+            } else {
+                level.color
+            };
 
             match level.line_style {
                 PriceLevelLine::Solid => {
                     push_rect(
                         &mut vertices,
                         0.0,
-                        y_px - thickness / 2.0,
+                        y_px - line_thick / 2.0,
                         viewport_w,
-                        y_px + thickness / 2.0,
+                        y_px + line_thick / 2.0,
                         color,
                     );
                 }
@@ -1149,9 +1168,9 @@ impl Plot {
                         push_rect(
                             &mut vertices,
                             x,
-                            y_px - thickness / 2.0,
+                            y_px - line_thick / 2.0,
                             end,
-                            y_px + thickness / 2.0,
+                            y_px + line_thick / 2.0,
                             color,
                         );
                         x += dash + gap;
@@ -1166,9 +1185,9 @@ impl Plot {
                         push_rect(
                             &mut vertices,
                             x,
-                            y_px - thickness / 2.0,
+                            y_px - line_thick / 2.0,
                             end,
-                            y_px + thickness / 2.0,
+                            y_px + line_thick / 2.0,
                             color,
                         );
                         x += dot + gap;
@@ -1199,38 +1218,10 @@ impl Plot {
             }
         }
 
-        // Tag backgrounds
+        // PlotTag backgrounds (freestanding world-coordinate labels)
         let line_height = 12.0;
         let padding_y = 3.0;
         let tag_w = 80.0;
-
-        for level in &self.price_levels {
-            if level.tag.is_empty() {
-                continue;
-            }
-            if level.y < self.view_state.y_min || level.y > self.view_state.y_max {
-                continue;
-            }
-
-            let y_px = transform.y_to_px(level.y);
-            let tag_h = level.tag.len() as f32 * line_height + padding_y * 2.0;
-
-            let (tag_x, tag_x2) = match level.tag_side {
-                TagSide::Right => (viewport_w - tag_w - 4.0, viewport_w - 4.0),
-                TagSide::Left => (4.0, 4.0 + tag_w),
-            };
-
-            let tag_y = y_px - tag_h / 2.0;
-            let bg_color = [
-                level.color[0],
-                level.color[1],
-                level.color[2],
-                level.color[3] * 0.8,
-            ];
-            push_rect(&mut vertices, tag_x, tag_y, tag_x2, tag_y + tag_h, bg_color);
-        }
-
-        // PlotTag backgrounds (freestanding world-coordinate labels)
         for tag_item in &self.tags {
             if tag_item.tag.is_empty() {
                 continue;
@@ -1581,9 +1572,15 @@ impl Plot {
             let y_px = transform.y_to_px(level.y);
             let tag_h = level.tag.len() as f32 * line_height + padding_y * 2.0;
 
-            let tag_x = match level.tag_side {
-                TagSide::Right => rect.x + rect.width - tag_w - 4.0 + padding_x,
-                TagSide::Left => rect.x + 4.0 + padding_x,
+            let tag_x = if let Some((cx_logical, _)) = self.crosshair_pos {
+                let half = tag_w / 2.0;
+                let x0 = (cx_logical - half).max(0.0).min(rect.width - tag_w);
+                rect.x + x0 + padding_x
+            } else {
+                match level.tag_side {
+                    TagSide::Right => rect.x + rect.width - tag_w - 4.0 + padding_x,
+                    TagSide::Left => rect.x + 4.0 + padding_x,
+                }
             };
 
             let tag_y = rect.y + y_px - tag_h / 2.0 + padding_y;
