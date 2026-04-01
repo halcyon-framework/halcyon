@@ -153,6 +153,7 @@ struct VertexOutput {
     @location(2) border_color: vec4<f32>,
     @location(3) border_px_norm: f32,
     @location(4) body_size_px: vec2<f32>,
+    @location(5) part: f32,
 }
 
 @vertex
@@ -161,18 +162,51 @@ fn vs_main(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
     var uv: vec2<f32>;
     var pos: vec2<f32>;
 
+    let part = vertex.vertex_index / 6u;
+    let local_idx = vertex.vertex_index % 6u;
+
     let x1 = instance.body_rect.x;
     let y1 = instance.body_rect.y;
     let x2 = instance.body_rect.z;
     let y2 = instance.body_rect.w;
 
-    switch vertex.vertex_index {
-        case 0u: { pos = vec2<f32>(x1, y1); uv = vec2<f32>(0.0, 0.0); }
-        case 1u: { pos = vec2<f32>(x2, y1); uv = vec2<f32>(1.0, 0.0); }
-        case 2u: { pos = vec2<f32>(x1, y2); uv = vec2<f32>(0.0, 1.0); }
-        case 3u: { pos = vec2<f32>(x1, y2); uv = vec2<f32>(0.0, 1.0); }
-        case 4u: { pos = vec2<f32>(x2, y1); uv = vec2<f32>(1.0, 0.0); }
-        default: { pos = vec2<f32>(x2, y2); uv = vec2<f32>(1.0, 1.0); }
+    if (part == 0u) {
+        // Body quad
+        switch local_idx {
+            case 0u: { pos = vec2<f32>(x1, y1); uv = vec2<f32>(0.0, 0.0); }
+            case 1u: { pos = vec2<f32>(x2, y1); uv = vec2<f32>(1.0, 0.0); }
+            case 2u: { pos = vec2<f32>(x1, y2); uv = vec2<f32>(0.0, 1.0); }
+            case 3u: { pos = vec2<f32>(x1, y2); uv = vec2<f32>(0.0, 1.0); }
+            case 4u: { pos = vec2<f32>(x2, y1); uv = vec2<f32>(1.0, 0.0); }
+            default: { pos = vec2<f32>(x2, y2); uv = vec2<f32>(1.0, 1.0); }
+        }
+    } else {
+        // Wick quad
+        let body_w = x2 - x1;
+        let wick_half_w = clamp(body_w * 0.15, 0.5, 1.5);
+        let wick_x = instance.wick_data.x;
+        let wl = wick_x - wick_half_w;
+        let wr = wick_x + wick_half_w;
+
+        var wt: f32;
+        var wb: f32;
+        if (part == 1u) {
+            wt = instance.wick_data.y;
+            wb = y1;
+        } else {
+            wt = y2;
+            wb = instance.wick_data.z;
+        }
+
+        switch local_idx {
+            case 0u: { pos = vec2<f32>(wl, wt); }
+            case 1u: { pos = vec2<f32>(wr, wt); }
+            case 2u: { pos = vec2<f32>(wl, wb); }
+            case 3u: { pos = vec2<f32>(wl, wb); }
+            case 4u: { pos = vec2<f32>(wr, wt); }
+            default: { pos = vec2<f32>(wr, wb); }
+        }
+        uv = vec2<f32>(0.5, 0.5);
     }
 
     let ndc_x = (pos.x / uniforms.viewport_size.x) * 2.0 - 1.0;
@@ -184,6 +218,7 @@ fn vs_main(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
     out.border_color = instance.border_color;
     out.border_px_norm = instance.border_px;
     out.body_size_px = vec2<f32>(x2 - x1, y2 - y1);
+    out.part = f32(part);
 
     return out;
 }
@@ -194,10 +229,16 @@ struct FragmentInput {
     @location(2) border_color: vec4<f32>,
     @location(3) border_px_norm: f32,
     @location(4) body_size_px: vec2<f32>,
+    @location(5) part: f32,
 }
 
 @fragment
 fn fs_main(in: FragmentInput) -> @location(0) vec4<f32> {
+    if (in.part > 0.5) {
+        // Wick: solid body color
+        return in.body_color;
+    }
+    // Body: border logic
     let body_width_px = in.body_size_px.x;
     let border_threshold = in.border_px_norm / body_width_px;
     let dist_left = in.uv.x;
@@ -265,8 +306,6 @@ pub struct CandleSeries {
     // Per-frame buffers (recreated/resized in prepare)
     instance_buffer: Option<wgpu::Buffer>,
     instance_count: u32,
-    wick_buffer: Option<wgpu::Buffer>,
-    wick_vertex_count: u32,
 
     // Colors
     up_color: [f32; 4],
@@ -283,8 +322,6 @@ impl CandleSeries {
             uniform_bind_group: None,
             instance_buffer: None,
             instance_count: 0,
-            wick_buffer: None,
-            wick_vertex_count: 0,
             up_color: [0.0, 1.0, 0.0, 1.0],   // green
             down_color: [1.0, 0.0, 0.0, 1.0], // red
         }
@@ -369,106 +406,6 @@ impl CandleSeries {
         }
 
         instances
-    }
-
-    fn build_wicks(&self, instances: &[CandleInstance]) -> Vec<Vertex> {
-        let mut vertices = Vec::new();
-
-        for inst in instances {
-            let wick_x = inst.wick_x;
-            let body_top = inst.body_rect[1];
-            let body_bottom = inst.body_rect[3];
-            let wick_top = inst.wick_top;
-            let wick_bottom = inst.wick_bottom;
-            let color = inst.body_color;
-
-            let body_width = (inst.body_rect[2] - inst.body_rect[0]).abs();
-
-            if body_width >= 2.0 {
-                // Normal wicks: split into upper and lower segments
-                // Scale wick width to ~15% of body width, clamped [0.5, 1.5]
-                let half_w = (body_width * 0.15).clamp(0.5, 1.5);
-
-                // Upper wick: wick_top → body_top
-                if wick_top != body_top {
-                    let top = wick_top.min(body_top);
-                    let bot = wick_top.max(body_top);
-                    Self::push_rect(
-                        &mut vertices,
-                        wick_x - half_w,
-                        top,
-                        wick_x + half_w,
-                        bot,
-                        color,
-                    );
-                }
-
-                // Lower wick: body_bottom → wick_bottom
-                if wick_bottom != body_bottom {
-                    let top = body_bottom.min(wick_bottom);
-                    let bot = body_bottom.max(wick_bottom);
-                    Self::push_rect(
-                        &mut vertices,
-                        wick_x - half_w,
-                        top,
-                        wick_x + half_w,
-                        bot,
-                        color,
-                    );
-                }
-            } else {
-                // Narrow candle: draw single thin line from high to low
-                let half_w = 0.5; // 1px wide
-                let mut y_top = wick_top.min(wick_bottom);
-                let mut y_bot = wick_top.max(wick_bottom);
-
-                // Ensure minimum 1px height
-                if (y_bot - y_top) < 1.0 {
-                    let mid = (y_top + y_bot) / 2.0;
-                    y_top = mid - 0.5;
-                    y_bot = mid + 0.5;
-                }
-
-                Self::push_rect(
-                    &mut vertices,
-                    wick_x - half_w,
-                    y_top,
-                    wick_x + half_w,
-                    y_bot,
-                    color,
-                );
-            }
-        }
-
-        vertices
-    }
-
-    /// Push a rectangle as 2 triangles (6 vertices).
-    fn push_rect(vertices: &mut Vec<Vertex>, x1: f32, y1: f32, x2: f32, y2: f32, color: [f32; 4]) {
-        vertices.push(Vertex {
-            position: [x1, y1],
-            color,
-        });
-        vertices.push(Vertex {
-            position: [x2, y1],
-            color,
-        });
-        vertices.push(Vertex {
-            position: [x1, y2],
-            color,
-        });
-        vertices.push(Vertex {
-            position: [x1, y2],
-            color,
-        });
-        vertices.push(Vertex {
-            position: [x2, y1],
-            color,
-        });
-        vertices.push(Vertex {
-            position: [x2, y2],
-            color,
-        });
     }
 
     /// Query the Y range of visible candles for auto-scale.
@@ -676,57 +613,20 @@ impl Series for CandleSeries {
         } else {
             self.instance_buffer = None;
         }
-
-        // Build wicks
-        let wicks = self.build_wicks(&instances);
-        self.wick_vertex_count = wicks.len() as u32;
-
-        if !wicks.is_empty() {
-            let data = bytemuck::cast_slice(&wicks);
-            let needed = data.len() as u64;
-
-            match &self.wick_buffer {
-                Some(buf) if buf.size() >= needed => {
-                    queue.write_buffer(buf, 0, data);
-                }
-                _ => {
-                    self.wick_buffer = Some(device.create_buffer_init(
-                        &wgpu::util::BufferInitDescriptor {
-                            label: Some("Wick Vertex Buffer"),
-                            contents: data,
-                            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                        },
-                    ));
-                }
-            }
-        } else {
-            self.wick_buffer = None;
-        }
     }
 
     fn render<'a>(&'a self, render_pass: &mut wgpu::RenderPass<'a>, _viewport: PhysicalRect) {
-        let bind_group = match &self.uniform_bind_group {
-            Some(bg) => bg,
-            None => return,
-        };
-
-        // Draw wicks first (behind bodies)
-        if let (Some(pipeline), Some(buffer)) = (&self.overlay_pipeline, &self.wick_buffer) {
-            if self.wick_vertex_count > 0 {
-                render_pass.set_pipeline(pipeline);
-                render_pass.set_bind_group(0, bind_group, &[]);
-                render_pass.set_vertex_buffer(0, buffer.slice(..));
-                render_pass.draw(0..self.wick_vertex_count, 0..1);
-            }
-        }
-
-        // Draw candle bodies
-        if let (Some(pipeline), Some(buffer)) = (&self.candle_pipeline, &self.instance_buffer) {
+        // Single draw call: 18 vertices per instance (body + top wick + bottom wick)
+        if let (Some(pipeline), Some(bind_group), Some(buffer)) = (
+            &self.candle_pipeline,
+            &self.uniform_bind_group,
+            &self.instance_buffer,
+        ) {
             if self.instance_count > 0 {
                 render_pass.set_pipeline(pipeline);
                 render_pass.set_bind_group(0, bind_group, &[]);
                 render_pass.set_vertex_buffer(0, buffer.slice(..));
-                render_pass.draw(0..6, 0..self.instance_count);
+                render_pass.draw(0..18, 0..self.instance_count);
             }
         }
     }
