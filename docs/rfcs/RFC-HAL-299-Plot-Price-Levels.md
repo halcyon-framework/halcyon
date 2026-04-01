@@ -748,3 +748,114 @@ No permanent invariants weakened.
 - Animated level transitions (level snaps to new Y immediately)
 - Level grouping visual (bracket, brace) — future
 - Right-click context menu on levels — future, uses Halcyon popup
+
+> **Note:** PlotRegion (§17) is designed. Implementation pending.
+
+---
+
+# 17. PlotRegion (Highlighted Zones)
+
+General-purpose rectangular region in world coordinates with
+optional full-dimension spanning. Third annotation primitive
+alongside PriceLevel (horizontal line) and PlotTag (point label).
+
+```rust
+pub struct PlotRegion {
+    pub id: u64,
+    /// World X bounds. None = span full viewport width.
+    pub x_min: Option<f64>,
+    pub x_max: Option<f64>,
+    /// World Y bounds. None = span full viewport height.
+    pub y_min: Option<f64>,
+    pub y_max: Option<f64>,
+    /// Fill color (typically semi-transparent).
+    pub fill_color: [f32; 4],
+    /// Optional border color. None = no border.
+    pub border_color: Option<[f32; 4]>,
+    /// Optional label (rendered as PlotTag at center).
+    pub label: Option<String>,
+    /// Optional group for batch removal.
+    pub group: Option<String>,
+}
+
+impl Default for PlotRegion {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            x_min: None,
+            x_max: None,
+            y_min: None,
+            y_max: None,
+            fill_color: [0.5, 0.5, 0.5, 0.1],
+            border_color: None,
+            label: None,
+            group: None,
+        }
+    }
+}
+```
+
+## 17.1 Use Cases
+
+**Horizontal band** — active traded range, resistance zone:
+`y_min: Some(99.5), y_max: Some(101.2), x_min: None, x_max: None`
+
+**Vertical band** — session boundary, event window:
+`x_min: Some(t1), x_max: Some(t2), y_min: None, y_max: None`
+
+**Specific zone** — all four bounds set. Alert zone, pattern region.
+
+**Full backdrop** — all None = entire viewport tinted. Useful for
+mode indicators ("paper trading", "replay mode").
+
+## 17.2 Consumer API
+
+```rust
+impl Plot {
+    pub fn add_region(&mut self, region: PlotRegion);
+    pub fn remove_region(&mut self, id: u64);
+    pub fn update_region(&mut self, id: u64, f: impl FnOnce(&mut PlotRegion));
+    pub fn remove_region_group(&mut self, group: &str);
+    pub fn clear_regions(&mut self);
+    pub fn with_region(self, region: PlotRegion) -> Self;
+}
+```
+
+## 17.3 DataUpdate
+
+```rust
+pub enum DataUpdate {
+    // ...
+    AddRegion(PlotRegion),
+    RemoveRegion(u64),
+}
+```
+
+## 17.4 Rendering
+
+Regions render as filled quads in the overlay pass at z-order 3
+(behind everything except the background). None bounds resolve
+to the current viewport edges at render time. Border is a 1px
+outline quad around the fill.
+
+## 17.5 Invariants
+
+**INV-299-R1:** Regions with all-None bounds fill the entire
+viewport. They are NOT clipped to data bounds.
+
+**INV-299-R2:** Regions render behind all Series, price levels,
+tags, crosshairs. Z-order 3 (above grid at 0, below data).
+
+**INV-299-R3:** Region labels render as PlotTags at the region
+center. If the center is off-screen, the label is hidden.
+
+## 17.6 Acceptance Criteria
+
+21. PlotRegion renders as a filled rectangle
+22. None bounds span full viewport dimension
+23. Regions pan/zoom with the chart (world coordinates)
+24. Border renders as 1px outline when border_color is set
+25. Label renders at region center
+26. add/remove/update/group/clear API works
+27. DataUpdate::AddRegion/RemoveRegion works
+28. Regions render behind all data series

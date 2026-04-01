@@ -10,6 +10,14 @@
 * RFC-HAL-001 (Core Architecture)
 * RFC-HAL-295 (Custom Render Pass Extension Point)
 
+**Related RFCs (Plot ecosystem):**
+* RFC-HAL-297 (Plot Tool System)
+* RFC-HAL-298 (Widget Spotlight — design only, implementation deferred)
+* RFC-HAL-299 (Plot Price Levels, Order Markers & Tags — Implemented)
+* RFC-HAL-300 (Order Book Visualization — Draft)
+* RFC-HAL-301 (Heatmap Series — Draft)
+* RFC-HAL-302 (Indicator Series Types — Draft)
+
 ---
 
 # 1. Purpose
@@ -1379,10 +1387,12 @@ modify Series data. It is overlay-only.
 - 3D visualization (depth heatmap as Z → color is in-scope; true 3D is not)
 - Compute shaders for data processing
 - WebGL/WebGPU target (desktop-first; possible later)
-- Built-in technical analysis calculations (engine provides data)
+- Built-in technical analysis calculations (convenience builders in RFC-302; engine provides raw data)
 - Drag-to-reorder series z-order within a Plot (z_order is set by consumer, not interactive)
 - Real-time ticker/streaming text overlay (use annotation widgets)
 - Log scale (deferred — linear first, per babylon-renderer's precision rules)
+- Order book rendering (→ RFC-300)
+- Heatmap/depth visualization (→ RFC-301)
 
 ---
 
