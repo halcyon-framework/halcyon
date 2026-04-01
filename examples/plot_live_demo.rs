@@ -488,6 +488,7 @@ impl Screen for LiveScreen {
             .add_series(Box::new(candle_series))
             .add_series(Box::new(ema_line))
             .with_label_config(Some(label_config))
+            .with_title("MOCK \u{00b7} 1s")
             .with_price_level(PriceLevel {
                 id: 1,
                 y: 101.0,

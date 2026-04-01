@@ -428,6 +428,8 @@ pub struct Plot {
     tool_gesture_active: bool,
     /// Pending tool outputs for consumer polling.
     pending_tool_outputs: Vec<ToolOutput>,
+    /// Chart title/info lines displayed top-left. Always visible.
+    chart_info: Vec<String>,
 }
 
 impl Plot {
@@ -491,6 +493,7 @@ impl Plot {
             active_tool_index: 0,
             tool_gesture_active: false,
             pending_tool_outputs: Vec::new(),
+            chart_info: Vec::new(),
         }
     }
 
@@ -610,6 +613,19 @@ impl Plot {
     /// 0.0 = tight fit, 0.5 = very loose.
     pub fn with_y_padding(mut self, fraction: f64) -> Self {
         self.y_padding = fraction;
+        self
+    }
+
+    /// Set chart info lines (instrument name, timeframe, etc.)
+    /// displayed in the top-left corner. Always visible.
+    pub fn with_chart_info(mut self, lines: Vec<String>) -> Self {
+        self.chart_info = lines;
+        self
+    }
+
+    /// Set a single chart info line.
+    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        self.chart_info = vec![title.into()];
         self
     }
 
@@ -1935,81 +1951,83 @@ impl Plot {
         }
     }
 
-    fn paint_candle_info(&self, cx: &mut PaintContext, rect: RectF) {
-        let (cx_local, _) = match self.crosshair_pos {
-            Some(pos) => pos,
-            None => return,
-        };
+    fn paint_chart_info(&self, cx: &mut PaintContext, rect: RectF) {
+        let font_size = 11.0;
+        let line_h = 14.0;
+        let text_x = rect.x + 8.0;
+        let mut text_y = rect.y + 8.0;
 
-        if self.is_crosshair_suppressed() {
-            return;
+        let title_color = crate::core::paint::Color::from_linear(0.7, 0.7, 0.7, 0.6);
+        let data_color = crate::core::paint::Color::from_linear(0.8, 0.8, 0.8, 0.5);
+
+        // Static info lines (always visible)
+        for line in &self.chart_info {
+            let run = cx.text_engine.shape(line, font_size);
+            cx.text_engine
+                .draw(&run, text_x, text_y, title_color, cx.scene);
+            text_y += line_h;
         }
 
-        let vs = self
-            .rendered_view_state
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone())
-            .unwrap_or_else(|| self.view_state.clone());
+        // OHLCV for nearest candle (only when crosshair active)
+        if let Some((cx_local, _)) = self.crosshair_pos {
+            if !self.is_crosshair_suppressed() {
+                let vs = self
+                    .rendered_view_state
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.clone())
+                    .unwrap_or_else(|| self.view_state.clone());
 
-        let transform = Transform::from_view_state(&vs, rect.width, rect.height);
-        let world_x = transform.px_to_x(cx_local);
+                let transform = Transform::from_view_state(&vs, rect.width, rect.height);
+                let world_x = transform.px_to_x(cx_local);
 
-        // Binary search for nearest candle
-        let mut nearest: Option<&RenderCandle> = None;
-        let mut best_dist = f64::INFINITY;
+                for entry in &self.hit_entries {
+                    if let hit_proxy::HitProxy::Candle { candles } = &entry.proxy {
+                        if candles.is_empty() {
+                            continue;
+                        }
 
-        for entry in &self.hit_entries {
-            if let hit_proxy::HitProxy::Candle { candles } = &entry.proxy {
-                if candles.is_empty() {
-                    continue;
-                }
-                let idx = candles.partition_point(|c| (c.x_open + c.x_close) / 2.0 < world_x);
-                for &check in &[idx.saturating_sub(1), idx.min(candles.len() - 1)] {
-                    let c = &candles[check];
-                    let mid = (c.x_open + c.x_close) / 2.0;
-                    let dist = (mid - world_x).abs();
-                    if dist < best_dist {
-                        best_dist = dist;
-                        nearest = Some(c);
+                        let idx =
+                            candles.partition_point(|c| (c.x_open + c.x_close) / 2.0 < world_x);
+
+                        let mut best: Option<&RenderCandle> = None;
+                        let mut best_dist = f64::INFINITY;
+                        for &i in &[idx.saturating_sub(1), idx.min(candles.len() - 1)] {
+                            let c = &candles[i];
+                            let mid = (c.x_open + c.x_close) / 2.0;
+                            let d = (mid - world_x).abs();
+                            if d < best_dist {
+                                best_dist = d;
+                                best = Some(c);
+                            }
+                        }
+
+                        if let Some(c) = best {
+                            let candle_w = (c.x_close - c.x_open).abs();
+                            if best_dist <= candle_w * 2.0 {
+                                let (o, cl) = if c.is_up {
+                                    (c.body_bottom, c.body_top)
+                                } else {
+                                    (c.body_top, c.body_bottom)
+                                };
+
+                                let mut ohlc = format!(
+                                    "O: {:.2}  H: {:.2}  L: {:.2}  C: {:.2}",
+                                    o, c.high, c.low, cl
+                                );
+                                if c.volume > 0.0 {
+                                    ohlc.push_str(&format!("  V: {:.0}", c.volume));
+                                }
+                                let run = cx.text_engine.shape(&ohlc, font_size);
+                                cx.text_engine
+                                    .draw(&run, text_x, text_y, data_color, cx.scene);
+                            }
+                        }
+                        break;
                     }
                 }
             }
         }
-
-        let candle = match nearest {
-            Some(c) => c,
-            None => return,
-        };
-
-        let candle_width = (candle.x_close - candle.x_open).abs();
-        if best_dist > candle_width * 2.0 {
-            return;
-        }
-
-        let font_size = 10.0;
-        let text_color = crate::core::paint::Color::from_linear(0.8, 0.8, 0.8, 0.7);
-
-        let (o, c) = if candle.is_up {
-            (candle.body_bottom, candle.body_top)
-        } else {
-            (candle.body_top, candle.body_bottom)
-        };
-
-        let mut line1 = format!(
-            "O: {:.2}  H: {:.2}  L: {:.2}  C: {:.2}",
-            o, candle.high, candle.low, c
-        );
-        if candle.volume > 0.0 {
-            line1.push_str(&format!("  V: {:.0}", candle.volume));
-        }
-
-        let text_x = rect.x + 8.0;
-        let text_y = rect.y + 6.0;
-
-        let run = cx.text_engine.shape(&line1, font_size);
-        cx.text_engine
-            .draw(&run, text_x, text_y, text_color, cx.scene);
     }
 
     fn paint_crosshair_labels(&self, cx: &mut PaintContext, rect: RectF) {
@@ -2245,9 +2263,9 @@ impl Widget for Plot {
             self.paint_level_tags(cx, rect);
         }
 
-        // Candle OHLCV info
+        // Chart info header (title + OHLCV)
         if rect.width > 0.0 && rect.height > 0.0 {
-            self.paint_candle_info(cx, rect);
+            self.paint_chart_info(cx, rect);
         }
 
         // Crosshair axis value labels

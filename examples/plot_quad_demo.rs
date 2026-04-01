@@ -319,6 +319,14 @@ impl PlotQuadScreen {
         };
         plot = plot.with_label_config(Some(label_config));
 
+        let titles = [
+            "Chart 1 \u{00b7} 100 base",
+            "Chart 2 \u{00b7} 50 base",
+            "Chart 3 \u{00b7} 200 base",
+            "Chart 4 \u{00b7} MACD",
+        ];
+        plot = plot.with_title(titles[slot as usize]);
+
         tree.add_child(parent, Box::new(plot), None, slot)
     }
 }
