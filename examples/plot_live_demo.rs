@@ -374,6 +374,22 @@ fn spawn_ticker(
                 {
                     break;
                 }
+
+                // -- Update last price marker --
+                if tx
+                    .send(DataUpdate::AddPriceLevel(PriceLevel {
+                        id: 10,
+                        y: state.price,
+                        color: [1.0, 1.0, 1.0, 0.5],
+                        line_style: PriceLevelLine::Dotted,
+                        tag: vec![TagLine::new(format!("{:.2}", state.price))],
+                        draggable: false,
+                        ..Default::default()
+                    }))
+                    .is_err()
+                {
+                    break;
+                }
             }
         })
         .expect("failed to spawn ticker thread")
@@ -492,6 +508,15 @@ impl Screen for LiveScreen {
                     TagLine::new("Stop Loss").dimmed(),
                 ],
                 draggable: true,
+                ..Default::default()
+            })
+            .with_price_level(PriceLevel {
+                id: 10,
+                y: live.price,
+                color: [1.0, 1.0, 1.0, 0.5],
+                line_style: PriceLevelLine::Dotted,
+                tag: vec![TagLine::new(format!("{:.2}", live.price))],
+                draggable: false,
                 ..Default::default()
             })
             .with_tag(PlotTag {
