@@ -35,7 +35,7 @@ pub use transform::Transform;
 pub use view_state::ViewState;
 
 pub use price_level::{
-    PlotTag, PriceLevel, PriceLevelEvent, PriceLevelLine, TagAnchor, TagLine, TagSide,
+    PlotRegion, PlotTag, PriceLevel, PriceLevelEvent, PriceLevelLine, TagAnchor, TagLine, TagSide,
 };
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
@@ -274,6 +274,10 @@ pub enum DataUpdate {
     AddTag(PlotTag),
     /// Remove a tag by ID.
     RemoveTag(u64),
+    /// Add or replace a region.
+    AddRegion(PlotRegion),
+    /// Remove a region by ID.
+    RemoveRegion(u64),
 }
 
 /// Active drag state for a price level.
@@ -405,6 +409,8 @@ pub struct Plot {
     level_snap_fn: Option<Box<dyn Fn(f64) -> f64 + Send + Sync>>,
     /// RFC-HAL-299 §9: Freestanding tags at world coordinates.
     tags: Vec<PlotTag>,
+    /// RFC-HAL-299 §17: Highlighted zones at world coordinates.
+    regions: Vec<PlotRegion>,
 }
 
 impl Plot {
@@ -461,6 +467,7 @@ impl Plot {
             level_drag: None,
             level_snap_fn: None,
             tags: Vec::new(),
+            regions: Vec::new(),
         }
     }
 
@@ -862,6 +869,48 @@ impl Plot {
         self
     }
 
+    /// Add a region. Replaces if same ID exists.
+    pub fn add_region(&mut self, region: PlotRegion) {
+        if let Some(existing) = self.regions.iter_mut().find(|r| r.id == region.id) {
+            *existing = region;
+        } else {
+            self.regions.push(region);
+        }
+        self.render_generation += 1;
+    }
+
+    /// Remove a region by ID.
+    pub fn remove_region(&mut self, id: u64) {
+        self.regions.retain(|r| r.id != id);
+        self.render_generation += 1;
+    }
+
+    /// Update a region.
+    pub fn update_region(&mut self, id: u64, f: impl FnOnce(&mut PlotRegion)) {
+        if let Some(region) = self.regions.iter_mut().find(|r| r.id == id) {
+            f(region);
+            self.render_generation += 1;
+        }
+    }
+
+    /// Remove all regions in a group.
+    pub fn remove_region_group(&mut self, group: &str) {
+        self.regions.retain(|r| r.group.as_deref() != Some(group));
+        self.render_generation += 1;
+    }
+
+    /// Remove all regions.
+    pub fn clear_regions(&mut self) {
+        self.regions.clear();
+        self.render_generation += 1;
+    }
+
+    /// Builder: add a region.
+    pub fn with_region(mut self, region: PlotRegion) -> Self {
+        self.regions.push(region);
+        self
+    }
+
     /// Push new data to a series. Updates both the main-thread hit
     /// proxy and the worker's Series data.
     pub fn update_series_data(&mut self, series_index: usize, data: series::SeriesData) {
@@ -1048,6 +1097,12 @@ impl Plot {
             }
             DataUpdate::RemoveTag(id) => {
                 self.remove_tag(id);
+            }
+            DataUpdate::AddRegion(region) => {
+                self.add_region(region);
+            }
+            DataUpdate::RemoveRegion(id) => {
+                self.remove_region(id);
             }
         }
         self.render_generation += 1;
@@ -1236,13 +1291,65 @@ impl Plot {
             });
         }
 
-        if self.price_levels.is_empty() {
+        if self.price_levels.is_empty() && self.tags.is_empty() && self.regions.is_empty() {
             return Vec::new();
         }
 
         let transform = Transform::from_view_state(&self.view_state, viewport_w, viewport_h);
         let mut vertices = Vec::new();
         let thickness = if scale_factor > 1.5 { 2.0 } else { 1.0 };
+
+        // PlotRegion backgrounds (behind all other overlay content)
+        for region in &self.regions {
+            let rx_min = region
+                .x_min
+                .map(|x| transform.x_to_px(x))
+                .unwrap_or(0.0)
+                .max(0.0);
+            let rx_max = region
+                .x_max
+                .map(|x| transform.x_to_px(x))
+                .unwrap_or(viewport_w)
+                .min(viewport_w);
+            let ry_min = region
+                .y_min
+                .map(|y| transform.y_to_px(y))
+                .unwrap_or(0.0)
+                .max(0.0);
+            let ry_max = region
+                .y_max
+                .map(|y| transform.y_to_px(y))
+                .unwrap_or(viewport_h)
+                .min(viewport_h);
+
+            if rx_min >= viewport_w || rx_max <= 0.0 || ry_min >= viewport_h || ry_max <= 0.0 {
+                continue;
+            }
+
+            // y_to_px inverts: higher price → lower pixel Y
+            let (top, bottom) = if ry_min < ry_max {
+                (ry_min, ry_max)
+            } else {
+                (ry_max, ry_min)
+            };
+
+            push_rect(
+                &mut vertices,
+                rx_min,
+                top,
+                rx_max,
+                bottom,
+                region.fill_color,
+            );
+
+            if let Some(bc) = region.border_color {
+                let t = if scale_factor > 1.5 { 2.0 } else { 1.0 };
+                push_rect(&mut vertices, rx_min, top, rx_max, top + t, bc);
+                push_rect(&mut vertices, rx_min, bottom - t, rx_max, bottom, bc);
+                push_rect(&mut vertices, rx_min, top, rx_min + t, bottom, bc);
+                push_rect(&mut vertices, rx_max - t, top, rx_max, bottom, bc);
+            }
+        }
 
         for level in &self.price_levels {
             if level.y < self.view_state.y_min || level.y > self.view_state.y_max {
@@ -1762,6 +1869,56 @@ impl Plot {
 
                 let run = cx.text_engine.shape(&line.text, font_size);
                 cx.text_engine.draw(&run, text_x, text_y, color, cx.scene);
+            }
+        }
+
+        // PlotRegion labels (centered in region)
+        for region in &self.regions {
+            if let Some(ref label) = region.label {
+                let rx_min = region
+                    .x_min
+                    .map(|x| transform.x_to_px(x))
+                    .unwrap_or(0.0)
+                    .max(0.0);
+                let rx_max = region
+                    .x_max
+                    .map(|x| transform.x_to_px(x))
+                    .unwrap_or(rect.width)
+                    .min(rect.width);
+                let ry_min = region.y_min.map(|y| transform.y_to_px(y)).unwrap_or(0.0);
+                let ry_max = region
+                    .y_max
+                    .map(|y| transform.y_to_px(y))
+                    .unwrap_or(rect.height);
+
+                let (top, bottom) = if ry_min < ry_max {
+                    (ry_min, ry_max)
+                } else {
+                    (ry_max, ry_min)
+                };
+
+                let center_x = rect.x + (rx_min + rx_max) / 2.0;
+                let center_y = rect.y + (top + bottom) / 2.0;
+
+                if center_x < rect.x
+                    || center_x > rect.x + rect.width
+                    || center_y < rect.y
+                    || center_y > rect.y + rect.height
+                {
+                    continue;
+                }
+
+                let color = crate::core::paint::Color::from_linear(
+                    region.fill_color[0],
+                    region.fill_color[1],
+                    region.fill_color[2],
+                    (region.fill_color[3] * 3.0).min(1.0),
+                );
+
+                let (text_w, _) = cx.text_engine.measure(label, font_size);
+                let text_x = center_x - text_w / 2.0;
+                let run = cx.text_engine.shape(label, font_size);
+                cx.text_engine.draw(&run, text_x, center_y, color, cx.scene);
             }
         }
     }

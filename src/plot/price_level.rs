@@ -130,3 +130,40 @@ impl Default for PlotTag {
         }
     }
 }
+
+/// A rectangular highlighted zone at world coordinates.
+/// None bounds span the full viewport dimension.
+#[derive(Debug, Clone)]
+pub struct PlotRegion {
+    pub id: u64,
+    /// World X bounds. None = span full viewport width.
+    pub x_min: Option<f64>,
+    pub x_max: Option<f64>,
+    /// World Y bounds. None = span full viewport height.
+    pub y_min: Option<f64>,
+    pub y_max: Option<f64>,
+    /// Fill color (typically semi-transparent).
+    pub fill_color: [f32; 4],
+    /// Optional border color. None = no border.
+    pub border_color: Option<[f32; 4]>,
+    /// Optional label (rendered at region center).
+    pub label: Option<String>,
+    /// Optional group for batch removal.
+    pub group: Option<String>,
+}
+
+impl Default for PlotRegion {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            x_min: None,
+            x_max: None,
+            y_min: None,
+            y_max: None,
+            fill_color: [0.5, 0.5, 0.5, 0.1],
+            border_color: None,
+            label: None,
+            group: None,
+        }
+    }
+}

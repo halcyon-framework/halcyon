@@ -10,8 +10,8 @@ use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::plot::{
     BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries,
-    LineStyle, Plot, PlotRenderPool, PlotTag, PriceLevel, PriceLevelLine, RenderCandle, TagAnchor,
-    TagLine, ViewState,
+    LineStyle, Plot, PlotRegion, PlotRenderPool, PlotTag, PriceLevel, PriceLevelLine, RenderCandle,
+    TagAnchor, TagLine, ViewState,
 };
 use halcyon::prelude::*;
 use std::sync::Arc;
@@ -509,6 +509,17 @@ impl Screen for LiveScreen {
                 tag: vec![TagLine::new("Signal: RSI Div")],
                 color: [1.0, 0.8, 0.2, 0.9],
                 anchor: TagAnchor::Below,
+            })
+            .with_region(PlotRegion {
+                id: 1000,
+                x_min: None,
+                x_max: None,
+                y_min: Some(99.0),
+                y_max: Some(101.0),
+                fill_color: [0.3, 0.5, 1.0, 0.06],
+                border_color: Some([0.3, 0.5, 1.0, 0.15]),
+                label: Some("Active Range".into()),
+                group: Some("ranges".into()),
             })
             .with_data_channel();
 
