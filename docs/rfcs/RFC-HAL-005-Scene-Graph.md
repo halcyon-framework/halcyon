@@ -1,6 +1,6 @@
 # **RFC-HAL-005: Halcyon — Scene Graph 2.0 (Batching, Layers, Z-Order, Clipping, Render-Ready Nodes)**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-16
 **Status:** Draft
 **Scope:** The final, production-grade scene graph model that Halcyon widgets output before GPU rendering.

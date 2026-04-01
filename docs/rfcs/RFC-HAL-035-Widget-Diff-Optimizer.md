@@ -1,6 +1,6 @@
 # **RFC-HAL-035: Widget Diff Optimizer**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Draft
 **Depends on:**

@@ -2,7 +2,7 @@
 
 ### *Mandatory Process for Any Widget That Paints Visual Elements*
 
-**Author:** Daedalus
+**Author:** JC
 **Series:** RFC-PM (Pathology & Mistake Prevention)
 **Status:** Permanent Process Document (Binding)
 **Applies To:** Every task authored for CC that involves `paint()`, `paint_overlay()`, or any rendering code.

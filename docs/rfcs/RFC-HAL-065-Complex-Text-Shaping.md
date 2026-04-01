@@ -3,7 +3,7 @@
 **Cross-Platform Unicode Shaping for All Scripts**
 
 **Status:** Draft
-**Author:** Daedalus
+**Author:** JC
 **Depends on:**
 
 * **RFC-HAL-049** (Font Resolution & Fallback)

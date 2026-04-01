@@ -1,7 +1,7 @@
 # **RFC-HAL-043: Frame Timers, Throttling & Idle Frames**
 
 **Status:** Draft
-**Author:** JC / Daedalus
+**Author:** JC
 **Depends on:** RFC-HAL-042 (Frame Loop & Engine Ticker)
 **Planned follow-ups:** RFC-HAL-044/045/046
 

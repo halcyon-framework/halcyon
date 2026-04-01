@@ -2,7 +2,7 @@
 
 ### *Foundation Primitive for Node Editors, Whiteboards, Diagram Tools, and Map-Style UIs*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

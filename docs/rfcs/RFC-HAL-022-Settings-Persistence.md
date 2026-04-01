@@ -1,5 +1,5 @@
 **RFC-HAL-022: Halcyon — Settings, Persistence & Configuration Layer**
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** App settings, UI layout persistence, widget configuration storage, profile system, JSON/TOML schema, autosave/restore.

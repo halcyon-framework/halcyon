@@ -2,7 +2,7 @@
 
 ### *Pure Data Model for Node Graphs with Undo/Redo and Validation*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

@@ -1,6 +1,6 @@
 **RFC-HAL-017: Halcyon ⇄ Babylon Charting Integration**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** How the existing Babylon charting engine plugs into Halcyon (widget, scene, GPU, input).

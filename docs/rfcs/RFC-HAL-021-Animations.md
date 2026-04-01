@@ -1,6 +1,6 @@
 # RFC-HAL-021: Animations & Transitions Engine
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-12-27
 **Status:** Draft (Proposed rewrite)
 **Layer:** Core runtime utility (time-driven value interpolation)

@@ -2,7 +2,7 @@
 
 ### *Single-Pass Analytical Gradient Rendering*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Design
 **Version:** 2.0
 **Supersedes:** RFC-R-009 (GPU Gradient Pipeline v1), RFC-R-012 (GPU Gradients v2)

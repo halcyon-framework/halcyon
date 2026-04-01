@@ -2,7 +2,7 @@
 
 ### *Procedures for Modifying Foundational Invariants*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Permanent Appendix to RFC-HAL-002
 **Depends on:** RFC-HAL-002 (Constitution & Architectural Invariants)
 **Purpose:** Define the only lawful method of modifying, extending, or suspending constitutional invariants.

@@ -3,7 +3,7 @@
 DirectWrite / CoreText / FreeType
 
 Status: Draft
-Author: Daedalus
+Author: JC
 Depends on: RFC-HAL-006 (Text & Font System), RFC-HAL-001 (Core Architecture), Renderer RFCs (040–041)
 Planned follow-ups: RFC-HAL-048 (Paragraph/Layout Engine), RFC-HAL-049 (Font Fallback & Collections), RFC-HAL-050 (HarfBuzz Integration)
 

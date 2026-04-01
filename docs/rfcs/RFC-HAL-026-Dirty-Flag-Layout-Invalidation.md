@@ -1,6 +1,6 @@
 # **RFC-HAL-026: Dirty Flag System & Layout Invalidation Model**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Final
 **Scope:** Core Layout System

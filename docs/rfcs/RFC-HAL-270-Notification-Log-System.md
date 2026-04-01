@@ -2,7 +2,7 @@
 
 ### *Persistent In-Process Notification Log*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Implemented
 **Depends on:**
 - RFC-HAL-002 (Constitution & Architectural Invariants)

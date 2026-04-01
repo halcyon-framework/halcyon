@@ -2,7 +2,7 @@
 
 ### *Pattern-Driven Formatted Text Entry as a TextField Configuration*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Amends:** RFC-HAL-101 (TextField Widget), RFC-HAL-054 (TextField Architecture)
 **Depends on:**

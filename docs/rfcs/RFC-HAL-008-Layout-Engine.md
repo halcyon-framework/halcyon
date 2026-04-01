@@ -9,7 +9,7 @@ Scrollbars always align to ScrollArea.rect.
 
 ---
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-16
 **Status:** Draft
 **Scope:** Layout model, layout pass, `Row` / `Column` containers, alignment/spacing, and performance constraints.

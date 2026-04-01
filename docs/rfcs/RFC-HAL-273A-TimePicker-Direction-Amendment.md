@@ -2,7 +2,7 @@
 
 ### *Smart Time Input, Scroll Picker, and DateTimePicker Composition*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Amends:** RFC-HAL-273 (TimePicker)
 **Amendment Type:** B (Extending)

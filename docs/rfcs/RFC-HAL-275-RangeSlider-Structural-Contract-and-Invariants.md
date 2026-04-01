@@ -2,7 +2,7 @@
 
 ### *Dual-Handle Min/Max Value Range Selection*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

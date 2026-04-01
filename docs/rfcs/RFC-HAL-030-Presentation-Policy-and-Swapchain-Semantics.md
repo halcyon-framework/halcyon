@@ -1,6 +1,6 @@
 # **RFC-HAL-030: Presentation Policy & Swapchain Semantics**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24 (revised 2026-01-xx)
 **Status:** Design — Partially Implemented
 **Scope:** Rendering Backend, Swapchain Configuration, Platform Presentation

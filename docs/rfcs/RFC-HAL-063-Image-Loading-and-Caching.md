@@ -3,7 +3,7 @@
 **Unified Pipeline for UI Images, Icons, Emoji, and Inline Assets**
 
 Status: Design – Not Implemented
-Author: Daedalus
+Author: JC
 Depends on:
 
 * RFC-HAL-001 (Core Architecture)

@@ -3,7 +3,7 @@
 Masked Rendering, Editing Isolation, Clipboard Restrictions, Undo/Redo Hygiene
 
 Status: Draft
-Author: Daedalus
+Author: JC
 Depends on:
 
 * **RFC-HAL-052** (Editing Model)

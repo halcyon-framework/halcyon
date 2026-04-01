@@ -2,7 +2,7 @@
 
 ### *Fuzzy-Search Overlay for Adding Nodes to the Canvas*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

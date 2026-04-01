@@ -1,6 +1,6 @@
 # **RFC-HAL-028: Modular Shader Pipelines**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Design – Not Implemented
 **Scope:** Renderer Architecture

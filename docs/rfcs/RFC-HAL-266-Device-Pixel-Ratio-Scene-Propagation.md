@@ -2,7 +2,7 @@
 
 ### *Completing DPR Availability for Pixel-Accurate Scene Construction*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Active
 **Depends on:**
 

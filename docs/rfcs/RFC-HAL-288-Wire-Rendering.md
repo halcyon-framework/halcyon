@@ -2,7 +2,7 @@
 
 ### *Visual Lines and Curves Connecting Node Ports*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

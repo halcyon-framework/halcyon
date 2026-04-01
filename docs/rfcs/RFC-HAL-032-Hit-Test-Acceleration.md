@@ -1,6 +1,6 @@
 # RFC-HAL-032: Hit-Test Acceleration
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Draft
 **Scope:** Core / Event Routing / WidgetTree

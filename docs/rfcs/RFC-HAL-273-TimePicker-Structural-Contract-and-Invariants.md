@@ -2,7 +2,7 @@
 
 ### *Time-of-Day Column Selection Widget*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Implemented (Revision 4 — Final)
 **Depends on:**
 

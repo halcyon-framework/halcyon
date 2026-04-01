@@ -2,7 +2,7 @@
 
 ### *Generic Trait for Anything That Lives on a Canvas*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

@@ -1,7 +1,7 @@
 **RFC-HAL-018: Halcyon App Framework
 (Screens, Navigation, Modals, App Context, Global Shortcuts)**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** High-level application structure for Halcyon: screen stack, routing, dialogs, global shortcuts, persistent context.

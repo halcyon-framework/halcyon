@@ -2,7 +2,7 @@
 
 ### *Colored Rectangles for Visual Organization of Node Clusters*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

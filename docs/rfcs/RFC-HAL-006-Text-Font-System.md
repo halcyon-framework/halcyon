@@ -1,7 +1,7 @@
 **RFC-HAL-006: Text & Font System**
 
 **Project:** Halcyon  
-**Author:** Daedalus  
+**Author:** JC  
 **Date:** 2025-11-17  
 **Status:** Draft  
 **Depends on:** RFC-HAL-001/002/003/004/005  

@@ -2,7 +2,7 @@
 
 ### *Centralized Tessellation Cache for GPU-Ready Vector Geometry*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Proposed
 **Date:** 2026-02-26
 **Depends on:** RFC-HAL-002 (Constitution), RFC-HAL-005 (Scene Graph), RFC-HAL-027 (Batching), RFC-R-004 (GPU Path Renderer), RFC-HAL-024 (Coordinate Model), RFC-HAL-030 (Presentation Policy), RFC-HAL-084 (RenderGraph v2), RFC-PM-004 (Geometry Authoring Space)

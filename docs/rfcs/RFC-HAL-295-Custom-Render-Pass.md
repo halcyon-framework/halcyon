@@ -2,7 +2,7 @@
 
 ### *Offscreen Texture Model for GPU-Native Widget Rendering*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft
 **Version:** 2 — revised from shared-render-pass to offscreen texture model
 **Depends on:**

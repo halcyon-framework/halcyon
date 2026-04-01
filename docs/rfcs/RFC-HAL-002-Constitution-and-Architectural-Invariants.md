@@ -2,7 +2,7 @@
 
 ### *Foundational Rules for Stability, Safety, and Long-Term Evolution*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Foundational (Immutable except for explicit amendments)
 **Applies To:** Entire Halcyon ecosystem — engine, widgets, renderer, navigation, input, text pipeline, layout, extensions
 **Supersedes:** RFC-HAL-002 (Trading Requirements)

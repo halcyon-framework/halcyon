@@ -1,6 +1,6 @@
 # RFC-HAL-269: Toast Notification System
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Proposed
 **Depends on:**
 - RFC-HAL-002 (Constitution & Architectural Invariants)

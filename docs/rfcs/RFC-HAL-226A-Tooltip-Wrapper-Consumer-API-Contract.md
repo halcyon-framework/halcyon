@@ -2,7 +2,7 @@
 
 ### *Hover Delay, Trigger Binding, and Auto-Placement*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft Amendment to RFC-HAL-226
 **Amendment Type:** B (Extending) per RFC-HAL-002A
 **Depends on:**

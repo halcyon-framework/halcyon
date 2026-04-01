@@ -1,6 +1,6 @@
 # **RFC-HAL-040 — GPU Resource Lifetime Management**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Implemented
 **Scope:** Renderer, GPU memory, WGPU internals

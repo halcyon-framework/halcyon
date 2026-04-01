@@ -1,6 +1,6 @@
 # RFC-HAL-269A: Toast Stack Interaction Model
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Proposed
 **Amends:** RFC-HAL-269 (Toast Notification System)
 **Amendment Type:** B — Extending (adds new invariants, new state)

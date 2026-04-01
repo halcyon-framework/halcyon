@@ -2,7 +2,7 @@
 
 ### *Unified Visual Mode System for Track-Based Widgets*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Implemented
 **Depends on:**
 

@@ -1,6 +1,6 @@
 # RFC-HAL-033: Input Fusion Layer
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Draft
 **Depends on:**

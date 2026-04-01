@@ -2,7 +2,7 @@
 
 ### *Single, Multi, and Rubber-Band Selection for Canvas Items*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

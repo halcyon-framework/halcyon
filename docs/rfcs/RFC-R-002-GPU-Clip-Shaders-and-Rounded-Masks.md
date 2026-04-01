@@ -1,6 +1,6 @@
 # **RFC-R-002: GPU Clip Shader Implementation & Rounded Rect Masking**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Retired — Superseded by RFC-R-020 (GPU Scissoring & Stencilless Clip Regions)
 **Scope:** GPU-level implementation of clip masks

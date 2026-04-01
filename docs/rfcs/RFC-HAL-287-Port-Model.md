@@ -2,7 +2,7 @@
 
 ### *Typed Input/Output Ports on Nodes*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

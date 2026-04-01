@@ -1,6 +1,6 @@
 # **RFC-HAL-041 — Unified Timing / Animation Clock**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Draft
 **Scope:** Timing, Input, Animation, Frame Pacing

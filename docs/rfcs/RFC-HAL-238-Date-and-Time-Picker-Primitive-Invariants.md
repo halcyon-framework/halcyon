@@ -2,7 +2,7 @@
 
 ### *Full Rewrite — March 10, 2026*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Binding
 **Supersedes:** RFC-HAL-238 (Date and Time Picker Primitive Invariants — Draft)
 **Layer:** Widget Primitives / Value Controls

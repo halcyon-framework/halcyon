@@ -1,5 +1,5 @@
 **RFC-HAL-013: TextField — Full Specification (Cursor, Selection, IME, Scrolling, Validation)**
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** The *complete* design for Halcyon’s TextField — the most complex standard widget.

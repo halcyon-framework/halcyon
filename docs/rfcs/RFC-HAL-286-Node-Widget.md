@@ -2,7 +2,7 @@
 
 ### *The Rectangular Block Element in a Node Graph*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

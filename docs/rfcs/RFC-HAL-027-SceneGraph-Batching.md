@@ -1,6 +1,6 @@
 # **RFC-HAL-027: Scene Graph Batching & Draw-Call Minimization**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Partially Implemented
 **Scope:** Rendering / Scene Graph

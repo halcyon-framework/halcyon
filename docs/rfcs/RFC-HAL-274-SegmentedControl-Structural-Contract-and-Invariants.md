@@ -2,7 +2,7 @@
 
 ### *Mutually Exclusive Inline Option Set*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

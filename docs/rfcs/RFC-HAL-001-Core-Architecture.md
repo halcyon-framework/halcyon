@@ -2,7 +2,7 @@
 
 ### *Definitive Specification of the Halcyon UI Engine*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Foundational
 **Depends on:**
 

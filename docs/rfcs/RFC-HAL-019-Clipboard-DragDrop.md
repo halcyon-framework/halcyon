@@ -1,5 +1,5 @@
 **RFC-HAL-019: Halcyon — Clipboard, Drag & Drop, and OS Integration**
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** System clipboard, copy/paste, OS cursor control, drag & drop (internal + external), and integration with winit/OS.

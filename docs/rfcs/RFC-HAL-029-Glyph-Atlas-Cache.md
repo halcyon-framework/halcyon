@@ -1,6 +1,6 @@
 # **RFC-HAL-029: Glyph Atlas Cache**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Implemented
 **Scope:** Text Rendering, GPU Optimization

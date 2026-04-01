@@ -2,7 +2,7 @@
 
 ### *Unified Drop Shadow, Inner Shadow, and Focus Ring Rendering*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Design
 **Version:** 2.0
 **Supersedes:** RFC-R-013 (GPU Shadows & Soft Masking Pipeline), RFC-R-014 (GPU Drop Shadows & Ambient Soft Shadows)

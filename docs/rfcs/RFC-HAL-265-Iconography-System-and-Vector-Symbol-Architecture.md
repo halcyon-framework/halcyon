@@ -2,7 +2,7 @@
 
 ### *First-Class Icon Identity, Registry, and Widget Integration for Halcyon*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Proposed
 **Date:** 2026-02-26
 **Depends on:** RFC-HAL-002 (Constitution), RFC-HAL-264 (Vector Mesh Pipeline & Cache), RFC-HAL-005 (Scene Graph), RFC-HAL-027 (Batching), RFC-HAL-024 (Coordinate Model), RFC-HAL-096 (Color System), RFC-HAL-095 (Iconography Rules & Pixel Grid), RFC-HAL-263 (Image Pipeline), RFC-PM-004 (Geometry Authoring Space), RFC-HAL-158 (Layout Authority)

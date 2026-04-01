@@ -2,7 +2,7 @@
 
 ### *Frame-Driven Highlight Interpolation for Menu Item Rows*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Binding
 **Layer:** Overlay Rendering
 **Scope:** `MenuSurfaceOverlay` only

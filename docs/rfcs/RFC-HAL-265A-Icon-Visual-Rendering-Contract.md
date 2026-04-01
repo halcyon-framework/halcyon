@@ -2,7 +2,7 @@
 
 ### *Grid Discipline, Layer Semantics, and Cross-Size Rendering Guarantees*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Proposed
 **Date:** 2026-02-28
 **Depends on:** RFC-HAL-265 (Iconography System), RFC-HAL-095 (Iconography Rules & Pixel Grid), RFC-HAL-264 (Vector Mesh Pipeline), RFC-HAL-096 (Color System), RFC-HAL-104 (Pixel-Stable Text Metrics), RFC-HAL-092 (Unified Typography Rules)

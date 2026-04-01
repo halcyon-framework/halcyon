@@ -2,7 +2,7 @@
 
 ### *Space-Filling Display of Hierarchical Weighted Data*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

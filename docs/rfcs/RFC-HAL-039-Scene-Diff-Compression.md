@@ -1,6 +1,6 @@
 # RFC-HAL-039: Scene Diff Compression (GPU Partial Updates)
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Draft
 **Scope:** Renderer 2.0 (`src/renderer/*`)

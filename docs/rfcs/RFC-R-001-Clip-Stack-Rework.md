@@ -1,6 +1,6 @@
 # **RFC-R-001: Clip Stack Rework**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Implemented (Stages 1-4 Complete)
 **Scope:** Overhaul the clip stack in the renderer

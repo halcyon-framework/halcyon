@@ -1,6 +1,6 @@
 # **RFC-HAL-031: Reactive Signals Layer**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Draft
 **Scope:** State Model, Dirty Invalidation, Widget API

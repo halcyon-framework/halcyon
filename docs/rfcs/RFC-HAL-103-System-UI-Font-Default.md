@@ -3,7 +3,7 @@
 System-UI font discovery, loading, and default typography per platform
 
 **Status:** Design – Not Implemented
-**Author:** Daedalus
+**Author:** JC
 
 **Depends on:**
 

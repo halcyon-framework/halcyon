@@ -3,7 +3,7 @@
 Bidirectional Text, Ligatures, Clusters, Scripts, Emoji, OpenType Features
 
 Status: Implemented
-Author: Daedalus
+Author: JC
 
 Note: RFC-HAL-050 defines the high-level architecture and invariants of Halcyon's unified shaping model.
 Implementation details are defined in RFC-HAL-065 (rustybuzz integration).

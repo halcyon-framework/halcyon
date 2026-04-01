@@ -3,7 +3,7 @@
 RTF / HTML / Markdown Export, Styled Paste Import, Internal Rich-Span Encoding
 
 Status: Draft
-Author: Daedalus
+Author: JC
 Depends on:
 
 * **RFC-HAL-060** (RichTextField / Rich Editing Model)

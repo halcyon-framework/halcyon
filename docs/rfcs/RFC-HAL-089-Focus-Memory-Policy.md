@@ -2,7 +2,7 @@
 
 Status: Implemented  
 Depends on: RFC-HAL-038 Focus Model  
-Author: Daedalus  
+Author: JC  
 Version: 1
 
 ## 1. Purpose

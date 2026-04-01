@@ -2,7 +2,7 @@
 
 ### *Creating and Modifying Wire Connections Between Ports*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

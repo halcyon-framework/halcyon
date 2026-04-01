@@ -1,7 +1,7 @@
 # **RFC-HAL-046: Unified High-Frequency Scheduler (Charts, Animations, Low-Latency Systems)**
 
 **Status:** Implemented
-**Author:** JC / Daedalus
+**Author:** JC
 **Depends on:**
 
 * RFC-HAL-042 (Frame Loop & Engine Ticker)

@@ -1,6 +1,6 @@
 # **RFC-HAL-036 — High-Frequency Input Coalescing (Pointer & Scroll Events)**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Draft
 **Category:** Performance / Event System

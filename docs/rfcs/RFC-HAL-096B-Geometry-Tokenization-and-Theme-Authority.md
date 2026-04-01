@@ -1,7 +1,7 @@
 # RFC-HAL-096B — Geometry Tokenization, Literal Boundaries, and Theme Authority
 
 **Status:** Draft  
-**Author:** Daedalus  
+**Author:** JC  
 **Layer:** Core / Design System / Theme–Layout Boundary  
 **Supersedes:** None  
 **Depends on:**

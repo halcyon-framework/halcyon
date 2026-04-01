@@ -3,7 +3,7 @@
 Unified Inline Element Model for RichTextField & Document Engine
 
 Status: Draft
-Author: Daedalus
+Author: JC
 Depends on:
 
 * **RFC-HAL-060** (RichTextField)

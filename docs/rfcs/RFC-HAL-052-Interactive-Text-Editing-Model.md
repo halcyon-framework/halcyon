@@ -3,7 +3,7 @@
 Cursor, Selection, Graphemes, Clusters, Navigation, Editing Semantics
 
 Status: Implemented
-Author: Daedalus
+Author: JC
 Depends on:
 
 * RFC-HAL-007 – State Model

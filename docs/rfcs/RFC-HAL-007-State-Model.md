@@ -1,6 +1,6 @@
 # **RFC-HAL-007: Halcyon State Model, Data Wiring, and View-Model Discipline**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-16
 **Status:** Draft
 **Scope:** State architecture, data flow, mutation rules, view building rules, widget state persistence, wiring patterns.

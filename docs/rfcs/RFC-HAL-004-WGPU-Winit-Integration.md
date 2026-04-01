@@ -1,6 +1,6 @@
 # **RFC-HAL-004: Halcyon — WGPU & Winit Integration (Render Loop, Platform Layer, Frame Timing)**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-16
 **Status:** Draft
 **Scope:** Platform layer, GPU setup, main UI loop, frame pacing, winit event translation, surface/adapter/device creation, and the pipeline by which Halcyon takes a `Scene` and pushes it to the GPU.

@@ -3,7 +3,7 @@
 Copy, Cut, Paste, Selection Mapping, IME Safety, Multi-Line & Multi-Widget Support
 
 Status: Draft
-Author: Daedalus
+Author: JC
 Depends on:
 
 * **RFC-HAL-052** (Interactive Editing Model)

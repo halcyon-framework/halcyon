@@ -8,7 +8,7 @@ Scrollbars always align to ScrollArea.rect.
 
 ---
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** Widget identity, tree structure, composition patterns, lifecycle, and how all of this ties into layout, events, and scene building.

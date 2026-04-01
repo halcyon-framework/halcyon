@@ -2,7 +2,7 @@
 
 ### *Per-Side Borders, Focus Ring Integration, Border Radius Polish*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Design
 **Version:** 2.0
 **Supersedes:** RFC-R-015 (GPU Border Effects v2)

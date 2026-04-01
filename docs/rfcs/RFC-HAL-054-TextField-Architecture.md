@@ -3,7 +3,7 @@
 Unified Editable Text Widget, Layout/Render Integration, Editing Pipeline, IME + Cursor + Selection
 
 Status: Draft
-Author: Daedalus
+Author: JC
 Depends on:
 
 * **RFC-HAL-048** (Paragraph & Text Layout Engine)

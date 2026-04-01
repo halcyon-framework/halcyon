@@ -1,5 +1,5 @@
 **RFC-HAL-023: Halcyon — Accessibility & Localization Layer (Optional but Future-Proof)**
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** Accessibility tree, keyboard-only operability, localization hooks, text measurement for multi-locale UI, optional but structured.

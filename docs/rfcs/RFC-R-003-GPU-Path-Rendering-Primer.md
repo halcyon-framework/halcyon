@@ -1,6 +1,6 @@
 # **RFC-R-003: GPU Path Rendering Primer**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Stage 1 Implemented
 **Scope:** Conceptual boundaries for future vector primitives

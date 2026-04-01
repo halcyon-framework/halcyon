@@ -1,7 +1,7 @@
 # RFC-HAL-042: Frame Loop & Engine Ticker
 
 Status: Implemented
-Author: JC / Daedalus
+Author: JC / JC
 Depends on: RFC-HAL-032 (Hit-Test Acceleration), RFC-HAL-033 (Input Fusion Layer), RFC-HAL-036 (Input Coalescing)
 Planned follow-ups: RFC-HAL-043/044/045/046
 

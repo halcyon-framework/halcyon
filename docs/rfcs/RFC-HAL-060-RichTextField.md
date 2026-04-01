@@ -3,7 +3,7 @@
 Bold/Italic/Color Spans, Mixed Fonts, Embedded Emojis, Hyperlinks, Unified Editing Model
 
 Status: Draft
-Author: Daedalus
+Author: JC
 Depends on:
 
 * **RFC-HAL-048** (Paragraph Engine)

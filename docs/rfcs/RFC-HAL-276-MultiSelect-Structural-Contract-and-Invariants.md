@@ -2,7 +2,7 @@
 
 ### *Unified Specification: Selection, Filtering, Ghost Completion, Custom Tags, Polish*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Implemented
 **Version:** 3 — updates v2 to reflect implemented polish features
 **Depends on:**

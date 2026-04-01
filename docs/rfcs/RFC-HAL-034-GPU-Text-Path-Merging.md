@@ -1,6 +1,6 @@
 # RFC-HAL-034: GPU Text Path Merging
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-24
 **Status:** Design – Not Implemented
 **Depends on:**

@@ -1,6 +1,6 @@
 **RFC-HAL-003: Halcyon — Module & File Layout + Core Skeleton**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-16 (Updated: 2026-01-21)
 **Status:** Implemented
 **Scope:** Repo layout, core modules, and crate structure for Halcyon.

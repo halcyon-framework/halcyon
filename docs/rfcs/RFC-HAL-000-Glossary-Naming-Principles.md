@@ -1,6 +1,6 @@
 # **RFC-HAL-000: Halcyon — Glossary, Naming Conventions & Design Principles**
 
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** Establish unified terminology, naming conventions, and core design principles for the entire Halcyon codebase.

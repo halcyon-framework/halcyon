@@ -1,5 +1,5 @@
 **RFC-HAL-014: Halcyon — Advanced Input Model (Trading-Critical Gestures & High-Precision Interaction Layer)**
-**Author:** Daedalus
+**Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** Defines advanced input semantics required for trading-grade components: charts, DOM/ladder, blotters, selection tools, price-level interactions, rubber-band tools, and extremely high-frequency pointer events.

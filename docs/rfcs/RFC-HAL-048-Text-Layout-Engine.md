@@ -1,7 +1,7 @@
 # RFC-HAL-048: Paragraph & Text Layout Engine
 
 Status: Implemented
-Author: Daedalus
+Author: JC
 
 Depends on:
 

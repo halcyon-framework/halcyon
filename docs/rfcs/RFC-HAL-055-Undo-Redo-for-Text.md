@@ -3,7 +3,7 @@
 Transactional Editing, History Compression, Cursor/Selection Snapshotting, Integration With TextField & IME
 
 Status: Draft
-Author: Daedalus
+Author: JC
 Depends on:
 
 * **RFC-HAL-052** (Interactive Text Editing Model)

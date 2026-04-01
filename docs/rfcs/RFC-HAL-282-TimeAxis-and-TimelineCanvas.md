@@ -2,7 +2,7 @@
 
 ### *Non-Opinionated Foundation for Gantt Charts, Schedulers, and Time-Series Displays*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 

@@ -1,7 +1,7 @@
 # **RFC-HAL-104: Pixel-Stable Text Metrics & Glyph Quad Normalization**
 
 **Status:** Draft
-**Author:** Daedalus
+**Author:** JC
 **Depends on:**
 
 * RFC-HAL-006 — Text & Font System

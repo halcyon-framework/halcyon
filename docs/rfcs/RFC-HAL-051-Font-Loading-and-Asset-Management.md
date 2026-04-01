@@ -3,7 +3,7 @@
 **Unified Cross-Backend Font Pipeline**
 
 **Status:** Implemented
-**Author:** Daedalus
+**Author:** JC
 **Depends on:**
 
 * **RFC-HAL-006** (Text & Font System)
