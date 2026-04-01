@@ -73,6 +73,7 @@ fn generate_candles(count: usize, base_price: f64, seed_offset: usize) -> Vec<Re
             body_top,
             body_bottom,
             is_up: close >= open,
+            volume: 0.0,
         });
 
         price = close;

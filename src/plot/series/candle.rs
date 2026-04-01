@@ -29,6 +29,8 @@ pub struct RenderCandle {
     pub body_bottom: f64,
     /// True if bullish (close >= open). Drives color selection.
     pub is_up: bool,
+    /// Volume (optional — 0.0 if unavailable).
+    pub volume: f64,
 }
 
 #[repr(C)]

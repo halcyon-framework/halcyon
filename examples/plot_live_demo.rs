@@ -95,6 +95,7 @@ impl LiveState {
                 body_top,
                 body_bottom,
                 is_up: close >= open,
+                volume: 0.0,
             });
 
             price = close;
@@ -246,6 +247,7 @@ fn spawn_ticker(
                         body_top: open,
                         body_bottom: open,
                         is_up: true,
+                        volume: 0.0,
                     };
                     state.candles.push(new_candle.clone());
                     if tx
