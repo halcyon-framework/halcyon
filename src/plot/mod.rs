@@ -34,7 +34,9 @@ pub use series::line::{LinePoint, LineSeries, LineStyle};
 pub use transform::Transform;
 pub use view_state::ViewState;
 
-pub use price_level::{PriceLevel, PriceLevelEvent, PriceLevelLine, TagLine, TagSide};
+pub use price_level::{
+    PlotTag, PriceLevel, PriceLevelEvent, PriceLevelLine, TagAnchor, TagLine, TagSide,
+};
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -268,6 +270,10 @@ pub enum DataUpdate {
     RemovePriceLevel(u64),
     /// Update a price level's Y coordinate.
     UpdatePriceLevelY { id: u64, y: f64 },
+    /// Add or replace a freestanding tag.
+    AddTag(PlotTag),
+    /// Remove a tag by ID.
+    RemoveTag(u64),
 }
 
 /// Active drag state for a price level.
@@ -397,6 +403,8 @@ pub struct Plot {
     level_drag: Option<LevelDragState>,
     /// Snap function for price level drag (quantize to tick size).
     level_snap_fn: Option<Box<dyn Fn(f64) -> f64 + Send + Sync>>,
+    /// RFC-HAL-299 §9: Freestanding tags at world coordinates.
+    tags: Vec<PlotTag>,
 }
 
 impl Plot {
@@ -452,6 +460,7 @@ impl Plot {
             hovered_level: None,
             level_drag: None,
             level_snap_fn: None,
+            tags: Vec::new(),
         }
     }
 
@@ -694,6 +703,42 @@ impl Plot {
         self
     }
 
+    /// Add a freestanding tag at world coordinates.
+    pub fn add_tag(&mut self, tag: PlotTag) {
+        if let Some(existing) = self.tags.iter_mut().find(|t| t.id == tag.id) {
+            *existing = tag;
+        } else {
+            self.tags.push(tag);
+        }
+        self.render_generation += 1;
+    }
+
+    /// Remove a tag by ID.
+    pub fn remove_tag(&mut self, id: u64) {
+        self.tags.retain(|t| t.id != id);
+        self.render_generation += 1;
+    }
+
+    /// Update a tag.
+    pub fn update_tag(&mut self, id: u64, f: impl FnOnce(&mut PlotTag)) {
+        if let Some(tag) = self.tags.iter_mut().find(|t| t.id == id) {
+            f(tag);
+            self.render_generation += 1;
+        }
+    }
+
+    /// Remove all tags.
+    pub fn clear_tags(&mut self) {
+        self.tags.clear();
+        self.render_generation += 1;
+    }
+
+    /// Builder: add a tag.
+    pub fn with_tag(mut self, tag: PlotTag) -> Self {
+        self.tags.push(tag);
+        self
+    }
+
     /// Push new data to a series. Updates both the main-thread hit
     /// proxy and the worker's Series data.
     pub fn update_series_data(&mut self, series_index: usize, data: series::SeriesData) {
@@ -874,6 +919,12 @@ impl Plot {
             }
             DataUpdate::UpdatePriceLevelY { id, y } => {
                 self.update_price_level(id, |l| l.y = y);
+            }
+            DataUpdate::AddTag(tag) => {
+                self.add_tag(tag);
+            }
+            DataUpdate::RemoveTag(id) => {
+                self.remove_tag(id);
             }
         }
         self.render_generation += 1;
@@ -1177,6 +1228,40 @@ impl Plot {
                 level.color[3] * 0.8,
             ];
             push_rect(&mut vertices, tag_x, tag_y, tag_x2, tag_y + tag_h, bg_color);
+        }
+
+        // PlotTag backgrounds (freestanding world-coordinate labels)
+        for tag_item in &self.tags {
+            if tag_item.tag.is_empty() {
+                continue;
+            }
+            if tag_item.x < self.view_state.x_min
+                || tag_item.x > self.view_state.x_max
+                || tag_item.y < self.view_state.y_min
+                || tag_item.y > self.view_state.y_max
+            {
+                continue;
+            }
+
+            let anchor_x = transform.x_to_px(tag_item.x);
+            let anchor_y = transform.y_to_px(tag_item.y);
+            let t_h = tag_item.tag.len() as f32 * line_height + padding_y * 2.0;
+            let t_w = tag_w;
+
+            let (tx, ty) = match tag_item.anchor {
+                TagAnchor::Above => (anchor_x - t_w / 2.0, anchor_y - t_h - 4.0),
+                TagAnchor::Below => (anchor_x - t_w / 2.0, anchor_y + 4.0),
+                TagAnchor::Right => (anchor_x + 4.0, anchor_y - t_h / 2.0),
+                TagAnchor::Left => (anchor_x - t_w - 4.0, anchor_y - t_h / 2.0),
+            };
+
+            let bg_color = [
+                tag_item.color[0],
+                tag_item.color[1],
+                tag_item.color[2],
+                tag_item.color[3] * 0.8,
+            ];
+            push_rect(&mut vertices, tx, ty, tx + t_w, ty + t_h, bg_color);
         }
 
         vertices
@@ -1517,6 +1602,48 @@ impl Plot {
                 cx.text_engine.draw(&run, tag_x, text_y, color, cx.scene);
             }
         }
+
+        // PlotTag text (freestanding labels)
+        for tag_item in &self.tags {
+            if tag_item.tag.is_empty() {
+                continue;
+            }
+            if tag_item.x < vs.x_min
+                || tag_item.x > vs.x_max
+                || tag_item.y < vs.y_min
+                || tag_item.y > vs.y_max
+            {
+                continue;
+            }
+
+            let anchor_x_px = transform.x_to_px(tag_item.x);
+            let anchor_y_px = transform.y_to_px(tag_item.y);
+            let t_h = tag_item.tag.len() as f32 * line_height + padding_y * 2.0;
+
+            let (tx, ty) = match tag_item.anchor {
+                TagAnchor::Above => (anchor_x_px - tag_w / 2.0, anchor_y_px - t_h - 4.0),
+                TagAnchor::Below => (anchor_x_px - tag_w / 2.0, anchor_y_px + 4.0),
+                TagAnchor::Right => (anchor_x_px + 4.0, anchor_y_px - t_h / 2.0),
+                TagAnchor::Left => (anchor_x_px - tag_w - 4.0, anchor_y_px - t_h / 2.0),
+            };
+
+            let text_x = rect.x + tx + padding_x;
+            let text_y_start = rect.y + ty + padding_y;
+
+            for (i, line) in tag_item.tag.iter().enumerate() {
+                let text_y = text_y_start + i as f32 * line_height;
+                let color = if line.dimmed {
+                    let c = line.color.unwrap_or(tag_item.color);
+                    crate::core::paint::Color::from_linear(c[0], c[1], c[2], c[3] * 0.6)
+                } else {
+                    let c = line.color.unwrap_or([1.0, 1.0, 1.0, 1.0]);
+                    crate::core::paint::Color::from_linear(c[0], c[1], c[2], c[3])
+                };
+
+                let run = cx.text_engine.shape(&line.text, font_size);
+                cx.text_engine.draw(&run, text_x, text_y, color, cx.scene);
+            }
+        }
     }
 }
 
@@ -1625,7 +1752,10 @@ impl Widget for Plot {
             self.paint_axis_labels(cx, rect);
         }
 
-        if !self.price_levels.is_empty() && rect.width > 0.0 && rect.height > 0.0 {
+        if (!self.price_levels.is_empty() || !self.tags.is_empty())
+            && rect.width > 0.0
+            && rect.height > 0.0
+        {
             self.paint_level_tags(cx, rect);
         }
     }

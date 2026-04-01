@@ -10,7 +10,8 @@ use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::plot::{
     BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries,
-    LineStyle, Plot, PlotRenderPool, PriceLevel, PriceLevelLine, RenderCandle, TagLine, ViewState,
+    LineStyle, Plot, PlotRenderPool, PlotTag, PriceLevel, PriceLevelLine, RenderCandle, TagAnchor,
+    TagLine, ViewState,
 };
 use halcyon::prelude::*;
 use std::sync::Arc;
@@ -496,6 +497,22 @@ impl Screen for LiveScreen {
             .with_price_level_snap(|y: f64| {
                 let tick = 0.25;
                 (y / tick).round() * tick
+            })
+            .with_tag(PlotTag {
+                id: 100,
+                x: 5400.0,
+                y: 100.5,
+                tag: vec![TagLine::new("Entry"), TagLine::new("100.50").dimmed()],
+                color: [0.3, 0.8, 0.4, 0.9],
+                anchor: TagAnchor::Above,
+            })
+            .with_tag(PlotTag {
+                id: 101,
+                x: 9000.0,
+                y: 99.0,
+                tag: vec![TagLine::new("Signal: RSI Div")],
+                color: [1.0, 0.8, 0.2, 0.9],
+                anchor: TagAnchor::Below,
             })
             .with_data_channel();
 

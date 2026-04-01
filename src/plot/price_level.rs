@@ -91,3 +91,42 @@ pub enum PriceLevelEvent {
     HoverEnter { id: u64 },
     HoverLeave { id: u64 },
 }
+
+/// Where the tag sits relative to its anchor point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagAnchor {
+    Above,
+    Below,
+    Right,
+    Left,
+}
+
+impl Default for TagAnchor {
+    fn default() -> Self {
+        Self::Above
+    }
+}
+
+/// Freestanding label at world coordinates.
+#[derive(Debug, Clone)]
+pub struct PlotTag {
+    pub id: u64,
+    pub x: f64,
+    pub y: f64,
+    pub tag: Vec<TagLine>,
+    pub color: [f32; 4],
+    pub anchor: TagAnchor,
+}
+
+impl Default for PlotTag {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            x: 0.0,
+            y: 0.0,
+            tag: Vec::new(),
+            color: [0.5, 0.5, 0.5, 0.8],
+            anchor: TagAnchor::Above,
+        }
+    }
+}
