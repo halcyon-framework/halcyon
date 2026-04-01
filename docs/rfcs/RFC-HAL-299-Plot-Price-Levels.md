@@ -3,7 +3,7 @@
 ### *Persistent Horizontal Markers, Draggable Order Lines, and Custom Tags for Plot Widgets*
 
 **Author:** JC
-**Status:** Draft
+**Status:** Implemented
 **Depends on:**
 
 * RFC-HAL-002 (Constitution & Architectural Invariants)
@@ -196,25 +196,24 @@ impl TagLine {
 - Dashed/dotted patterns rendered as GPU line segments with gaps
 
 **Tag:**
-- Small rounded rectangle (4px corner radius)
-- Background: `PriceLevel.color` at 80% opacity
-- Anchored to the specified side of the viewport
-- Margin: 4px from viewport edge
-- Padding: 6px horizontal, 3px vertical
+- Text only — no background rectangle behind price level tags
+  (PlotTag freestanding labels retain their background)
+- Tag text follows cursor X position horizontally when the
+  cursor is anywhere on the chart viewport
+- When cursor leaves the chart, tag falls back to the configured
+  TagSide anchor (Right or Left edge)
 - Text lines stack vertically with 2px line spacing
-- Font: same as axis labels (glyph atlas rendering)
-- Font size: 10px (slightly smaller than default axis labels)
+- Font: same pipeline as axis labels (text engine shape + draw)
+- Font size: 10px
 - Dimmed lines render at 60% opacity
 
 **Hover state (draggable levels only):**
-- Line brightens (alpha → 1.0)
-- Tag gets a 1px white border
-- Cursor changes to vertical resize (GrabV / RowResize)
+- Line thickens from 1px to 3px (normal DPI) or 2px to 4px (2× DPI)
+- Line alpha increases to 1.0 (full opacity)
 
 **Drag state:**
 - Line and tag follow cursor Y position
-- Ghost line at original Y position: dashed, 50% opacity
-- Tag text updates to show the proposed new price
+- Ghost line at original Y position: dashed, 30% opacity
 
 ---
 
@@ -243,6 +242,15 @@ impl Plot {
 
     /// Get pending price level events (drains queue).
     pub fn take_price_level_events(&mut self) -> Vec<PriceLevelEvent>;
+
+    /// Builder: add a price level during construction.
+    pub fn with_price_level(self, level: PriceLevel) -> Self;
+
+    /// Builder: set snap-to-tick function.
+    pub fn with_price_level_snap(
+        self,
+        f: impl Fn(f64) -> f64 + Send + Sync + 'static,
+    ) -> Self;
 }
 ```
 
@@ -298,30 +306,16 @@ pub enum PriceLevelEvent {
 
 ## 6.1 Drag Confirmation Protocol
 
-After a `PriceLevelEvent::Moved` event, the level is in a
-**pending** visual state — it shows at the new Y position but
-with a subtle "pending" indicator (pulsing opacity or dashed
-border). The consumer has two options:
+After a `PriceLevelEvent::Moved` event, the level remains at the
+new Y position. There is no automatic pending indicator or
+snap-back timer. The consumer owns the decision entirely:
 
-```rust
-// Accept: update the level to the new price
-plot.update_price_level(order_id, |level| {
-    level.y = new_price;
-    level.tag = vec![
-        TagLine::new(format!("BUY {:.2}", new_price)),
-        TagLine::new("Confirmed").dimmed(),
-    ];
-});
+- Accept: leave the level at the new Y (it's already there)
+- Reject: call `update_price_level(id, |l| l.y = original_price)`
 
-// Reject: snap back to original price
-plot.update_price_level(order_id, |level| {
-    level.y = original_price;
-});
-```
-
-If neither is called within a reasonable time, the level stays at
-the new position. There is no automatic snap-back — the consumer
-owns the decision entirely.
+The simplicity is deliberate — Plot does not know whether the
+consumer needs backend confirmation, a dialog, or immediate
+acceptance.
 
 ---
 
@@ -339,8 +333,8 @@ or default pan/zoom.
 
 ## 7.2 Drag Mechanics
 
-- **Down** on hit zone: begin drag. Record original Y. Suppress
-  pan/zoom.
+- **Down** on hit zone: begin drag. Record original Y. Line
+  thickens to 3px with full alpha. Suppress pan/zoom.
 - **Move** during drag: line and tag follow cursor Y. Ghost at
   original position. Tag text updates to show proposed price.
 - **Up**: emit `PriceLevelEvent::Moved { id, old_y, new_y }`.
@@ -503,6 +497,9 @@ impl Plot {
 
     /// Remove all tags.
     pub fn clear_tags(&mut self);
+
+    /// Builder: add a tag during construction.
+    pub fn with_tag(self, tag: PlotTag) -> Self;
 }
 ```
 
@@ -569,17 +566,20 @@ fn build_level_line_vertices(
 
 ## 10.3 Tag Rendering
 
-Tags are rendered as:
-1. Rounded rectangle background (4 corner quads + fill)
-2. Text lines via the glyph atlas
+Tag rendering is split across two pipelines:
 
-Tag dimensions are computed from text content:
-- Width = max line width + 2 × horizontal padding
-- Height = (line count × line height) + 2 × vertical padding
+**Tag backgrounds** (GPU overlay pass — inside offscreen texture):
+- PlotTag backgrounds rendered as colored rectangles in
+  `build_level_vertices`, included in `RenderParams.level_vertices`
+- Price level tags have NO background (removed for cleanliness)
 
-Text rendering uses the same glyph atlas and text pipeline as
-axis labels (`paint_axis_labels`). The tag text is submitted as
-GPU quads with atlas UVs.
+**Tag text** (main-thread paint — above texture):
+- All tag text (both PriceLevel and PlotTag) rendered via
+  `paint_level_tags()` using `cx.text_engine.shape()` +
+  `cx.text_engine.draw()`
+- This is the same text pipeline as axis labels
+- Text is positioned relative to the Plot's layout rect
+- Text appears above the offscreen texture in the scene graph
 
 ## 10.4 Threading Considerations
 
@@ -593,18 +593,16 @@ Add to RenderParams:
 pub struct RenderParams {
     // ... existing fields ...
 
-    /// Pre-computed price level line vertices.
-    pub level_vertices: Vec<Vertex>,
-
-    /// Pre-computed tag background + text vertices.
-    pub tag_vertices: Vec<Vertex>,
-    pub tag_text_quads: Vec<TextQuad>,
+    /// Pre-computed price level line + PlotTag background vertices.
+    /// Computed on main thread in build_level_vertices().
+    pub level_vertices: Vec<OverlayVertex>,
 }
 ```
 
-The main thread computes all level geometry (lines, tag backgrounds,
-text quads) during `do_render()` and passes them as vertex data.
-The worker renders them in the overlay pass.
+The main thread computes level lines and PlotTag backgrounds in
+`build_level_vertices()` during `do_render()` and passes them as
+vertex data. Tag text is rendered separately on the main thread
+via `paint_level_tags()` — it is NOT passed through RenderParams.
 
 ---
 
@@ -615,10 +613,12 @@ Since levels are stored directly on Plot (not inside the renderer),
 no HitProxy mirror is needed — the main thread accesses them
 directly.
 
-Hit-test order in `handle_event`:
-1. Price levels (draggable first, then non-draggable for click)
-2. Series (via hit_entries)
-3. Default handler (pan/zoom/select)
+Hit testing prioritizes draggable levels over non-draggable:
+
+1. Draggable price levels (first pass — interactable)
+2. Non-draggable price levels (second pass — click events only)
+3. Series (via hit_entries)
+4. Default handler (pan/zoom/select)
 
 ```rust
 fn hit_test_price_levels(
