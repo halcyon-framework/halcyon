@@ -1451,7 +1451,6 @@ pub fn build_scene(
     active_drag: Option<&crate::core::drag_drop::DragSession>,
     tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
     tooltip_render: Option<&TooltipRenderState>,
-    spotlight: &crate::core::spotlight::SpotlightManager,
 ) -> SceneGraph {
     // =========================================================================
     // RFC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
@@ -1636,7 +1635,6 @@ pub fn build_scene(
             active_drag,
             tooltip_triggers,
             tooltip_render,
-            spotlight,
         )
     };
 
@@ -1694,7 +1692,6 @@ pub fn run_single_frame(
     let scene = {
         let text_engine = renderer.text_engine_mut();
         let mut tooltip_triggers = Vec::new();
-        let no_spotlight = crate::core::spotlight::SpotlightManager::new();
         build_scene(
             widget_tree,
             root,
@@ -1711,8 +1708,7 @@ pub fn run_single_frame(
             None, // No signals in single-frame render
             None, // No active drag in single-frame render
             &mut tooltip_triggers,
-            None,          // No tooltip in single-frame render
-            &no_spotlight, // No spotlight in single-frame render
+            None, // No tooltip in single-frame render
         )
     };
 
@@ -2153,7 +2149,6 @@ pub fn paint_tree(
     active_drag: Option<&crate::core::drag_drop::DragSession>,
     tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
     tooltip_render: Option<&TooltipRenderState>,
-    spotlight: &crate::core::spotlight::SpotlightManager,
 ) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
     let mut scene_builder = SceneBuilder::with_scale_factor(scale_factor);
 
@@ -2206,60 +2201,6 @@ pub fn paint_tree(
                 tooltip.anchor,
                 &tooltip.content,
             );
-        }
-
-        // RFC-HAL-298: Spotlight overlay (scrim + repaint spotlighted widgets)
-        if spotlight.is_active() {
-            use crate::core::paint::{LAYER_SPOTLIGHT_CONTENT, LAYER_SPOTLIGHT_SCRIM};
-
-            // Compute viewport from root node's cached size
-            let viewport = cx
-                .tree
-                .get_cached_size(root)
-                .map(|s| RectF::new(0.0, 0.0, s.width, s.height))
-                .unwrap_or(RectF::zero());
-
-            // Paint semi-transparent scrim over everything
-            cx.scene.push_rect(
-                viewport,
-                crate::core::paint::Color::from_linear(0.0, 0.0, 0.0, 0.5),
-                LAYER_SPOTLIGHT_SCRIM,
-                None,
-            );
-
-            // Repaint each spotlighted widget at its computed spotlight rect
-            let rects = spotlight.compute_rects(viewport);
-            for (widget_id, spotlight_rect) in &rects {
-                if let Some(node_id) = cx.tree.find_node_by_widget_id(*widget_id) {
-                    if let Some(node) = cx.tree.node(node_id) {
-                        // Background behind spotlight content
-                        cx.scene.push_rect(
-                            *spotlight_rect,
-                            theme.colors.surfaces.base0,
-                            LAYER_SPOTLIGHT_CONTENT,
-                            None,
-                        );
-
-                        // If widget has an offscreen texture, push it directly
-                        // at the spotlight z-layer (avoids widget's hardcoded z)
-                        if let Some(tex_id) = node.widget.offscreen_texture_id() {
-                            cx.scene.push_image(
-                                *spotlight_rect,
-                                tex_id,
-                                RectF::new(0.0, 0.0, 1.0, 1.0),
-                                crate::core::paint::Color::WHITE,
-                                LAYER_SPOTLIGHT_CONTENT + 1,
-                                None,
-                            );
-                        } else {
-                            // Fallback: call paint() (will render behind scrim
-                            // for non-texture widgets — acceptable for now)
-                            let children: Vec<NodeId> = cx.tree.children(node_id);
-                            node.widget.paint(&mut cx, *spotlight_rect, &children);
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -2586,7 +2527,6 @@ fn dispatch_engine_action(
     widget_tree: &mut WidgetTree,
     active_root: NodeId,
     domain_state: &mut crate::core::event::InteractionDomainState,
-    spotlight: &mut crate::core::spotlight::SpotlightManager,
 ) -> bool {
     use crate::core::event::KeyboardAuthorityMode;
     use crate::runtime::binding_registry::InputPattern;
@@ -2622,11 +2562,6 @@ fn dispatch_engine_action(
                 }
             }
             KeyboardAuthorityMode::Navigation => {
-                // RFC-HAL-298: Escape exits spotlight before normal scope exit
-                if *key_code == crate::core::event::KeyCode::Escape && spotlight.is_active() {
-                    spotlight.exit();
-                    return true;
-                }
                 let pattern = InputPattern::from_key_modifiers(*key_code, *modifiers);
                 let action_id = binding_registry.lookup(&pattern);
                 match action_id {
@@ -2665,16 +2600,6 @@ fn dispatch_engine_action(
                             Some(active_root),
                             domain_state,
                         ),
-                        // RFC-HAL-298: Spotlight toggle
-                        Some(id) if id == crate::runtime::actions::ActionId::SPOTLIGHT_TOGGLE => {
-                            handle_spotlight_toggle(
-                                widget_tree,
-                                domain_state,
-                                spotlight,
-                                modifiers.shift,
-                            );
-                            true
-                        }
                         _ => false,
                     }
                 }
@@ -2683,28 +2608,6 @@ fn dispatch_engine_action(
     }
 
     false
-}
-
-/// RFC-HAL-298: Toggle or add a widget to spotlight based on current focus.
-fn handle_spotlight_toggle(
-    widget_tree: &WidgetTree,
-    domain_state: &crate::core::event::InteractionDomainState,
-    spotlight: &mut crate::core::spotlight::SpotlightManager,
-    shift: bool,
-) {
-    if let Some(focused_id) = domain_state.focus_manager.focused() {
-        if let Some(node_id) = widget_tree.find_node_by_widget_id(focused_id) {
-            if let Some(node) = widget_tree.node(node_id) {
-                if node.widget.supports_spotlight() {
-                    if shift {
-                        spotlight.add(focused_id);
-                    } else {
-                        spotlight.toggle(focused_id);
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// RFC-HAL-044/045: Run the UI thread loop (called from within the UI thread).
@@ -2784,9 +2687,6 @@ pub fn run_ui_loop<F>(
             reshow_window_ms: theme.tooltip.reshow_window_ms,
         });
     let mut last_pointer_pos = crate::core::math::Point::zero();
-
-    // RFC-HAL-298: Widget spotlight manager
-    let mut spotlight = crate::core::spotlight::SpotlightManager::new();
 
     loop {
         // 1. Drain all available RawInputEvents, handle resize
@@ -2994,7 +2894,6 @@ pub fn run_ui_loop<F>(
                 &mut widget_tree,
                 active_root,
                 domain_state,
-                &mut spotlight,
             ) {
                 continue;
             }
@@ -3188,7 +3087,6 @@ pub fn run_ui_loop<F>(
             active_drag,
             &mut tooltip_triggers,
             tooltip_render.as_ref(),
-            &spotlight,
         );
 
         // RFC-HAL-226A: Update tooltip manager from this frame's triggers (for NEXT frame).
@@ -5137,9 +5035,6 @@ impl App {
         // This eliminates the 100-200+ resize events/second on Linux during resize
         let mut pending_resize: Option<winit::dpi::PhysicalSize<u32>> = None;
 
-        // RFC-HAL-298: Widget spotlight manager
-        let mut spotlight = crate::core::spotlight::SpotlightManager::new();
-
         // Linux resize burst pacing: cap frame rate to 60Hz during active resize
         // to prevent compositor starvation that causes jank
         #[cfg(target_os = "linux")]
@@ -5568,7 +5463,6 @@ impl App {
                                         &mut widget_tree,
                                         active_root,
                                         domain_state,
-                                        &mut spotlight,
                                     ) {
                                         continue;
                                     }
@@ -5808,7 +5702,6 @@ impl App {
                                     active_drag,
                                     &mut tooltip_triggers,
                                     tooltip_render.as_ref(),
-                                    &spotlight,
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
 

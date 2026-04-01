@@ -39,7 +39,6 @@ pub mod scroll_state;
 pub mod series;
 pub mod signal_bus;
 pub mod sliding_window;
-pub mod spotlight;
 pub mod style;
 pub mod svg_import;
 pub mod svg_path;

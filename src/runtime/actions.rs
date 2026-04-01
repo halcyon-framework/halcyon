@@ -47,10 +47,6 @@ impl ActionId {
     // -- Activation (RFC-HAL-176 §5.4) --
     pub const ACTIVATE: Self = Self(130);
 
-    // -- Widget Spotlight (RFC-HAL-298) --
-    // Navigation-mode only. Does not fire in capture mode.
-    pub const SPOTLIGHT_TOGGLE: Self = Self(300);
-
     // -- Plot actions (RFC-HAL-297) --
     // Range 2000-2099 reserved for Plot/Chart tools.
     // 2000-2009: Tool activation

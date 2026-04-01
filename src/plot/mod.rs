@@ -1897,16 +1897,4 @@ impl Widget for Plot {
         self.in_capture = false;
         self.space_held = false;
     }
-
-    fn supports_spotlight(&self) -> bool {
-        true
-    }
-
-    fn offscreen_texture_id(&self) -> Option<u64> {
-        if self.renderer.is_some() {
-            Some(self.texture_id)
-        } else {
-            None
-        }
-    }
 }

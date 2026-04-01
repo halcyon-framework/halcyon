@@ -267,27 +267,4 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         priority: BindingPriority::Normal,
         tag: Some("navigation"),
     });
-
-    // ========================================================================
-    // RFC-HAL-298: Widget Spotlight
-    // ========================================================================
-
-    registry.add(Action {
-        id: ActionId::SPOTLIGHT_TOGGLE,
-        name: "Toggle Spotlight",
-        description: "Expand focused widget for detailed inspection",
-        category: "View",
-        shortcut: None, // Handled via binding below (TextInput 'f')
-        scope: ActionScope::Widget,
-        handler: noop,
-    });
-
-    // f key: toggle spotlight — Navigation mode only
-    registry.binding_registry.add(Binding {
-        pattern: InputPattern::key_only(KeyCode::Character('f')),
-        action_id: ActionId::SPOTLIGHT_TOGGLE,
-        layer: BindingLayer::System,
-        priority: BindingPriority::Normal,
-        tag: Some("navigation"),
-    });
 }
