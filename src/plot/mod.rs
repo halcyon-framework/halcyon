@@ -1327,53 +1327,40 @@ impl Plot {
 
         // PlotRegion backgrounds (behind all other overlay content)
         for region in &self.regions {
-            let rx_min = region
-                .x_min
-                .map(|x| transform.x_to_px(x))
-                .unwrap_or(0.0)
-                .max(0.0);
+            let rx_min = region.x_min.map(|x| transform.x_to_px(x)).unwrap_or(0.0);
             let rx_max = region
                 .x_max
                 .map(|x| transform.x_to_px(x))
-                .unwrap_or(viewport_w)
-                .min(viewport_w);
-            let ry_min = region
-                .y_min
-                .map(|y| transform.y_to_px(y))
-                .unwrap_or(0.0)
-                .max(0.0);
+                .unwrap_or(viewport_w);
+            let ry_min = region.y_min.map(|y| transform.y_to_px(y)).unwrap_or(0.0);
             let ry_max = region
                 .y_max
                 .map(|y| transform.y_to_px(y))
-                .unwrap_or(viewport_h)
-                .min(viewport_h);
+                .unwrap_or(viewport_h);
 
-            if rx_min >= viewport_w || rx_max <= 0.0 || ry_min >= viewport_h || ry_max <= 0.0 {
-                continue;
-            }
-
-            // y_to_px inverts: higher price → lower pixel Y
+            // Skip only if entirely off-screen (GPU clips partial overlap)
+            let (left, right) = if rx_min < rx_max {
+                (rx_min, rx_max)
+            } else {
+                (rx_max, rx_min)
+            };
             let (top, bottom) = if ry_min < ry_max {
                 (ry_min, ry_max)
             } else {
                 (ry_max, ry_min)
             };
+            if right <= 0.0 || left >= viewport_w || bottom <= 0.0 || top >= viewport_h {
+                continue;
+            }
 
-            push_rect(
-                &mut vertices,
-                rx_min,
-                top,
-                rx_max,
-                bottom,
-                region.fill_color,
-            );
+            push_rect(&mut vertices, left, top, right, bottom, region.fill_color);
 
             if let Some(bc) = region.border_color {
                 let t = if scale_factor > 1.5 { 2.0 } else { 1.0 };
-                push_rect(&mut vertices, rx_min, top, rx_max, top + t, bc);
-                push_rect(&mut vertices, rx_min, bottom - t, rx_max, bottom, bc);
-                push_rect(&mut vertices, rx_min, top, rx_min + t, bottom, bc);
-                push_rect(&mut vertices, rx_max - t, top, rx_max, bottom, bc);
+                push_rect(&mut vertices, left, top, right, top + t, bc);
+                push_rect(&mut vertices, left, bottom - t, right, bottom, bc);
+                push_rect(&mut vertices, left, top, left + t, bottom, bc);
+                push_rect(&mut vertices, right - t, top, right, bottom, bc);
             }
         }
 
@@ -1973,21 +1960,27 @@ impl Widget for Plot {
             for update in updates {
                 self.apply_data_update(update);
             }
-            // Find latest data X for auto-follow and soft right bound
+            // Find earliest/latest data X for soft bounds
+            let mut earliest_x = f64::INFINITY;
             let mut latest_x = f64::NEG_INFINITY;
             for entry in &self.hit_entries {
                 if let hit_proxy::HitProxy::Candle { candles } = &entry.proxy {
+                    if let Some(first) = candles.first() {
+                        earliest_x = earliest_x.min(first.x_open);
+                    }
                     if let Some(last) = candles.last() {
                         latest_x = latest_x.max(last.x_close);
                     }
                 }
             }
 
+            let span = self.view_state.x_max - self.view_state.x_min;
+            let lookahead = span * 0.33;
+
+            if earliest_x.is_finite() {
+                self.data_bounds.x_min = Some(earliest_x - lookahead);
+            }
             if latest_x.is_finite() {
-                // Soft right bound: allow peeking 1/3 viewport ahead of latest
-                // data, but no further. Prevents panning into empty space.
-                let span = self.view_state.x_max - self.view_state.x_min;
-                let lookahead = span * 0.33;
                 self.data_bounds.x_max = Some(latest_x + lookahead);
             }
 

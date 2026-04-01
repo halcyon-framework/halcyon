@@ -476,7 +476,7 @@ impl Screen for LiveScreen {
             .with_gpu_resources(gpu)
             .with_view_state(view_state)
             .with_data_bounds(DataBounds {
-                x_min: Some(0.0),
+                x_min: None,
                 x_max: None,
                 y_min: None,
                 y_max: None,
