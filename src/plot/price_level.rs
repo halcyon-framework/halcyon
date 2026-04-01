@@ -86,8 +86,8 @@ impl Default for PriceLevel {
 /// Events emitted by price level interaction.
 #[derive(Debug, Clone)]
 pub enum PriceLevelEvent {
+    Moved { id: u64, old_y: f64, new_y: f64 },
     Clicked { id: u64 },
     HoverEnter { id: u64 },
     HoverLeave { id: u64 },
-    // Moved is Phase 2 (drag interaction)
 }

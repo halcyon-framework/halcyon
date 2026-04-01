@@ -478,7 +478,7 @@ impl Screen for LiveScreen {
                     TagLine::new("BUY 101.00"),
                     TagLine::new("Grid-A #1").dimmed(),
                 ],
-                draggable: false,
+                draggable: true,
                 ..Default::default()
             })
             .with_price_level(PriceLevel {
@@ -490,8 +490,12 @@ impl Screen for LiveScreen {
                     TagLine::new("SELL 98.50"),
                     TagLine::new("Stop Loss").dimmed(),
                 ],
-                draggable: false,
+                draggable: true,
                 ..Default::default()
+            })
+            .with_price_level_snap(|y: f64| {
+                let tick = 0.25;
+                (y / tick).round() * tick
             })
             .with_data_channel();
 

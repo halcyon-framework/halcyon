@@ -270,6 +270,16 @@ pub enum DataUpdate {
     UpdatePriceLevelY { id: u64, y: f64 },
 }
 
+/// Active drag state for a price level.
+struct LevelDragState {
+    /// ID of the level being dragged.
+    level_id: u64,
+    /// Original Y before drag started.
+    original_y: f64,
+    /// Current proposed Y (follows cursor, snapped if snap_fn set).
+    current_y: f64,
+}
+
 /// Active series drag tracking.
 struct SeriesDragState {
     series_index: usize,
@@ -383,6 +393,10 @@ pub struct Plot {
     pending_level_events: Vec<PriceLevelEvent>,
     /// Currently hovered price level ID (for hover enter/leave).
     hovered_level: Option<u64>,
+    /// Active price level drag state.
+    level_drag: Option<LevelDragState>,
+    /// Snap function for price level drag (quantize to tick size).
+    level_snap_fn: Option<Box<dyn Fn(f64) -> f64 + Send + Sync>>,
 }
 
 impl Plot {
@@ -436,6 +450,8 @@ impl Plot {
             price_levels: Vec::new(),
             pending_level_events: Vec::new(),
             hovered_level: None,
+            level_drag: None,
+            level_snap_fn: None,
         }
     }
 
@@ -665,6 +681,17 @@ impl Plot {
     /// Get pending price level events (drains queue).
     pub fn take_price_level_events(&mut self) -> Vec<PriceLevelEvent> {
         std::mem::take(&mut self.pending_level_events)
+    }
+
+    /// Set a snap function for price level dragging.
+    pub fn set_price_level_snap(&mut self, f: impl Fn(f64) -> f64 + Send + Sync + 'static) {
+        self.level_snap_fn = Some(Box::new(f));
+    }
+
+    /// Builder: set a snap function for price level dragging.
+    pub fn with_price_level_snap(mut self, f: impl Fn(f64) -> f64 + Send + Sync + 'static) -> Self {
+        self.level_snap_fn = Some(Box::new(f));
+        self
     }
 
     /// Push new data to a series. Updates both the main-thread hit
@@ -1099,6 +1126,28 @@ impl Plot {
             }
         }
 
+        // Ghost line for active drag
+        if let Some(ref drag) = self.level_drag {
+            let ghost_y_px = transform.y_to_px(drag.original_y);
+            let ghost_color = [0.5, 0.5, 0.5, 0.3];
+
+            let dash = 8.0;
+            let gap = 4.0;
+            let mut x = 0.0;
+            while x < viewport_w {
+                let end = (x + dash).min(viewport_w);
+                push_rect(
+                    &mut vertices,
+                    x,
+                    ghost_y_px - thickness / 2.0,
+                    end,
+                    ghost_y_px + thickness / 2.0,
+                    ghost_color,
+                );
+                x += dash + gap;
+            }
+        }
+
         // Tag backgrounds
         let line_height = 12.0;
         let padding_y = 3.0;
@@ -1398,7 +1447,21 @@ impl Plot {
         let transform = Transform::from_view_state(&self.view_state, w, h);
         let threshold = 5.0;
 
+        // Draggable levels first
         for level in &self.price_levels {
+            if !level.draggable {
+                continue;
+            }
+            let level_py = transform.y_to_px(level.y);
+            if (screen_y - level_py).abs() <= threshold {
+                return Some(level.id);
+            }
+        }
+        // Then non-draggable
+        for level in &self.price_levels {
+            if level.draggable {
+                continue;
+            }
             let level_py = transform.y_to_px(level.y);
             if (screen_y - level_py).abs() <= threshold {
                 return Some(level.id);
@@ -1588,6 +1651,36 @@ impl Widget for Plot {
 
                         match pe.button {
                             Some(PointerButton::Primary) => {
+                                // RFC-HAL-299: Check if clicking a draggable price level
+                                if let Some(level_id) = self.hit_test_price_levels(ly) {
+                                    let is_draggable = self
+                                        .price_levels
+                                        .iter()
+                                        .find(|l| l.id == level_id)
+                                        .map(|l| l.draggable)
+                                        .unwrap_or(false);
+
+                                    if is_draggable {
+                                        let original_y = self
+                                            .price_levels
+                                            .iter()
+                                            .find(|l| l.id == level_id)
+                                            .map(|l| l.y)
+                                            .unwrap();
+
+                                        self.level_drag = Some(LevelDragState {
+                                            level_id,
+                                            original_y,
+                                            current_y: original_y,
+                                        });
+
+                                        self.in_capture = true;
+                                        cx.capture_pointer(PointerButton::Primary);
+                                        cx.request_keyboard_capture();
+                                        return true;
+                                    }
+                                }
+
                                 // Record anchor — don't commit to any mode yet.
                                 // Move decides: pan or range-select (if Shift).
                                 // Up without movement = click → hit-test.
@@ -1615,8 +1708,36 @@ impl Widget for Plot {
                         // Update crosshair
                         if inside {
                             self.crosshair_pos = Some((lx, ly));
-                        } else if !self.is_dragging && !self.box_zoom_active {
+                        } else if !self.is_dragging
+                            && !self.box_zoom_active
+                            && self.level_drag.is_none()
+                        {
                             self.crosshair_pos = None;
+                        }
+
+                        // RFC-HAL-299: Level drag in progress
+                        if let Some(ref mut drag) = self.level_drag {
+                            let w = self.layout_rect.width;
+                            let h = self.layout_rect.height;
+                            if w > 0.0 && h > 0.0 {
+                                let transform = Transform::from_view_state(&self.view_state, w, h);
+                                let mut proposed_y = transform.px_to_y(ly);
+
+                                if let Some(ref snap) = self.level_snap_fn {
+                                    proposed_y = snap(proposed_y);
+                                }
+
+                                drag.current_y = proposed_y;
+
+                                if let Some(level) =
+                                    self.price_levels.iter_mut().find(|l| l.id == drag.level_id)
+                                {
+                                    level.y = proposed_y;
+                                }
+
+                                self.render_generation += 1;
+                            }
+                            return true;
                         }
 
                         // Update box selection visual
@@ -1753,6 +1874,30 @@ impl Widget for Plot {
 
                     PointerEventKind::Up => match pe.button {
                         Some(PointerButton::Primary) => {
+                            // RFC-HAL-299: Complete level drag
+                            if let Some(drag) = self.level_drag.take() {
+                                let new_y = drag.current_y;
+                                if (new_y - drag.original_y).abs() > f64::EPSILON {
+                                    self.pending_level_events.push(PriceLevelEvent::Moved {
+                                        id: drag.level_id,
+                                        old_y: drag.original_y,
+                                        new_y,
+                                    });
+                                } else {
+                                    self.pending_level_events
+                                        .push(PriceLevelEvent::Clicked { id: drag.level_id });
+                                    if let Some(level) =
+                                        self.price_levels.iter_mut().find(|l| l.id == drag.level_id)
+                                    {
+                                        level.y = drag.original_y;
+                                    }
+                                }
+                                self.in_capture = false;
+                                cx.release_pointer();
+                                self.render_generation += 1;
+                                return true;
+                            }
+
                             if self.primary_down_pos.is_some() {
                                 let mut handled_as_drag = false;
 
@@ -2186,6 +2331,15 @@ impl Widget for Plot {
     }
 
     fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
+        // Cancel level drag first
+        if let Some(drag) = self.level_drag.take() {
+            if let Some(level) = self.price_levels.iter_mut().find(|l| l.id == drag.level_id) {
+                level.y = drag.original_y;
+            }
+            self.render_generation += 1;
+            return true;
+        }
+
         // Two-tier Escape:
         // 1. If selection exists → clear it, stay in capture
         // 2. If no selection → return false (framework releases capture)
