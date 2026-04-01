@@ -762,15 +762,19 @@ impl Plot {
     }
 
     /// Builder: add a price level during construction.
-    pub fn with_price_level(mut self, level: PriceLevel) -> Self {
+    pub fn with_price_level(mut self, mut level: PriceLevel) -> Self {
+        level.display_y = level.y;
         self.price_levels.push(level);
         self
     }
 
     /// RFC-HAL-299: Add a price level. Replaces if same ID exists.
-    pub fn add_price_level(&mut self, level: PriceLevel) {
+    pub fn add_price_level(&mut self, mut level: PriceLevel) {
+        level.display_y = level.y;
         if let Some(existing) = self.price_levels.iter_mut().find(|l| l.id == level.id) {
+            let prev_display = existing.display_y;
             *existing = level;
+            existing.display_y = prev_display;
         } else {
             self.price_levels.push(level);
         }
@@ -1374,11 +1378,11 @@ impl Plot {
         }
 
         for level in &self.price_levels {
-            if level.y < self.view_state.y_min || level.y > self.view_state.y_max {
+            if level.display_y < self.view_state.y_min || level.display_y > self.view_state.y_max {
                 continue;
             }
 
-            let y_px = transform.y_to_px(level.y);
+            let y_px = transform.y_to_px(level.display_y);
 
             let is_hovered = self.hovered_level == Some(level.id) && level.draggable;
             let is_dragging = self
@@ -1781,7 +1785,7 @@ impl Plot {
             if !level.draggable {
                 continue;
             }
-            let level_py = transform.y_to_px(level.y);
+            let level_py = transform.y_to_px(level.display_y);
             if (screen_y - level_py).abs() <= threshold {
                 return Some(level.id);
             }
@@ -1791,7 +1795,7 @@ impl Plot {
             if level.draggable {
                 continue;
             }
-            let level_py = transform.y_to_px(level.y);
+            let level_py = transform.y_to_px(level.display_y);
             if (screen_y - level_py).abs() <= threshold {
                 return Some(level.id);
             }
@@ -1818,16 +1822,14 @@ impl Plot {
             if level.tag.is_empty() {
                 continue;
             }
-            if level.y < vs.y_min || level.y > vs.y_max {
+            if level.display_y < vs.y_min || level.display_y > vs.y_max {
                 continue;
             }
 
-            let y_px = transform.y_to_px(level.y);
-            let tag_h = level.tag.len() as f32 * line_height + padding_y * 2.0;
+            let y_px = transform.y_to_px(level.display_y);
 
             let tag_x = if let Some((cx_logical, _)) = self.crosshair_pos {
-                let half = tag_w / 2.0;
-                let x0 = (cx_logical - half).max(0.0).min(rect.width - tag_w);
+                let x0 = (cx_logical + 3.0).min(rect.width - tag_w);
                 rect.x + x0 + padding_x
             } else {
                 match level.tag_side {
@@ -1836,7 +1838,7 @@ impl Plot {
                 }
             };
 
-            let tag_y = rect.y + y_px - tag_h / 2.0 + padding_y;
+            let tag_y = rect.y + y_px + 2.0;
 
             for (i, line) in level.tag.iter().enumerate() {
                 let text_y = tag_y + i as f32 * line_height;
@@ -1957,7 +1959,7 @@ impl WidgetDowncast for Plot {
 }
 
 impl Widget for Plot {
-    fn update(&mut self, _dt: f32) {
+    fn update(&mut self, dt: f32) {
         // Sync shared axis authorities every frame (receives pushes from other Plots)
         self.sync_from_authorities();
 
@@ -2001,6 +2003,18 @@ impl Widget for Plot {
 
             self.auto_scale_y(self.y_padding);
             self.constrain_to_bounds();
+        }
+
+        // Smooth price level display positions
+        let speed = 8.0_f64;
+        let alpha = 1.0 - (-speed * dt as f64).exp();
+        let drag_id = self.level_drag.as_ref().map(|d| d.level_id);
+        for level in &mut self.price_levels {
+            if drag_id == Some(level.id) {
+                level.display_y = level.y;
+            } else {
+                level.display_y += (level.y - level.display_y) * alpha;
+            }
         }
 
         if self.gpu_initialized {

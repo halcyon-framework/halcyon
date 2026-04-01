@@ -60,6 +60,9 @@ impl TagLine {
 pub struct PriceLevel {
     pub id: u64,
     pub y: f64,
+    /// Smoothed display position. Lerps toward `y` each frame.
+    /// Rendering reads this, not `y`. Initialized to `y`.
+    pub display_y: f64,
     pub color: [f32; 4],
     pub line_style: PriceLevelLine,
     pub tag_side: TagSide,
@@ -73,6 +76,7 @@ impl Default for PriceLevel {
         Self {
             id: 0,
             y: 0.0,
+            display_y: 0.0,
             color: [0.5, 0.5, 0.5, 0.8],
             line_style: PriceLevelLine::Solid,
             tag_side: TagSide::Right,
