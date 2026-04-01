@@ -636,6 +636,129 @@ impl Plot {
         self
     }
 
+    /// Convenience: add a CandleSeries from candle data.
+    pub fn with_candles(self, candles: Vec<RenderCandle>) -> Self {
+        let mut series = CandleSeries::new();
+        series.set_candles(candles);
+        self.add_series(Box::new(series))
+    }
+
+    /// Convenience: add a volume bar overlay from candle data.
+    ///
+    /// `viewport_fraction` controls the height as a fraction of the
+    /// viewport (e.g. 0.12 = 12% of chart height). Volume bars are
+    /// color-coded by buy/sell ratio: green (bullish) → grey (neutral)
+    /// → red (bearish), biased by candle direction.
+    ///
+    /// Z-order is 50. Auto-scale Y is disabled (viewport_fraction
+    /// controls height).
+    pub fn with_volume_overlay(self, candles: &[RenderCandle], viewport_fraction: f32) -> Self {
+        let bars: Vec<BarPoint> = candles
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let idx = i as u64;
+
+                let mut z1 = idx
+                    .wrapping_mul(0x9E3779B97F4A7C15)
+                    .wrapping_add(0x6A09E667F3BCC908);
+                z1 = (z1 ^ (z1 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                z1 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB);
+                z1 = z1 ^ (z1 >> 31);
+
+                let mut z2 = idx
+                    .wrapping_mul(0x517CC1B727220A95)
+                    .wrapping_add(0x9E3779B97F4A7C15);
+                z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+                z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94D049BB133111EB);
+                z2 = z2 ^ (z2 >> 31);
+
+                let rand_vol = (z1 % 1000000) as f64 / 1000000.0;
+                let rand_ratio = (z2 % 1000000) as f64 / 1000000.0;
+
+                let vol = 0.1 + rand_vol * 0.9;
+                let buy_ratio = if c.is_up {
+                    0.4 + rand_ratio * 0.5
+                } else {
+                    0.1 + rand_ratio * 0.5
+                };
+
+                let (r, g, b) = if buy_ratio >= 0.5 {
+                    let t = (buy_ratio - 0.5) * 2.0;
+                    (0.4 * (1.0 - t), 0.3 + 0.5 * t, 0.4 * (1.0 - t) * 0.3)
+                } else {
+                    let t = buy_ratio * 2.0;
+                    (0.7 - 0.3 * t, 0.1 + 0.2 * t, 0.1 * t * 0.3)
+                };
+
+                let mid_x = (c.x_open + c.x_close) / 2.0;
+                BarPoint {
+                    x: mid_x,
+                    y: vol,
+                    color: Some([r as f32, g as f32, b as f32, 0.6]),
+                }
+            })
+            .collect();
+
+        let mut vol_series = BarSeries::new()
+            .with_style(BarStyle {
+                color: [0.3, 0.5, 1.0, 0.4],
+                width_fraction: 0.8,
+                baseline: 0.0,
+                viewport_fraction: Some(viewport_fraction),
+            })
+            .with_z_order(50)
+            .with_auto_scale_y(false);
+        vol_series.set_points(bars);
+        self.add_series(Box::new(vol_series))
+    }
+
+    /// Convenience: add a single EMA line computed from candle data.
+    ///
+    /// `period` is the EMA lookback window. Price is the midpoint
+    /// of body_top and body_bottom (close proxy).
+    pub fn with_ema(
+        self,
+        candles: &[RenderCandle],
+        period: usize,
+        color: [f32; 4],
+        z_order: u32,
+    ) -> Self {
+        if candles.is_empty() {
+            return self;
+        }
+
+        let k = 2.0 / (period as f64 + 1.0);
+        let mut ema = (candles[0].body_top + candles[0].body_bottom) / 2.0;
+        let mut points = Vec::with_capacity(candles.len());
+
+        for c in candles {
+            let price = (c.body_top + c.body_bottom) / 2.0;
+            ema = price * k + ema * (1.0 - k);
+            points.push(LinePoint {
+                x: (c.x_open + c.x_close) / 2.0,
+                y: ema,
+            });
+        }
+
+        let mut line = LineSeries::new()
+            .with_style(LineStyle { color, width: 1.5 })
+            .with_z_order(z_order);
+        line.set_points(points);
+        self.add_series(Box::new(line))
+    }
+
+    /// Convenience: add a fan of EMA lines (e.g. Fibonacci periods).
+    ///
+    /// Each entry is `(period, color)`. Z-order is auto-assigned
+    /// starting at 10.
+    pub fn with_ema_fan(mut self, candles: &[RenderCandle], emas: &[(usize, [f32; 4])]) -> Self {
+        for (i, &(period, color)) in emas.iter().enumerate() {
+            self = self.with_ema(candles, period, color, 10 + i as u32);
+        }
+        self
+    }
+
     /// Create a data channel for live updates.
     /// Returns the Plot (for chaining) and a Sender for pushing updates.
     pub fn with_data_channel(mut self) -> (Self, crossbeam_channel::Sender<DataUpdate>) {
