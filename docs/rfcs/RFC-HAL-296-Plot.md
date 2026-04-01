@@ -2,7 +2,7 @@
 
 ### *GPU-Native Data Visualization With Shared Axis Synchronization*
 
-**Author:** Daedalus
+**Author:** JC
 **Status:** Draft
 **Depends on:**
 
@@ -1700,3 +1700,291 @@ worker time. Only dirty Plots are rendered.
 36. Idle charts show zero worker CPU usage
 37. Data updates (set_candles) propagate to worker correctly
 38. Plot drop cleans up worker resources without leak
+
+## 22.13 Phase 3: PlotRenderPool
+
+Shared thread pool across all Plots. `min(cpus - 2, 4)` workers
+consume from one MPMC queue (crossbeam_channel::unbounded). Any
+worker renders any Plot.
+
+```rust
+pub struct PlotRenderPool {
+    job_tx: crossbeam_channel::Sender<RenderJob>,
+    _workers: Vec<std::thread::JoinHandle<()>>,
+}
+```
+
+Consumer API:
+
+```rust
+let pool = Arc::new(PlotRenderPool::new());
+let plot = Plot::new()
+    .with_render_pool(pool.clone())
+    // ...
+```
+
+If no pool is provided, Plot auto-creates one. Shared pools
+are recommended for dashboard layouts (20 charts, 4 workers).
+
+## 22.14 Generation-Based Stale Skipping
+
+Each render job carries a generation counter. Workers check
+`job.generation <= renderer.last_rendered_generation()` and
+skip stale work.
+
+## 22.15 Batch-Drain Worker Loop
+
+Workers drain ALL pending jobs on wake, deduplicate by renderer
+identity (`Arc::as_ptr`), and render only the latest generation
+per unique renderer. During fast pan with 20 charts, stale jobs
+are filtered in microseconds without touching any mutex.
+
+## 22.16 Crossbeam MPMC
+
+`std::sync::mpsc` replaced with `crossbeam_channel::unbounded()`.
+Enables the shared pool architecture (multiple workers consuming
+from one queue).
+
+## 22.17 Resize Bypass
+
+Resize bypasses the pool — locks the renderer directly on the
+main thread. Texture registration must be synchronous.
+
+## 22.18 Invariants (Phase 3)
+
+**INV-296-POOL1:** Pool workers never hold a renderer lock while
+receiving from the channel. Drain first, lock second.
+
+**INV-296-POOL2:** Batch-drain deduplication uses Arc pointer
+identity. No semantic comparison of RenderParams.
+
+**INV-296-POOL3:** Pool auto-creates if not provided. Consumer
+is not required to manage pool lifecycle.
+
+## 22.19 Acceptance Criteria (Phase 3)
+
+48. PlotRenderPool distributes work across N workers
+49. 20-chart dashboard runs with 4 pool workers (not 20 threads)
+50. Batch-drain skips stale jobs during fast pan
+51. Generation counter prevents rendering outdated frames
+52. Resize works correctly through pool bypass
+
+---
+
+# 23. Live Data Updates
+
+## 23.1 Problem
+
+Series data is set once at construction via `set_candles()`,
+`set_points()`, etc. Trading applications need to update the
+working candle on every price tick, append new candles when
+periods close, and update indicator values continuously.
+
+## 23.2 DataUpdate Channel
+
+Plot provides a thread-safe channel for live data updates.
+The consumer holds a `Sender<DataUpdate>`, background threads
+push updates, and Plot drains the receiver in `Widget::update()`.
+
+```rust
+pub enum DataUpdate {
+    UpdateLastCandle { series_index: usize, candle: RenderCandle },
+    AppendCandle { series_index: usize, candle: RenderCandle },
+    ReplaceCandles { series_index: usize, candles: Vec<RenderCandle> },
+    UpdateLastLinePoint { series_index: usize, point: LinePoint },
+    AppendLinePoint { series_index: usize, point: LinePoint },
+    ReplaceLinePoints { series_index: usize, points: Vec<LinePoint> },
+    UpdateLastBarPoint { series_index: usize, point: BarPoint },
+    ReplaceBarPoints { series_index: usize, points: Vec<BarPoint> },
+}
+```
+
+Consumer API:
+
+```rust
+let (plot, data_tx) = Plot::new()
+    .with_gpu_resources(gpu)
+    .with_data_channel();
+
+// Background thread pushes updates:
+data_tx.send(DataUpdate::UpdateLastCandle {
+    series_index: 1,
+    candle: updated_candle,
+}).unwrap();
+```
+
+## 23.3 Update Path
+
+`Widget::update()` drains the channel via `try_recv()`. Each
+update flows to both the main-thread hit proxy AND the worker's
+Series (via `Arc<Mutex<PlotRenderer>>` lock):
+
+1. Hit proxy updated (main thread — for hit-testing, auto_scale_y)
+2. Renderer's Series updated (lock, swap data, unlock)
+3. Render generation bumped → next pool job renders new data
+
+## 23.4 Efficient Single-Element Updates
+
+`update_last()` and `append_data()` on the Series trait enable
+single-element operations without full Vec clones. The working
+candle is the last element in the Vec — no separate struct.
+
+## 23.5 Auto-Follow
+
+`ViewState.follow_latest: bool` — when true, the viewport X
+range scrolls to keep the latest data at the right edge each
+frame. Enabled by default when data channel is active.
+
+Disabled automatically by any manual viewport change (pan, zoom,
+box zoom). Re-enabled by `handle_reset_view()` (double-click or
+Home key).
+
+## 23.6 Soft Right Bound
+
+When live data arrives, `data_bounds.x_max` is dynamically set
+to `latest_x + span * 0.33`, allowing the user to peek 1/3
+viewport ahead of the latest data without scrolling into
+empty space.
+
+## 23.7 Invariants
+
+**INV-296-LIVE1:** DataUpdate channel is crossbeam unbounded.
+Consumer can send from any thread.
+
+**INV-296-LIVE2:** Plot drains all pending updates in
+Widget::update() before rendering. No partial application.
+
+**INV-296-LIVE3:** Auto-follow is disabled by any manual
+viewport change. Re-enabled only by explicit reset (double-click,
+Home key).
+
+**INV-296-LIVE4:** The working candle is the last element in
+the Vec. No separate working candle struct.
+
+## 23.8 Acceptance Criteria
+
+39. DataUpdate channel receives updates from background thread
+40. UpdateLastCandle updates both hit proxy and renderer Series
+41. AppendCandle grows both hit proxy and renderer Series
+42. Auto-follow scrolls to latest candle each frame
+43. Pan disables auto-follow
+44. Zoom disables auto-follow
+45. Double-click re-enables auto-follow
+46. Home key re-enables auto-follow
+47. Soft right bound prevents scrolling past data + 33%
+
+---
+
+# 24. Hit Proxy System
+
+## 24.1 Problem
+
+With threaded rendering, the main thread no longer has direct
+access to Series data (owned by PlotRenderer on the worker).
+Hit-testing, selection rects, auto_scale_y, and objects_in_range
+are pure coordinate math that must run on the main thread.
+
+## 24.2 Architecture
+
+Each Series produces a lightweight data snapshot (HitProxy) at
+init time. Plot stores these as `Vec<HitTestEntry>` on the main
+thread. All interaction queries go through hit entries, never
+through the renderer.
+
+```rust
+pub enum HitProxy {
+    Candle { candles: Vec<RenderCandle> },
+    Line { points: Vec<LinePoint> },
+    Bar { points: Vec<BarPoint> },
+}
+
+pub struct SeriesMeta {
+    pub interaction: SeriesInteraction,
+    pub z_order: u32,
+    pub contributes_to_y_autoscale: bool,
+}
+
+pub struct HitTestEntry {
+    pub proxy: HitProxy,
+    pub meta: SeriesMeta,
+}
+```
+
+HitTestEntry provides: `hit_test()`, `selection_rect()`,
+`objects_in_range()`, `data_y_range()` — all pure coordinate
+math, no GPU types.
+
+## 24.3 Series Trait Method
+
+```rust
+fn hit_proxy(&self) -> HitProxy;
+```
+
+Each Series type implements this by cloning its data Vec. Called
+once at init, updated on live data changes.
+
+## 24.4 Invariants
+
+**INV-296-HP1:** Hit proxies live on the main thread. They are
+never sent to or accessed by the worker thread.
+
+**INV-296-HP2:** Hit proxy data is updated atomically with
+renderer Series data on every DataUpdate.
+
+**INV-296-HP3:** All handle_event interaction (hit-test,
+selection, drag) goes through hit_entries, never through the
+renderer.
+
+---
+
+# 25. Keyboard Interaction
+
+## 25.1 Capture Mode
+
+Plot implements `capture_eligible() → true`. Clicking a Plot
+enters Capture mode (orange border). In Capture mode, Plot
+owns all keyboard input.
+
+## 25.2 Two-Tier Escape
+
+`on_capture_escape()` implements:
+1. If selection exists → clear it, stay in Capture (return true)
+2. If no selection → return false (framework releases Capture)
+
+## 25.3 Keyboard Zoom
+
+`=` or `+` zooms in (factor 1.2 at viewport center).
+`-` or `_` zooms out (factor 0.8 at viewport center).
+
+Handled via `Event::Text(TextInputEvent)` because character
+keys arrive as TextInput on macOS, not KeyDown.
+
+## 25.4 Space+Scroll Pan
+
+`space_held: bool` tracked on Plot. Space+scroll converts
+scroll delta_y into horizontal pan (5% of X range per tick)
+instead of zoom.
+
+## 25.5 Volume Toggle
+
+`v` key toggles visibility of BarSeries at z_order 50.
+Hidden series skipped in both prepare() and render() via
+`RenderParams.hidden_series: HashSet<usize>`.
+
+## 25.6 View Reset
+
+Home key and double-click call `handle_reset_view()` — scrolls
+to the latest data and re-enables auto-follow. Double-Space
+(within 300ms) also triggers reset.
+
+## 25.7 Invariants
+
+**INV-296-KB1:** All keyboard shortcuts fire in Capture mode
+only. In Navigation mode, keys go to the framework (Tab, arrows,
+Escape for focus management).
+
+**INV-296-KB2:** Any manual viewport change (pan, zoom, box zoom,
+keyboard zoom, space+scroll) sets `follow_latest = false`.
+
+**INV-296-KB3:** `space_held` is reset on `on_capture_leave`
+to prevent stuck state.
