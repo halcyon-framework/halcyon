@@ -12,6 +12,7 @@ use halcyon::plot::{
     LevelClassification, Plot, PlotRenderPool, Probe, RenderCandle, ViewState,
 };
 use halcyon::prelude::*;
+use halcyon::replace_widget;
 use halcyon::widgets::split_pane::SplitPane;
 use std::sync::{Arc, Mutex};
 
@@ -184,7 +185,7 @@ impl Screen for DepthScreen {
             .with_label_config(Some(label_config))
             .with_title("MOCK \u{00b7} 1m");
 
-        tree.add_child(outer, Box::new(candle_plot), None, 0);
+        let candle_node = tree.add_child(outer, Box::new(candle_plot), None, 0);
 
         // Right: Depth sidebar
         let mut depth = DepthBarSeries::new();
@@ -205,7 +206,13 @@ impl Screen for DepthScreen {
             .without_labels()
             .with_title("Depth");
 
-        tree.add_child(outer, Box::new(depth_plot), None, 1);
+        let depth_node = tree.add_child(outer, Box::new(depth_plot), None, 1);
+
+        replace_widget!(
+            tree,
+            outer,
+            SplitPane::horizontal(candle_node, depth_node).initial_ratio(0.8)
+        );
 
         &mut self.placeholder
     }
