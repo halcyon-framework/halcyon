@@ -11,6 +11,7 @@ pub mod axis;
 pub mod axis_authority;
 pub mod grid;
 pub mod hit_proxy;
+pub mod price_level;
 pub mod probe;
 pub mod render_pool;
 mod renderer;
@@ -32,6 +33,8 @@ pub use series::candle::{CandleSeries, RenderCandle};
 pub use series::line::{LinePoint, LineSeries, LineStyle};
 pub use transform::Transform;
 pub use view_state::ViewState;
+
+pub use price_level::{PriceLevel, PriceLevelEvent, PriceLevelLine, TagLine, TagSide};
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -259,6 +262,12 @@ pub enum DataUpdate {
         series_index: usize,
         points: Vec<BarPoint>,
     },
+    /// Add or replace a price level.
+    AddPriceLevel(PriceLevel),
+    /// Remove a price level by ID.
+    RemovePriceLevel(u64),
+    /// Update a price level's Y coordinate.
+    UpdatePriceLevelY { id: u64, y: f64 },
 }
 
 /// Active series drag tracking.
@@ -367,6 +376,13 @@ pub struct Plot {
 
     /// Data update channel. Consumer sends DataUpdate messages.
     data_rx: Option<crossbeam_channel::Receiver<DataUpdate>>,
+
+    /// RFC-HAL-299: Persistent price level markers.
+    price_levels: Vec<PriceLevel>,
+    /// Pending price level events.
+    pending_level_events: Vec<PriceLevelEvent>,
+    /// Currently hovered price level ID (for hover enter/leave).
+    hovered_level: Option<u64>,
 }
 
 impl Plot {
@@ -417,6 +433,9 @@ impl Plot {
             gpu_initialized: false,
             label_config: Some(LabelConfig::default()),
             data_rx: None,
+            price_levels: Vec::new(),
+            pending_level_events: Vec::new(),
+            hovered_level: None,
         }
     }
 
@@ -600,6 +619,54 @@ impl Plot {
         (self, tx)
     }
 
+    /// Builder: add a price level during construction.
+    pub fn with_price_level(mut self, level: PriceLevel) -> Self {
+        self.price_levels.push(level);
+        self
+    }
+
+    /// RFC-HAL-299: Add a price level. Replaces if same ID exists.
+    pub fn add_price_level(&mut self, level: PriceLevel) {
+        if let Some(existing) = self.price_levels.iter_mut().find(|l| l.id == level.id) {
+            *existing = level;
+        } else {
+            self.price_levels.push(level);
+        }
+        self.render_generation += 1;
+    }
+
+    /// Remove a price level by ID.
+    pub fn remove_price_level(&mut self, id: u64) {
+        self.price_levels.retain(|l| l.id != id);
+        self.render_generation += 1;
+    }
+
+    /// Update a price level. Calls closure if found.
+    pub fn update_price_level(&mut self, id: u64, f: impl FnOnce(&mut PriceLevel)) {
+        if let Some(level) = self.price_levels.iter_mut().find(|l| l.id == id) {
+            f(level);
+            self.render_generation += 1;
+        }
+    }
+
+    /// Remove all price levels in a group.
+    pub fn remove_price_level_group(&mut self, group: &str) {
+        self.price_levels
+            .retain(|l| l.group.as_deref() != Some(group));
+        self.render_generation += 1;
+    }
+
+    /// Remove all price levels.
+    pub fn clear_price_levels(&mut self) {
+        self.price_levels.clear();
+        self.render_generation += 1;
+    }
+
+    /// Get pending price level events (drains queue).
+    pub fn take_price_level_events(&mut self) -> Vec<PriceLevelEvent> {
+        std::mem::take(&mut self.pending_level_events)
+    }
+
     /// Push new data to a series. Updates both the main-thread hit
     /// proxy and the worker's Series data.
     pub fn update_series_data(&mut self, series_index: usize, data: series::SeriesData) {
@@ -772,6 +839,15 @@ impl Plot {
                     }
                 }
             }
+            DataUpdate::AddPriceLevel(level) => {
+                self.add_price_level(level);
+            }
+            DataUpdate::RemovePriceLevel(id) => {
+                self.remove_price_level(id);
+            }
+            DataUpdate::UpdatePriceLevelY { id, y } => {
+                self.update_price_level(id, |l| l.y = y);
+            }
         }
         self.render_generation += 1;
     }
@@ -874,6 +950,8 @@ impl Plot {
             })
             .collect();
 
+        let level_vertices = self.build_level_vertices(w, h, sf);
+
         let params = RenderParams {
             view_state: self.view_state.clone(),
             scale_factor: sf,
@@ -883,6 +961,7 @@ impl Plot {
             selection_rects,
             synced_crosshair_px,
             hidden_series: self.hidden_series.clone(),
+            level_vertices,
         };
 
         pool.submit(
@@ -918,6 +997,140 @@ impl Plot {
         let transform = Transform::from_view_state(&self.view_state, w, h);
         let px = transform.x_to_px(world_x);
         if px >= 0.0 && px <= w { Some(px) } else { None }
+    }
+
+    /// RFC-HAL-299: Build overlay vertices for price level lines and tag backgrounds.
+    fn build_level_vertices(
+        &self,
+        viewport_w: f32,
+        viewport_h: f32,
+        scale_factor: f32,
+    ) -> Vec<crate::plot::series::candle::Vertex> {
+        use crate::plot::series::candle::Vertex;
+
+        fn push_rect(verts: &mut Vec<Vertex>, x1: f32, y1: f32, x2: f32, y2: f32, color: [f32; 4]) {
+            verts.push(Vertex {
+                position: [x1, y1],
+                color,
+            });
+            verts.push(Vertex {
+                position: [x2, y1],
+                color,
+            });
+            verts.push(Vertex {
+                position: [x1, y2],
+                color,
+            });
+            verts.push(Vertex {
+                position: [x1, y2],
+                color,
+            });
+            verts.push(Vertex {
+                position: [x2, y1],
+                color,
+            });
+            verts.push(Vertex {
+                position: [x2, y2],
+                color,
+            });
+        }
+
+        if self.price_levels.is_empty() {
+            return Vec::new();
+        }
+
+        let transform = Transform::from_view_state(&self.view_state, viewport_w, viewport_h);
+        let mut vertices = Vec::new();
+        let thickness = if scale_factor > 1.5 { 2.0 } else { 1.0 };
+
+        for level in &self.price_levels {
+            if level.y < self.view_state.y_min || level.y > self.view_state.y_max {
+                continue;
+            }
+
+            let y_px = transform.y_to_px(level.y);
+            let color = level.color;
+
+            match level.line_style {
+                PriceLevelLine::Solid => {
+                    push_rect(
+                        &mut vertices,
+                        0.0,
+                        y_px - thickness / 2.0,
+                        viewport_w,
+                        y_px + thickness / 2.0,
+                        color,
+                    );
+                }
+                PriceLevelLine::Dashed => {
+                    let dash = 8.0;
+                    let gap = 4.0;
+                    let mut x = 0.0;
+                    while x < viewport_w {
+                        let end = (x + dash).min(viewport_w);
+                        push_rect(
+                            &mut vertices,
+                            x,
+                            y_px - thickness / 2.0,
+                            end,
+                            y_px + thickness / 2.0,
+                            color,
+                        );
+                        x += dash + gap;
+                    }
+                }
+                PriceLevelLine::Dotted => {
+                    let dot = 2.0;
+                    let gap = 3.0;
+                    let mut x = 0.0;
+                    while x < viewport_w {
+                        let end = (x + dot).min(viewport_w);
+                        push_rect(
+                            &mut vertices,
+                            x,
+                            y_px - thickness / 2.0,
+                            end,
+                            y_px + thickness / 2.0,
+                            color,
+                        );
+                        x += dot + gap;
+                    }
+                }
+            }
+        }
+
+        // Tag backgrounds
+        let line_height = 12.0;
+        let padding_y = 3.0;
+        let tag_w = 80.0;
+
+        for level in &self.price_levels {
+            if level.tag.is_empty() {
+                continue;
+            }
+            if level.y < self.view_state.y_min || level.y > self.view_state.y_max {
+                continue;
+            }
+
+            let y_px = transform.y_to_px(level.y);
+            let tag_h = level.tag.len() as f32 * line_height + padding_y * 2.0;
+
+            let (tag_x, tag_x2) = match level.tag_side {
+                TagSide::Right => (viewport_w - tag_w - 4.0, viewport_w - 4.0),
+                TagSide::Left => (4.0, 4.0 + tag_w),
+            };
+
+            let tag_y = y_px - tag_h / 2.0;
+            let bg_color = [
+                level.color[0],
+                level.color[1],
+                level.color[2],
+                level.color[3] * 0.8,
+            ];
+            push_rect(&mut vertices, tag_x, tag_y, tag_x2, tag_y + tag_h, bg_color);
+        }
+
+        vertices
     }
 
     /// Constrain view state to data bounds.
@@ -1175,6 +1388,73 @@ impl Plot {
                 .draw(&run, label_x, label_y, label_color, cx.scene);
         }
     }
+
+    fn hit_test_price_levels(&self, screen_y: f32) -> Option<u64> {
+        let w = self.layout_rect.width;
+        let h = self.layout_rect.height;
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let threshold = 5.0;
+
+        for level in &self.price_levels {
+            let level_py = transform.y_to_px(level.y);
+            if (screen_y - level_py).abs() <= threshold {
+                return Some(level.id);
+            }
+        }
+        None
+    }
+
+    fn paint_level_tags(&self, cx: &mut PaintContext, rect: RectF) {
+        let vs = self
+            .rendered_view_state
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .unwrap_or_else(|| self.view_state.clone());
+        let transform = Transform::from_view_state(&vs, rect.width, rect.height);
+
+        let font_size = 10.0;
+        let line_height = 12.0;
+        let padding_x = 6.0;
+        let padding_y = 3.0;
+        let tag_w = 80.0;
+
+        for level in &self.price_levels {
+            if level.tag.is_empty() {
+                continue;
+            }
+            if level.y < vs.y_min || level.y > vs.y_max {
+                continue;
+            }
+
+            let y_px = transform.y_to_px(level.y);
+            let tag_h = level.tag.len() as f32 * line_height + padding_y * 2.0;
+
+            let tag_x = match level.tag_side {
+                TagSide::Right => rect.x + rect.width - tag_w - 4.0 + padding_x,
+                TagSide::Left => rect.x + 4.0 + padding_x,
+            };
+
+            let tag_y = rect.y + y_px - tag_h / 2.0 + padding_y;
+
+            for (i, line) in level.tag.iter().enumerate() {
+                let text_y = tag_y + i as f32 * line_height;
+                let color = if line.dimmed {
+                    let c = line.color.unwrap_or(level.color);
+                    crate::core::paint::Color::from_linear(c[0], c[1], c[2], c[3] * 0.6)
+                } else {
+                    let c = line.color.unwrap_or([1.0, 1.0, 1.0, 1.0]);
+                    crate::core::paint::Color::from_linear(c[0], c[1], c[2], c[3])
+                };
+
+                let run = cx.text_engine.shape(&line.text, font_size);
+                cx.text_engine.draw(&run, tag_x, text_y, color, cx.scene);
+            }
+        }
+    }
 }
 
 impl WidgetDowncast for Plot {
@@ -1280,6 +1560,10 @@ impl Widget for Plot {
 
         if self.label_config.is_some() && rect.width > 0.0 && rect.height > 0.0 {
             self.paint_axis_labels(cx, rect);
+        }
+
+        if !self.price_levels.is_empty() && rect.width > 0.0 && rect.height > 0.0 {
+            self.paint_level_tags(cx, rect);
         }
     }
 
@@ -1446,6 +1730,21 @@ impl Widget for Plot {
                             true
                         } else if inside {
                             self.update_probe(lx, ly);
+
+                            // Price level hover tracking
+                            let hovered = self.hit_test_price_levels(ly);
+                            if hovered != self.hovered_level {
+                                if let Some(old) = self.hovered_level {
+                                    self.pending_level_events
+                                        .push(PriceLevelEvent::HoverLeave { id: old });
+                                }
+                                if let Some(new) = hovered {
+                                    self.pending_level_events
+                                        .push(PriceLevelEvent::HoverEnter { id: new });
+                                }
+                                self.hovered_level = hovered;
+                            }
+
                             true
                         } else {
                             false
@@ -1560,7 +1859,14 @@ impl Widget for Plot {
                                     let h = self.layout_rect.height;
                                     let mut clicked = false;
 
-                                    if w > 0.0 && h > 0.0 {
+                                    // Price level click (priority over series)
+                                    if let Some(level_id) = self.hit_test_price_levels(cy_pos) {
+                                        self.pending_level_events
+                                            .push(PriceLevelEvent::Clicked { id: level_id });
+                                        clicked = true;
+                                    }
+
+                                    if !clicked && w > 0.0 && h > 0.0 {
                                         let transform =
                                             Transform::from_view_state(&self.view_state, w, h);
 

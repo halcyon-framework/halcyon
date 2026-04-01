@@ -34,6 +34,9 @@ pub(crate) struct RenderParams {
 
     /// Series indices to skip during rendering (hidden by user toggle).
     pub hidden_series: std::collections::HashSet<usize>,
+
+    /// Pre-computed price level line + tag background vertices.
+    pub level_vertices: Vec<OverlayVertex>,
 }
 
 /// RFC-HAL-296 §22: GPU rendering engine for a single Plot.
@@ -779,6 +782,22 @@ impl PlotRenderer {
                 pass.set_bind_group(0, &self.overlay_bind_group, &[]);
                 pass.set_vertex_buffer(0, sel_buf.slice(..));
                 pass.draw(0..sel_count, 0..1);
+            }
+
+            // Price level lines + tag backgrounds
+            if !params.level_vertices.is_empty() {
+                let level_buffer =
+                    self.gpu
+                        .device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Price Level Buffer"),
+                            contents: bytemuck::cast_slice(&params.level_vertices),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        });
+                pass.set_pipeline(&self.overlay_pipeline);
+                pass.set_bind_group(0, &self.overlay_bind_group, &[]);
+                pass.set_vertex_buffer(0, level_buffer.slice(..));
+                pass.draw(0..params.level_vertices.len() as u32, 0..1);
             }
 
             // Synced crosshair

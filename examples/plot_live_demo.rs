@@ -10,7 +10,7 @@ use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::plot::{
     BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries,
-    LineStyle, Plot, PlotRenderPool, RenderCandle, ViewState,
+    LineStyle, Plot, PlotRenderPool, PriceLevel, PriceLevelLine, RenderCandle, TagLine, ViewState,
 };
 use halcyon::prelude::*;
 use std::sync::Arc;
@@ -469,6 +469,30 @@ impl Screen for LiveScreen {
             .add_series(Box::new(candle_series))
             .add_series(Box::new(ema_line))
             .with_label_config(Some(label_config))
+            .with_price_level(PriceLevel {
+                id: 1,
+                y: 101.0,
+                color: [0.2, 0.7, 0.3, 0.85],
+                line_style: PriceLevelLine::Dashed,
+                tag: vec![
+                    TagLine::new("BUY 101.00"),
+                    TagLine::new("Grid-A #1").dimmed(),
+                ],
+                draggable: false,
+                ..Default::default()
+            })
+            .with_price_level(PriceLevel {
+                id: 2,
+                y: 98.5,
+                color: [0.8, 0.25, 0.2, 0.85],
+                line_style: PriceLevelLine::Solid,
+                tag: vec![
+                    TagLine::new("SELL 98.50"),
+                    TagLine::new("Stop Loss").dimmed(),
+                ],
+                draggable: false,
+                ..Default::default()
+            })
             .with_data_channel();
 
         // Spawn ticker thread that pushes updates via data_tx
