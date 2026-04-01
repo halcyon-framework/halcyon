@@ -5126,6 +5126,38 @@ impl App {
                             &mut current_modifiers,
                         );
 
+                        // OS fullscreen toggle: Shift+F
+                        if let WinitWindowEvent::KeyboardInput {
+                            event: key_event, ..
+                        } = &win_event
+                        {
+                            if key_event.state == winit::event::ElementState::Pressed
+                                && !key_event.repeat
+                            {
+                                if let winit::keyboard::Key::Character(ch) =
+                                    &key_event.logical_key
+                                {
+                                    if (ch == "F" || ch == "f")
+                                        && current_modifiers.shift
+                                        && !current_modifiers.ctrl
+                                        && !current_modifiers.alt
+                                        && !current_modifiers.meta
+                                    {
+                                        let is_fullscreen = window.fullscreen().is_some();
+                                        if is_fullscreen {
+                                            window.set_fullscreen(None);
+                                        } else {
+                                            window.set_fullscreen(Some(
+                                                winit::window::Fullscreen::Borderless(None),
+                                            ));
+                                        }
+                                        window.request_redraw();
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+
                         // Handle cursor movement
                         if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
                             resize_profiler::inc_mouse_move_event();
