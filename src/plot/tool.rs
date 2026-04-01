@@ -136,6 +136,8 @@ pub struct MeasureTool {
     end: Option<(f64, f64)>,
     start_px: Option<(f32, f32)>,
     end_px: Option<(f32, f32)>,
+    /// Custom label formatter. Receives a MeasureResult, returns the label string.
+    formatter: Option<Box<dyn Fn(&MeasureResult) -> String + Send + Sync>>,
 }
 
 impl MeasureTool {
@@ -145,7 +147,17 @@ impl MeasureTool {
             end: None,
             start_px: None,
             end_px: None,
+            formatter: None,
         }
+    }
+
+    /// Set a custom formatter for the measurement label.
+    pub fn with_formatter(
+        mut self,
+        f: impl Fn(&MeasureResult) -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.formatter = Some(Box::new(f));
+        self
     }
 
     fn clear(&mut self) {
@@ -232,13 +244,32 @@ impl PlotTool for MeasureTool {
 
         let y_dist = ey_w - sy_w;
         let y_pct = if sy_w.abs() > f64::EPSILON {
-            (y_dist / sy_w) * 100.0
+            y_dist / sy_w
         } else {
             0.0
         };
-        let x_dist = ex_w - sx_w;
 
-        let label = format!("{:+.2} ({:+.1}%) | dx: {:.1}", y_dist, y_pct, x_dist);
+        let result = MeasureResult {
+            start_x: sx_w,
+            start_y: sy_w,
+            end_x: ex_w,
+            end_y: ey_w,
+            y_distance: y_dist,
+            y_percent: y_pct,
+            x_distance: ex_w - sx_w,
+        };
+
+        let label = if let Some(ref fmt) = self.formatter {
+            fmt(&result)
+        } else {
+            format!(
+                "{:+.2} ({:+.1}%) | dx: {:.1}",
+                y_dist,
+                y_pct * 100.0,
+                result.x_distance
+            )
+        };
+
         let mid_x = (spx + epx) / 2.0;
         let mid_y = (spy + epy) / 2.0 - 12.0;
 
@@ -247,18 +278,23 @@ impl PlotTool for MeasureTool {
 
     fn overlay_vertices(
         &self,
-        _transform: &Transform,
+        transform: &Transform,
         _viewport_w: f32,
         _viewport_h: f32,
     ) -> Vec<OverlayVertex> {
-        let (sx, sy) = match self.start_px {
+        // Convert world coordinates to physical pixels via transform
+        let (sw_x, sw_y) = match self.start {
             Some(p) => p,
             None => return Vec::new(),
         };
-        let (ex, ey) = match self.end_px {
+        let (ew_x, ew_y) = match self.end {
             Some(p) => p,
             None => return Vec::new(),
         };
+        let sx = transform.x_to_px(sw_x);
+        let sy = transform.y_to_px(sw_y);
+        let ex = transform.x_to_px(ew_x);
+        let ey = transform.y_to_px(ew_y);
 
         let mut verts = Vec::new();
         let color = [1.0_f32, 1.0, 1.0, 0.8];
