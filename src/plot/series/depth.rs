@@ -71,6 +71,27 @@ pub enum BookSideKind {
     Ask,
 }
 
+/// Visual treatment for a LevelClassification.
+#[derive(Debug, Clone)]
+pub struct ClassificationStyle {
+    /// Outline color. None = no outline.
+    pub outline_color: Option<[f32; 4]>,
+    /// Bar color override. None = use side default.
+    pub bar_color: Option<[f32; 4]>,
+    /// Opacity multiplier (applied to bar color alpha).
+    pub opacity: f32,
+}
+
+impl Default for ClassificationStyle {
+    fn default() -> Self {
+        Self {
+            outline_color: None,
+            bar_color: None,
+            opacity: 1.0,
+        }
+    }
+}
+
 /// Style configuration for order book rendering.
 #[derive(Debug, Clone)]
 pub struct DepthBarStyle {
@@ -80,6 +101,12 @@ pub struct DepthBarStyle {
     pub ask_color: [f32; 4],
     /// Bar height as fraction of tick spacing. Default 0.8.
     pub bar_height_fraction: f32,
+    /// Style overrides per classification.
+    pub wall_style: ClassificationStyle,
+    pub spoof_style: ClassificationStyle,
+    pub persistent_style: ClassificationStyle,
+    pub iceberg_style: ClassificationStyle,
+    pub own_order_style: ClassificationStyle,
 }
 
 impl Default for DepthBarStyle {
@@ -88,8 +115,51 @@ impl Default for DepthBarStyle {
             bid_color: [0.2, 0.7, 0.3, 0.5],
             ask_color: [0.8, 0.2, 0.2, 0.5],
             bar_height_fraction: 0.8,
+            wall_style: ClassificationStyle {
+                outline_color: Some([1.0, 1.0, 0.0, 0.9]),
+                bar_color: None,
+                opacity: 1.0,
+            },
+            spoof_style: ClassificationStyle {
+                outline_color: Some([1.0, 0.5, 0.0, 0.7]),
+                bar_color: None,
+                opacity: 0.7,
+            },
+            persistent_style: ClassificationStyle {
+                outline_color: Some([0.5, 0.5, 0.8, 0.6]),
+                bar_color: None,
+                opacity: 1.0,
+            },
+            iceberg_style: ClassificationStyle {
+                outline_color: Some([0.3, 0.8, 1.0, 0.8]),
+                bar_color: None,
+                opacity: 1.0,
+            },
+            own_order_style: ClassificationStyle {
+                outline_color: Some([0.0, 0.8, 1.0, 1.0]),
+                bar_color: Some([0.0, 0.6, 0.8, 0.8]),
+                opacity: 1.0,
+            },
         }
     }
+}
+
+/// Events emitted by order book interaction.
+#[derive(Debug, Clone)]
+pub enum BookEvent {
+    LevelHoverEnter {
+        price: f64,
+        side: BookSideKind,
+        quantity: f64,
+        classification: LevelClassification,
+    },
+    LevelHoverLeave,
+    LevelClicked {
+        price: f64,
+        side: BookSideKind,
+        quantity: f64,
+        classification: LevelClassification,
+    },
 }
 
 pub struct DepthBarSeries {
@@ -104,6 +174,9 @@ pub struct DepthBarSeries {
     uniform_bind_group: Option<wgpu::BindGroup>,
     vertex_buffer: Option<wgpu::Buffer>,
     vertex_count: u32,
+
+    // Interaction state
+    pending_events: Vec<BookEvent>,
 }
 
 impl DepthBarSeries {
@@ -118,6 +191,7 @@ impl DepthBarSeries {
             uniform_bind_group: None,
             vertex_buffer: None,
             vertex_count: 0,
+            pending_events: Vec::new(),
         }
     }
 
@@ -142,6 +216,11 @@ impl DepthBarSeries {
     pub fn set_both(&mut self, bids: BookSide, asks: BookSide) {
         self.bids = bids;
         self.asks = asks;
+    }
+
+    /// Get pending book events (drains queue).
+    pub fn take_events(&mut self) -> Vec<BookEvent> {
+        std::mem::take(&mut self.pending_events)
     }
 
     fn infer_tick_spacing(&self) -> f64 {
@@ -171,6 +250,61 @@ impl DepthBarSeries {
         if min_diff.is_finite() { min_diff } else { 1.0 }
     }
 
+    fn resolve_classification_style(
+        &self,
+        classification: &LevelClassification,
+        base_color: [f32; 4],
+    ) -> ([f32; 4], Option<[f32; 4]>) {
+        let style = match classification {
+            LevelClassification::Normal => return (base_color, None),
+            LevelClassification::Wall => &self.style.wall_style,
+            LevelClassification::SuspectedSpoof => &self.style.spoof_style,
+            LevelClassification::Persistent => &self.style.persistent_style,
+            LevelClassification::Iceberg { .. } => &self.style.iceberg_style,
+            LevelClassification::OwnOrder => &self.style.own_order_style,
+        };
+
+        let color = if let Some(override_color) = style.bar_color {
+            override_color
+        } else {
+            [
+                base_color[0],
+                base_color[1],
+                base_color[2],
+                base_color[3] * style.opacity,
+            ]
+        };
+
+        (color, style.outline_color)
+    }
+
+    fn push_rect(verts: &mut Vec<Vertex>, x1: f32, y1: f32, x2: f32, y2: f32, color: [f32; 4]) {
+        verts.push(Vertex {
+            position: [x1, y1],
+            color,
+        });
+        verts.push(Vertex {
+            position: [x2, y1],
+            color,
+        });
+        verts.push(Vertex {
+            position: [x1, y2],
+            color,
+        });
+        verts.push(Vertex {
+            position: [x1, y2],
+            color,
+        });
+        verts.push(Vertex {
+            position: [x2, y1],
+            color,
+        });
+        verts.push(Vertex {
+            position: [x2, y2],
+            color,
+        });
+    }
+
     fn build_vertices(&self, transform: &Transform) -> Vec<Vertex> {
         if self.bids.levels.is_empty() && self.asks.levels.is_empty() {
             return Vec::new();
@@ -181,38 +315,57 @@ impl DepthBarSeries {
 
         let mut vertices = Vec::new();
         let x_center = transform.x_to_px(0.0);
+        let outline_t = 1.0_f32;
 
         // Bids: bars extend LEFT from center (0 to -quantity)
         for level in &self.bids.levels {
             let y_top = transform.y_to_px(level.price + bar_half_h);
             let y_bot = transform.y_to_px(level.price - bar_half_h);
             let x_left = transform.x_to_px(-level.quantity);
-            let color = self.style.bid_color;
 
-            vertices.push(Vertex {
-                position: [x_left, y_top],
-                color,
-            });
-            vertices.push(Vertex {
-                position: [x_center, y_top],
-                color,
-            });
-            vertices.push(Vertex {
-                position: [x_left, y_bot],
-                color,
-            });
-            vertices.push(Vertex {
-                position: [x_left, y_bot],
-                color,
-            });
-            vertices.push(Vertex {
-                position: [x_center, y_top],
-                color,
-            });
-            vertices.push(Vertex {
-                position: [x_center, y_bot],
-                color,
-            });
+            let (bar_color, outline) =
+                self.resolve_classification_style(&level.classification, self.style.bid_color);
+
+            Self::push_rect(&mut vertices, x_left, y_top, x_center, y_bot, bar_color);
+
+            if let Some(oc) = outline {
+                Self::push_rect(
+                    &mut vertices,
+                    x_left,
+                    y_top,
+                    x_center,
+                    y_top + outline_t,
+                    oc,
+                );
+                Self::push_rect(
+                    &mut vertices,
+                    x_left,
+                    y_bot - outline_t,
+                    x_center,
+                    y_bot,
+                    oc,
+                );
+                Self::push_rect(&mut vertices, x_left, y_top, x_left + outline_t, y_bot, oc);
+                Self::push_rect(
+                    &mut vertices,
+                    x_center - outline_t,
+                    y_top,
+                    x_center,
+                    y_bot,
+                    oc,
+                );
+            }
+
+            if let LevelClassification::Iceberg { inferred_total } = level.classification {
+                let x_ext = transform.x_to_px(-inferred_total);
+                let ext_color = [
+                    bar_color[0],
+                    bar_color[1],
+                    bar_color[2],
+                    bar_color[3] * 0.25,
+                ];
+                Self::push_rect(&mut vertices, x_ext, y_top, x_left, y_bot, ext_color);
+            }
         }
 
         // Asks: bars extend RIGHT from center (0 to +quantity)
@@ -220,32 +373,57 @@ impl DepthBarSeries {
             let y_top = transform.y_to_px(level.price + bar_half_h);
             let y_bot = transform.y_to_px(level.price - bar_half_h);
             let x_right = transform.x_to_px(level.quantity);
-            let color = self.style.ask_color;
 
-            vertices.push(Vertex {
-                position: [x_center, y_top],
-                color,
-            });
-            vertices.push(Vertex {
-                position: [x_right, y_top],
-                color,
-            });
-            vertices.push(Vertex {
-                position: [x_center, y_bot],
-                color,
-            });
-            vertices.push(Vertex {
-                position: [x_center, y_bot],
-                color,
-            });
-            vertices.push(Vertex {
-                position: [x_right, y_top],
-                color,
-            });
-            vertices.push(Vertex {
-                position: [x_right, y_bot],
-                color,
-            });
+            let (bar_color, outline) =
+                self.resolve_classification_style(&level.classification, self.style.ask_color);
+
+            Self::push_rect(&mut vertices, x_center, y_top, x_right, y_bot, bar_color);
+
+            if let Some(oc) = outline {
+                Self::push_rect(
+                    &mut vertices,
+                    x_center,
+                    y_top,
+                    x_right,
+                    y_top + outline_t,
+                    oc,
+                );
+                Self::push_rect(
+                    &mut vertices,
+                    x_center,
+                    y_bot - outline_t,
+                    x_right,
+                    y_bot,
+                    oc,
+                );
+                Self::push_rect(
+                    &mut vertices,
+                    x_center,
+                    y_top,
+                    x_center + outline_t,
+                    y_bot,
+                    oc,
+                );
+                Self::push_rect(
+                    &mut vertices,
+                    x_right - outline_t,
+                    y_top,
+                    x_right,
+                    y_bot,
+                    oc,
+                );
+            }
+
+            if let LevelClassification::Iceberg { inferred_total } = level.classification {
+                let x_ext = transform.x_to_px(inferred_total);
+                let ext_color = [
+                    bar_color[0],
+                    bar_color[1],
+                    bar_color[2],
+                    bar_color[3] * 0.25,
+                ];
+                Self::push_rect(&mut vertices, x_right, y_top, x_ext, y_bot, ext_color);
+            }
         }
 
         vertices
@@ -417,8 +595,31 @@ impl Series for DepthBarSeries {
         }
     }
 
-    fn hit_test(&self, _x: f32, _y: f32, _transform: &Transform) -> Option<Box<dyn std::any::Any>> {
-        None
+    fn hit_test(&self, x: f32, y: f32, transform: &Transform) -> Option<Box<dyn std::any::Any>> {
+        let world_y = transform.px_to_y(y);
+        let world_x = transform.px_to_x(x);
+
+        let (side, levels) = if world_x < 0.0 {
+            (BookSideKind::Bid, &self.bids.levels)
+        } else {
+            (BookSideKind::Ask, &self.asks.levels)
+        };
+
+        let tick = self.infer_tick_spacing();
+        let threshold = tick * 0.6;
+
+        levels
+            .iter()
+            .min_by(|a, b| {
+                (a.price - world_y)
+                    .abs()
+                    .partial_cmp(&(b.price - world_y).abs())
+                    .unwrap()
+            })
+            .filter(|l| (l.price - world_y).abs() <= threshold)
+            .map(|l| -> Box<dyn std::any::Any> {
+                Box::new((l.price, side, l.quantity, l.classification))
+            })
     }
 
     fn hit_proxy(&self) -> crate::plot::hit_proxy::HitProxy {

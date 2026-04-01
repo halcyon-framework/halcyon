@@ -35,7 +35,8 @@ fn generate_mock_candles(count: usize, base_price: f64, interval: f64) -> Vec<Re
         let r = ((rng_state >> 33) as f64) / (u32::MAX as f64) - 0.5;
 
         let open = price;
-        price += r * 0.5;
+        let drift = (base_price - price) * 0.02;
+        price += r * 0.5 + drift;
         let close = price;
         let high = open.max(close) + r.abs() * 0.3;
         let low = open.min(close) - r.abs() * 0.3;
@@ -85,6 +86,24 @@ fn generate_mock_book(
             classification: LevelClassification::Normal,
             metadata: Vec::new(),
         });
+    }
+
+    // Classify a few levels
+    if bids.len() > 5 {
+        bids[5].classification = LevelClassification::Wall;
+        bids[5].quantity = 800.0;
+    }
+    if bids.len() > 15 {
+        bids[15].classification = LevelClassification::OwnOrder;
+    }
+    if asks.len() > 8 {
+        asks[8].classification = LevelClassification::Iceberg {
+            inferred_total: 1200.0,
+        };
+    }
+    if asks.len() > 3 {
+        asks[3].classification = LevelClassification::SuspectedSpoof;
+        asks[3].quantity = 900.0;
     }
 
     (BookSide { levels: bids }, BookSide { levels: asks })

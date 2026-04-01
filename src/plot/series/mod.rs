@@ -14,7 +14,8 @@ pub use area::{AreaPoint, AreaSeries, AreaStyle};
 pub use bar::{BarPoint, BarSeries, BarStyle};
 pub use candle::{CandleSeries, RenderCandle};
 pub use depth::{
-    BookLevel, BookSide, BookSideKind, DepthBarSeries, DepthBarStyle, LevelClassification,
+    BookEvent, BookLevel, BookSide, BookSideKind, ClassificationStyle, DepthBarSeries,
+    DepthBarStyle, LevelClassification,
 };
 pub use histogram::{HistogramPoint, HistogramSeries, HistogramStyle};
 pub use line::{LinePoint, LineSeries, LineStyle};
