@@ -20,6 +20,7 @@ pub enum HitProxy {
     Bar { points: Vec<BarPoint> },
     Area { points: Vec<AreaPoint> },
     Histogram { points: Vec<HistogramPoint> },
+    Depth,
 }
 
 /// Cached series metadata (interaction, z_order, auto-scale flag).
@@ -81,7 +82,10 @@ impl HitTestEntry {
                     None
                 }
             }
-            HitProxy::Bar { .. } | HitProxy::Area { .. } | HitProxy::Histogram { .. } => None,
+            HitProxy::Bar { .. }
+            | HitProxy::Area { .. }
+            | HitProxy::Histogram { .. }
+            | HitProxy::Depth => None,
         }
     }
 
@@ -112,7 +116,10 @@ impl HitTestEntry {
                 let r = 8.0_f32;
                 Some([px - r, py - r, px + r, py + r])
             }
-            HitProxy::Bar { .. } | HitProxy::Area { .. } | HitProxy::Histogram { .. } => None,
+            HitProxy::Bar { .. }
+            | HitProxy::Area { .. }
+            | HitProxy::Histogram { .. }
+            | HitProxy::Depth => None,
         }
     }
 
@@ -136,7 +143,10 @@ impl HitTestEntry {
                 results
             }
             HitProxy::Line { .. } => Vec::new(),
-            HitProxy::Bar { .. } | HitProxy::Area { .. } | HitProxy::Histogram { .. } => Vec::new(),
+            HitProxy::Bar { .. }
+            | HitProxy::Area { .. }
+            | HitProxy::Histogram { .. }
+            | HitProxy::Depth => Vec::new(),
         }
     }
 
@@ -208,6 +218,7 @@ impl HitTestEntry {
                 }
                 if lo <= hi { Some((lo, hi)) } else { None }
             }
+            HitProxy::Depth => None,
         }
     }
 }

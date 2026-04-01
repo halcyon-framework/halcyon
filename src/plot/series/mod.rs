@@ -6,12 +6,16 @@
 pub mod area;
 pub mod bar;
 pub mod candle;
+pub mod depth;
 pub mod histogram;
 pub mod line;
 
 pub use area::{AreaPoint, AreaSeries, AreaStyle};
 pub use bar::{BarPoint, BarSeries, BarStyle};
 pub use candle::{CandleSeries, RenderCandle};
+pub use depth::{
+    BookLevel, BookSide, BookSideKind, DepthBarSeries, DepthBarStyle, LevelClassification,
+};
 pub use histogram::{HistogramPoint, HistogramSeries, HistogramStyle};
 pub use line::{LinePoint, LineSeries, LineStyle};
 

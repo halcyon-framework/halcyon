@@ -32,6 +32,9 @@ pub use series::SeriesInteraction;
 pub use series::area::{AreaPoint, AreaSeries, AreaStyle};
 pub use series::bar::{BarPoint, BarSeries, BarStyle};
 pub use series::candle::{CandleSeries, RenderCandle};
+pub use series::depth::{
+    BookLevel, BookSide, BookSideKind, DepthBarSeries, DepthBarStyle, LevelClassification,
+};
 pub use series::histogram::{HistogramPoint, HistogramSeries, HistogramStyle};
 pub use series::line::{LinePoint, LineSeries, LineStyle};
 pub use transform::Transform;

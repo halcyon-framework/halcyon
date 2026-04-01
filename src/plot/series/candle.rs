@@ -183,9 +183,15 @@ fn vs_main(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
             default: { pos = vec2<f32>(x2, y2); uv = vec2<f32>(1.0, 1.0); }
         }
     } else {
-        // Wick quad
+        // Wick quad — thin line when body is wide, full-width when narrow
         let body_w = x2 - x1;
-        let wick_half_w = clamp(body_w * 0.15, 0.5, 1.5);
+        var wick_half_w: f32;
+        if (body_w < 4.0) {
+            // Narrow candle: wick matches body width (single bar look)
+            wick_half_w = body_w / 2.0;
+        } else {
+            wick_half_w = clamp(body_w * 0.15, 0.5, 1.5);
+        }
         let wick_x = instance.wick_data.x;
         let wl = wick_x - wick_half_w;
         let wr = wick_x + wick_half_w;
