@@ -273,6 +273,29 @@ impl PlotQuadScreen {
             plot = plot.add_series(Box::new(line));
         }
 
+        // Mock histogram on chart 4 (consumer would compute MACD, momentum, etc.)
+        if slot == 3 {
+            let hist_points: Vec<halcyon::plot::HistogramPoint> = candles
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let mid_x = (c.x_open + c.x_close) / 2.0;
+                    let y = (i as f64 * 0.05).sin() * 2.0;
+                    halcyon::plot::HistogramPoint { x: mid_x, y }
+                })
+                .collect();
+
+            let mut hist = halcyon::plot::HistogramSeries::new()
+                .with_style(halcyon::plot::HistogramStyle {
+                    positive_color: [0.2, 0.7, 0.3, 0.5],
+                    negative_color: [0.8, 0.2, 0.2, 0.5],
+                    width_fraction: 0.8,
+                })
+                .with_z_order(3);
+            hist.set_points(hist_points);
+            plot = plot.add_series(Box::new(hist));
+        }
+
         let label_config = halcyon::plot::LabelConfig {
             font_size: 11.0,
             y_tick_count: 5,

@@ -9,6 +9,7 @@ use crate::plot::series::SeriesInteraction;
 use crate::plot::series::area::AreaPoint;
 use crate::plot::series::bar::BarPoint;
 use crate::plot::series::candle::RenderCandle;
+use crate::plot::series::histogram::HistogramPoint;
 use crate::plot::series::line::LinePoint;
 use crate::plot::transform::Transform;
 
@@ -18,6 +19,7 @@ pub enum HitProxy {
     Line { points: Vec<LinePoint> },
     Bar { points: Vec<BarPoint> },
     Area { points: Vec<AreaPoint> },
+    Histogram { points: Vec<HistogramPoint> },
 }
 
 /// Cached series metadata (interaction, z_order, auto-scale flag).
@@ -79,7 +81,7 @@ impl HitTestEntry {
                     None
                 }
             }
-            HitProxy::Bar { .. } | HitProxy::Area { .. } => None,
+            HitProxy::Bar { .. } | HitProxy::Area { .. } | HitProxy::Histogram { .. } => None,
         }
     }
 
@@ -110,7 +112,7 @@ impl HitTestEntry {
                 let r = 8.0_f32;
                 Some([px - r, py - r, px + r, py + r])
             }
-            HitProxy::Bar { .. } | HitProxy::Area { .. } => None,
+            HitProxy::Bar { .. } | HitProxy::Area { .. } | HitProxy::Histogram { .. } => None,
         }
     }
 
@@ -134,7 +136,7 @@ impl HitTestEntry {
                 results
             }
             HitProxy::Line { .. } => Vec::new(),
-            HitProxy::Bar { .. } | HitProxy::Area { .. } => Vec::new(),
+            HitProxy::Bar { .. } | HitProxy::Area { .. } | HitProxy::Histogram { .. } => Vec::new(),
         }
     }
 
@@ -194,6 +196,17 @@ impl HitTestEntry {
                     }
                 }
                 if found { Some((lo, hi)) } else { None }
+            }
+            HitProxy::Histogram { points } => {
+                let mut lo = 0.0_f64;
+                let mut hi = 0.0_f64;
+                for p in points {
+                    if p.x >= x_min && p.x <= x_max {
+                        lo = lo.min(p.y);
+                        hi = hi.max(p.y);
+                    }
+                }
+                if lo <= hi { Some((lo, hi)) } else { None }
             }
         }
     }
