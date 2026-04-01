@@ -1934,6 +1934,108 @@ impl Plot {
             }
         }
     }
+
+    fn paint_crosshair_labels(&self, cx: &mut PaintContext, rect: RectF) {
+        use crate::core::paint::LAYER_CONTENT;
+
+        if self.is_crosshair_suppressed() {
+            return;
+        }
+
+        let (cx_local, cy_local) = match self.crosshair_pos {
+            Some(pos) => pos,
+            None => return,
+        };
+
+        if cx_local < 0.0 || cx_local > rect.width || cy_local < 0.0 || cy_local > rect.height {
+            return;
+        }
+
+        let config = match &self.label_config {
+            Some(lc) => lc,
+            None => return,
+        };
+
+        let vs = self
+            .rendered_view_state
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .unwrap_or_else(|| self.view_state.clone());
+
+        let transform = Transform::from_view_state(&vs, rect.width, rect.height);
+        let font_size = config.font_size;
+
+        let bg_color = crate::core::paint::Color::from_linear(0.15, 0.15, 0.2, 0.9);
+        let text_color = crate::core::paint::Color::from_linear(1.0, 1.0, 1.0, 0.95);
+        let padding_x = 4.0_f32;
+        let padding_y = 2.0_f32;
+        let label_layer: u32 = LAYER_CONTENT + 2;
+
+        // Y-axis label (right edge)
+        let world_y = transform.px_to_y(cy_local);
+        let y_text = if let Some(ref fmt) = config.y_formatter {
+            fmt(world_y)
+        } else {
+            crate::plot::grid::format_value(world_y)
+        };
+        let (text_w, _) = cx.text_engine.measure(&y_text, font_size);
+        let metrics = cx.text_engine.metrics(&y_text, font_size);
+        let text_h = metrics.line_height;
+        let label_w = text_w + padding_x * 2.0;
+        let label_h = text_h + padding_y * 2.0;
+        let label_x = rect.x + rect.width - label_w;
+        let label_y = (rect.y + cy_local - label_h / 2.0)
+            .max(rect.y)
+            .min(rect.y + rect.height - label_h);
+
+        cx.scene.push_rect(
+            RectF::new(label_x, label_y, label_w, label_h),
+            bg_color,
+            label_layer,
+            None,
+        );
+        let run = cx.text_engine.shape(&y_text, font_size);
+        cx.text_engine.draw(
+            &run,
+            label_x + padding_x,
+            label_y + padding_y,
+            text_color,
+            cx.scene,
+        );
+
+        // X-axis label (bottom edge)
+        let world_x = transform.px_to_x(cx_local);
+        let x_text = if let Some(ref fmt) = config.x_formatter {
+            fmt(world_x)
+        } else {
+            crate::plot::grid::format_value(world_x)
+        };
+        let (text_w, _) = cx.text_engine.measure(&x_text, font_size);
+        let metrics = cx.text_engine.metrics(&x_text, font_size);
+        let text_h = metrics.line_height;
+        let label_w = text_w + padding_x * 2.0;
+        let label_h = text_h + padding_y * 2.0;
+        let label_x = (rect.x + cx_local - label_w / 2.0)
+            .max(rect.x)
+            .min(rect.x + rect.width - label_w);
+        let label_y = rect.y + rect.height - label_h;
+
+        cx.scene.push_rect(
+            RectF::new(label_x, label_y, label_w, label_h),
+            bg_color,
+            label_layer,
+            None,
+        );
+        let run = cx.text_engine.shape(&x_text, font_size);
+        cx.text_engine.draw(
+            &run,
+            label_x + padding_x,
+            label_y + padding_y,
+            text_color,
+            cx.scene,
+        );
+    }
 }
 
 impl WidgetDowncast for Plot {
@@ -2064,6 +2166,11 @@ impl Widget for Plot {
             && rect.height > 0.0
         {
             self.paint_level_tags(cx, rect);
+        }
+
+        // Crosshair axis value labels
+        if self.label_config.is_some() && rect.width > 0.0 && rect.height > 0.0 {
+            self.paint_crosshair_labels(cx, rect);
         }
 
         // Tool gesture label
