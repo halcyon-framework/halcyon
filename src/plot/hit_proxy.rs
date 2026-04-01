@@ -6,6 +6,7 @@
 // Data is cloned from Series at init time and never mutated.
 
 use crate::plot::series::SeriesInteraction;
+use crate::plot::series::area::AreaPoint;
 use crate::plot::series::bar::BarPoint;
 use crate::plot::series::candle::RenderCandle;
 use crate::plot::series::line::LinePoint;
@@ -16,6 +17,7 @@ pub enum HitProxy {
     Candle { candles: Vec<RenderCandle> },
     Line { points: Vec<LinePoint> },
     Bar { points: Vec<BarPoint> },
+    Area { points: Vec<AreaPoint> },
 }
 
 /// Cached series metadata (interaction, z_order, auto-scale flag).
@@ -77,7 +79,7 @@ impl HitTestEntry {
                     None
                 }
             }
-            HitProxy::Bar { .. } => None,
+            HitProxy::Bar { .. } | HitProxy::Area { .. } => None,
         }
     }
 
@@ -108,7 +110,7 @@ impl HitTestEntry {
                 let r = 8.0_f32;
                 Some([px - r, py - r, px + r, py + r])
             }
-            HitProxy::Bar { .. } => None,
+            HitProxy::Bar { .. } | HitProxy::Area { .. } => None,
         }
     }
 
@@ -132,7 +134,7 @@ impl HitTestEntry {
                 results
             }
             HitProxy::Line { .. } => Vec::new(),
-            HitProxy::Bar { .. } => Vec::new(),
+            HitProxy::Bar { .. } | HitProxy::Area { .. } => Vec::new(),
         }
     }
 
@@ -175,6 +177,19 @@ impl HitTestEntry {
                     if p.x >= x_min && p.x <= x_max {
                         lo = lo.min(p.y);
                         hi = hi.max(p.y);
+                        found = true;
+                    }
+                }
+                if found { Some((lo, hi)) } else { None }
+            }
+            HitProxy::Area { points } => {
+                let mut lo = f64::INFINITY;
+                let mut hi = f64::NEG_INFINITY;
+                let mut found = false;
+                for p in points {
+                    if p.x >= x_min && p.x <= x_max {
+                        lo = lo.min(p.y_lower);
+                        hi = hi.max(p.y_upper);
                         found = true;
                     }
                 }

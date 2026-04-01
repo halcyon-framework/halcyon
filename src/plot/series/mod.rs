@@ -3,10 +3,12 @@
 // Pluggable data visualization within a Plot. Implementations own their
 // GPU pipelines and buffers. The Plot calls prepare() then render().
 
+pub mod area;
 pub mod bar;
 pub mod candle;
 pub mod line;
 
+pub use area::{AreaPoint, AreaSeries, AreaStyle};
 pub use bar::{BarPoint, BarSeries, BarStyle};
 pub use candle::{CandleSeries, RenderCandle};
 pub use line::{LinePoint, LineSeries, LineStyle};
