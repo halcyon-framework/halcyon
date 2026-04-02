@@ -41,6 +41,7 @@ pub mod list_view;
 pub mod menu_surface;
 pub mod notification_log;
 pub mod order_book;
+pub mod order_book_body;
 pub mod panel;
 pub mod popup_menu;
 pub mod progress_bar;

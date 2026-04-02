@@ -6,6 +6,7 @@ use halcyon::core::widget::Widget;
 use halcyon::model::order_book::{BookLevel, BookSide, LevelClassification};
 use halcyon::prelude::*;
 use halcyon::widgets::order_book::{OrderBook, OrderBookConfig, OrderBookUpdate, PriceDirection};
+use halcyon::widgets::scroll_area::ScrollArea;
 use std::sync::Arc;
 
 fn main() {
@@ -45,7 +46,6 @@ fn spawn_book_ticker(
                 // Random walk the mid price (snap to tick grid)
                 rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
                 let r = ((rng >> 33) as f64) / (u32::MAX as f64);
-                // Only shift by a full tick, and only 20% of the time
                 let direction = if r < 0.10 {
                     price += tick;
                     PriceDirection::Up
@@ -56,7 +56,7 @@ fn spawn_book_ticker(
                     PriceDirection::Unchanged
                 };
 
-                // Tweak only ~3-5 random levels per side (not all)
+                // Tweak only ~3-5 random levels per side
                 for _ in 0..4 {
                     rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
                     let idx = ((rng >> 33) as usize) % 30;
@@ -71,7 +71,6 @@ fn spawn_book_ticker(
                     ask_qtys[idx] = (ask_qtys[idx] + delta).max(0.005);
                 }
 
-                // Build levels from stable quantities
                 let bids: Vec<BookLevel> = (0..30)
                     .map(|i| BookLevel {
                         price: price - tick * (i + 1) as f64,
@@ -176,18 +175,42 @@ impl Screen for OrderBookScreen {
             ..Default::default()
         };
 
-        let (book, update_tx) = OrderBook::new()
+        let order_book = OrderBook::new()
             .with_config(config)
             .with_bids(BookSide { levels: bids })
             .with_asks(BookSide { levels: asks })
-            .with_last_price(mid, PriceDirection::Up)
-            .with_update_channel();
+            .with_last_price(mid, PriceDirection::Up);
+
+        let body = order_book.create_body();
+        let (order_book, update_tx) = order_book.with_update_channel();
 
         if self.ticker_handle.is_none() {
             self.ticker_handle = Some(spawn_book_ticker(update_tx, mid));
         }
 
-        cx.mount_child(Box::new(book));
+        // Wire tree: OrderBook → ScrollArea → OrderBookBody
+        let ob_id = cx.mount_child(Box::new(order_book));
+
+        let scroll_area = ScrollArea::new_unwired()
+            .with_scrollbars(false)
+            .with_vertical_inset(false);
+        let sa_id = cx.tree.add_child(ob_id, Box::new(scroll_area), None, 0);
+
+        let body_id = cx.tree.add_child(sa_id, Box::new(body), None, 0);
+
+        // Wire ScrollArea content
+        if let Some(node) = cx.tree.node_mut(sa_id) {
+            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                sa.wire_content(body_id);
+            }
+        }
+
+        // Tell OrderBook about ScrollArea for auto-center
+        if let Some(node) = cx.tree.node_mut(ob_id) {
+            if let Some(ob) = node.widget.as_any_mut().downcast_mut::<OrderBook>() {
+                ob.set_scroll_area(sa_id);
+            }
+        }
 
         &mut self.placeholder
     }

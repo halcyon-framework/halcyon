@@ -1,11 +1,11 @@
 // RFC-HAL-303: OrderBook Widget — Projection-Only Tabular Ladder
 //
-// Renders pre-classified BookSide data as a tabular bid/ask ladder.
-// Consumer's book engine owns state; this widget renders snapshots.
+// Container widget: header + ScrollArea(OrderBookBody) + ratio bar.
+// Follows the ListView tree pattern with Rc<RefCell<OrderBookState>>.
 //
 // INV-303-0: Projection-only. No book state ownership.
 
-use crate::core::event::{Event, EventPhase, KeyCode, PointerEventKind};
+use crate::core::event::{Event, EventPhase, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT};
@@ -13,8 +13,13 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind, LevelClassification};
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::order_book_body::OrderBookBody;
 use crossbeam_channel::Receiver;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
+
+// ── Public types ──
 
 /// Price direction for the spread indicator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,153 +90,59 @@ impl Default for OrderBookConfig {
     }
 }
 
-/// RFC-HAL-303: Tabular order book ladder widget.
-///
-/// INV-303-0: Projection-only. Does not own book state.
-pub struct OrderBook {
-    id: WidgetInternalId,
-    /// Ask levels (sorted ascending — best ask first).
-    asks: BookSide,
-    /// Bid levels (sorted descending — best bid first).
-    bids: BookSide,
-    /// Last trade price for spread indicator.
-    last_price: f64,
-    /// Last trade direction.
-    last_direction: PriceDirection,
-    /// Display configuration.
-    config: OrderBookConfig,
-    /// Widget title (e.g., "Order Book").
-    title: Option<String>,
-    /// Cached layout rect.
-    layout_rect: RectF,
+// ── Shared state ──
 
-    /// New level flash ages: (price, side, age).
-    /// age starts at 1.0, decays toward 0.0. Removed when <= 0.
-    new_flashes: Vec<(f64, BookSideKind, f32)>,
-    /// Consumed level ghosts: (price, side, quantity, age).
-    /// age starts at 1.0, decays toward 0.0. Removed when <= 0.
-    ghosts: Vec<(f64, BookSideKind, f64, f32)>,
-    /// Quantity change flashes: (price, side, age).
-    qty_flashes: Vec<(f64, BookSideKind, f32)>,
-    /// Sweep brackets: (start_price, end_price, side, age).
-    /// Connects adjacent consumed levels. Fades with ghosts.
-    sweeps: Vec<(f64, f64, BookSideKind, f32)>,
+pub(crate) struct OrderBookState {
+    pub asks: BookSide,
+    pub bids: BookSide,
+    pub last_price: f64,
+    pub last_direction: PriceDirection,
+    pub config: OrderBookConfig,
 
-    /// Index of currently hovered row (0-based from first ask row).
-    hovered_row: Option<usize>,
-    /// Cached row height (set in layout, used in handle_event).
-    cached_row_h: f32,
-    /// Cached Y offset where data rows start (after headers).
-    cached_rows_start_y: f32,
+    // Flash state
+    pub new_flashes: Vec<(f64, BookSideKind, f32)>,
+    pub ghosts: Vec<(f64, BookSideKind, f64, f32)>,
+    pub qty_flashes: Vec<(f64, BookSideKind, f32)>,
+    pub sweeps: Vec<(f64, f64, BookSideKind, f32)>,
 
-    /// Scroll offset in rows (float for smooth scroll).
-    /// 0.0 = centered on spread. Positive = scrolled toward asks.
-    /// Negative = scrolled toward bids.
-    scroll_offset: f32,
-    /// True when user has manually scrolled (disables auto-center).
-    manual_scroll: bool,
+    pub hovered_row: Option<usize>,
+    pub pending_events: Vec<OrderBookEvent>,
 
-    /// Pending events for consumer to drain.
-    pending_events: Vec<OrderBookEvent>,
-    /// Data update channel receiver.
-    update_rx: Option<Receiver<OrderBookUpdate>>,
+    /// Cached from theme during layout.
+    pub row_h: f32,
+    pub spread_h: f32,
 }
 
-impl OrderBook {
-    pub fn new() -> Self {
+impl OrderBookState {
+    fn new(config: OrderBookConfig) -> Self {
         Self {
-            id: WidgetInternalId::new(),
             asks: BookSide::new(),
             bids: BookSide::new(),
             last_price: 0.0,
             last_direction: PriceDirection::Unchanged,
-            config: OrderBookConfig::default(),
-            title: None,
-            layout_rect: RectF::zero(),
+            config,
             new_flashes: Vec::new(),
             ghosts: Vec::new(),
             qty_flashes: Vec::new(),
             sweeps: Vec::new(),
             hovered_row: None,
-            cached_row_h: 0.0,
-            cached_rows_start_y: 0.0,
-            scroll_offset: 0.0,
-            manual_scroll: false,
             pending_events: Vec::new(),
-            update_rx: None,
+            row_h: 0.0,
+            spread_h: 0.0,
         }
-    }
-
-    pub fn with_config(mut self, config: OrderBookConfig) -> Self {
-        self.config = config;
-        self
-    }
-
-    pub fn with_title(mut self, title: impl Into<String>) -> Self {
-        self.title = Some(title.into());
-        self
-    }
-
-    /// Set ask levels (consumer provides sorted ascending, best first).
-    pub fn set_asks(&mut self, asks: BookSide) {
-        let old: Vec<(f64, f64)> = self
-            .asks
-            .levels
-            .iter()
-            .map(|l| (l.price, l.quantity))
-            .collect();
-        self.detect_changes(BookSideKind::Ask, &old, &asks.levels);
-        self.asks = asks;
-    }
-
-    /// Set bid levels (consumer provides sorted descending, best first).
-    pub fn set_bids(&mut self, bids: BookSide) {
-        let old: Vec<(f64, f64)> = self
-            .bids
-            .levels
-            .iter()
-            .map(|l| (l.price, l.quantity))
-            .collect();
-        self.detect_changes(BookSideKind::Bid, &old, &bids.levels);
-        self.bids = bids;
-    }
-
-    /// Set both sides atomically.
-    pub fn set_book(&mut self, bids: BookSide, asks: BookSide) {
-        // Skip diff if this is the first data load (old is empty)
-        if !self.bids.levels.is_empty() || !self.asks.levels.is_empty() {
-            let old_bids: Vec<(f64, f64)> = self
-                .bids
-                .levels
-                .iter()
-                .map(|l| (l.price, l.quantity))
-                .collect();
-            let old_asks: Vec<(f64, f64)> = self
-                .asks
-                .levels
-                .iter()
-                .map(|l| (l.price, l.quantity))
-                .collect();
-            self.detect_changes(BookSideKind::Bid, &old_bids, &bids.levels);
-            self.detect_changes(BookSideKind::Ask, &old_asks, &asks.levels);
-        }
-        self.bids = bids;
-        self.asks = asks;
     }
 
     fn detect_changes(&mut self, side: BookSideKind, old: &[(f64, f64)], new: &[BookLevel]) {
         let new_set: Vec<(f64, f64)> = new.iter().map(|l| (l.price, l.quantity)).collect();
         let side_count = old.len().max(new.len()).max(1);
 
-        // ── Consumed: in old, not in new ──
+        // Consumed: in old, not in new
         let mut consumed = Vec::new();
         for &(price, qty) in old {
             if !new_set.iter().any(|&(p, _)| (p - price).abs() < 1e-12) {
                 consumed.push((price, qty));
             }
         }
-
-        // Bulk guard: >30% consumed = book replacement, no ghosts
         let consumed_is_bulk = consumed.len() > side_count * 3 / 10;
         if !consumed_is_bulk {
             for &(price, qty) in &consumed {
@@ -243,7 +154,6 @@ impl OrderBook {
                     self.ghosts.push((price, side, qty, 1.0));
                 }
             }
-
             if consumed.len() >= 2 {
                 let min_p = consumed.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
                 let max_p = consumed
@@ -254,15 +164,13 @@ impl OrderBook {
             }
         }
 
-        // ── New: in new, not in old ──
+        // New: in new, not in old
         let mut new_levels = Vec::new();
         for &(price, _) in &new_set {
             if !old.iter().any(|&(p, _)| (p - price).abs() < 1e-12) {
                 new_levels.push(price);
             }
         }
-
-        // Bulk guard: >30% new = book replacement, no new_flashes
         let new_is_bulk = new_levels.len() > side_count * 3 / 10;
         if !new_is_bulk {
             for price in &new_levels {
@@ -276,7 +184,7 @@ impl OrderBook {
             }
         }
 
-        // ── Quantity changes: threshold + dedup + bulk guard ──
+        // Quantity changes: threshold + dedup + bulk guard
         let mut qty_changes = Vec::new();
         let mut total_matched = 0usize;
         for &(price, new_qty) in &new_set {
@@ -292,7 +200,6 @@ impl OrderBook {
                 }
             }
         }
-
         let qty_is_bulk = total_matched > 0 && qty_changes.len() > total_matched * 3 / 10;
         if !qty_is_bulk {
             for price in qty_changes {
@@ -309,128 +216,212 @@ impl OrderBook {
         }
     }
 
-    /// Mark a sweep event across the given price range.
-    /// Consumer calls this when a transaction consumed multiple levels.
-    pub fn mark_sweep(&mut self, min_price: f64, max_price: f64, side: BookSideKind) {
-        self.sweeps.push((min_price, max_price, side, 1.0));
+    fn decay_flashes(&mut self, dt: f32) {
+        let decay_new = 1.0 / 0.15;
+        let decay_ghost = 1.0 / 0.20;
+        let decay_qty = 1.0 / 0.12;
+
+        for f in &mut self.new_flashes {
+            f.2 -= dt * decay_new;
+        }
+        self.new_flashes.retain(|f| f.2 > 0.0);
+
+        for g in &mut self.ghosts {
+            g.3 -= dt * decay_ghost;
+        }
+        self.ghosts.retain(|g| g.3 > 0.0);
+
+        for f in &mut self.qty_flashes {
+            f.2 -= dt * decay_qty;
+        }
+        self.qty_flashes.retain(|f| f.2 > 0.0);
+
+        for s in &mut self.sweeps {
+            s.3 -= dt * decay_ghost;
+        }
+        self.sweeps.retain(|s| s.3 > 0.0);
     }
 
-    /// Create an update channel for feeding data from a background thread.
+    fn has_active_flashes(&self) -> bool {
+        !self.new_flashes.is_empty()
+            || !self.ghosts.is_empty()
+            || !self.qty_flashes.is_empty()
+            || !self.sweeps.is_empty()
+    }
+}
+
+// ── Helper functions (used by both container and body) ──
+
+pub(crate) fn find_flash(
+    flashes: &[(f64, BookSideKind, f32)],
+    price: f64,
+    side: BookSideKind,
+) -> f32 {
+    flashes
+        .iter()
+        .find(|(p, s, _)| (p - price).abs() < 1e-12 && *s == side)
+        .map(|(_, _, age)| *age)
+        .unwrap_or(0.0)
+}
+
+pub(crate) fn format_price(config: &OrderBookConfig, price: f64) -> String {
+    if let Some(ref fmt) = config.price_formatter {
+        fmt(price)
+    } else {
+        format!("{:.2}", price)
+    }
+}
+
+pub(crate) fn format_qty(config: &OrderBookConfig, qty: f64) -> String {
+    if let Some(ref fmt) = config.quantity_formatter {
+        fmt(qty)
+    } else {
+        format!("{:.5}", qty)
+    }
+}
+
+pub(crate) fn format_total(config: &OrderBookConfig, total: f64) -> String {
+    if let Some(ref fmt) = config.total_formatter {
+        fmt(total)
+    } else if let Some(ref fmt) = config.quantity_formatter {
+        fmt(total)
+    } else if total >= 1000.0 {
+        format!("{:.2}K", total / 1000.0)
+    } else {
+        format!("{:.2}", total)
+    }
+}
+
+// ── OrderBook container widget ──
+
+/// RFC-HAL-303: Tabular order book ladder widget.
+///
+/// Tree: OrderBook → ScrollArea → OrderBookBody.
+/// INV-303-0: Projection-only. Does not own book state.
+pub struct OrderBook {
+    id: WidgetInternalId,
+    state: Rc<RefCell<OrderBookState>>,
+    update_rx: Option<Receiver<OrderBookUpdate>>,
+    /// Header height (column labels).
+    header_h: f32,
+    /// Ratio bar height.
+    ratio_h: f32,
+    /// ScrollArea child NodeId (for programmatic scroll).
+    scroll_area_id: Option<NodeId>,
+    /// Manual scroll flag.
+    manual_scroll: bool,
+}
+
+impl OrderBook {
+    pub fn new() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            state: Rc::new(RefCell::new(
+                OrderBookState::new(OrderBookConfig::default()),
+            )),
+            update_rx: None,
+            header_h: 0.0,
+            ratio_h: 20.0,
+            scroll_area_id: None,
+            manual_scroll: false,
+        }
+    }
+
+    pub fn with_config(self, config: OrderBookConfig) -> Self {
+        self.state.borrow_mut().config = config;
+        self
+    }
+
+    /// Create the body widget. Shares state with this container via Rc.
+    pub fn create_body(&self) -> OrderBookBody {
+        OrderBookBody::new(self.state.clone())
+    }
+
     pub fn with_update_channel(mut self) -> (Self, crossbeam_channel::Sender<OrderBookUpdate>) {
         let (tx, rx) = crossbeam_channel::unbounded();
         self.update_rx = Some(rx);
         (self, tx)
     }
 
-    /// Drain pending events (consumer calls this each frame).
-    pub fn take_events(&mut self) -> Vec<OrderBookEvent> {
-        std::mem::take(&mut self.pending_events)
+    /// Set the ScrollArea NodeId for programmatic scroll control.
+    pub fn set_scroll_area(&mut self, id: NodeId) {
+        self.scroll_area_id = Some(id);
     }
 
-    /// Map a visible row index to the (price, side, quantity, classification).
-    /// row_index is 0-based from the first visible row in the viewport.
-    fn row_to_level(
-        &self,
-        row_index: usize,
-    ) -> Option<(f64, BookSideKind, f64, LevelClassification)> {
-        let ask_count = self.asks.levels.len().min(self.config.max_visible_per_side);
-        let bid_count = self.bids.levels.len().min(self.config.max_visible_per_side);
-        let spread_row = ask_count;
-        let total_rows = ask_count + 1 + bid_count;
-
-        // Recompute vis_start (same logic as paint)
-        let row_h = self.cached_row_h;
-        if row_h <= 0.0 {
-            return None;
-        }
-        let spread_h = row_h * 1.5;
-        let ratio_h = 16.0_f32;
-        let data_area = self.layout_rect.height - self.cached_rows_start_y - ratio_h;
-        let viewport_rows = ((data_area - spread_h) / row_h).floor().max(2.0) as usize;
-        let half = viewport_rows / 2;
-        let center_row = spread_row as isize + self.scroll_offset.round() as isize;
-        let vis_start = (center_row - half as isize).max(0) as usize;
-
-        let logical_row = vis_start + row_index;
-        if logical_row >= total_rows {
-            return None;
-        }
-
-        if logical_row < ask_count {
-            let ask_idx = ask_count - 1 - logical_row;
-            let level = &self.asks.levels[ask_idx];
-            Some((
-                level.price,
-                BookSideKind::Ask,
-                level.quantity,
-                level.classification,
-            ))
-        } else if logical_row == spread_row {
-            None // spread row
-        } else {
-            let bid_idx = logical_row - ask_count - 1;
-            if bid_idx < bid_count {
-                let level = &self.bids.levels[bid_idx];
-                Some((
-                    level.price,
-                    BookSideKind::Bid,
-                    level.quantity,
-                    level.classification,
-                ))
-            } else {
-                None
-            }
-        }
+    pub fn set_asks(&mut self, asks: BookSide) {
+        let mut state = self.state.borrow_mut();
+        let old: Vec<(f64, f64)> = state
+            .asks
+            .levels
+            .iter()
+            .map(|l| (l.price, l.quantity))
+            .collect();
+        state.detect_changes(BookSideKind::Ask, &old, &asks.levels);
+        state.asks = asks;
     }
 
-    /// Set the last trade price and direction for spread indicator.
+    pub fn set_bids(&mut self, bids: BookSide) {
+        let mut state = self.state.borrow_mut();
+        let old: Vec<(f64, f64)> = state
+            .bids
+            .levels
+            .iter()
+            .map(|l| (l.price, l.quantity))
+            .collect();
+        state.detect_changes(BookSideKind::Bid, &old, &bids.levels);
+        state.bids = bids;
+    }
+
+    pub fn set_book(&mut self, bids: BookSide, asks: BookSide) {
+        let mut state = self.state.borrow_mut();
+        if !state.bids.levels.is_empty() || !state.asks.levels.is_empty() {
+            let old_bids: Vec<(f64, f64)> = state
+                .bids
+                .levels
+                .iter()
+                .map(|l| (l.price, l.quantity))
+                .collect();
+            let old_asks: Vec<(f64, f64)> = state
+                .asks
+                .levels
+                .iter()
+                .map(|l| (l.price, l.quantity))
+                .collect();
+            state.detect_changes(BookSideKind::Bid, &old_bids, &bids.levels);
+            state.detect_changes(BookSideKind::Ask, &old_asks, &asks.levels);
+        }
+        state.bids = bids;
+        state.asks = asks;
+    }
+
     pub fn set_last_price(&mut self, price: f64, direction: PriceDirection) {
-        self.last_price = price;
-        self.last_direction = direction;
+        let mut state = self.state.borrow_mut();
+        state.last_price = price;
+        state.last_direction = direction;
     }
 
     pub fn with_asks(mut self, asks: BookSide) -> Self {
-        self.asks = asks;
+        self.set_asks(asks);
         self
     }
-
     pub fn with_bids(mut self, bids: BookSide) -> Self {
-        self.bids = bids;
+        self.set_bids(bids);
         self
     }
-
     pub fn with_last_price(mut self, price: f64, direction: PriceDirection) -> Self {
-        self.last_price = price;
-        self.last_direction = direction;
+        self.set_last_price(price, direction);
         self
     }
 
-    fn format_price(&self, price: f64) -> String {
-        if let Some(ref fmt) = self.config.price_formatter {
-            fmt(price)
-        } else {
-            format!("{:.2}", price)
-        }
+    pub fn take_events(&mut self) -> Vec<OrderBookEvent> {
+        std::mem::take(&mut self.state.borrow_mut().pending_events)
     }
 
-    fn format_quantity(&self, qty: f64) -> String {
-        if let Some(ref fmt) = self.config.quantity_formatter {
-            fmt(qty)
-        } else {
-            format!("{:.5}", qty)
-        }
-    }
-
-    fn format_total(&self, total: f64) -> String {
-        if let Some(ref fmt) = self.config.total_formatter {
-            fmt(total)
-        } else if let Some(ref fmt) = self.config.quantity_formatter {
-            fmt(total)
-        } else if total >= 1000.0 {
-            format!("{:.2}K", total / 1000.0)
-        } else {
-            format!("{:.2}", total)
-        }
+    pub fn mark_sweep(&mut self, min_price: f64, max_price: f64, side: BookSideKind) {
+        self.state
+            .borrow_mut()
+            .sweeps
+            .push((min_price, max_price, side, 1.0));
     }
 }
 
@@ -439,58 +430,56 @@ impl Widget for OrderBook {
         &mut self,
         cx: &mut LayoutContext,
         constraints: Constraints,
-        _children: &[NodeId],
+        children: &[NodeId],
     ) -> LayoutResult {
-        let width = constraints.max_width;
-        let height = constraints.max_height;
-        self.layout_rect = RectF::new(0.0, 0.0, width, height);
+        let w = constraints.max_width;
+        let h = constraints.max_height;
 
-        // Cache row geometry for handle_event (EventContext lacks theme/text_engine)
+        // Cache theme values
         let font_size = cx.theme.typography.font_size;
-        let metrics = cx.text_engine.font_metrics(font_size);
-        let row_h = (metrics.ascent + metrics.descent + 8.0).ceil();
-        self.cached_row_h = row_h;
-        let mut header_h: f32 = 0.0;
-        if self.title.is_some() {
-            header_h += row_h + 2.0;
-        }
-        header_h += row_h; // column headers
-        header_h += 1.0; // separator
-        self.cached_rows_start_y = header_h;
+        let header_font = font_size * 0.85;
+        let header_metrics = cx.text_engine.font_metrics(header_font);
+        self.header_h = (header_metrics.ascent + header_metrics.descent + 8.0).ceil();
 
-        LayoutResult::fit(Size::new(width, height))
+        let metrics = cx.text_engine.font_metrics(font_size);
+        let row_h = (metrics.ascent + metrics.descent + cx.theme.list_geom.padding_x * 2.0).ceil();
+
+        {
+            let mut state = self.state.borrow_mut();
+            state.row_h = row_h;
+            state.spread_h = row_h * 1.5;
+        }
+
+        // Layout ScrollArea child in the body region
+        let body_h = (h - self.header_h - self.ratio_h).max(0.0);
+        if !children.is_empty() {
+            let body_constraints = Constraints::new(w, w, body_h, body_h);
+            cx.layout_child(children[0], body_constraints);
+            cx.set_child_rect(children[0], RectF::new(0.0, self.header_h, w, body_h));
+        }
+
+        LayoutResult::fit(Size::new(w, h))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let state = self.state.borrow();
         let font_size = cx.theme.typography.font_size;
-        let metrics = cx.text_engine.font_metrics(font_size);
-        // INV-303-GEOM: row height derived from font metrics + padding
-        let row_h = (metrics.ascent + metrics.descent + 8.0).ceil();
-        let padding_x = 6.0;
-
         let text_color = cx.theme.colors.typography.primary;
         let bg_color = cx.theme.colors.surfaces.content;
+        let header_color = cx.theme.colors.typography.muted;
         let border_color = cx.theme.colors.borders.default;
+        let padding_x = cx.theme.list_geom.padding_x;
 
         // Background
         cx.scene.push_rect(rect, bg_color, LAYER_CONTENT, None);
 
-        let mut y = rect.y;
+        // Header: PRICE / AMOUNT / TOTAL
+        let header_font = font_size * 0.85;
         let col_price_x = rect.x + padding_x;
         let col_amount_x = rect.x + rect.width * 0.35;
         let col_total_x = rect.x + rect.width * 0.65;
+        let header_y = rect.y + 2.0;
 
-        // ── Title ──
-        if let Some(ref title) = self.title {
-            let run = cx.text_engine.shape(title, font_size);
-            cx.text_engine
-                .draw(&run, col_price_x, y + 4.0, text_color, cx.scene);
-            y += row_h + 2.0;
-        }
-
-        // ── Column headers (uppercase, smaller, dimmer) ──
-        let header_font = font_size * 0.85;
-        let header_color = cx.theme.colors.typography.muted;
         for (label, x) in [
             ("PRICE", col_price_x),
             ("AMOUNT", col_amount_x),
@@ -498,328 +487,65 @@ impl Widget for OrderBook {
         ] {
             let run = cx.text_engine.shape(label, header_font);
             cx.text_engine
-                .draw(&run, x, y + 2.0, header_color, cx.scene);
+                .draw(&run, x, header_y, header_color, cx.scene);
         }
-        y += row_h;
 
-        // Separator line
+        // Separator under header
+        let sep_y = rect.y + self.header_h - 1.0;
         cx.scene.push_rect(
-            RectF::new(rect.x, y, rect.width, 1.0),
+            RectF::new(rect.x, sep_y, rect.width, 1.0),
             border_color,
             LAYER_CONTENT + 1,
             None,
         );
-        y += 1.0;
 
-        // ── Unified logical-row scroll model ──
-        let ask_count = self.asks.levels.len().min(self.config.max_visible_per_side);
-        let bid_count = self.bids.levels.len().min(self.config.max_visible_per_side);
-        let spread_row = ask_count; // spread is after all asks
-        let total_rows = ask_count + 1 + bid_count;
+        // Ratio bar at bottom
+        let ratio_y = rect.y + rect.height - self.ratio_h;
+        let total_bid_qty: f64 = state.bids.levels.iter().map(|l| l.quantity).sum();
+        let total_ask_qty: f64 = state.asks.levels.iter().map(|l| l.quantity).sum();
+        let total = total_bid_qty + total_ask_qty;
 
-        // Viewport: how many data rows fit (excluding header + ratio bar)
-        let spread_h = row_h * 1.5;
-        let ratio_h = 16.0_f32;
-        let data_area = rect.height - (y - rect.y) - ratio_h;
-        let viewport_rows = ((data_area - spread_h) / row_h).floor().max(2.0) as usize;
+        if total > 0.0 {
+            let bid_frac = (total_bid_qty / total) as f32;
+            let bid_bar_w = rect.width * bid_frac;
+            cx.scene.push_rect(
+                RectF::new(rect.x, ratio_y, bid_bar_w, self.ratio_h),
+                Color::from_hex(0x2ECC71).with_alpha(0.7),
+                LAYER_CONTENT + 2,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(
+                    rect.x + bid_bar_w,
+                    ratio_y,
+                    rect.width - bid_bar_w,
+                    self.ratio_h,
+                ),
+                Color::from_hex(0xF05454).with_alpha(0.7),
+                LAYER_CONTENT + 2,
+                None,
+            );
 
-        // Center on spread; scroll_offset shifts the center
-        let half = viewport_rows / 2;
-        let center_row = spread_row as isize + self.scroll_offset.round() as isize;
-        let vis_start = (center_row - half as isize).max(0) as usize;
-        let vis_end = (vis_start + viewport_rows).min(total_rows);
-
-        // Max cumulative for bar scaling (full data)
-        let max_ask_cum: f64 = self.asks.levels[..ask_count]
-            .iter()
-            .map(|l| l.quantity)
-            .sum::<f64>()
-            .max(0.001);
-        let max_bid_cum: f64 = self.bids.levels[..bid_count]
-            .iter()
-            .map(|l| l.quantity)
-            .sum::<f64>()
-            .max(0.001);
-        let max_cum = max_ask_cum.max(max_bid_cum);
-
-        // Pre-compute ask cumulative totals (index 0 = best ask, reversed for display)
-        let mut ask_cum_from_best: Vec<f64> = Vec::with_capacity(ask_count);
-        {
-            let mut c = 0.0;
-            for level in &self.asks.levels[..ask_count] {
-                c += level.quantity;
-                ask_cum_from_best.push(c);
-            }
-        }
-
-        let mut paint_y = y;
-        let mut row_index: usize = 0;
-        let data_start_y = y;
-
-        for logical_row in vis_start..vis_end {
-            if logical_row < ask_count {
-                // Ask row: logical_row 0 = worst ask = asks[ask_count-1]
-                let ask_idx = ask_count - 1 - logical_row;
-                let level = &self.asks.levels[ask_idx];
-                let cum = ask_cum_from_best.get(ask_idx).copied().unwrap_or(0.0);
-
-                if paint_y + row_h > rect.y + rect.height - ratio_h {
-                    break;
-                }
-
-                // Bar
-                let bar_fraction = (cum / max_cum).min(1.0) as f32;
-                let bar_width = rect.width * bar_fraction;
-                let base_alpha = 0.15 + 0.40 * bar_fraction;
-                let ask_bar = self.config.ask_color.with_alpha(base_alpha);
-                cx.scene.push_rect(
-                    RectF::new(rect.x + rect.width - bar_width, paint_y, bar_width, row_h),
-                    ask_bar,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-
-                // Flash state for text-color flashing
-                let new_flash_t = self
-                    .new_flashes
-                    .iter()
-                    .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Ask)
-                    .map(|(_, _, age)| *age)
-                    .unwrap_or(0.0);
-                let qty_flash_t = self
-                    .qty_flashes
-                    .iter()
-                    .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Ask)
-                    .map(|(_, _, age)| *age)
-                    .unwrap_or(0.0);
-
-                // Text
-                let text_y = paint_y + (row_h - (metrics.ascent + metrics.descent)) / 2.0;
-                let ask_text_color = Color::from_hex(0xF05454);
-                let price_color = if new_flash_t > 0.0 {
-                    ask_text_color.lerp(Color::WHITE, new_flash_t)
-                } else {
-                    ask_text_color
-                };
-                let run = cx
-                    .text_engine
-                    .shape(&self.format_price(level.price), font_size);
-                cx.text_engine
-                    .draw(&run, col_price_x, text_y, price_color, cx.scene);
-
-                let amount_color = if qty_flash_t > 0.0 {
-                    text_color.lerp(Color::WHITE, qty_flash_t)
-                } else {
-                    text_color
-                };
-                let run = cx
-                    .text_engine
-                    .shape(&self.format_quantity(level.quantity), font_size);
-                cx.text_engine
-                    .draw(&run, col_amount_x, text_y, amount_color, cx.scene);
-
-                let run = cx.text_engine.shape(&self.format_total(cum), font_size);
-                cx.text_engine
-                    .draw(&run, col_total_x, text_y, text_color, cx.scene);
-
-                // Hover
-                if self.hovered_row == Some(row_index) {
-                    cx.scene.push_rect(
-                        RectF::new(rect.x, paint_y, rect.width, row_h),
-                        Color::WHITE.with_alpha(0.06),
-                        LAYER_CONTENT + 4,
-                        None,
-                    );
-                }
-
-                row_index += 1;
-                paint_y += row_h;
-            } else if logical_row == ask_count {
-                // ── Spread indicator ──
-                if paint_y + spread_h > rect.y + rect.height - ratio_h {
-                    break;
-                }
-
-                cx.scene.push_rect(
-                    RectF::new(rect.x, paint_y, rect.width, 1.0),
-                    border_color,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-                let spread_bg = Color::from_srgb(0.15, 0.15, 0.2, 0.8);
-                cx.scene.push_rect(
-                    RectF::new(rect.x, paint_y, rect.width, spread_h),
-                    spread_bg,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-
-                let arrow = match self.last_direction {
-                    PriceDirection::Up => "\u{2191}",
-                    PriceDirection::Down => "\u{2193}",
-                    PriceDirection::Unchanged => "",
-                };
-                let spread_color = match self.last_direction {
-                    PriceDirection::Up => Color::from_hex(0x2ECC71),
-                    PriceDirection::Down => Color::from_hex(0xF05454),
-                    PriceDirection::Unchanged => text_color,
-                };
-                let spread_text = format!("{}{}", self.format_price(self.last_price), arrow);
-                let spread_font = font_size * 1.5;
-                let (tw, _) = cx.text_engine.measure(&spread_text, spread_font);
-                let run = cx.text_engine.shape(&spread_text, spread_font);
-                cx.text_engine.draw(
-                    &run,
-                    rect.x + (rect.width - tw) / 2.0,
-                    paint_y + (spread_h - spread_font) / 2.0,
-                    spread_color,
-                    cx.scene,
-                );
-
-                paint_y += spread_h;
-                cx.scene.push_rect(
-                    RectF::new(rect.x, paint_y, rect.width, 1.0),
-                    border_color,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-
-                row_index += 1; // spread occupies one row_index slot
-            } else {
-                // Bid row
-                let bid_idx = logical_row - ask_count - 1;
-                if bid_idx >= bid_count {
-                    break;
-                }
-                let level = &self.bids.levels[bid_idx];
-
-                if paint_y + row_h > rect.y + rect.height - ratio_h {
-                    break;
-                }
-
-                // Cumulative from best bid
-                let bid_cum: f64 = self.bids.levels[..=bid_idx]
-                    .iter()
-                    .map(|l| l.quantity)
-                    .sum();
-
-                // Bar
-                let bar_fraction = (bid_cum / max_cum).min(1.0) as f32;
-                let bar_width = rect.width * bar_fraction;
-                let base_alpha = 0.15 + 0.40 * bar_fraction;
-                let bid_bar = self.config.bid_color.with_alpha(base_alpha);
-                cx.scene.push_rect(
-                    RectF::new(rect.x + rect.width - bar_width, paint_y, bar_width, row_h),
-                    bid_bar,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-
-                // Flash state for text-color flashing
-                let new_flash_t = self
-                    .new_flashes
-                    .iter()
-                    .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Bid)
-                    .map(|(_, _, age)| *age)
-                    .unwrap_or(0.0);
-                let qty_flash_t = self
-                    .qty_flashes
-                    .iter()
-                    .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Bid)
-                    .map(|(_, _, age)| *age)
-                    .unwrap_or(0.0);
-
-                // Text
-                let text_y = paint_y + (row_h - (metrics.ascent + metrics.descent)) / 2.0;
-                let bid_text_color = Color::from_hex(0x2ECC71);
-                let price_color = if new_flash_t > 0.0 {
-                    bid_text_color.lerp(Color::WHITE, new_flash_t)
-                } else {
-                    bid_text_color
-                };
-                let run = cx
-                    .text_engine
-                    .shape(&self.format_price(level.price), font_size);
-                cx.text_engine
-                    .draw(&run, col_price_x, text_y, price_color, cx.scene);
-
-                let amount_color = if qty_flash_t > 0.0 {
-                    text_color.lerp(Color::WHITE, qty_flash_t)
-                } else {
-                    text_color
-                };
-                let run = cx
-                    .text_engine
-                    .shape(&self.format_quantity(level.quantity), font_size);
-                cx.text_engine
-                    .draw(&run, col_amount_x, text_y, amount_color, cx.scene);
-
-                let run = cx.text_engine.shape(&self.format_total(bid_cum), font_size);
-                cx.text_engine
-                    .draw(&run, col_total_x, text_y, text_color, cx.scene);
-
-                // Hover
-                if self.hovered_row == Some(row_index) {
-                    cx.scene.push_rect(
-                        RectF::new(rect.x, paint_y, rect.width, row_h),
-                        Color::WHITE.with_alpha(0.06),
-                        LAYER_CONTENT + 4,
-                        None,
-                    );
-                }
-
-                row_index += 1;
-                paint_y += row_h;
-            }
-        }
-
-        let _ = data_start_y; // used by row_to_level via cached fields
-
-        // ── Buy/sell ratio bar ──
-        // INV-303-GEOM: ratio bar height is a fixed 16px visual element
-        {
-            let ratio_y = rect.y + rect.height - ratio_h;
-            let total_bid_qty: f64 = self.bids.levels.iter().map(|l| l.quantity).sum();
-            let total_ask_qty: f64 = self.asks.levels.iter().map(|l| l.quantity).sum();
-            let total = total_bid_qty + total_ask_qty;
-
-            if total > 0.0 {
-                let bid_frac = (total_bid_qty / total) as f32;
-                let bid_bar_w = rect.width * bid_frac;
-                cx.scene.push_rect(
-                    RectF::new(rect.x, ratio_y, bid_bar_w, ratio_h),
-                    Color::from_hex(0x2ECC71).with_alpha(0.7),
-                    LAYER_CONTENT + 2,
-                    None,
-                );
-                cx.scene.push_rect(
-                    RectF::new(rect.x + bid_bar_w, ratio_y, rect.width - bid_bar_w, ratio_h),
-                    Color::from_hex(0xF05454).with_alpha(0.7),
-                    LAYER_CONTENT + 2,
-                    None,
-                );
-
-                let small_font = font_size * 0.85;
-                let bid_label = format!("B {:.1}%", bid_frac * 100.0);
-                let ask_label = format!("{:.1}% S", (1.0 - bid_frac) * 100.0);
-                let run = cx.text_engine.shape(&bid_label, small_font);
-                cx.text_engine
-                    .draw(&run, rect.x + 4.0, ratio_y + 2.0, text_color, cx.scene);
-                let (aw, _) = cx.text_engine.measure(&ask_label, small_font);
-                let run = cx.text_engine.shape(&ask_label, small_font);
-                cx.text_engine.draw(
-                    &run,
-                    rect.x + rect.width - aw - 4.0,
-                    ratio_y + 2.0,
-                    text_color,
-                    cx.scene,
-                );
-            }
+            let small_font = font_size * 0.85;
+            let bid_label = format!("B {:.1}%", bid_frac * 100.0);
+            let ask_label = format!("{:.1}% S", (1.0 - bid_frac) * 100.0);
+            let run = cx.text_engine.shape(&bid_label, small_font);
+            cx.text_engine
+                .draw(&run, rect.x + 4.0, ratio_y + 2.0, text_color, cx.scene);
+            let (aw, _) = cx.text_engine.measure(&ask_label, small_font);
+            let run = cx.text_engine.shape(&ask_label, small_font);
+            cx.text_engine.draw(
+                &run,
+                rect.x + rect.width - aw - 4.0,
+                ratio_y + 2.0,
+                text_color,
+                cx.scene,
+            );
         }
     }
 
     fn update(&mut self, dt: f32) {
-        // Drain update channel (collect first to avoid borrow conflict)
+        // Drain update channel
         let updates: Vec<OrderBookUpdate> = self
             .update_rx
             .as_ref()
@@ -827,138 +553,32 @@ impl Widget for OrderBook {
             .unwrap_or_default();
         for update in updates {
             match update {
-                OrderBookUpdate::Bids(bids) => self.set_bids(bids),
-                OrderBookUpdate::Asks(asks) => self.set_asks(asks),
+                OrderBookUpdate::Bids(b) => self.set_bids(b),
+                OrderBookUpdate::Asks(a) => self.set_asks(a),
                 OrderBookUpdate::Snapshot { bids, asks } => self.set_book(bids, asks),
                 OrderBookUpdate::LastPrice { price, direction } => {
-                    self.set_last_price(price, direction);
+                    self.set_last_price(price, direction)
                 }
             }
         }
 
-        // Auto-center when not manually scrolled
-        if !self.manual_scroll {
-            self.scroll_offset = 0.0;
-        }
-
         // Decay flashes
-        let decay_new = 1.0 / 0.15; // 150ms
-        let decay_ghost = 1.0 / 0.20; // 200ms
-        let decay_qty = 1.0 / 0.12; // 120ms
-
-        for flash in &mut self.new_flashes {
-            flash.2 -= dt * decay_new;
-        }
-        self.new_flashes.retain(|f| f.2 > 0.0);
-
-        for ghost in &mut self.ghosts {
-            ghost.3 -= dt * decay_ghost;
-        }
-        self.ghosts.retain(|g| g.3 > 0.0);
-
-        for flash in &mut self.qty_flashes {
-            flash.2 -= dt * decay_qty;
-        }
-        self.qty_flashes.retain(|f| f.2 > 0.0);
-
-        for sweep in &mut self.sweeps {
-            sweep.3 -= dt * decay_ghost; // same rate as ghosts
-        }
-        self.sweeps.retain(|s| s.3 > 0.0);
+        self.state.borrow_mut().decay_flashes(dt);
     }
 
     fn needs_animation(&self) -> bool {
-        self.update_rx.is_some()
-            || !self.new_flashes.is_empty()
-            || !self.ghosts.is_empty()
-            || !self.qty_flashes.is_empty()
-            || !self.sweeps.is_empty()
+        self.update_rx.is_some() || self.state.borrow().has_active_flashes()
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
         }
-
         match event {
-            Event::Pointer(pe) => {
-                let (lx, ly) = pe.local_pos;
-                let inside = lx >= 0.0
-                    && lx <= self.layout_rect.width
-                    && ly >= 0.0
-                    && ly <= self.layout_rect.height;
-
-                match pe.kind {
-                    PointerEventKind::Move => {
-                        if !inside {
-                            if self.hovered_row.is_some() {
-                                self.hovered_row = None;
-                                self.pending_events.push(OrderBookEvent::LevelHoverLeave);
-                            }
-                            return false;
-                        }
-                        let row_h = self.cached_row_h;
-                        if row_h <= 0.0 {
-                            return false;
-                        }
-                        let row_index = ((ly - self.cached_rows_start_y) / row_h).floor() as usize;
-                        let old = self.hovered_row;
-                        self.hovered_row = Some(row_index);
-                        if old != self.hovered_row {
-                            if let Some((price, side, qty, _)) = self.row_to_level(row_index) {
-                                self.pending_events.push(OrderBookEvent::LevelHoverEnter {
-                                    price,
-                                    side,
-                                    quantity: qty,
-                                });
-                            }
-                        }
-                        old != self.hovered_row
-                    }
-                    PointerEventKind::Scroll { delta_y, .. } => {
-                        if !inside {
-                            return false;
-                        }
-                        // delta_y is in pixels — convert to rows
-                        let row_h = self.cached_row_h.max(1.0);
-                        self.scroll_offset += delta_y / row_h;
-                        self.manual_scroll = true;
-                        // Clamp: keep at least half the viewport on each side
-                        let ask_count = self.asks.levels.len() as f32;
-                        let bid_count = self.bids.levels.len() as f32;
-                        let max_scroll = ask_count * 0.5;
-                        let min_scroll = -bid_count * 0.5;
-                        self.scroll_offset = self.scroll_offset.clamp(min_scroll, max_scroll);
-                        true
-                    }
-                    PointerEventKind::Down => {
-                        if !inside {
-                            return false;
-                        }
-                        let row_h = self.cached_row_h;
-                        if row_h <= 0.0 {
-                            return false;
-                        }
-                        let row_index = ((ly - self.cached_rows_start_y) / row_h).floor() as usize;
-                        if let Some((price, side, qty, classification)) =
-                            self.row_to_level(row_index)
-                        {
-                            self.pending_events.push(OrderBookEvent::LevelClicked {
-                                price,
-                                side,
-                                quantity: qty,
-                                classification,
-                            });
-                        }
-                        true
-                    }
-                    _ => false,
-                }
-            }
             Event::Key(ke) if ke.is_down && !ke.is_repeat => match ke.key_code {
                 KeyCode::Space => {
-                    self.scroll_offset = 0.0;
                     self.manual_scroll = false;
+                    // Auto-center will happen next frame via scroll_to_y
                     true
                 }
                 _ => false,

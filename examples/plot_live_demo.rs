@@ -7,13 +7,13 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
+use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::plot::{
     BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries,
     LineStyle, Plot, PlotRegion, PlotRenderPool, PlotTag, PriceLevel, PriceLevelLine, RenderCandle,
     TagAnchor, TagLine, ViewState,
 };
-use halcyon::core::paint::Color;
 use halcyon::prelude::*;
 use std::sync::Arc;
 use std::time::Instant;
