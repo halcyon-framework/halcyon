@@ -13,6 +13,7 @@ use halcyon::plot::{
     LineStyle, Plot, PlotRegion, PlotRenderPool, PlotTag, PriceLevel, PriceLevelLine, RenderCandle,
     TagAnchor, TagLine, ViewState,
 };
+use halcyon::core::paint::Color;
 use halcyon::prelude::*;
 use std::sync::Arc;
 use std::time::Instant;

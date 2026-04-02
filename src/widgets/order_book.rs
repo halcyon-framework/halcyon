@@ -198,31 +198,43 @@ impl OrderBook {
 
     /// Set both sides atomically.
     pub fn set_book(&mut self, bids: BookSide, asks: BookSide) {
-        let old_bids: Vec<(f64, f64)> = self
-            .bids
-            .levels
-            .iter()
-            .map(|l| (l.price, l.quantity))
-            .collect();
-        let old_asks: Vec<(f64, f64)> = self
-            .asks
-            .levels
-            .iter()
-            .map(|l| (l.price, l.quantity))
-            .collect();
-        self.detect_changes(BookSideKind::Bid, &old_bids, &bids.levels);
-        self.detect_changes(BookSideKind::Ask, &old_asks, &asks.levels);
+        // Skip diff if this is the first data load (old is empty)
+        if !self.bids.levels.is_empty() || !self.asks.levels.is_empty() {
+            let old_bids: Vec<(f64, f64)> = self
+                .bids
+                .levels
+                .iter()
+                .map(|l| (l.price, l.quantity))
+                .collect();
+            let old_asks: Vec<(f64, f64)> = self
+                .asks
+                .levels
+                .iter()
+                .map(|l| (l.price, l.quantity))
+                .collect();
+            self.detect_changes(BookSideKind::Bid, &old_bids, &bids.levels);
+            self.detect_changes(BookSideKind::Ask, &old_asks, &asks.levels);
+        }
         self.bids = bids;
         self.asks = asks;
     }
 
     fn detect_changes(&mut self, side: BookSideKind, old: &[(f64, f64)], new: &[BookLevel]) {
         let new_set: Vec<(f64, f64)> = new.iter().map(|l| (l.price, l.quantity)).collect();
+        let side_count = old.len().max(new.len()).max(1);
 
         // ── Consumed: in old, not in new ──
-        let mut consumed_prices = Vec::new();
+        let mut consumed = Vec::new();
         for &(price, qty) in old {
             if !new_set.iter().any(|&(p, _)| (p - price).abs() < 1e-12) {
+                consumed.push((price, qty));
+            }
+        }
+
+        // Bulk guard: >30% consumed = book replacement, no ghosts
+        let consumed_is_bulk = consumed.len() > side_count * 3 / 10;
+        if !consumed_is_bulk {
+            for &(price, qty) in &consumed {
                 if !self
                     .ghosts
                     .iter()
@@ -230,31 +242,36 @@ impl OrderBook {
                 {
                     self.ghosts.push((price, side, qty, 1.0));
                 }
-                consumed_prices.push(price);
+            }
+
+            if consumed.len() >= 2 {
+                let min_p = consumed.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
+                let max_p = consumed
+                    .iter()
+                    .map(|c| c.0)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                self.sweeps.push((min_p, max_p, side, 1.0));
             }
         }
 
-        if consumed_prices.len() >= 2 {
-            let min_p = consumed_prices
-                .iter()
-                .cloned()
-                .fold(f64::INFINITY, f64::min);
-            let max_p = consumed_prices
-                .iter()
-                .cloned()
-                .fold(f64::NEG_INFINITY, f64::max);
-            self.sweeps.push((min_p, max_p, side, 1.0));
-        }
-
         // ── New: in new, not in old ──
+        let mut new_levels = Vec::new();
         for &(price, _) in &new_set {
             if !old.iter().any(|&(p, _)| (p - price).abs() < 1e-12) {
+                new_levels.push(price);
+            }
+        }
+
+        // Bulk guard: >30% new = book replacement, no new_flashes
+        let new_is_bulk = new_levels.len() > side_count * 3 / 10;
+        if !new_is_bulk {
+            for price in &new_levels {
                 if !self
                     .new_flashes
                     .iter()
-                    .any(|(p, s, _)| (p - price).abs() < 1e-12 && *s == side)
+                    .any(|(p, s, _)| (p - *price).abs() < 1e-12 && *s == side)
                 {
-                    self.new_flashes.push((price, side, 1.0));
+                    self.new_flashes.push((*price, side, 1.0));
                 }
             }
         }
@@ -276,9 +293,8 @@ impl OrderBook {
             }
         }
 
-        // Bulk guard: >30% of matched levels changed = snapshot, skip qty flashes
-        let is_bulk = total_matched > 0 && qty_changes.len() > total_matched * 3 / 10;
-        if !is_bulk {
+        let qty_is_bulk = total_matched > 0 && qty_changes.len() > total_matched * 3 / 10;
+        if !qty_is_bulk {
             for price in qty_changes {
                 if let Some(existing) = self
                     .qty_flashes

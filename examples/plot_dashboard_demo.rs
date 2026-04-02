@@ -8,6 +8,7 @@ use halcyon::core::widget::Widget;
 use halcyon::plot::{
     AxisAuthority, CandleSeries, Plot, PlotRenderPool, Probe, RenderCandle, ViewState,
 };
+use halcyon::core::paint::Color;
 use halcyon::prelude::*;
 use halcyon::replace_widget;
 use halcyon::widgets::split_pane::SplitPane;

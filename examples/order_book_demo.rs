@@ -42,15 +42,18 @@ fn spawn_book_ticker(
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(100));
 
-                // Random walk the mid price (small drift)
+                // Random walk the mid price (snap to tick grid)
                 rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
-                let r = ((rng >> 33) as f64) / (u32::MAX as f64) - 0.5;
-                price += r * 0.005;
-
-                let direction = if r > 0.0 {
+                let r = ((rng >> 33) as f64) / (u32::MAX as f64);
+                // Only shift by a full tick, and only 20% of the time
+                let direction = if r < 0.10 {
+                    price += tick;
                     PriceDirection::Up
-                } else {
+                } else if r < 0.20 {
+                    price -= tick;
                     PriceDirection::Down
+                } else {
+                    PriceDirection::Unchanged
                 };
 
                 // Tweak only ~3-5 random levels per side (not all)
