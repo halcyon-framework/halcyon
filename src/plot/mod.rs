@@ -2368,10 +2368,9 @@ impl Widget for Plot {
             if let Some((label, lx, ly)) = self.tools[self.active_tool_index].gesture_label() {
                 let color = crate::core::paint::Color::from_linear(1.0, 1.0, 1.0, 0.9);
                 let font_size = 11.0;
-                let (tw, _) = cx.text_engine.measure(&label, font_size);
                 let run = cx.text_engine.shape(&label, font_size);
                 cx.text_engine
-                    .draw(&run, rect.x + lx - tw / 2.0, rect.y + ly, color, cx.scene);
+                    .draw(&run, rect.x + lx, rect.y + ly, color, cx.scene);
             }
         }
     }

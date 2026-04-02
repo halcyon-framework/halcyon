@@ -270,10 +270,11 @@ impl PlotTool for MeasureTool {
             )
         };
 
-        let mid_x = (spx + epx) / 2.0;
-        let mid_y = (spy + epy) / 2.0 - 12.0;
+        // Top-right corner of the measure rectangle (same offset style as axis labels)
+        let label_x = spx.max(epx) + 6.0;
+        let label_y = spy.min(epy) - 16.0;
 
-        Some((label, mid_x, mid_y))
+        Some((label, label_x, label_y))
     }
 
     fn overlay_vertices(
