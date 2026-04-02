@@ -182,7 +182,7 @@ impl Widget for OrderBook {
         let font_size = cx.theme.typography.font_size;
         let metrics = cx.text_engine.font_metrics(font_size);
         // INV-303-GEOM: row height derived from font metrics + padding
-        let row_h = (metrics.ascent + metrics.descent + 6.0).ceil();
+        let row_h = (metrics.ascent + metrics.descent + 8.0).ceil();
         let padding_x = 6.0;
 
         let text_color = cx.theme.colors.typography.primary;
@@ -206,14 +206,15 @@ impl Widget for OrderBook {
             y += row_h + 2.0;
         }
 
-        // ── Column headers ──
-        let header_color = dim_color;
+        // ── Column headers (uppercase, smaller, dimmer) ──
+        let header_font = font_size * 0.85;
+        let header_color = cx.theme.colors.typography.muted;
         for (label, x) in [
-            ("Price", col_price_x),
-            ("Amount", col_amount_x),
-            ("Total", col_total_x),
+            ("PRICE", col_price_x),
+            ("AMOUNT", col_amount_x),
+            ("TOTAL", col_total_x),
         ] {
-            let run = cx.text_engine.shape(label, font_size);
+            let run = cx.text_engine.shape(label, header_font);
             cx.text_engine
                 .draw(&run, x, y + 2.0, header_color, cx.scene);
         }
@@ -227,13 +228,6 @@ impl Widget for OrderBook {
             None,
         );
         y += 1.0;
-
-        // ── Max quantity for bar scaling ──
-        let max_qty = self
-            .bids
-            .max_quantity()
-            .max(self.asks.max_quantity())
-            .max(0.001);
 
         // ── Ask rows (reversed: worst ask at top, best ask at bottom) ──
         let ask_count = self.asks.levels.len().min(self.config.max_visible_per_side);
@@ -251,41 +245,51 @@ impl Widget for OrderBook {
             t
         };
 
-        let ask_color = Color::from_linear(
-            self.config.ask_color[0],
-            self.config.ask_color[1],
-            self.config.ask_color[2],
-            self.config.ask_color[3],
-        );
+        // Max cumulative for bar scaling
+        let max_ask_cum = ask_totals.first().copied().unwrap_or(0.001);
+        let bid_count = self.bids.levels.len().min(self.config.max_visible_per_side);
+        let max_bid_cum: f64 = self.bids.levels[..bid_count].iter().map(|l| l.quantity).sum();
+        let max_cum = max_ask_cum.max(max_bid_cum).max(0.001);
 
         for (i, level) in ask_display.iter().enumerate() {
             if y + row_h > rect.y + rect.height {
                 break;
             }
 
-            // Quantity bar background
-            let bar_fraction = (level.quantity / max_qty).min(1.0) as f32;
+            // Bar scaled by cumulative total
+            let cum = ask_totals.get(i).copied().unwrap_or(0.0);
+            let bar_fraction = (cum / max_cum).min(1.0) as f32;
             let bar_width = rect.width * bar_fraction;
             let bar_rect = RectF::new(rect.x + rect.width - bar_width, y, bar_width, row_h);
+            // Intensity ramps from 0.08 (near spread) to 0.35 (far)
+            let base_alpha = 0.08 + 0.27 * bar_fraction;
+            let ask_bar = Color::from_linear(
+                self.config.ask_color[0],
+                self.config.ask_color[1],
+                self.config.ask_color[2],
+                base_alpha,
+            );
             cx.scene
-                .push_rect(bar_rect, ask_color, LAYER_CONTENT + 1, None);
+                .push_rect(bar_rect, ask_bar, LAYER_CONTENT + 1, None);
 
             // Text — price (red), amount, total
+            let text_y = y + (row_h - (metrics.ascent + metrics.descent)) / 2.0;
+
             let price_text = self.format_price(level.price);
-            let ask_text_color = Color::from_linear(0.9, 0.3, 0.3, 1.0);
+            let ask_text_color = Color::from_linear(0.95, 0.35, 0.35, 1.0);
             let run = cx.text_engine.shape(&price_text, font_size);
             cx.text_engine
-                .draw(&run, col_price_x, y + 2.0, ask_text_color, cx.scene);
+                .draw(&run, col_price_x, text_y, ask_text_color, cx.scene);
 
             let amount_text = self.format_quantity(level.quantity);
             let run = cx.text_engine.shape(&amount_text, font_size);
             cx.text_engine
-                .draw(&run, col_amount_x, y + 2.0, text_color, cx.scene);
+                .draw(&run, col_amount_x, text_y, text_color, cx.scene);
 
-            let total_text = self.format_total(ask_totals.get(i).copied().unwrap_or(0.0));
+            let total_text = self.format_total(cum);
             let run = cx.text_engine.shape(&total_text, font_size);
             cx.text_engine
-                .draw(&run, col_total_x, y + 2.0, dim_color, cx.scene);
+                .draw(&run, col_total_x, text_y, text_color, cx.scene);
 
             y += row_h;
         }
@@ -293,6 +297,15 @@ impl Widget for OrderBook {
         // ── Spread indicator ──
         if y + row_h * 1.5 <= rect.y + rect.height {
             let spread_h = row_h * 1.5;
+
+            // Horizontal line above spread
+            cx.scene.push_rect(
+                RectF::new(rect.x, y, rect.width, 1.0),
+                border_color,
+                LAYER_CONTENT + 1,
+                None,
+            );
+
             let spread_bg = Color::from_linear(0.15, 0.15, 0.2, 0.8);
             cx.scene.push_rect(
                 RectF::new(rect.x, y, rect.width, spread_h),
@@ -313,7 +326,7 @@ impl Widget for OrderBook {
             };
 
             let spread_text = format!("{}{}", self.format_price(self.last_price), arrow);
-            let spread_font = font_size * 1.3;
+            let spread_font = font_size * 1.5;
             let (tw, _) = cx.text_engine.measure(&spread_text, spread_font);
             let run = cx.text_engine.shape(&spread_text, spread_font);
             let text_x = rect.x + (rect.width - tw) / 2.0;
@@ -322,18 +335,17 @@ impl Widget for OrderBook {
                 .draw(&run, text_x, text_y, spread_color, cx.scene);
 
             y += spread_h;
+
+            // Horizontal line below spread
+            cx.scene.push_rect(
+                RectF::new(rect.x, y, rect.width, 1.0),
+                border_color,
+                LAYER_CONTENT + 1,
+                None,
+            );
         }
 
         // ── Bid rows (best bid at top, worst at bottom) ──
-        let bid_count = self.bids.levels.len().min(self.config.max_visible_per_side);
-
-        let bid_color = Color::from_linear(
-            self.config.bid_color[0],
-            self.config.bid_color[1],
-            self.config.bid_color[2],
-            self.config.bid_color[3],
-        );
-
         let mut bid_cum = 0.0;
         for level in self.bids.levels[..bid_count].iter() {
             if y + row_h > rect.y + rect.height {
@@ -342,29 +354,39 @@ impl Widget for OrderBook {
 
             bid_cum += level.quantity;
 
-            // Quantity bar background
-            let bar_fraction = (level.quantity / max_qty).min(1.0) as f32;
+            // Bar scaled by cumulative total
+            let bar_fraction = (bid_cum / max_cum).min(1.0) as f32;
             let bar_width = rect.width * bar_fraction;
             let bar_rect = RectF::new(rect.x + rect.width - bar_width, y, bar_width, row_h);
+            // Intensity ramps from 0.08 (near spread) to 0.35 (far)
+            let base_alpha = 0.08 + 0.27 * bar_fraction;
+            let bid_bar = Color::from_linear(
+                self.config.bid_color[0],
+                self.config.bid_color[1],
+                self.config.bid_color[2],
+                base_alpha,
+            );
             cx.scene
-                .push_rect(bar_rect, bid_color, LAYER_CONTENT + 1, None);
+                .push_rect(bar_rect, bid_bar, LAYER_CONTENT + 1, None);
 
             // Text — price (green), amount, total
+            let text_y = y + (row_h - (metrics.ascent + metrics.descent)) / 2.0;
+
             let price_text = self.format_price(level.price);
-            let bid_text_color = Color::from_linear(0.3, 0.9, 0.3, 1.0);
+            let bid_text_color = Color::from_linear(0.2, 0.85, 0.4, 1.0);
             let run = cx.text_engine.shape(&price_text, font_size);
             cx.text_engine
-                .draw(&run, col_price_x, y + 2.0, bid_text_color, cx.scene);
+                .draw(&run, col_price_x, text_y, bid_text_color, cx.scene);
 
             let amount_text = self.format_quantity(level.quantity);
             let run = cx.text_engine.shape(&amount_text, font_size);
             cx.text_engine
-                .draw(&run, col_amount_x, y + 2.0, text_color, cx.scene);
+                .draw(&run, col_amount_x, text_y, text_color, cx.scene);
 
             let total_text = self.format_total(bid_cum);
             let run = cx.text_engine.shape(&total_text, font_size);
             cx.text_engine
-                .draw(&run, col_total_x, y + 2.0, dim_color, cx.scene);
+                .draw(&run, col_total_x, text_y, text_color, cx.scene);
 
             y += row_h;
         }
@@ -387,14 +409,14 @@ impl Widget for OrderBook {
                 let bid_bar_w = rect.width * bid_frac;
                 cx.scene.push_rect(
                     RectF::new(rect.x, ratio_y, bid_bar_w, ratio_h),
-                    Color::from_linear(0.2, 0.6, 0.3, 0.5),
+                    Color::from_linear(0.2, 0.6, 0.3, 0.7),
                     LAYER_CONTENT + 2,
                     None,
                 );
                 // Ask portion (red)
                 cx.scene.push_rect(
                     RectF::new(rect.x + bid_bar_w, ratio_y, rect.width - bid_bar_w, ratio_h),
-                    Color::from_linear(0.7, 0.2, 0.2, 0.5),
+                    Color::from_linear(0.7, 0.2, 0.2, 0.7),
                     LAYER_CONTENT + 2,
                     None,
                 );

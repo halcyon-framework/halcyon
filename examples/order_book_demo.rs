@@ -93,7 +93,6 @@ impl Screen for OrderBookScreen {
 
         let book = OrderBook::new()
             .with_config(config)
-            .with_title("Order Book")
             .with_bids(BookSide { levels: bids })
             .with_asks(BookSide { levels: asks })
             .with_last_price(mid, PriceDirection::Up);
