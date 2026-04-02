@@ -28,13 +28,24 @@ fn spawn_book_ticker(
             let mut rng = 99u64;
             let mut price = mid_price;
 
+            // Build initial stable book
+            let mut bid_qtys = Vec::new();
+            let mut ask_qtys = Vec::new();
+            for i in 0..30 {
+                rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                bid_qtys.push(((rng >> 33) as f64) / (u32::MAX as f64) * 0.7 + 0.01);
+                rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                ask_qtys.push(((rng >> 33) as f64) / (u32::MAX as f64) * 0.7 + 0.01);
+                let _ = i;
+            }
+
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(100));
 
-                // Random walk the mid price
+                // Random walk the mid price (small drift)
                 rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
                 let r = ((rng >> 33) as f64) / (u32::MAX as f64) - 0.5;
-                price += r * 0.02;
+                price += r * 0.005;
 
                 let direction = if r > 0.0 {
                     PriceDirection::Up
@@ -42,33 +53,42 @@ fn spawn_book_ticker(
                     PriceDirection::Down
                 };
 
-                // Generate levels
-                let mut bids = Vec::new();
-                let mut asks = Vec::new();
-                for i in 0..30 {
+                // Tweak only ~3-5 random levels per side (not all)
+                for _ in 0..4 {
                     rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
-                    let q = ((rng >> 33) as f64) / (u32::MAX as f64) * 0.7 + 0.01;
-                    bids.push(BookLevel {
+                    let idx = ((rng >> 33) as usize) % 30;
+                    rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    let delta = (((rng >> 33) as f64) / (u32::MAX as f64) - 0.5) * 0.15;
+                    bid_qtys[idx] = (bid_qtys[idx] + delta).max(0.005);
+
+                    rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    let idx = ((rng >> 33) as usize) % 30;
+                    rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    let delta = (((rng >> 33) as f64) / (u32::MAX as f64) - 0.5) * 0.15;
+                    ask_qtys[idx] = (ask_qtys[idx] + delta).max(0.005);
+                }
+
+                // Build levels from stable quantities
+                let bids: Vec<BookLevel> = (0..30)
+                    .map(|i| BookLevel {
                         price: price - tick * (i + 1) as f64,
-                        quantity: q,
+                        quantity: bid_qtys[i],
                         cumulative: 0.0,
                         order_count: None,
                         classification: LevelClassification::Normal,
                         metadata: Vec::new(),
-                    });
-                }
-                for i in 0..30 {
-                    rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
-                    let q = ((rng >> 33) as f64) / (u32::MAX as f64) * 0.7 + 0.01;
-                    asks.push(BookLevel {
+                    })
+                    .collect();
+                let asks: Vec<BookLevel> = (0..30)
+                    .map(|i| BookLevel {
                         price: price + tick * (i + 1) as f64,
-                        quantity: q,
+                        quantity: ask_qtys[i],
                         cumulative: 0.0,
                         order_count: None,
                         classification: LevelClassification::Normal,
                         metadata: Vec::new(),
-                    });
-                }
+                    })
+                    .collect();
 
                 if tx
                     .send(OrderBookUpdate::Snapshot {
