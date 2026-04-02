@@ -11,7 +11,7 @@ use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
-use crate::model::order_book::{BookLevel, BookSide};
+use crate::model::order_book::{BookLevel, BookSide, BookSideKind};
 use crate::utils::id::WidgetInternalId;
 use std::sync::Arc;
 
@@ -72,6 +72,18 @@ pub struct OrderBook {
     title: Option<String>,
     /// Cached layout rect.
     layout_rect: RectF,
+
+    /// New level flash ages: (price, side, age).
+    /// age starts at 1.0, decays toward 0.0. Removed when <= 0.
+    new_flashes: Vec<(f64, BookSideKind, f32)>,
+    /// Consumed level ghosts: (price, side, quantity, age).
+    /// age starts at 1.0, decays toward 0.0. Removed when <= 0.
+    ghosts: Vec<(f64, BookSideKind, f64, f32)>,
+    /// Quantity change flashes: (price, side, age).
+    qty_flashes: Vec<(f64, BookSideKind, f32)>,
+    /// Sweep brackets: (start_price, end_price, side, age).
+    /// Connects adjacent consumed levels. Fades with ghosts.
+    sweeps: Vec<(f64, f64, BookSideKind, f32)>,
 }
 
 impl OrderBook {
@@ -85,6 +97,10 @@ impl OrderBook {
             config: OrderBookConfig::default(),
             title: None,
             layout_rect: RectF::zero(),
+            new_flashes: Vec::new(),
+            ghosts: Vec::new(),
+            qty_flashes: Vec::new(),
+            sweeps: Vec::new(),
         }
     }
 
@@ -100,18 +116,94 @@ impl OrderBook {
 
     /// Set ask levels (consumer provides sorted ascending, best first).
     pub fn set_asks(&mut self, asks: BookSide) {
+        let old: Vec<(f64, f64)> = self
+            .asks
+            .levels
+            .iter()
+            .map(|l| (l.price, l.quantity))
+            .collect();
+        self.detect_changes(BookSideKind::Ask, &old, &asks.levels);
         self.asks = asks;
     }
 
     /// Set bid levels (consumer provides sorted descending, best first).
     pub fn set_bids(&mut self, bids: BookSide) {
+        let old: Vec<(f64, f64)> = self
+            .bids
+            .levels
+            .iter()
+            .map(|l| (l.price, l.quantity))
+            .collect();
+        self.detect_changes(BookSideKind::Bid, &old, &bids.levels);
         self.bids = bids;
     }
 
     /// Set both sides atomically.
     pub fn set_book(&mut self, bids: BookSide, asks: BookSide) {
+        let old_bids: Vec<(f64, f64)> = self
+            .bids
+            .levels
+            .iter()
+            .map(|l| (l.price, l.quantity))
+            .collect();
+        let old_asks: Vec<(f64, f64)> = self
+            .asks
+            .levels
+            .iter()
+            .map(|l| (l.price, l.quantity))
+            .collect();
+        self.detect_changes(BookSideKind::Bid, &old_bids, &bids.levels);
+        self.detect_changes(BookSideKind::Ask, &old_asks, &asks.levels);
         self.bids = bids;
         self.asks = asks;
+    }
+
+    fn detect_changes(&mut self, side: BookSideKind, old: &[(f64, f64)], new: &[BookLevel]) {
+        let new_set: Vec<(f64, f64)> = new.iter().map(|l| (l.price, l.quantity)).collect();
+
+        // Consumed: in old, not in new
+        let mut consumed_prices = Vec::new();
+        for &(price, qty) in old {
+            if !new_set.iter().any(|&(p, _)| (p - price).abs() < 1e-12) {
+                self.ghosts.push((price, side, qty, 1.0));
+                consumed_prices.push(price);
+            }
+        }
+
+        // Detect sweeps: adjacent consumed prices
+        if consumed_prices.len() >= 2 {
+            let min_p = consumed_prices
+                .iter()
+                .cloned()
+                .fold(f64::INFINITY, f64::min);
+            let max_p = consumed_prices
+                .iter()
+                .cloned()
+                .fold(f64::NEG_INFINITY, f64::max);
+            self.sweeps.push((min_p, max_p, side, 1.0));
+        }
+
+        // New: in new, not in old
+        for &(price, _) in &new_set {
+            if !old.iter().any(|&(p, _)| (p - price).abs() < 1e-12) {
+                self.new_flashes.push((price, side, 1.0));
+            }
+        }
+
+        // Changed: in both but quantity differs
+        for &(price, new_qty) in &new_set {
+            if let Some(&(_, old_qty)) = old.iter().find(|&&(p, _)| (p - price).abs() < 1e-12) {
+                if (new_qty - old_qty).abs() > 1e-12 {
+                    self.qty_flashes.push((price, side, 1.0));
+                }
+            }
+        }
+    }
+
+    /// Mark a sweep event across the given price range.
+    /// Consumer calls this when a transaction consumed multiple levels.
+    pub fn mark_sweep(&mut self, min_price: f64, max_price: f64, side: BookSideKind) {
+        self.sweeps.push((min_price, max_price, side, 1.0));
     }
 
     /// Set the last trade price and direction for spread indicator.
@@ -134,6 +226,37 @@ impl OrderBook {
         self.last_price = price;
         self.last_direction = direction;
         self
+    }
+
+    /// Find the Y position of the row nearest to a given price in a level list.
+    /// `reversed` = true for asks (displayed worst-at-top, best-at-bottom).
+    fn find_nearest_row_y(
+        &self,
+        price: f64,
+        levels: &[BookLevel],
+        section_start_y: f32,
+        row_h: f32,
+        reversed: bool,
+    ) -> Option<f32> {
+        if levels.is_empty() {
+            return None;
+        }
+        // Find closest level by price
+        let mut best_idx = 0;
+        let mut best_dist = f64::INFINITY;
+        for (i, level) in levels.iter().enumerate() {
+            let dist = (level.price - price).abs();
+            if dist < best_dist {
+                best_dist = dist;
+                best_idx = i;
+            }
+        }
+        let display_idx = if reversed {
+            levels.len() - 1 - best_idx
+        } else {
+            best_idx
+        };
+        Some(section_start_y + display_idx as f32 * row_h)
     }
 
     fn format_price(&self, price: f64) -> String {
@@ -186,7 +309,7 @@ impl Widget for OrderBook {
         let padding_x = 6.0;
 
         let text_color = cx.theme.colors.typography.primary;
-        let dim_color = cx.theme.colors.typography.secondary;
+        let _dim_color = cx.theme.colors.typography.secondary;
         let bg_color = cx.theme.colors.surfaces.content;
         let border_color = cx.theme.colors.borders.default;
 
@@ -248,9 +371,13 @@ impl Widget for OrderBook {
         // Max cumulative for bar scaling
         let max_ask_cum = ask_totals.first().copied().unwrap_or(0.001);
         let bid_count = self.bids.levels.len().min(self.config.max_visible_per_side);
-        let max_bid_cum: f64 = self.bids.levels[..bid_count].iter().map(|l| l.quantity).sum();
+        let max_bid_cum: f64 = self.bids.levels[..bid_count]
+            .iter()
+            .map(|l| l.quantity)
+            .sum();
         let max_cum = max_ask_cum.max(max_bid_cum).max(0.001);
 
+        let ask_section_start_y = y;
         for (i, level) in ask_display.iter().enumerate() {
             if y + row_h > rect.y + rect.height {
                 break;
@@ -291,7 +418,99 @@ impl Widget for OrderBook {
             cx.text_engine
                 .draw(&run, col_total_x, text_y, text_color, cx.scene);
 
+            // New level flash overlay
+            let new_flash_alpha = self
+                .new_flashes
+                .iter()
+                .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Ask)
+                .map(|(_, _, age)| age * 0.3)
+                .unwrap_or(0.0);
+            if new_flash_alpha > 0.0 {
+                let flash_color = Color::from_linear(1.0, 1.0, 1.0, new_flash_alpha);
+                cx.scene.push_rect(
+                    RectF::new(rect.x, y, rect.width, row_h),
+                    flash_color,
+                    LAYER_CONTENT + 3,
+                    None,
+                );
+            }
+
+            // Quantity change flash on Amount cell
+            let qty_flash_alpha = self
+                .qty_flashes
+                .iter()
+                .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Ask)
+                .map(|(_, _, age)| age * 0.25)
+                .unwrap_or(0.0);
+            if qty_flash_alpha > 0.0 {
+                let flash_color = Color::from_linear(1.0, 1.0, 1.0, qty_flash_alpha);
+                cx.scene.push_rect(
+                    RectF::new(col_amount_x - 2.0, y, col_total_x - col_amount_x, row_h),
+                    flash_color,
+                    LAYER_CONTENT + 3,
+                    None,
+                );
+            }
+
             y += row_h;
+        }
+
+        // Ask ghost rows (consumed levels, Option B: flash at adjacent positions)
+        for &(price, side, _qty, age) in &self.ghosts {
+            if side != BookSideKind::Ask {
+                continue;
+            }
+            // Find nearest ask row Y: the row whose price is closest
+            let nearest_y = self.find_nearest_row_y(
+                price,
+                &self.asks.levels[..ask_count],
+                ask_section_start_y,
+                row_h,
+                true,
+            );
+            if let Some(gy) = nearest_y {
+                let ghost_alpha = age * 0.4;
+                let ghost_color = Color::from_linear(0.9, 0.2, 0.2, ghost_alpha);
+                cx.scene.push_rect(
+                    RectF::new(rect.x, gy, rect.width, row_h),
+                    ghost_color,
+                    LAYER_CONTENT + 2,
+                    None,
+                );
+            }
+        }
+
+        // Ask sweep brackets
+        for &(min_p, max_p, side, age) in &self.sweeps {
+            if side != BookSideKind::Ask {
+                continue;
+            }
+            let y1 = self.find_nearest_row_y(
+                min_p,
+                &self.asks.levels[..ask_count],
+                ask_section_start_y,
+                row_h,
+                true,
+            );
+            let y2 = self.find_nearest_row_y(
+                max_p,
+                &self.asks.levels[..ask_count],
+                ask_section_start_y,
+                row_h,
+                true,
+            );
+            if let (Some(y1), Some(y2)) = (y1, y2) {
+                let bracket_alpha = age * 0.6;
+                let bracket_color = Color::from_linear(0.9, 0.3, 0.3, bracket_alpha);
+                let top = y1.min(y2);
+                let bot = y1.max(y2) + row_h;
+                cx.scene.push_rect(
+                    RectF::new(rect.x, top, 3.0, bot - top),
+                    bracket_color,
+                    LAYER_CONTENT + 4,
+                    None,
+                );
+            }
         }
 
         // ── Spread indicator ──
@@ -346,6 +565,7 @@ impl Widget for OrderBook {
         }
 
         // ── Bid rows (best bid at top, worst at bottom) ──
+        let bid_section_start_y = y;
         let mut bid_cum = 0.0;
         for level in self.bids.levels[..bid_count].iter() {
             if y + row_h > rect.y + rect.height {
@@ -388,7 +608,98 @@ impl Widget for OrderBook {
             cx.text_engine
                 .draw(&run, col_total_x, text_y, text_color, cx.scene);
 
+            // New level flash overlay
+            let new_flash_alpha = self
+                .new_flashes
+                .iter()
+                .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Bid)
+                .map(|(_, _, age)| age * 0.3)
+                .unwrap_or(0.0);
+            if new_flash_alpha > 0.0 {
+                let flash_color = Color::from_linear(1.0, 1.0, 1.0, new_flash_alpha);
+                cx.scene.push_rect(
+                    RectF::new(rect.x, y, rect.width, row_h),
+                    flash_color,
+                    LAYER_CONTENT + 3,
+                    None,
+                );
+            }
+
+            // Quantity change flash on Amount cell
+            let qty_flash_alpha = self
+                .qty_flashes
+                .iter()
+                .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Bid)
+                .map(|(_, _, age)| age * 0.25)
+                .unwrap_or(0.0);
+            if qty_flash_alpha > 0.0 {
+                let flash_color = Color::from_linear(1.0, 1.0, 1.0, qty_flash_alpha);
+                cx.scene.push_rect(
+                    RectF::new(col_amount_x - 2.0, y, col_total_x - col_amount_x, row_h),
+                    flash_color,
+                    LAYER_CONTENT + 3,
+                    None,
+                );
+            }
+
             y += row_h;
+        }
+
+        // Bid ghost rows
+        for &(price, side, _qty, age) in &self.ghosts {
+            if side != BookSideKind::Bid {
+                continue;
+            }
+            let nearest_y = self.find_nearest_row_y(
+                price,
+                &self.bids.levels[..bid_count],
+                bid_section_start_y,
+                row_h,
+                false,
+            );
+            if let Some(gy) = nearest_y {
+                let ghost_alpha = age * 0.4;
+                let ghost_color = Color::from_linear(0.2, 0.7, 0.3, ghost_alpha);
+                cx.scene.push_rect(
+                    RectF::new(rect.x, gy, rect.width, row_h),
+                    ghost_color,
+                    LAYER_CONTENT + 2,
+                    None,
+                );
+            }
+        }
+
+        // Bid sweep brackets
+        for &(min_p, max_p, side, age) in &self.sweeps {
+            if side != BookSideKind::Bid {
+                continue;
+            }
+            let y1 = self.find_nearest_row_y(
+                min_p,
+                &self.bids.levels[..bid_count],
+                bid_section_start_y,
+                row_h,
+                false,
+            );
+            let y2 = self.find_nearest_row_y(
+                max_p,
+                &self.bids.levels[..bid_count],
+                bid_section_start_y,
+                row_h,
+                false,
+            );
+            if let (Some(y1), Some(y2)) = (y1, y2) {
+                let bracket_alpha = age * 0.6;
+                let bracket_color = Color::from_linear(0.3, 0.9, 0.3, bracket_alpha);
+                let top = y1.min(y2);
+                let bot = y1.max(y2) + row_h;
+                cx.scene.push_rect(
+                    RectF::new(rect.x, top, 3.0, bot - top),
+                    bracket_color,
+                    LAYER_CONTENT + 4,
+                    None,
+                );
+            }
         }
 
         // ── Buy/sell ratio bar ──
@@ -441,6 +752,39 @@ impl Widget for OrderBook {
                 );
             }
         }
+    }
+
+    fn update(&mut self, dt: f32) {
+        let decay_new = 1.0 / 0.15; // 150ms
+        let decay_ghost = 1.0 / 0.20; // 200ms
+        let decay_qty = 1.0 / 0.12; // 120ms
+
+        for flash in &mut self.new_flashes {
+            flash.2 -= dt * decay_new;
+        }
+        self.new_flashes.retain(|f| f.2 > 0.0);
+
+        for ghost in &mut self.ghosts {
+            ghost.3 -= dt * decay_ghost;
+        }
+        self.ghosts.retain(|g| g.3 > 0.0);
+
+        for flash in &mut self.qty_flashes {
+            flash.2 -= dt * decay_qty;
+        }
+        self.qty_flashes.retain(|f| f.2 > 0.0);
+
+        for sweep in &mut self.sweeps {
+            sweep.3 -= dt * decay_ghost; // same rate as ghosts
+        }
+        self.sweeps.retain(|s| s.3 > 0.0);
+    }
+
+    fn needs_animation(&self) -> bool {
+        !self.new_flashes.is_empty()
+            || !self.ghosts.is_empty()
+            || !self.qty_flashes.is_empty()
+            || !self.sweeps.is_empty()
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
