@@ -21,6 +21,12 @@ identity, metadata, visual classification, and emit interaction
 events that drive behavior in other widgets (charts, position
 panels, alert systems).
 
+**This Series is projection-only.** It does not own book state,
+reconcile depth updates, track level history, or detect patterns.
+The consumer's book engine owns all of that and feeds the Series
+pre-classified BookSide snapshots. Halcyon renders. The consumer
+computes.
+
 ---
 
 # 2. Problem

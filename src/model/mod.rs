@@ -1,5 +1,6 @@
 //! Model layer for UI-agnostic data structures and controllers.
 
+pub mod order_book;
 pub mod tabular;
 
 pub mod breadcrumbs;
