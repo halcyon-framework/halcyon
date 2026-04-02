@@ -1,11 +1,11 @@
-// Order Book Demo — tabular bid/ask ladder with mock data
+// Order Book Demo — tabular bid/ask ladder with live mock data
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::model::order_book::{BookLevel, BookSide, LevelClassification};
 use halcyon::prelude::*;
-use halcyon::widgets::order_book::{OrderBook, OrderBookConfig, PriceDirection};
+use halcyon::widgets::order_book::{OrderBook, OrderBookConfig, OrderBookUpdate, PriceDirection};
 use std::sync::Arc;
 
 fn main() {
@@ -17,9 +17,84 @@ fn main() {
     app.run(OrderBookScreen::new());
 }
 
+fn spawn_book_ticker(
+    tx: crossbeam_channel::Sender<OrderBookUpdate>,
+    mid_price: f64,
+) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new()
+        .name("book-ticker".into())
+        .spawn(move || {
+            let tick = 0.01;
+            let mut rng = 99u64;
+            let mut price = mid_price;
+
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+
+                // Random walk the mid price
+                rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let r = ((rng >> 33) as f64) / (u32::MAX as f64) - 0.5;
+                price += r * 0.02;
+
+                let direction = if r > 0.0 {
+                    PriceDirection::Up
+                } else {
+                    PriceDirection::Down
+                };
+
+                // Generate levels
+                let mut bids = Vec::new();
+                let mut asks = Vec::new();
+                for i in 0..30 {
+                    rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    let q = ((rng >> 33) as f64) / (u32::MAX as f64) * 0.7 + 0.01;
+                    bids.push(BookLevel {
+                        price: price - tick * (i + 1) as f64,
+                        quantity: q,
+                        cumulative: 0.0,
+                        order_count: None,
+                        classification: LevelClassification::Normal,
+                        metadata: Vec::new(),
+                    });
+                }
+                for i in 0..30 {
+                    rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    let q = ((rng >> 33) as f64) / (u32::MAX as f64) * 0.7 + 0.01;
+                    asks.push(BookLevel {
+                        price: price + tick * (i + 1) as f64,
+                        quantity: q,
+                        cumulative: 0.0,
+                        order_count: None,
+                        classification: LevelClassification::Normal,
+                        metadata: Vec::new(),
+                    });
+                }
+
+                if tx
+                    .send(OrderBookUpdate::Snapshot {
+                        bids: BookSide { levels: bids },
+                        asks: BookSide { levels: asks },
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+
+                if tx
+                    .send(OrderBookUpdate::LastPrice { price, direction })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .expect("failed to spawn book ticker")
+}
+
 struct OrderBookScreen {
     needs_rebuild: bool,
     placeholder: Label,
+    ticker_handle: Option<std::thread::JoinHandle<()>>,
 }
 
 impl OrderBookScreen {
@@ -27,6 +102,7 @@ impl OrderBookScreen {
         Self {
             needs_rebuild: true,
             placeholder: Label::new(""),
+            ticker_handle: None,
         }
     }
 }
@@ -36,7 +112,7 @@ impl Screen for OrderBookScreen {
         let mid = 66_422.14;
         let tick = 0.01;
 
-        // Generate mock levels
+        // Generate initial mock levels
         let mut bids = Vec::new();
         let mut rng = 42u64;
         for i in 0..30 {
@@ -44,23 +120,14 @@ impl Screen for OrderBookScreen {
             let r = ((rng >> 33) as f64) / (u32::MAX as f64);
             let price = mid - tick * (i + 1) as f64;
             let qty = 0.01 + r * 0.7;
-            let mut level = BookLevel {
+            bids.push(BookLevel {
                 price,
                 quantity: qty,
                 cumulative: 0.0,
                 order_count: None,
                 classification: LevelClassification::Normal,
                 metadata: Vec::new(),
-            };
-            // Mark a few special levels
-            if i == 8 {
-                level.classification = LevelClassification::Wall;
-                level.quantity = 0.95;
-            }
-            if i == 15 {
-                level.classification = LevelClassification::OwnOrder;
-            }
-            bids.push(level);
+            });
         }
 
         let mut asks = Vec::new();
@@ -69,19 +136,14 @@ impl Screen for OrderBookScreen {
             let r = ((rng >> 33) as f64) / (u32::MAX as f64);
             let price = mid + tick * (i + 1) as f64;
             let qty = 0.01 + r * 0.7;
-            let mut level = BookLevel {
+            asks.push(BookLevel {
                 price,
                 quantity: qty,
                 cumulative: 0.0,
                 order_count: None,
                 classification: LevelClassification::Normal,
                 metadata: Vec::new(),
-            };
-            if i == 3 {
-                level.classification = LevelClassification::SuspectedSpoof;
-                level.quantity = 0.90;
-            }
-            asks.push(level);
+            });
         }
 
         let config = OrderBookConfig {
@@ -91,11 +153,16 @@ impl Screen for OrderBookScreen {
             ..Default::default()
         };
 
-        let book = OrderBook::new()
+        let (book, update_tx) = OrderBook::new()
             .with_config(config)
             .with_bids(BookSide { levels: bids })
             .with_asks(BookSide { levels: asks })
-            .with_last_price(mid, PriceDirection::Up);
+            .with_last_price(mid, PriceDirection::Up)
+            .with_update_channel();
+
+        if self.ticker_handle.is_none() {
+            self.ticker_handle = Some(spawn_book_ticker(update_tx, mid));
+        }
 
         cx.mount_child(Box::new(book));
 
