@@ -157,6 +157,13 @@ impl Color {
             a: self.a,
         }
     }
+
+    /// Extract as [r, g, b, a] array (linear space).
+    /// Use at the GPU boundary when packing vertex data.
+    #[inline]
+    pub fn to_array(self) -> [f32; 4] {
+        [self.r, self.g, self.b, self.a]
+    }
 }
 
 impl Default for Color {

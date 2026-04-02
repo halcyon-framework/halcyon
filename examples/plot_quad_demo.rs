@@ -206,14 +206,14 @@ impl PlotQuadScreen {
                 halcyon::plot::BarPoint {
                     x: mid_x,
                     y: vol,
-                    color: Some([r as f32, g as f32, b as f32, 0.6]),
+                    color: Some(Color::from_linear(r as f32, g as f32, b as f32, 0.6)),
                 }
             })
             .collect();
 
         let mut vol_bars = halcyon::plot::BarSeries::new()
             .with_style(halcyon::plot::BarStyle {
-                color: [0.3, 0.5, 1.0, 0.4],
+                color: Color::from_srgb(0.3, 0.5, 1.0, 0.4),
                 width_fraction: 0.8,
                 baseline: 0.0,
                 viewport_fraction: Some(0.15),
@@ -238,16 +238,16 @@ impl PlotQuadScreen {
             .add_series(Box::new(candle_series));
 
         // Fibonacci EMAs: 5, 8, 13, 21, 34, 55, 89, 144, 233
-        let ema_configs: &[(usize, [f32; 4])] = &[
-            (5, [1.0, 0.3, 0.3, 0.8]),   // red
-            (8, [1.0, 0.5, 0.2, 0.8]),   // orange
-            (13, [1.0, 0.8, 0.0, 0.8]),  // amber
-            (21, [1.0, 1.0, 0.0, 0.8]),  // yellow
-            (34, [0.5, 1.0, 0.2, 0.8]),  // lime
-            (55, [0.0, 1.0, 0.4, 0.8]),  // green
-            (89, [0.0, 0.8, 1.0, 0.8]),  // cyan
-            (144, [0.3, 0.5, 1.0, 0.8]), // blue
-            (233, [0.7, 0.3, 1.0, 0.8]), // purple
+        let ema_configs: &[(usize, Color)] = &[
+            (5, Color::from_srgb(1.0, 0.3, 0.3, 0.8)),   // red
+            (8, Color::from_srgb(1.0, 0.5, 0.2, 0.8)),   // orange
+            (13, Color::from_srgb(1.0, 0.8, 0.0, 0.8)),  // amber
+            (21, Color::from_srgb(1.0, 1.0, 0.0, 0.8)),  // yellow
+            (34, Color::from_srgb(0.5, 1.0, 0.2, 0.8)),  // lime
+            (55, Color::from_srgb(0.0, 1.0, 0.4, 0.8)),  // green
+            (89, Color::from_srgb(0.0, 0.8, 1.0, 0.8)),  // cyan
+            (144, Color::from_srgb(0.3, 0.5, 1.0, 0.8)), // blue
+            (233, Color::from_srgb(0.7, 0.3, 1.0, 0.8)), // purple
         ];
 
         for (z_offset, &(period, color)) in ema_configs.iter().enumerate() {
@@ -288,8 +288,8 @@ impl PlotQuadScreen {
 
             let mut hist = halcyon::plot::HistogramSeries::new()
                 .with_style(halcyon::plot::HistogramStyle {
-                    positive_color: [0.2, 0.7, 0.3, 0.5],
-                    negative_color: [0.8, 0.2, 0.2, 0.5],
+                    positive_color: Color::from_hex(0x2ECC71).with_alpha(0.5),
+                    negative_color: Color::from_hex(0xF05454).with_alpha(0.5),
                     width_fraction: 0.8,
                 })
                 .with_z_order(3);

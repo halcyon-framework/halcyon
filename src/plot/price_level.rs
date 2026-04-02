@@ -1,5 +1,7 @@
 // RFC-HAL-299: Price Levels — horizontal markers with tags.
 
+use crate::core::paint::Color;
+
 /// Line rendering style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PriceLevelLine {
@@ -31,7 +33,7 @@ impl Default for TagSide {
 #[derive(Debug, Clone)]
 pub struct TagLine {
     pub text: String,
-    pub color: Option<[f32; 4]>,
+    pub color: Option<Color>,
     pub dimmed: bool,
 }
 
@@ -44,7 +46,7 @@ impl TagLine {
         }
     }
 
-    pub fn color(mut self, color: [f32; 4]) -> Self {
+    pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
     }
@@ -63,7 +65,7 @@ pub struct PriceLevel {
     /// Smoothed display position. Lerps toward `y` each frame.
     /// Rendering reads this, not `y`. Initialized to `y`.
     pub display_y: f64,
-    pub color: [f32; 4],
+    pub color: Color,
     pub line_style: PriceLevelLine,
     pub tag_side: TagSide,
     pub tag: Vec<TagLine>,
@@ -77,7 +79,7 @@ impl Default for PriceLevel {
             id: 0,
             y: 0.0,
             display_y: 0.0,
-            color: [0.5, 0.5, 0.5, 0.8],
+            color: Color::from_srgb(0.5, 0.5, 0.5, 0.8),
             line_style: PriceLevelLine::Solid,
             tag_side: TagSide::Right,
             tag: Vec::new(),
@@ -118,7 +120,7 @@ pub struct PlotTag {
     pub x: f64,
     pub y: f64,
     pub tag: Vec<TagLine>,
-    pub color: [f32; 4],
+    pub color: Color,
     pub anchor: TagAnchor,
 }
 
@@ -129,7 +131,7 @@ impl Default for PlotTag {
             x: 0.0,
             y: 0.0,
             tag: Vec::new(),
-            color: [0.5, 0.5, 0.5, 0.8],
+            color: Color::from_srgb(0.5, 0.5, 0.5, 0.8),
             anchor: TagAnchor::Above,
         }
     }
@@ -147,9 +149,9 @@ pub struct PlotRegion {
     pub y_min: Option<f64>,
     pub y_max: Option<f64>,
     /// Fill color (typically semi-transparent).
-    pub fill_color: [f32; 4],
+    pub fill_color: Color,
     /// Optional border color. None = no border.
-    pub border_color: Option<[f32; 4]>,
+    pub border_color: Option<Color>,
     /// Optional label (rendered at region center).
     pub label: Option<String>,
     /// Optional group for batch removal.
@@ -164,7 +166,7 @@ impl Default for PlotRegion {
             x_max: None,
             y_min: None,
             y_max: None,
-            fill_color: [0.5, 0.5, 0.5, 0.1],
+            fill_color: Color::from_srgb(0.5, 0.5, 0.5, 0.1),
             border_color: None,
             label: None,
             group: None,

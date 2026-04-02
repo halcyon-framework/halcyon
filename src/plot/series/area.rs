@@ -5,6 +5,7 @@
 // as CandleSeries/LineSeries/BarSeries).
 
 use super::{PhysicalRect, Series};
+use crate::core::paint::Color;
 use crate::plot::series::candle::{OVERLAY_SHADER, Uniforms, Vertex};
 use crate::plot::transform::Transform;
 
@@ -20,11 +21,11 @@ pub struct AreaPoint {
 #[derive(Debug, Clone)]
 pub struct AreaStyle {
     /// Fill color RGBA (typically semi-transparent).
-    pub fill_color: [f32; 4],
+    pub fill_color: Color,
     /// Optional upper boundary line color. None = no line.
-    pub upper_line_color: Option<[f32; 4]>,
+    pub upper_line_color: Option<Color>,
     /// Optional lower boundary line color. None = no line.
-    pub lower_line_color: Option<[f32; 4]>,
+    pub lower_line_color: Option<Color>,
     /// Boundary line width in pixels.
     pub line_width: f32,
 }
@@ -32,9 +33,9 @@ pub struct AreaStyle {
 impl Default for AreaStyle {
     fn default() -> Self {
         Self {
-            fill_color: [0.3, 0.5, 1.0, 0.15],
-            upper_line_color: Some([0.3, 0.5, 1.0, 0.4]),
-            lower_line_color: Some([0.3, 0.5, 1.0, 0.4]),
+            fill_color: Color::from_srgb(0.3, 0.5, 1.0, 0.15),
+            upper_line_color: Some(Color::from_srgb(0.3, 0.5, 1.0, 0.4)),
+            lower_line_color: Some(Color::from_srgb(0.3, 0.5, 1.0, 0.4)),
             line_width: 1.0,
         }
     }
@@ -129,7 +130,7 @@ impl AreaSeries {
             let y1_upper = transform.y_to_px(p1.y_upper);
             let y1_lower = transform.y_to_px(p1.y_lower);
 
-            let color = self.style.fill_color;
+            let color = self.style.fill_color.to_array();
 
             vertices.push(Vertex {
                 position: [x0, y0_upper],
@@ -159,7 +160,7 @@ impl AreaSeries {
         }
 
         // Upper boundary line
-        if let Some(color) = self.style.upper_line_color {
+        if let Some(color) = self.style.upper_line_color.map(|c| c.to_array()) {
             let w = self.style.line_width;
             for pair in draw_slice.windows(2) {
                 let p0 = &pair[0];
@@ -206,7 +207,7 @@ impl AreaSeries {
         }
 
         // Lower boundary line
-        if let Some(color) = self.style.lower_line_color {
+        if let Some(color) = self.style.lower_line_color.map(|c| c.to_array()) {
             let w = self.style.line_width;
             for pair in draw_slice.windows(2) {
                 let p0 = &pair[0];

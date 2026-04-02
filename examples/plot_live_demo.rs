@@ -155,7 +155,7 @@ impl LiveState {
                 BarPoint {
                     x: mid_x,
                     y: vol,
-                    color: Some([r as f32, g as f32, b as f32, 0.6]),
+                    color: Some(Color::from_linear(r as f32, g as f32, b as f32, 0.6)),
                 }
             })
             .collect()
@@ -275,7 +275,7 @@ fn spawn_ticker(
                     let new_vol = BarPoint {
                         x: mid_x,
                         y: vol,
-                        color: Some([0.3, 0.4, 0.1, 0.6]),
+                        color: Some(Color::from_linear(0.3, 0.4, 0.1, 0.6)),
                     };
                     state.volumes.push(new_vol);
                     // Replace all volume bars (simplest — bar count changes)
@@ -353,7 +353,7 @@ fn spawn_ticker(
                         let t = buy_ratio * 2.0;
                         (0.7 - 0.3 * t, 0.1 + 0.2 * t, 0.1 * t * 0.3)
                     };
-                    vol.color = Some([rv as f32, gv as f32, bv as f32, 0.6]);
+                    vol.color = Some(Color::from_linear(rv as f32, gv as f32, bv as f32, 0.6));
                     if tx
                         .send(DataUpdate::UpdateLastBarPoint {
                             series_index: SERIES_VOL,
@@ -382,7 +382,7 @@ fn spawn_ticker(
                     .send(DataUpdate::AddPriceLevel(PriceLevel {
                         id: 10,
                         y: state.price,
-                        color: [1.0, 1.0, 1.0, 0.5],
+                        color: Color::WHITE.with_alpha(0.5),
                         line_style: PriceLevelLine::Dotted,
                         tag: vec![TagLine::new(format!("{:.2}", state.price))],
                         draggable: false,
@@ -438,7 +438,7 @@ impl Screen for LiveScreen {
 
         let mut vol_bars = BarSeries::new()
             .with_style(BarStyle {
-                color: [0.3, 0.5, 1.0, 0.4],
+                color: Color::from_srgb(0.3, 0.5, 1.0, 0.4),
                 width_fraction: 0.8,
                 baseline: 0.0,
                 viewport_fraction: Some(0.12),
@@ -449,7 +449,7 @@ impl Screen for LiveScreen {
 
         let mut ema_line = LineSeries::new()
             .with_style(LineStyle {
-                color: [1.0, 0.8, 0.0, 0.9],
+                color: Color::from_hex(0xE6B422).with_alpha(0.9),
                 width: 1.5,
             })
             .with_z_order(10);
@@ -492,7 +492,7 @@ impl Screen for LiveScreen {
             .with_price_level(PriceLevel {
                 id: 1,
                 y: 101.0,
-                color: [0.2, 0.7, 0.3, 0.85],
+                color: Color::from_hex(0x2ECC71).with_alpha(0.85),
                 line_style: PriceLevelLine::Dashed,
                 tag: vec![
                     TagLine::new("BUY 101.00"),
@@ -504,7 +504,7 @@ impl Screen for LiveScreen {
             .with_price_level(PriceLevel {
                 id: 2,
                 y: 98.5,
-                color: [0.8, 0.25, 0.2, 0.85],
+                color: Color::from_hex(0xF05454).with_alpha(0.85),
                 line_style: PriceLevelLine::Solid,
                 tag: vec![
                     TagLine::new("SELL 98.50"),
@@ -516,7 +516,7 @@ impl Screen for LiveScreen {
             .with_price_level(PriceLevel {
                 id: 10,
                 y: live.price,
-                color: [1.0, 1.0, 1.0, 0.5],
+                color: Color::WHITE.with_alpha(0.5),
                 line_style: PriceLevelLine::Dotted,
                 tag: vec![TagLine::new(format!("{:.2}", live.price))],
                 draggable: false,
@@ -527,7 +527,7 @@ impl Screen for LiveScreen {
                 x: 5400.0,
                 y: 100.5,
                 tag: vec![TagLine::new("Entry"), TagLine::new("100.50").dimmed()],
-                color: [0.3, 0.8, 0.4, 0.9],
+                color: Color::from_hex(0x2ECC71).with_alpha(0.9),
                 anchor: TagAnchor::Above,
             })
             .with_tag(PlotTag {
@@ -535,7 +535,7 @@ impl Screen for LiveScreen {
                 x: 9000.0,
                 y: 99.0,
                 tag: vec![TagLine::new("Signal: RSI Div")],
-                color: [1.0, 0.8, 0.2, 0.9],
+                color: Color::from_hex(0xE6B422).with_alpha(0.9),
                 anchor: TagAnchor::Below,
             })
             .with_region(PlotRegion {
@@ -544,8 +544,8 @@ impl Screen for LiveScreen {
                 x_max: None,
                 y_min: Some(99.0),
                 y_max: Some(101.0),
-                fill_color: [0.3, 0.5, 1.0, 0.06],
-                border_color: Some([0.3, 0.5, 1.0, 0.15]),
+                fill_color: Color::from_srgb(0.3, 0.5, 1.0, 0.06),
+                border_color: Some(Color::from_srgb(0.3, 0.5, 1.0, 0.15)),
                 label: Some("Active Range".into()),
                 group: Some("ranges".into()),
             })

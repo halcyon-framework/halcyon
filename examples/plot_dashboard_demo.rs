@@ -181,14 +181,14 @@ impl DashboardScreen {
                 halcyon::plot::BarPoint {
                     x: mid_x,
                     y: vol,
-                    color: Some([r as f32, g as f32, b as f32, 0.5]),
+                    color: Some(Color::from_linear(r as f32, g as f32, b as f32, 0.5)),
                 }
             })
             .collect();
 
         let mut vol_bars = halcyon::plot::BarSeries::new()
             .with_style(halcyon::plot::BarStyle {
-                color: [0.3, 0.5, 1.0, 0.4],
+                color: Color::from_srgb(0.3, 0.5, 1.0, 0.4),
                 width_fraction: 0.8,
                 baseline: 0.0,
                 viewport_fraction: Some(0.12),
@@ -231,16 +231,16 @@ impl DashboardScreen {
             .add_series(Box::new(candle_series));
 
         // Fibonacci EMAs: 5, 8, 13, 21, 34, 55, 89, 144, 233
-        let ema_configs: &[(usize, [f32; 4])] = &[
-            (5, [1.0, 0.3, 0.3, 0.8]),
-            (8, [1.0, 0.5, 0.2, 0.8]),
-            (13, [1.0, 0.8, 0.0, 0.8]),
-            (21, [1.0, 1.0, 0.0, 0.8]),
-            (34, [0.5, 1.0, 0.2, 0.8]),
-            (55, [0.0, 1.0, 0.4, 0.8]),
-            (89, [0.0, 0.8, 1.0, 0.8]),
-            (144, [0.3, 0.5, 1.0, 0.8]),
-            (233, [0.7, 0.3, 1.0, 0.8]),
+        let ema_configs: &[(usize, Color)] = &[
+            (5, Color::from_srgb(1.0, 0.3, 0.3, 0.8)),
+            (8, Color::from_srgb(1.0, 0.5, 0.2, 0.8)),
+            (13, Color::from_srgb(1.0, 0.8, 0.0, 0.8)),
+            (21, Color::from_srgb(1.0, 1.0, 0.0, 0.8)),
+            (34, Color::from_srgb(0.5, 1.0, 0.2, 0.8)),
+            (55, Color::from_srgb(0.0, 1.0, 0.4, 0.8)),
+            (89, Color::from_srgb(0.0, 0.8, 1.0, 0.8)),
+            (144, Color::from_srgb(0.3, 0.5, 1.0, 0.8)),
+            (233, Color::from_srgb(0.7, 0.3, 1.0, 0.8)),
         ];
 
         for (z_offset, &(period, color)) in ema_configs.iter().enumerate() {

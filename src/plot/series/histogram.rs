@@ -5,6 +5,7 @@
 // provides pre-computed HistogramPoint data.
 
 use super::{PhysicalRect, Series};
+use crate::core::paint::Color;
 use crate::plot::series::candle::{OVERLAY_SHADER, Uniforms, Vertex};
 use crate::plot::transform::Transform;
 
@@ -20,9 +21,9 @@ pub struct HistogramPoint {
 #[derive(Debug, Clone)]
 pub struct HistogramStyle {
     /// Color for positive bars (above zero).
-    pub positive_color: [f32; 4],
+    pub positive_color: Color,
     /// Color for negative bars (below zero).
-    pub negative_color: [f32; 4],
+    pub negative_color: Color,
     /// Bar width as fraction of interval. Default 0.8.
     pub width_fraction: f32,
 }
@@ -30,8 +31,8 @@ pub struct HistogramStyle {
 impl Default for HistogramStyle {
     fn default() -> Self {
         Self {
-            positive_color: [0.2, 0.7, 0.3, 0.7],
-            negative_color: [0.8, 0.2, 0.2, 0.7],
+            positive_color: Color::from_hex(0x2ECC71).with_alpha(0.7),
+            negative_color: Color::from_hex(0xF05454).with_alpha(0.7),
             width_fraction: 0.8,
         }
     }
@@ -112,9 +113,9 @@ impl HistogramSeries {
             let y_px = transform.y_to_px(p.y);
 
             let color = if p.y >= 0.0 {
-                self.style.positive_color
+                self.style.positive_color.to_array()
             } else {
-                self.style.negative_color
+                self.style.negative_color.to_array()
             };
 
             let (top, bottom) = if y_px < zero_px {

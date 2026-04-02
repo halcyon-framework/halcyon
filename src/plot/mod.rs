@@ -769,14 +769,16 @@ impl Plot {
                 BarPoint {
                     x: mid_x,
                     y: vol,
-                    color: Some([r as f32, g as f32, b as f32, 0.6]),
+                    color: Some(crate::core::paint::Color::from_linear(
+                        r as f32, g as f32, b as f32, 0.6,
+                    )),
                 }
             })
             .collect();
 
         let mut vol_series = BarSeries::new()
             .with_style(BarStyle {
-                color: [0.3, 0.5, 1.0, 0.4],
+                color: crate::core::paint::Color::from_srgb(0.3, 0.5, 1.0, 0.4),
                 width_fraction: 0.8,
                 baseline: 0.0,
                 viewport_fraction: Some(viewport_fraction),
@@ -1459,9 +1461,17 @@ impl Plot {
                 continue;
             }
 
-            push_rect(&mut vertices, left, top, right, bottom, region.fill_color);
+            push_rect(
+                &mut vertices,
+                left,
+                top,
+                right,
+                bottom,
+                region.fill_color.to_array(),
+            );
 
             if let Some(bc) = region.border_color {
+                let bc = bc.to_array();
                 let t = if scale_factor > 1.5 { 2.0 } else { 1.0 };
                 push_rect(&mut vertices, left, top, right, top + t, bc);
                 push_rect(&mut vertices, left, bottom - t, right, bottom, bc);
@@ -1492,9 +1502,9 @@ impl Plot {
                 thickness
             };
             let color = if emphasized {
-                [level.color[0], level.color[1], level.color[2], 1.0]
+                level.color.with_alpha(1.0).to_array()
             } else {
-                level.color
+                level.color.to_array()
             };
 
             match level.line_style {
@@ -1595,12 +1605,7 @@ impl Plot {
                 TagAnchor::Left => (anchor_x - t_w - 4.0, anchor_y - t_h / 2.0),
             };
 
-            let bg_color = [
-                tag_item.color[0],
-                tag_item.color[1],
-                tag_item.color[2],
-                tag_item.color[3] * 0.8,
-            ];
+            let bg_color = tag_item.color.with_alpha(tag_item.color.a * 0.8).to_array();
             push_rect(&mut vertices, tx, ty, tx + t_w, ty + t_h, bg_color);
         }
 
@@ -1937,10 +1942,9 @@ impl Plot {
                 let text_y = tag_y + i as f32 * line_height;
                 let color = if line.dimmed {
                     let c = line.color.unwrap_or(level.color);
-                    crate::core::paint::Color::from_linear(c[0], c[1], c[2], c[3] * 0.6)
+                    c.with_alpha(c.a * 0.6)
                 } else {
-                    let c = line.color.unwrap_or([1.0, 1.0, 1.0, 1.0]);
-                    crate::core::paint::Color::from_linear(c[0], c[1], c[2], c[3])
+                    line.color.unwrap_or(crate::core::paint::Color::WHITE)
                 };
 
                 let run = cx.text_engine.shape(&line.text, font_size);
@@ -1979,10 +1983,9 @@ impl Plot {
                 let text_y = text_y_start + i as f32 * line_height;
                 let color = if line.dimmed {
                     let c = line.color.unwrap_or(tag_item.color);
-                    crate::core::paint::Color::from_linear(c[0], c[1], c[2], c[3] * 0.6)
+                    c.with_alpha(c.a * 0.6)
                 } else {
-                    let c = line.color.unwrap_or([1.0, 1.0, 1.0, 1.0]);
-                    crate::core::paint::Color::from_linear(c[0], c[1], c[2], c[3])
+                    line.color.unwrap_or(crate::core::paint::Color::WHITE)
                 };
 
                 let run = cx.text_engine.shape(&line.text, font_size);
@@ -2026,12 +2029,9 @@ impl Plot {
                     continue;
                 }
 
-                let color = crate::core::paint::Color::from_linear(
-                    region.fill_color[0],
-                    region.fill_color[1],
-                    region.fill_color[2],
-                    (region.fill_color[3] * 3.0).min(1.0),
-                );
+                let color = region
+                    .fill_color
+                    .with_alpha((region.fill_color.a * 3.0).min(1.0));
 
                 let (text_w, _) = cx.text_engine.measure(label, font_size);
                 let text_x = center_x - text_w / 2.0;

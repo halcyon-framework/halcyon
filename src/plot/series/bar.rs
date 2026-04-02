@@ -5,6 +5,7 @@
 // Shares Vertex, Uniforms, and OVERLAY_SHADER with CandleSeries.
 
 use super::{PhysicalRect, Series};
+use crate::core::paint::Color;
 use crate::plot::series::candle::{OVERLAY_SHADER, Uniforms, Vertex};
 use crate::plot::transform::Transform;
 
@@ -16,14 +17,14 @@ pub struct BarPoint {
     /// Bar value (height extends from baseline to this value).
     pub y: f64,
     /// Optional per-bar color override. None = use series default.
-    pub color: Option<[f32; 4]>,
+    pub color: Option<Color>,
 }
 
 /// Configuration for bar appearance.
 #[derive(Debug, Clone)]
 pub struct BarStyle {
     /// Default bar color RGBA (used when BarPoint.color is None).
-    pub color: [f32; 4],
+    pub color: Color,
     /// Bar width as a fraction of the interval between adjacent bars.
     /// 1.0 = bars touch, 0.8 = 20% gap between bars. Default 0.8.
     pub width_fraction: f32,
@@ -39,7 +40,7 @@ pub struct BarStyle {
 impl Default for BarStyle {
     fn default() -> Self {
         Self {
-            color: [0.3, 0.5, 1.0, 0.7],
+            color: Color::from_srgb(0.3, 0.5, 1.0, 0.7),
             width_fraction: 0.8,
             baseline: 0.0,
             viewport_fraction: None,
@@ -200,7 +201,7 @@ impl BarSeries {
                 continue;
             }
 
-            let color = p.color.unwrap_or(self.style.color);
+            let color = p.color.unwrap_or(self.style.color).to_array();
 
             verts.push(Vertex {
                 position: [x1, top],

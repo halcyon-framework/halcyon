@@ -8,6 +8,7 @@
 // asks extend right. Separate sides, independent updates.
 
 use super::{PhysicalRect, Series};
+use crate::core::paint::Color;
 use crate::plot::series::candle::{OVERLAY_SHADER, Uniforms, Vertex};
 use crate::plot::transform::Transform;
 
@@ -17,9 +18,9 @@ pub use crate::model::order_book::{BookLevel, BookSide, BookSideKind, LevelClass
 #[derive(Debug, Clone)]
 pub struct ClassificationStyle {
     /// Outline color. None = no outline.
-    pub outline_color: Option<[f32; 4]>,
+    pub outline_color: Option<Color>,
     /// Bar color override. None = use side default.
-    pub bar_color: Option<[f32; 4]>,
+    pub bar_color: Option<Color>,
     /// Opacity multiplier (applied to bar color alpha).
     pub opacity: f32,
 }
@@ -38,9 +39,9 @@ impl Default for ClassificationStyle {
 #[derive(Debug, Clone)]
 pub struct DepthBarStyle {
     /// Bid bar color (default: green).
-    pub bid_color: [f32; 4],
+    pub bid_color: Color,
     /// Ask bar color (default: red).
-    pub ask_color: [f32; 4],
+    pub ask_color: Color,
     /// Bar height as fraction of tick spacing. Default 0.8.
     pub bar_height_fraction: f32,
     /// Style overrides per classification.
@@ -54,32 +55,32 @@ pub struct DepthBarStyle {
 impl Default for DepthBarStyle {
     fn default() -> Self {
         Self {
-            bid_color: [0.2, 0.7, 0.3, 0.5],
-            ask_color: [0.8, 0.2, 0.2, 0.5],
+            bid_color: Color::from_hex(0x2ECC71).with_alpha(0.5),
+            ask_color: Color::from_hex(0xF05454).with_alpha(0.5),
             bar_height_fraction: 0.8,
             wall_style: ClassificationStyle {
-                outline_color: Some([1.0, 1.0, 0.0, 0.9]),
+                outline_color: Some(Color::from_hex(0xFFFF00).with_alpha(0.9)),
                 bar_color: None,
                 opacity: 1.0,
             },
             spoof_style: ClassificationStyle {
-                outline_color: Some([1.0, 0.5, 0.0, 0.7]),
+                outline_color: Some(Color::from_hex(0xFF8000).with_alpha(0.7)),
                 bar_color: None,
                 opacity: 0.7,
             },
             persistent_style: ClassificationStyle {
-                outline_color: Some([0.5, 0.5, 0.8, 0.6]),
+                outline_color: Some(Color::from_srgb(0.5, 0.5, 0.8, 0.6)),
                 bar_color: None,
                 opacity: 1.0,
             },
             iceberg_style: ClassificationStyle {
-                outline_color: Some([0.3, 0.8, 1.0, 0.8]),
+                outline_color: Some(Color::from_srgb(0.3, 0.8, 1.0, 0.8)),
                 bar_color: None,
                 opacity: 1.0,
             },
             own_order_style: ClassificationStyle {
-                outline_color: Some([0.0, 0.8, 1.0, 1.0]),
-                bar_color: Some([0.0, 0.6, 0.8, 0.8]),
+                outline_color: Some(Color::from_srgb(0.0, 0.8, 1.0, 1.0)),
+                bar_color: Some(Color::from_srgb(0.0, 0.6, 0.8, 0.8)),
                 opacity: 1.0,
             },
         }
@@ -195,10 +196,10 @@ impl DepthBarSeries {
     fn resolve_classification_style(
         &self,
         classification: &LevelClassification,
-        base_color: [f32; 4],
+        base_color: Color,
     ) -> ([f32; 4], Option<[f32; 4]>) {
         let style = match classification {
-            LevelClassification::Normal => return (base_color, None),
+            LevelClassification::Normal => return (base_color.to_array(), None),
             LevelClassification::Wall => &self.style.wall_style,
             LevelClassification::SuspectedSpoof => &self.style.spoof_style,
             LevelClassification::Persistent => &self.style.persistent_style,
@@ -207,17 +208,14 @@ impl DepthBarSeries {
         };
 
         let color = if let Some(override_color) = style.bar_color {
-            override_color
+            override_color.to_array()
         } else {
-            [
-                base_color[0],
-                base_color[1],
-                base_color[2],
-                base_color[3] * style.opacity,
-            ]
+            base_color
+                .with_alpha(base_color.a * style.opacity)
+                .to_array()
         };
 
-        (color, style.outline_color)
+        (color, style.outline_color.map(|c| c.to_array()))
     }
 
     fn push_rect(verts: &mut Vec<Vertex>, x1: f32, y1: f32, x2: f32, y2: f32, color: [f32; 4]) {

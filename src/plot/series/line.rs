@@ -5,6 +5,7 @@
 // Shares Vertex, Uniforms, and OVERLAY_SHADER with CandleSeries.
 
 use super::{PhysicalRect, Series};
+use crate::core::paint::Color;
 use crate::plot::series::candle::{OVERLAY_SHADER, Uniforms, Vertex};
 use crate::plot::transform::Transform;
 
@@ -19,7 +20,7 @@ pub struct LinePoint {
 #[derive(Debug, Clone)]
 pub struct LineStyle {
     /// Line color RGBA.
-    pub color: [f32; 4],
+    pub color: Color,
     /// Line width in pixels.
     pub width: f32,
 }
@@ -27,7 +28,7 @@ pub struct LineStyle {
 impl Default for LineStyle {
     fn default() -> Self {
         Self {
-            color: [1.0, 1.0, 1.0, 1.0],
+            color: Color::WHITE,
             width: 1.5,
         }
     }
@@ -100,7 +101,7 @@ impl LineSeries {
         }
 
         let half_w = self.style.width * 0.5;
-        let color = self.style.color;
+        let color = self.style.color.to_array();
 
         // Find visible range with one-point margin on each side
         let mut first_idx = None;
