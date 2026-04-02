@@ -26,6 +26,7 @@ pub use axis::{Axis, AxisKind, ScalePolicy};
 pub use axis_authority::AxisAuthority;
 pub use probe::Probe;
 pub use render_pool::PlotRenderPool;
+pub use series::BookUpdateKind;
 pub use series::Series;
 pub use series::SeriesData;
 pub use series::SeriesInteraction;
@@ -286,6 +287,16 @@ pub enum DataUpdate {
     AddRegion(PlotRegion),
     /// Remove a region by ID.
     RemoveRegion(u64),
+    /// Replace the bid side of the order book.
+    BookBids { series_index: usize, bids: BookSide },
+    /// Replace the ask side of the order book.
+    BookAsks { series_index: usize, asks: BookSide },
+    /// Replace both sides atomically.
+    BookSnapshot {
+        series_index: usize,
+        bids: BookSide,
+        asks: BookSide,
+    },
 }
 
 /// Active drag state for a price level.
@@ -434,6 +445,8 @@ pub struct Plot {
     pending_tool_outputs: Vec<ToolOutput>,
     /// Chart title/info lines displayed top-left. Always visible.
     chart_info: Vec<String>,
+    /// Pending order book events for consumer polling.
+    pending_book_events: Vec<series::depth::BookEvent>,
 }
 
 impl Plot {
@@ -498,6 +511,7 @@ impl Plot {
             tool_gesture_active: false,
             pending_tool_outputs: Vec::new(),
             chart_info: Vec::new(),
+            pending_book_events: Vec::new(),
         }
     }
 
@@ -944,6 +958,11 @@ impl Plot {
         std::mem::take(&mut self.pending_tool_outputs)
     }
 
+    /// Get pending order book events (drains queue).
+    pub fn take_book_events(&mut self) -> Vec<series::depth::BookEvent> {
+        std::mem::take(&mut self.pending_book_events)
+    }
+
     /// Get the active tool's ID.
     pub fn active_tool_id(&self) -> &str {
         self.tools[self.active_tool_index].id()
@@ -960,6 +979,7 @@ impl Plot {
                 }
                 series::SeriesData::Lines(p) => hit_proxy::HitProxy::Line { points: p.clone() },
                 series::SeriesData::Bars(p) => hit_proxy::HitProxy::Bar { points: p.clone() },
+                series::SeriesData::BookUpdate(_) => return,
             };
         }
 
@@ -1141,6 +1161,72 @@ impl Plot {
             }
             DataUpdate::RemoveRegion(id) => {
                 self.remove_region(id);
+            }
+            DataUpdate::BookBids { series_index, bids } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    if let hit_proxy::HitProxy::Depth {
+                        bids: ref mut proxy_bids,
+                        ..
+                    } = entry.proxy
+                    {
+                        *proxy_bids = bids.levels.clone();
+                    }
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.apply_data(&series::SeriesData::BookUpdate(
+                                series::BookUpdateKind::Bids(bids),
+                            ));
+                        }
+                    }
+                }
+            }
+            DataUpdate::BookAsks { series_index, asks } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    if let hit_proxy::HitProxy::Depth {
+                        asks: ref mut proxy_asks,
+                        ..
+                    } = entry.proxy
+                    {
+                        *proxy_asks = asks.levels.clone();
+                    }
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.apply_data(&series::SeriesData::BookUpdate(
+                                series::BookUpdateKind::Asks(asks),
+                            ));
+                        }
+                    }
+                }
+            }
+            DataUpdate::BookSnapshot {
+                series_index,
+                bids,
+                asks,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    if let hit_proxy::HitProxy::Depth {
+                        bids: ref mut proxy_bids,
+                        asks: ref mut proxy_asks,
+                        ..
+                    } = entry.proxy
+                    {
+                        *proxy_bids = bids.levels.clone();
+                        *proxy_asks = asks.levels.clone();
+                    }
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.apply_data(&series::SeriesData::BookUpdate(
+                                series::BookUpdateKind::Snapshot { bids, asks },
+                            ));
+                        }
+                    }
+                }
             }
         }
         self.render_generation += 1;

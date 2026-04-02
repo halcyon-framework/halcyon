@@ -623,6 +623,29 @@ impl Series for DepthBarSeries {
     }
 
     fn hit_proxy(&self) -> crate::plot::hit_proxy::HitProxy {
-        crate::plot::hit_proxy::HitProxy::Depth
+        crate::plot::hit_proxy::HitProxy::Depth {
+            bids: self.bids.levels.clone(),
+            asks: self.asks.levels.clone(),
+            tick_spacing: self.infer_tick_spacing(),
+        }
+    }
+
+    fn apply_data(&mut self, data: &super::SeriesData) -> bool {
+        match data {
+            super::SeriesData::BookUpdate(super::BookUpdateKind::Bids(bids)) => {
+                self.bids = bids.clone();
+                true
+            }
+            super::SeriesData::BookUpdate(super::BookUpdateKind::Asks(asks)) => {
+                self.asks = asks.clone();
+                true
+            }
+            super::SeriesData::BookUpdate(super::BookUpdateKind::Snapshot { bids, asks }) => {
+                self.bids = bids.clone();
+                self.asks = asks.clone();
+                true
+            }
+            _ => false,
+        }
     }
 }

@@ -9,18 +9,33 @@ use crate::plot::series::SeriesInteraction;
 use crate::plot::series::area::AreaPoint;
 use crate::plot::series::bar::BarPoint;
 use crate::plot::series::candle::RenderCandle;
+use crate::plot::series::depth::{BookLevel, BookSideKind};
 use crate::plot::series::histogram::HistogramPoint;
 use crate::plot::series::line::LinePoint;
 use crate::plot::transform::Transform;
 
 /// Cloned series data for main-thread hit-testing.
 pub enum HitProxy {
-    Candle { candles: Vec<RenderCandle> },
-    Line { points: Vec<LinePoint> },
-    Bar { points: Vec<BarPoint> },
-    Area { points: Vec<AreaPoint> },
-    Histogram { points: Vec<HistogramPoint> },
-    Depth,
+    Candle {
+        candles: Vec<RenderCandle>,
+    },
+    Line {
+        points: Vec<LinePoint>,
+    },
+    Bar {
+        points: Vec<BarPoint>,
+    },
+    Area {
+        points: Vec<AreaPoint>,
+    },
+    Histogram {
+        points: Vec<HistogramPoint>,
+    },
+    Depth {
+        bids: Vec<BookLevel>,
+        asks: Vec<BookLevel>,
+        tick_spacing: f64,
+    },
 }
 
 /// Cached series metadata (interaction, z_order, auto-scale flag).
@@ -82,10 +97,35 @@ impl HitTestEntry {
                     None
                 }
             }
-            HitProxy::Bar { .. }
-            | HitProxy::Area { .. }
-            | HitProxy::Histogram { .. }
-            | HitProxy::Depth => None,
+            HitProxy::Bar { .. } | HitProxy::Area { .. } | HitProxy::Histogram { .. } => None,
+            HitProxy::Depth {
+                bids,
+                asks,
+                tick_spacing,
+            } => {
+                let world_y = transform.px_to_y(y);
+                let world_x = transform.px_to_x(x);
+                let threshold = tick_spacing * 0.6;
+
+                let (side, levels) = if world_x < 0.0 {
+                    (BookSideKind::Bid, bids)
+                } else {
+                    (BookSideKind::Ask, asks)
+                };
+
+                levels
+                    .iter()
+                    .min_by(|a, b| {
+                        (a.price - world_y)
+                            .abs()
+                            .partial_cmp(&(b.price - world_y).abs())
+                            .unwrap()
+                    })
+                    .filter(|l| (l.price - world_y).abs() <= threshold)
+                    .map(|l| -> Box<dyn std::any::Any> {
+                        Box::new((l.price, side, l.quantity, l.classification))
+                    })
+            }
         }
     }
 
@@ -119,7 +159,7 @@ impl HitTestEntry {
             HitProxy::Bar { .. }
             | HitProxy::Area { .. }
             | HitProxy::Histogram { .. }
-            | HitProxy::Depth => None,
+            | HitProxy::Depth { .. } => None,
         }
     }
 
@@ -146,7 +186,7 @@ impl HitTestEntry {
             HitProxy::Bar { .. }
             | HitProxy::Area { .. }
             | HitProxy::Histogram { .. }
-            | HitProxy::Depth => Vec::new(),
+            | HitProxy::Depth { .. } => Vec::new(),
         }
     }
 
@@ -218,7 +258,15 @@ impl HitTestEntry {
                 }
                 if lo <= hi { Some((lo, hi)) } else { None }
             }
-            HitProxy::Depth => None,
+            HitProxy::Depth { bids, asks, .. } => {
+                let mut lo = f64::INFINITY;
+                let mut hi = f64::NEG_INFINITY;
+                for l in bids.iter().chain(asks.iter()) {
+                    lo = lo.min(l.price);
+                    hi = hi.max(l.price);
+                }
+                if lo <= hi { Some((lo, hi)) } else { None }
+            }
         }
     }
 }

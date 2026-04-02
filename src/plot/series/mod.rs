@@ -25,6 +25,17 @@ pub enum SeriesData {
     Candles(Vec<candle::RenderCandle>),
     Lines(Vec<line::LinePoint>),
     Bars(Vec<bar::BarPoint>),
+    BookUpdate(BookUpdateKind),
+}
+
+/// Order book update types.
+pub enum BookUpdateKind {
+    Bids(depth::BookSide),
+    Asks(depth::BookSide),
+    Snapshot {
+        bids: depth::BookSide,
+        asks: depth::BookSide,
+    },
 }
 
 use super::transform::Transform;
