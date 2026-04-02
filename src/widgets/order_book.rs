@@ -219,16 +219,21 @@ impl OrderBook {
     fn detect_changes(&mut self, side: BookSideKind, old: &[(f64, f64)], new: &[BookLevel]) {
         let new_set: Vec<(f64, f64)> = new.iter().map(|l| (l.price, l.quantity)).collect();
 
-        // Consumed: in old, not in new
+        // ── Consumed: in old, not in new ──
         let mut consumed_prices = Vec::new();
         for &(price, qty) in old {
             if !new_set.iter().any(|&(p, _)| (p - price).abs() < 1e-12) {
-                self.ghosts.push((price, side, qty, 1.0));
+                if !self
+                    .ghosts
+                    .iter()
+                    .any(|(p, s, _, _)| (p - price).abs() < 1e-12 && *s == side)
+                {
+                    self.ghosts.push((price, side, qty, 1.0));
+                }
                 consumed_prices.push(price);
             }
         }
 
-        // Detect sweeps: adjacent consumed prices
         if consumed_prices.len() >= 2 {
             let min_p = consumed_prices
                 .iter()
@@ -241,17 +246,47 @@ impl OrderBook {
             self.sweeps.push((min_p, max_p, side, 1.0));
         }
 
-        // New: in new, not in old
+        // ── New: in new, not in old ──
         for &(price, _) in &new_set {
             if !old.iter().any(|&(p, _)| (p - price).abs() < 1e-12) {
-                self.new_flashes.push((price, side, 1.0));
+                if !self
+                    .new_flashes
+                    .iter()
+                    .any(|(p, s, _)| (p - price).abs() < 1e-12 && *s == side)
+                {
+                    self.new_flashes.push((price, side, 1.0));
+                }
             }
         }
 
-        // Changed: in both but quantity differs
+        // ── Quantity changes: threshold + dedup + bulk guard ──
+        let mut qty_changes = Vec::new();
+        let mut total_matched = 0usize;
         for &(price, new_qty) in &new_set {
             if let Some(&(_, old_qty)) = old.iter().find(|&&(p, _)| (p - price).abs() < 1e-12) {
-                if (new_qty - old_qty).abs() > 1e-12 {
+                total_matched += 1;
+                let rel = if old_qty.abs() > 1e-15 {
+                    ((new_qty - old_qty) / old_qty).abs()
+                } else {
+                    0.0
+                };
+                if rel > 0.05 || (new_qty - old_qty).abs() > 0.01 {
+                    qty_changes.push(price);
+                }
+            }
+        }
+
+        // Bulk guard: >30% of matched levels changed = snapshot, skip qty flashes
+        let is_bulk = total_matched > 0 && qty_changes.len() > total_matched * 3 / 10;
+        if !is_bulk {
+            for price in qty_changes {
+                if let Some(existing) = self
+                    .qty_flashes
+                    .iter_mut()
+                    .find(|(p, s, _)| (p - price).abs() < 1e-12 && *s == side)
+                {
+                    existing.2 = 1.0;
+                } else {
                     self.qty_flashes.push((price, side, 1.0));
                 }
             }
@@ -276,56 +311,60 @@ impl OrderBook {
         std::mem::take(&mut self.pending_events)
     }
 
-    /// Map a row index to the (price, side, quantity, classification) at that row.
-    /// Uses the visible counts derived from scroll state.
+    /// Map a visible row index to the (price, side, quantity, classification).
+    /// row_index is 0-based from the first visible row in the viewport.
     fn row_to_level(
         &self,
         row_index: usize,
     ) -> Option<(f64, BookSideKind, f64, LevelClassification)> {
-        // Recompute visible counts (same logic as paint)
         let ask_count = self.asks.levels.len().min(self.config.max_visible_per_side);
         let bid_count = self.bids.levels.len().min(self.config.max_visible_per_side);
+        let spread_row = ask_count;
+        let total_rows = ask_count + 1 + bid_count;
+
+        // Recompute vis_start (same logic as paint)
         let row_h = self.cached_row_h;
         if row_h <= 0.0 {
             return None;
         }
         let spread_h = row_h * 1.5;
         let ratio_h = 16.0_f32;
-        let data_area = self.layout_rect.height - self.cached_rows_start_y - spread_h - ratio_h;
-        let rows_per_half = ((data_area / 2.0) / row_h).floor().max(1.0) as usize;
-        let scroll_rows = self.scroll_offset.round() as isize;
-        let visible_asks =
-            (rows_per_half as isize + scroll_rows).clamp(0, ask_count as isize) as usize;
-        let visible_bids =
-            (rows_per_half as isize - scroll_rows).clamp(0, bid_count as isize) as usize;
+        let data_area = self.layout_rect.height - self.cached_rows_start_y - ratio_h;
+        let viewport_rows = ((data_area - spread_h) / row_h).floor().max(2.0) as usize;
+        let half = viewport_rows / 2;
+        let center_row = spread_row as isize + self.scroll_offset.round() as isize;
+        let vis_start = (center_row - half as isize).max(0) as usize;
 
-        if row_index < visible_asks {
-            // Ask rows are displayed reversed (worst at top)
-            let data_idx = visible_asks - 1 - row_index;
-            let level = &self.asks.levels[data_idx];
-            return Some((
+        let logical_row = vis_start + row_index;
+        if logical_row >= total_rows {
+            return None;
+        }
+
+        if logical_row < ask_count {
+            let ask_idx = ask_count - 1 - logical_row;
+            let level = &self.asks.levels[ask_idx];
+            Some((
                 level.price,
                 BookSideKind::Ask,
                 level.quantity,
                 level.classification,
-            ));
+            ))
+        } else if logical_row == spread_row {
+            None // spread row
+        } else {
+            let bid_idx = logical_row - ask_count - 1;
+            if bid_idx < bid_count {
+                let level = &self.bids.levels[bid_idx];
+                Some((
+                    level.price,
+                    BookSideKind::Bid,
+                    level.quantity,
+                    level.classification,
+                ))
+            } else {
+                None
+            }
         }
-        let after_asks = row_index - visible_asks;
-        // Skip 1 row for spread
-        if after_asks == 0 {
-            return None;
-        }
-        let bid_index = after_asks - 1;
-        if bid_index < visible_bids {
-            let level = &self.bids.levels[bid_index];
-            return Some((
-                level.price,
-                BookSideKind::Bid,
-                level.quantity,
-                level.classification,
-            ));
-        }
-        None
     }
 
     /// Set the last trade price and direction for spread indicator.
@@ -348,37 +387,6 @@ impl OrderBook {
         self.last_price = price;
         self.last_direction = direction;
         self
-    }
-
-    /// Find the Y position of the row nearest to a given price in a level list.
-    /// `reversed` = true for asks (displayed worst-at-top, best-at-bottom).
-    fn find_nearest_row_y(
-        &self,
-        price: f64,
-        levels: &[BookLevel],
-        section_start_y: f32,
-        row_h: f32,
-        reversed: bool,
-    ) -> Option<f32> {
-        if levels.is_empty() {
-            return None;
-        }
-        // Find closest level by price
-        let mut best_idx = 0;
-        let mut best_dist = f64::INFINITY;
-        for (i, level) in levels.iter().enumerate() {
-            let dist = (level.price - price).abs();
-            if dist < best_dist {
-                best_dist = dist;
-                best_idx = i;
-            }
-        }
-        let display_idx = if reversed {
-            levels.len() - 1 - best_idx
-        } else {
-            best_idx
-        };
-        Some(section_start_y + display_idx as f32 * row_h)
     }
 
     fn format_price(&self, price: f64) -> String {
@@ -488,39 +496,25 @@ impl Widget for OrderBook {
         );
         y += 1.0;
 
-        // ── Scroll-aware visible window ──
+        // ── Unified logical-row scroll model ──
         let ask_count = self.asks.levels.len().min(self.config.max_visible_per_side);
         let bid_count = self.bids.levels.len().min(self.config.max_visible_per_side);
+        let spread_row = ask_count; // spread is after all asks
+        let total_rows = ask_count + 1 + bid_count;
 
-        // Estimate how many rows fit per half (above/below spread)
+        // Viewport: how many data rows fit (excluding header + ratio bar)
         let spread_h = row_h * 1.5;
         let ratio_h = 16.0_f32;
-        let data_area = rect.height - (y - rect.y) - spread_h - ratio_h;
-        let rows_per_half = ((data_area / 2.0) / row_h).floor().max(1.0) as usize;
+        let data_area = rect.height - (y - rect.y) - ratio_h;
+        let viewport_rows = ((data_area - spread_h) / row_h).floor().max(2.0) as usize;
 
-        // Apply scroll offset to determine visible slice per side
-        let scroll_rows = self.scroll_offset.round() as isize;
-        let visible_asks =
-            (rows_per_half as isize + scroll_rows).clamp(0, ask_count as isize) as usize;
-        let visible_bids =
-            (rows_per_half as isize - scroll_rows).clamp(0, bid_count as isize) as usize;
+        // Center on spread; scroll_offset shifts the center
+        let half = viewport_rows / 2;
+        let center_row = spread_row as isize + self.scroll_offset.round() as isize;
+        let vis_start = (center_row - half as isize).max(0) as usize;
+        let vis_end = (vis_start + viewport_rows).min(total_rows);
 
-        // Ask display: take only visible_asks from the best end, then reverse for display
-        let ask_display: Vec<&BookLevel> = self.asks.levels[..visible_asks].iter().rev().collect();
-
-        // Cumulative totals from best ask upward
-        let ask_totals: Vec<f64> = {
-            let mut t = Vec::with_capacity(ask_display.len());
-            let mut c = 0.0;
-            for level in ask_display.iter().rev() {
-                c += level.quantity;
-                t.push(c);
-            }
-            t.reverse();
-            t
-        };
-
-        // Max cumulative for bar scaling (use full data, not just visible)
+        // Max cumulative for bar scaling (full data)
         let max_ask_cum: f64 = self.asks.levels[..ask_count]
             .iter()
             .map(|l| l.quantity)
@@ -529,375 +523,287 @@ impl Widget for OrderBook {
         let max_bid_cum: f64 = self.bids.levels[..bid_count]
             .iter()
             .map(|l| l.quantity)
-            .sum();
-        let max_cum = max_ask_cum.max(max_bid_cum).max(0.001);
+            .sum::<f64>()
+            .max(0.001);
+        let max_cum = max_ask_cum.max(max_bid_cum);
 
-        let ask_section_start_y = y;
+        // Pre-compute ask cumulative totals (index 0 = best ask, reversed for display)
+        let mut ask_cum_from_best: Vec<f64> = Vec::with_capacity(ask_count);
+        {
+            let mut c = 0.0;
+            for level in &self.asks.levels[..ask_count] {
+                c += level.quantity;
+                ask_cum_from_best.push(c);
+            }
+        }
+
+        let mut paint_y = y;
         let mut row_index: usize = 0;
-        for (i, level) in ask_display.iter().enumerate() {
-            if y + row_h > rect.y + rect.height {
-                break;
-            }
+        let data_start_y = y;
 
-            // Bar scaled by cumulative total
-            let cum = ask_totals.get(i).copied().unwrap_or(0.0);
-            let bar_fraction = (cum / max_cum).min(1.0) as f32;
-            let bar_width = rect.width * bar_fraction;
-            let bar_rect = RectF::new(rect.x + rect.width - bar_width, y, bar_width, row_h);
-            // Intensity ramps from 0.12 (near spread) to 0.50 (far)
-            let base_alpha = 0.12 + 0.38 * bar_fraction;
-            let ask_bar = Color::from_linear(
-                self.config.ask_color[0],
-                self.config.ask_color[1],
-                self.config.ask_color[2],
-                base_alpha,
-            );
-            cx.scene
-                .push_rect(bar_rect, ask_bar, LAYER_CONTENT + 1, None);
+        for logical_row in vis_start..vis_end {
+            if logical_row < ask_count {
+                // Ask row: logical_row 0 = worst ask = asks[ask_count-1]
+                let ask_idx = ask_count - 1 - logical_row;
+                let level = &self.asks.levels[ask_idx];
+                let cum = ask_cum_from_best.get(ask_idx).copied().unwrap_or(0.0);
 
-            // Text — price (red), amount, total
-            let text_y = y + (row_h - (metrics.ascent + metrics.descent)) / 2.0;
+                if paint_y + row_h > rect.y + rect.height - ratio_h {
+                    break;
+                }
 
-            let price_text = self.format_price(level.price);
-            let ask_text_color = Color::from_linear(0.95, 0.35, 0.35, 1.0);
-            let run = cx.text_engine.shape(&price_text, font_size);
-            cx.text_engine
-                .draw(&run, col_price_x, text_y, ask_text_color, cx.scene);
-
-            let amount_text = self.format_quantity(level.quantity);
-            let run = cx.text_engine.shape(&amount_text, font_size);
-            cx.text_engine
-                .draw(&run, col_amount_x, text_y, text_color, cx.scene);
-
-            let total_text = self.format_total(cum);
-            let run = cx.text_engine.shape(&total_text, font_size);
-            cx.text_engine
-                .draw(&run, col_total_x, text_y, text_color, cx.scene);
-
-            // New level flash overlay
-            let new_flash_alpha = self
-                .new_flashes
-                .iter()
-                .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Ask)
-                .map(|(_, _, age)| age * 0.3)
-                .unwrap_or(0.0);
-            if new_flash_alpha > 0.0 {
-                let flash_color = Color::from_linear(1.0, 1.0, 1.0, new_flash_alpha);
+                // Bar
+                let bar_fraction = (cum / max_cum).min(1.0) as f32;
+                let bar_width = rect.width * bar_fraction;
+                let base_alpha = 0.15 + 0.40 * bar_fraction;
+                let ask_bar = Color::from_linear(
+                    self.config.ask_color[0],
+                    self.config.ask_color[1],
+                    self.config.ask_color[2],
+                    base_alpha,
+                );
                 cx.scene.push_rect(
-                    RectF::new(rect.x, y, rect.width, row_h),
-                    flash_color,
-                    LAYER_CONTENT + 3,
+                    RectF::new(rect.x + rect.width - bar_width, paint_y, bar_width, row_h),
+                    ask_bar,
+                    LAYER_CONTENT + 1,
                     None,
                 );
-            }
 
-            // Quantity change flash on Amount cell
-            let qty_flash_alpha = self
-                .qty_flashes
-                .iter()
-                .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Ask)
-                .map(|(_, _, age)| age * 0.25)
-                .unwrap_or(0.0);
-            if qty_flash_alpha > 0.0 {
-                let flash_color = Color::from_linear(1.0, 1.0, 1.0, qty_flash_alpha);
+                // Flash state for text-color flashing
+                let new_flash_t = self
+                    .new_flashes
+                    .iter()
+                    .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Ask)
+                    .map(|(_, _, age)| *age)
+                    .unwrap_or(0.0);
+                let qty_flash_t = self
+                    .qty_flashes
+                    .iter()
+                    .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Ask)
+                    .map(|(_, _, age)| *age)
+                    .unwrap_or(0.0);
+
+                // Text
+                let text_y = paint_y + (row_h - (metrics.ascent + metrics.descent)) / 2.0;
+                let side_color = Color::from_linear(0.95, 0.35, 0.35, 1.0);
+                let price_color = if new_flash_t > 0.0 {
+                    let t = new_flash_t;
+                    Color::from_linear(
+                        1.0 * t + side_color.r * (1.0 - t),
+                        1.0 * t + side_color.g * (1.0 - t),
+                        1.0 * t + side_color.b * (1.0 - t),
+                        1.0,
+                    )
+                } else {
+                    side_color
+                };
+                let run = cx
+                    .text_engine
+                    .shape(&self.format_price(level.price), font_size);
+                cx.text_engine
+                    .draw(&run, col_price_x, text_y, price_color, cx.scene);
+
+                let amount_color = if qty_flash_t > 0.0 {
+                    let t = qty_flash_t;
+                    Color::from_linear(
+                        1.0 * t + text_color.r * (1.0 - t),
+                        1.0 * t + text_color.g * (1.0 - t),
+                        1.0 * t + text_color.b * (1.0 - t),
+                        1.0,
+                    )
+                } else {
+                    text_color
+                };
+                let run = cx
+                    .text_engine
+                    .shape(&self.format_quantity(level.quantity), font_size);
+                cx.text_engine
+                    .draw(&run, col_amount_x, text_y, amount_color, cx.scene);
+
+                let run = cx.text_engine.shape(&self.format_total(cum), font_size);
+                cx.text_engine
+                    .draw(&run, col_total_x, text_y, text_color, cx.scene);
+
+                // Hover
+                if self.hovered_row == Some(row_index) {
+                    cx.scene.push_rect(
+                        RectF::new(rect.x, paint_y, rect.width, row_h),
+                        Color::from_linear(1.0, 1.0, 1.0, 0.06),
+                        LAYER_CONTENT + 4,
+                        None,
+                    );
+                }
+
+                row_index += 1;
+                paint_y += row_h;
+            } else if logical_row == ask_count {
+                // ── Spread indicator ──
+                if paint_y + spread_h > rect.y + rect.height - ratio_h {
+                    break;
+                }
+
                 cx.scene.push_rect(
-                    RectF::new(col_amount_x - 2.0, y, col_total_x - col_amount_x, row_h),
-                    flash_color,
-                    LAYER_CONTENT + 3,
+                    RectF::new(rect.x, paint_y, rect.width, 1.0),
+                    border_color,
+                    LAYER_CONTENT + 1,
                     None,
                 );
-            }
-
-            // Hover highlight
-            if self.hovered_row == Some(row_index) {
-                let hover_color = Color::from_linear(1.0, 1.0, 1.0, 0.06);
+                let spread_bg = Color::from_linear(0.15, 0.15, 0.2, 0.8);
                 cx.scene.push_rect(
-                    RectF::new(rect.x, y, rect.width, row_h),
-                    hover_color,
-                    LAYER_CONTENT + 4,
+                    RectF::new(rect.x, paint_y, rect.width, spread_h),
+                    spread_bg,
+                    LAYER_CONTENT + 1,
                     None,
                 );
-            }
 
-            row_index += 1;
-            y += row_h;
-        }
+                let arrow = match self.last_direction {
+                    PriceDirection::Up => "\u{2191}",
+                    PriceDirection::Down => "\u{2193}",
+                    PriceDirection::Unchanged => "",
+                };
+                let spread_color = match self.last_direction {
+                    PriceDirection::Up => Color::from_linear(0.3, 0.9, 0.3, 1.0),
+                    PriceDirection::Down => Color::from_linear(0.9, 0.3, 0.3, 1.0),
+                    PriceDirection::Unchanged => text_color,
+                };
+                let spread_text = format!("{}{}", self.format_price(self.last_price), arrow);
+                let spread_font = font_size * 1.5;
+                let (tw, _) = cx.text_engine.measure(&spread_text, spread_font);
+                let run = cx.text_engine.shape(&spread_text, spread_font);
+                cx.text_engine.draw(
+                    &run,
+                    rect.x + (rect.width - tw) / 2.0,
+                    paint_y + (spread_h - spread_font) / 2.0,
+                    spread_color,
+                    cx.scene,
+                );
 
-        // Ask ghost rows (consumed levels, Option B: flash at adjacent positions)
-        for &(price, side, _qty, age) in &self.ghosts {
-            if side != BookSideKind::Ask {
-                continue;
-            }
-            // Find nearest ask row Y: the row whose price is closest
-            let nearest_y = self.find_nearest_row_y(
-                price,
-                &self.asks.levels[..visible_asks],
-                ask_section_start_y,
-                row_h,
-                true,
-            );
-            if let Some(gy) = nearest_y {
-                let ghost_alpha = age * 0.4;
-                let ghost_color = Color::from_linear(0.9, 0.2, 0.2, ghost_alpha);
+                paint_y += spread_h;
                 cx.scene.push_rect(
-                    RectF::new(rect.x, gy, rect.width, row_h),
-                    ghost_color,
-                    LAYER_CONTENT + 2,
+                    RectF::new(rect.x, paint_y, rect.width, 1.0),
+                    border_color,
+                    LAYER_CONTENT + 1,
                     None,
                 );
-            }
-        }
 
-        // Ask sweep brackets
-        for &(min_p, max_p, side, age) in &self.sweeps {
-            if side != BookSideKind::Ask {
-                continue;
-            }
-            let y1 = self.find_nearest_row_y(
-                min_p,
-                &self.asks.levels[..visible_asks],
-                ask_section_start_y,
-                row_h,
-                true,
-            );
-            let y2 = self.find_nearest_row_y(
-                max_p,
-                &self.asks.levels[..visible_asks],
-                ask_section_start_y,
-                row_h,
-                true,
-            );
-            if let (Some(y1), Some(y2)) = (y1, y2) {
-                let bracket_alpha = age * 0.6;
-                let bracket_color = Color::from_linear(0.9, 0.3, 0.3, bracket_alpha);
-                let top = y1.min(y2);
-                let bot = y1.max(y2) + row_h;
+                row_index += 1; // spread occupies one row_index slot
+            } else {
+                // Bid row
+                let bid_idx = logical_row - ask_count - 1;
+                if bid_idx >= bid_count {
+                    break;
+                }
+                let level = &self.bids.levels[bid_idx];
+
+                if paint_y + row_h > rect.y + rect.height - ratio_h {
+                    break;
+                }
+
+                // Cumulative from best bid
+                let bid_cum: f64 = self.bids.levels[..=bid_idx]
+                    .iter()
+                    .map(|l| l.quantity)
+                    .sum();
+
+                // Bar
+                let bar_fraction = (bid_cum / max_cum).min(1.0) as f32;
+                let bar_width = rect.width * bar_fraction;
+                let base_alpha = 0.15 + 0.40 * bar_fraction;
+                let bid_bar = Color::from_linear(
+                    self.config.bid_color[0],
+                    self.config.bid_color[1],
+                    self.config.bid_color[2],
+                    base_alpha,
+                );
                 cx.scene.push_rect(
-                    RectF::new(rect.x, top, 3.0, bot - top),
-                    bracket_color,
-                    LAYER_CONTENT + 4,
+                    RectF::new(rect.x + rect.width - bar_width, paint_y, bar_width, row_h),
+                    bid_bar,
+                    LAYER_CONTENT + 1,
                     None,
                 );
-            }
-        }
 
-        // ── Spread indicator ──
-        if y + row_h * 1.5 <= rect.y + rect.height {
-            let spread_h = row_h * 1.5;
+                // Flash state for text-color flashing
+                let new_flash_t = self
+                    .new_flashes
+                    .iter()
+                    .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Bid)
+                    .map(|(_, _, age)| *age)
+                    .unwrap_or(0.0);
+                let qty_flash_t = self
+                    .qty_flashes
+                    .iter()
+                    .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Bid)
+                    .map(|(_, _, age)| *age)
+                    .unwrap_or(0.0);
 
-            // Horizontal line above spread
-            cx.scene.push_rect(
-                RectF::new(rect.x, y, rect.width, 1.0),
-                border_color,
-                LAYER_CONTENT + 1,
-                None,
-            );
+                // Text
+                let text_y = paint_y + (row_h - (metrics.ascent + metrics.descent)) / 2.0;
+                let side_color = Color::from_linear(0.2, 0.85, 0.4, 1.0);
+                let price_color = if new_flash_t > 0.0 {
+                    let t = new_flash_t;
+                    Color::from_linear(
+                        1.0 * t + side_color.r * (1.0 - t),
+                        1.0 * t + side_color.g * (1.0 - t),
+                        1.0 * t + side_color.b * (1.0 - t),
+                        1.0,
+                    )
+                } else {
+                    side_color
+                };
+                let run = cx
+                    .text_engine
+                    .shape(&self.format_price(level.price), font_size);
+                cx.text_engine
+                    .draw(&run, col_price_x, text_y, price_color, cx.scene);
 
-            let spread_bg = Color::from_linear(0.15, 0.15, 0.2, 0.8);
-            cx.scene.push_rect(
-                RectF::new(rect.x, y, rect.width, spread_h),
-                spread_bg,
-                LAYER_CONTENT + 1,
-                None,
-            );
+                let amount_color = if qty_flash_t > 0.0 {
+                    let t = qty_flash_t;
+                    Color::from_linear(
+                        1.0 * t + text_color.r * (1.0 - t),
+                        1.0 * t + text_color.g * (1.0 - t),
+                        1.0 * t + text_color.b * (1.0 - t),
+                        1.0,
+                    )
+                } else {
+                    text_color
+                };
+                let run = cx
+                    .text_engine
+                    .shape(&self.format_quantity(level.quantity), font_size);
+                cx.text_engine
+                    .draw(&run, col_amount_x, text_y, amount_color, cx.scene);
 
-            let arrow = match self.last_direction {
-                PriceDirection::Up => "\u{2191}",   // ↑
-                PriceDirection::Down => "\u{2193}", // ↓
-                PriceDirection::Unchanged => "",
-            };
-            let spread_color = match self.last_direction {
-                PriceDirection::Up => Color::from_linear(0.3, 0.9, 0.3, 1.0),
-                PriceDirection::Down => Color::from_linear(0.9, 0.3, 0.3, 1.0),
-                PriceDirection::Unchanged => text_color,
-            };
+                let run = cx.text_engine.shape(&self.format_total(bid_cum), font_size);
+                cx.text_engine
+                    .draw(&run, col_total_x, text_y, text_color, cx.scene);
 
-            let spread_text = format!("{}{}", self.format_price(self.last_price), arrow);
-            let spread_font = font_size * 1.5;
-            let (tw, _) = cx.text_engine.measure(&spread_text, spread_font);
-            let run = cx.text_engine.shape(&spread_text, spread_font);
-            let text_x = rect.x + (rect.width - tw) / 2.0;
-            let text_y = y + (spread_h - spread_font) / 2.0;
-            cx.text_engine
-                .draw(&run, text_x, text_y, spread_color, cx.scene);
+                // Hover
+                if self.hovered_row == Some(row_index) {
+                    cx.scene.push_rect(
+                        RectF::new(rect.x, paint_y, rect.width, row_h),
+                        Color::from_linear(1.0, 1.0, 1.0, 0.06),
+                        LAYER_CONTENT + 4,
+                        None,
+                    );
+                }
 
-            y += spread_h;
-
-            // Horizontal line below spread
-            cx.scene.push_rect(
-                RectF::new(rect.x, y, rect.width, 1.0),
-                border_color,
-                LAYER_CONTENT + 1,
-                None,
-            );
-        }
-
-        // ── Bid rows (best bid at top, worst at bottom) ──
-        row_index += 1; // spread row
-        let bid_section_start_y = y;
-        let mut bid_cum = 0.0;
-        for level in self.bids.levels[..visible_bids].iter() {
-            if y + row_h > rect.y + rect.height {
-                break;
-            }
-
-            bid_cum += level.quantity;
-
-            // Bar scaled by cumulative total
-            let bar_fraction = (bid_cum / max_cum).min(1.0) as f32;
-            let bar_width = rect.width * bar_fraction;
-            let bar_rect = RectF::new(rect.x + rect.width - bar_width, y, bar_width, row_h);
-            // Intensity ramps from 0.12 (near spread) to 0.50 (far)
-            let base_alpha = 0.12 + 0.38 * bar_fraction;
-            let bid_bar = Color::from_linear(
-                self.config.bid_color[0],
-                self.config.bid_color[1],
-                self.config.bid_color[2],
-                base_alpha,
-            );
-            cx.scene
-                .push_rect(bar_rect, bid_bar, LAYER_CONTENT + 1, None);
-
-            // Text — price (green), amount, total
-            let text_y = y + (row_h - (metrics.ascent + metrics.descent)) / 2.0;
-
-            let price_text = self.format_price(level.price);
-            let bid_text_color = Color::from_linear(0.2, 0.85, 0.4, 1.0);
-            let run = cx.text_engine.shape(&price_text, font_size);
-            cx.text_engine
-                .draw(&run, col_price_x, text_y, bid_text_color, cx.scene);
-
-            let amount_text = self.format_quantity(level.quantity);
-            let run = cx.text_engine.shape(&amount_text, font_size);
-            cx.text_engine
-                .draw(&run, col_amount_x, text_y, text_color, cx.scene);
-
-            let total_text = self.format_total(bid_cum);
-            let run = cx.text_engine.shape(&total_text, font_size);
-            cx.text_engine
-                .draw(&run, col_total_x, text_y, text_color, cx.scene);
-
-            // New level flash overlay
-            let new_flash_alpha = self
-                .new_flashes
-                .iter()
-                .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Bid)
-                .map(|(_, _, age)| age * 0.3)
-                .unwrap_or(0.0);
-            if new_flash_alpha > 0.0 {
-                let flash_color = Color::from_linear(1.0, 1.0, 1.0, new_flash_alpha);
-                cx.scene.push_rect(
-                    RectF::new(rect.x, y, rect.width, row_h),
-                    flash_color,
-                    LAYER_CONTENT + 3,
-                    None,
-                );
-            }
-
-            // Quantity change flash on Amount cell
-            let qty_flash_alpha = self
-                .qty_flashes
-                .iter()
-                .find(|(p, s, _)| (p - level.price).abs() < 1e-12 && *s == BookSideKind::Bid)
-                .map(|(_, _, age)| age * 0.25)
-                .unwrap_or(0.0);
-            if qty_flash_alpha > 0.0 {
-                let flash_color = Color::from_linear(1.0, 1.0, 1.0, qty_flash_alpha);
-                cx.scene.push_rect(
-                    RectF::new(col_amount_x - 2.0, y, col_total_x - col_amount_x, row_h),
-                    flash_color,
-                    LAYER_CONTENT + 3,
-                    None,
-                );
-            }
-
-            // Hover highlight
-            if self.hovered_row == Some(row_index) {
-                let hover_color = Color::from_linear(1.0, 1.0, 1.0, 0.06);
-                cx.scene.push_rect(
-                    RectF::new(rect.x, y, rect.width, row_h),
-                    hover_color,
-                    LAYER_CONTENT + 4,
-                    None,
-                );
-            }
-
-            row_index += 1;
-            y += row_h;
-        }
-
-        // Bid ghost rows
-        for &(price, side, _qty, age) in &self.ghosts {
-            if side != BookSideKind::Bid {
-                continue;
-            }
-            let nearest_y = self.find_nearest_row_y(
-                price,
-                &self.bids.levels[..visible_bids],
-                bid_section_start_y,
-                row_h,
-                false,
-            );
-            if let Some(gy) = nearest_y {
-                let ghost_alpha = age * 0.4;
-                let ghost_color = Color::from_linear(0.2, 0.7, 0.3, ghost_alpha);
-                cx.scene.push_rect(
-                    RectF::new(rect.x, gy, rect.width, row_h),
-                    ghost_color,
-                    LAYER_CONTENT + 2,
-                    None,
-                );
+                row_index += 1;
+                paint_y += row_h;
             }
         }
 
-        // Bid sweep brackets
-        for &(min_p, max_p, side, age) in &self.sweeps {
-            if side != BookSideKind::Bid {
-                continue;
-            }
-            let y1 = self.find_nearest_row_y(
-                min_p,
-                &self.bids.levels[..visible_bids],
-                bid_section_start_y,
-                row_h,
-                false,
-            );
-            let y2 = self.find_nearest_row_y(
-                max_p,
-                &self.bids.levels[..visible_bids],
-                bid_section_start_y,
-                row_h,
-                false,
-            );
-            if let (Some(y1), Some(y2)) = (y1, y2) {
-                let bracket_alpha = age * 0.6;
-                let bracket_color = Color::from_linear(0.3, 0.9, 0.3, bracket_alpha);
-                let top = y1.min(y2);
-                let bot = y1.max(y2) + row_h;
-                cx.scene.push_rect(
-                    RectF::new(rect.x, top, 3.0, bot - top),
-                    bracket_color,
-                    LAYER_CONTENT + 4,
-                    None,
-                );
-            }
-        }
+        let _ = data_start_y; // used by row_to_level via cached fields
 
         // ── Buy/sell ratio bar ──
         // INV-303-GEOM: ratio bar height is a fixed 16px visual element
-        let remaining = rect.y + rect.height - y;
-        if remaining >= 16.0 {
-            let ratio_h = 16.0;
+        {
             let ratio_y = rect.y + rect.height - ratio_h;
-
             let total_bid_qty: f64 = self.bids.levels.iter().map(|l| l.quantity).sum();
             let total_ask_qty: f64 = self.asks.levels.iter().map(|l| l.quantity).sum();
             let total = total_bid_qty + total_ask_qty;
 
             if total > 0.0 {
                 let bid_frac = (total_bid_qty / total) as f32;
-
-                // Bid portion (green)
                 let bid_bar_w = rect.width * bid_frac;
                 cx.scene.push_rect(
                     RectF::new(rect.x, ratio_y, bid_bar_w, ratio_h),
@@ -905,7 +811,6 @@ impl Widget for OrderBook {
                     LAYER_CONTENT + 2,
                     None,
                 );
-                // Ask portion (red)
                 cx.scene.push_rect(
                     RectF::new(rect.x + bid_bar_w, ratio_y, rect.width - bid_bar_w, ratio_h),
                     Color::from_linear(0.7, 0.2, 0.2, 0.7),
@@ -913,15 +818,12 @@ impl Widget for OrderBook {
                     None,
                 );
 
-                // Labels
                 let small_font = font_size * 0.85;
                 let bid_label = format!("B {:.1}%", bid_frac * 100.0);
                 let ask_label = format!("{:.1}% S", (1.0 - bid_frac) * 100.0);
-
                 let run = cx.text_engine.shape(&bid_label, small_font);
                 cx.text_engine
                     .draw(&run, rect.x + 4.0, ratio_y + 2.0, text_color, cx.scene);
-
                 let (aw, _) = cx.text_engine.measure(&ask_label, small_font);
                 let run = cx.text_engine.shape(&ask_label, small_font);
                 cx.text_engine.draw(
@@ -1036,11 +938,15 @@ impl Widget for OrderBook {
                         if !inside {
                             return false;
                         }
-                        self.scroll_offset += delta_y * 1.0;
+                        // delta_y is in pixels — convert to rows
+                        let row_h = self.cached_row_h.max(1.0);
+                        self.scroll_offset += delta_y / row_h;
                         self.manual_scroll = true;
-                        // Clamp scroll
-                        let max_scroll = self.asks.levels.len() as f32;
-                        let min_scroll = -(self.bids.levels.len() as f32);
+                        // Clamp: keep at least half the viewport on each side
+                        let ask_count = self.asks.levels.len() as f32;
+                        let bid_count = self.bids.levels.len() as f32;
+                        let max_scroll = ask_count * 0.5;
+                        let min_scroll = -bid_count * 0.5;
                         self.scroll_offset = self.scroll_offset.clamp(min_scroll, max_scroll);
                         true
                     }
