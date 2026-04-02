@@ -14,6 +14,7 @@ use crate::core::widget_tree::NodeId;
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind, LevelClassification};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::order_book_body::OrderBookBody;
+use crate::widgets::scroll_area::ScrollArea;
 use crossbeam_channel::Receiver;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -75,6 +76,10 @@ pub struct OrderBookConfig {
     pub ask_color: Color,
     /// Bid side color (used for bars, text).
     pub bid_color: Color,
+    /// Font size for row text. Default: 11.0.
+    pub font_size: f32,
+    /// Row height in pixels. Default: 18.0.
+    pub row_height: f32,
 }
 
 impl Default for OrderBookConfig {
@@ -86,6 +91,8 @@ impl Default for OrderBookConfig {
             max_visible_per_side: 25,
             ask_color: Color::from_hex(0xF05454),
             bid_color: Color::from_hex(0x2ECC71),
+            font_size: 12.0,
+            row_height: 19.0,
         }
     }
 }
@@ -302,14 +309,16 @@ pub struct OrderBook {
     id: WidgetInternalId,
     state: Rc<RefCell<OrderBookState>>,
     update_rx: Option<Receiver<OrderBookUpdate>>,
-    /// Header height (column labels).
-    header_h: f32,
-    /// Ratio bar height.
-    ratio_h: f32,
     /// ScrollArea child NodeId (for programmatic scroll).
     scroll_area_id: Option<NodeId>,
     /// Manual scroll flag.
     manual_scroll: bool,
+    /// Pending center-on-spread request (applied in layout).
+    pending_center: bool,
+    /// First data load triggers initial center.
+    needs_initial_center: bool,
+    /// Last body height (for centering calculation).
+    last_body_h: f32,
 }
 
 impl OrderBook {
@@ -320,10 +329,11 @@ impl OrderBook {
                 OrderBookState::new(OrderBookConfig::default()),
             )),
             update_rx: None,
-            header_h: 0.0,
-            ratio_h: 20.0,
             scroll_area_id: None,
             manual_scroll: false,
+            pending_center: false,
+            needs_initial_center: true,
+            last_body_h: 0.0,
         }
     }
 
@@ -428,132 +438,51 @@ impl OrderBook {
 impl Widget for OrderBook {
     fn layout(
         &mut self,
-        cx: &mut LayoutContext,
+        _cx: &mut LayoutContext,
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
         let w = constraints.max_width;
         let h = constraints.max_height;
 
-        // Cache theme values
-        let font_size = cx.theme.typography.font_size;
-        let header_font = font_size * 0.85;
-        let header_metrics = cx.text_engine.font_metrics(header_font);
-        self.header_h = (header_metrics.ascent + header_metrics.descent + 8.0).ceil();
-
-        let row_h = cx.theme.list_geom.row_height;
-
         {
             let mut state = self.state.borrow_mut();
-            state.row_h = row_h;
-            state.spread_h = row_h * 1.2;
+            state.row_h = state.config.row_height;
+            state.spread_h = state.config.row_height * 1.1;
         }
 
-        // Layout ScrollArea child in the body region
-        let body_h = (h - self.header_h - self.ratio_h).max(0.0);
+        self.last_body_h = h;
+
+        // ScrollArea gets the full widget area
         if !children.is_empty() {
-            let body_constraints = Constraints::new(w, w, body_h, body_h);
-            cx.layout_child(children[0], body_constraints);
-            cx.set_child_rect(children[0], RectF::new(0.0, self.header_h, w, body_h));
+            let body_constraints = Constraints::new(w, w, h, h);
+            _cx.layout_child(children[0], body_constraints);
+            _cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
+        }
+
+        // Center on spread if requested
+        if self.pending_center {
+            self.pending_center = false;
+            if let Some(sa_id) = self.scroll_area_id {
+                let state = self.state.borrow();
+                let ask_count = state.asks.levels.len() as f32;
+                let spread_y = ask_count * state.row_h;
+                let target = (spread_y - h / 2.0).max(0.0);
+                drop(state);
+                if let Some(node) = _cx.tree.node_mut(sa_id) {
+                    if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                        sa.scroll_to_y(target);
+                    }
+                }
+            }
         }
 
         LayoutResult::fit(Size::new(w, h))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let state = self.state.borrow();
-        let font_size = cx.theme.typography.font_size;
-        let text_color = cx.theme.colors.typography.primary;
-        let bg_color = cx.theme.colors.surfaces.content;
-        let header_color = cx.theme.colors.typography.muted;
-        let border_color = cx.theme.colors.borders.default;
-        let padding_x = cx.theme.list_geom.padding_x;
-
-        // Background
-        cx.scene.push_rect(rect, bg_color, LAYER_CONTENT, None);
-
-        // Header: PRICE / AMOUNT / TOTAL
-        let header_font = font_size * 0.85;
-        let left_margin = 24.0;
-        let col_price_left = rect.x + left_margin + padding_x;
-        let col_amount_right = rect.x + rect.width * 0.65;
-        let col_total_right = rect.x + rect.width - padding_x;
-        let header_y = rect.y + 2.0;
-
-        // PRICE left-aligned
-        let run = cx.text_engine.shape("PRICE", header_font);
-        cx.text_engine
-            .draw(&run, col_price_left, header_y, header_color, cx.scene);
-
-        // AMOUNT right-aligned
-        let (aw, _) = cx.text_engine.measure("AMOUNT", header_font);
-        let run = cx.text_engine.shape("AMOUNT", header_font);
-        cx.text_engine.draw(
-            &run,
-            col_amount_right - aw,
-            header_y,
-            header_color,
-            cx.scene,
-        );
-
-        // TOTAL right-aligned
-        let (tw, _) = cx.text_engine.measure("TOTAL", header_font);
-        let run = cx.text_engine.shape("TOTAL", header_font);
-        cx.text_engine
-            .draw(&run, col_total_right - tw, header_y, header_color, cx.scene);
-
-        // Separator under header
-        let sep_y = rect.y + self.header_h - 1.0;
-        cx.scene.push_rect(
-            RectF::new(rect.x, sep_y, rect.width, 1.0),
-            border_color,
-            LAYER_CONTENT + 1,
-            None,
-        );
-
-        // Ratio bar at bottom
-        let ratio_y = rect.y + rect.height - self.ratio_h;
-        let total_bid_qty: f64 = state.bids.levels.iter().map(|l| l.quantity).sum();
-        let total_ask_qty: f64 = state.asks.levels.iter().map(|l| l.quantity).sum();
-        let total = total_bid_qty + total_ask_qty;
-
-        if total > 0.0 {
-            let bid_frac = (total_bid_qty / total) as f32;
-            let bid_bar_w = rect.width * bid_frac;
-            cx.scene.push_rect(
-                RectF::new(rect.x, ratio_y, bid_bar_w, self.ratio_h),
-                Color::from_hex(0x2ECC71).with_alpha(0.7),
-                LAYER_CONTENT + 2,
-                None,
-            );
-            cx.scene.push_rect(
-                RectF::new(
-                    rect.x + bid_bar_w,
-                    ratio_y,
-                    rect.width - bid_bar_w,
-                    self.ratio_h,
-                ),
-                Color::from_hex(0xF05454).with_alpha(0.7),
-                LAYER_CONTENT + 2,
-                None,
-            );
-
-            let small_font = font_size * 0.85;
-            let bid_label = format!("B {:.1}%", bid_frac * 100.0);
-            let ask_label = format!("{:.1}% S", (1.0 - bid_frac) * 100.0);
-            let run = cx.text_engine.shape(&bid_label, small_font);
-            cx.text_engine
-                .draw(&run, rect.x + 4.0, ratio_y + 2.0, text_color, cx.scene);
-            let (aw, _) = cx.text_engine.measure(&ask_label, small_font);
-            let run = cx.text_engine.shape(&ask_label, small_font);
-            cx.text_engine.draw(
-                &run,
-                rect.x + rect.width - aw - 4.0,
-                ratio_y + 2.0,
-                text_color,
-                cx.scene,
-            );
-        }
+        cx.scene
+            .push_rect(rect, cx.theme.colors.surfaces.content, LAYER_CONTENT, None);
     }
 
     fn update(&mut self, dt: f32) {
@@ -574,6 +503,12 @@ impl Widget for OrderBook {
             }
         }
 
+        // Initial center on first data
+        if self.needs_initial_center && !self.state.borrow().asks.levels.is_empty() {
+            self.pending_center = true;
+            self.needs_initial_center = false;
+        }
+
         // Decay flashes
         self.state.borrow_mut().decay_flashes(dt);
     }
@@ -590,7 +525,7 @@ impl Widget for OrderBook {
             Event::Key(ke) if ke.is_down && !ke.is_repeat => match ke.key_code {
                 KeyCode::Space => {
                     self.manual_scroll = false;
-                    // Auto-center will happen next frame via scroll_to_y
+                    self.pending_center = true;
                     true
                 }
                 _ => false,

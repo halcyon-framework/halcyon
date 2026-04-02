@@ -55,16 +55,14 @@ impl Widget for OrderBookBody {
         let state = self.state.borrow();
         let row_h = state.row_h;
         let spread_h = state.spread_h;
-        let font_size = cx.theme.typography.font_size;
+        let font_size = state.config.font_size;
         let metrics = cx.text_engine.font_metrics(font_size);
         let text_color = cx.theme.colors.typography.primary;
-        let border_color = cx.theme.colors.borders.default;
-        let padding_x = cx.theme.list_geom.padding_x;
 
-        let left_margin = 24.0;
-        let col_price_left = rect.x + left_margin + padding_x;
-        let col_amount_right = rect.x + rect.width * 0.65;
-        let col_total_right = rect.x + rect.width - padding_x;
+        let pad = 4.0;
+        let col_price_left = rect.x + pad;
+        let col_amount_right = rect.x + rect.width * 0.62;
+        let col_total_right = rect.x + rect.width - pad;
 
         let ask_count = state.asks.levels.len();
         let bid_count = state.bids.levels.len();
@@ -104,28 +102,35 @@ impl Widget for OrderBookBody {
             let level = &state.asks.levels[ask_idx];
             let cum = ask_cum[ask_idx];
 
-            // Cumulative bar
+            // Zebra stripe
+            if display_i % 2 == 1 {
+                cx.scene.push_rect(
+                    RectF::new(rect.x, y, rect.width, row_h),
+                    cx.theme.colors.list.row_background_alt,
+                    LAYER_CONTENT,
+                    None,
+                );
+            }
+
+            // Cumulative bar (full width)
             let bar_frac = (cum / max_cum).min(1.0) as f32;
             let bar_w = rect.width * bar_frac;
             let alpha = 0.15 + 0.40 * bar_frac;
-            let bar_color = state.config.ask_color.with_alpha(alpha);
             cx.scene.push_rect(
                 RectF::new(rect.x + rect.width - bar_w, y, bar_w, row_h),
-                bar_color,
+                state.config.ask_color.with_alpha(alpha),
                 LAYER_CONTENT + 1,
                 None,
             );
 
-            // Text with flash color lerp
+            // Text
             let text_y = y + (row_h - (metrics.ascent + metrics.descent)) / 2.0;
             let new_t = find_flash(&state.new_flashes, level.price, BookSideKind::Ask);
             let qty_t = find_flash(&state.qty_flashes, level.price, BookSideKind::Ask);
-
-            let ask_text = state.config.ask_color;
             let price_c = if new_t > 0.0 {
-                ask_text.lerp(Color::WHITE, new_t)
+                state.config.ask_color.lerp(Color::WHITE, new_t)
             } else {
-                ask_text
+                state.config.ask_color
             };
             let amount_c = if qty_t > 0.0 {
                 text_color.lerp(Color::WHITE, qty_t)
@@ -133,33 +138,38 @@ impl Widget for OrderBookBody {
                 text_color
             };
 
-            // Price (left-aligned)
             let run = cx
                 .text_engine
                 .shape(&format_price(&state.config, level.price), font_size);
             cx.text_engine
                 .draw(&run, col_price_left, text_y, price_c, cx.scene);
 
-            // Amount (right-aligned)
-            let amount_text = format_qty(&state.config, level.quantity);
-            let (aw, _) = cx.text_engine.measure(&amount_text, font_size);
-            let run = cx.text_engine.shape(&amount_text, font_size);
+            let atxt = format_qty(&state.config, level.quantity);
+            let (aw, _) = cx.text_engine.measure(&atxt, font_size);
+            let run = cx.text_engine.shape(&atxt, font_size);
             cx.text_engine
                 .draw(&run, col_amount_right - aw, text_y, amount_c, cx.scene);
 
-            // Total (right-aligned)
-            let total_text = format_total(&state.config, cum);
-            let (tw, _) = cx.text_engine.measure(&total_text, font_size);
-            let run = cx.text_engine.shape(&total_text, font_size);
+            let ttxt = format_total(&state.config, cum);
+            let (tw, _) = cx.text_engine.measure(&ttxt, font_size);
+            let run = cx.text_engine.shape(&ttxt, font_size);
             cx.text_engine
                 .draw(&run, col_total_right - tw, text_y, text_color, cx.scene);
 
-            // Hover
+            // Hover: blue tint + left edge bar (reads through red/green bars)
             if state.hovered_row == Some(display_i) {
+                let hover_tint = cx.theme.colors.accents.primary.with_alpha(0.25);
                 cx.scene.push_rect(
                     RectF::new(rect.x, y, rect.width, row_h),
-                    Color::WHITE.with_alpha(0.10),
-                    LAYER_CONTENT + 4,
+                    hover_tint,
+                    LAYER_CONTENT + 5,
+                    None,
+                );
+                let edge = cx.theme.colors.accents.primary.with_alpha(0.9);
+                cx.scene.push_rect(
+                    RectF::new(rect.x, y, 3.0, row_h),
+                    edge,
+                    LAYER_CONTENT + 6,
                     None,
                 );
             }
@@ -167,17 +177,26 @@ impl Widget for OrderBookBody {
             y += row_h;
         }
 
-        // ── Spread indicator ──
+        // ── Spread row: ratio bar + delta ──
+        let total_bid_qty: f64 = state.bids.levels.iter().map(|l| l.quantity).sum();
+        let total_ask_qty: f64 = state.asks.levels.iter().map(|l| l.quantity).sum();
+        let total = total_bid_qty + total_ask_qty;
+        let bid_frac = if total > 0.0 {
+            (total_bid_qty / total) as f32
+        } else {
+            0.5
+        };
+
+        let bid_w = rect.width * bid_frac;
         cx.scene.push_rect(
-            RectF::new(rect.x, y, rect.width, 1.0),
-            border_color,
+            RectF::new(rect.x, y, bid_w, spread_h),
+            Color::from_hex(0x2ECC71).with_alpha(0.35),
             LAYER_CONTENT + 1,
             None,
         );
-        let spread_bg = Color::from_srgb(0.15, 0.15, 0.2, 0.8);
         cx.scene.push_rect(
-            RectF::new(rect.x, y, rect.width, spread_h),
-            spread_bg,
+            RectF::new(rect.x + bid_w, y, rect.width - bid_w, spread_h),
+            Color::from_hex(0xF05454).with_alpha(0.35),
             LAYER_CONTENT + 1,
             None,
         );
@@ -190,8 +209,8 @@ impl Widget for OrderBookBody {
         let best_ask = state.asks.levels.first().map(|l| l.price);
         let best_bid = state.bids.levels.first().map(|l| l.price);
         let spread_text = match (best_ask, best_bid) {
-            (Some(ask), Some(bid)) => format_price(&state.config, ask - bid),
-            _ => "\u{2014}".to_string(),
+            (Some(a), Some(b)) => format_price(&state.config, a - b),
+            _ => "\u{2014}".into(),
         };
         let (stw, _) = cx.text_engine.measure(&spread_text, font_size);
         let run = cx.text_engine.shape(&spread_text, font_size);
@@ -204,39 +223,41 @@ impl Widget for OrderBookBody {
         );
         y += spread_h;
 
-        cx.scene.push_rect(
-            RectF::new(rect.x, y, rect.width, 1.0),
-            border_color,
-            LAYER_CONTENT + 1,
-            None,
-        );
-
         // ── Bid rows (best at top, worst at bottom) ──
         let mut bid_cum = 0.0;
         for display_i in 0..bid_count {
             let level = &state.bids.levels[display_i];
             bid_cum += level.quantity;
 
+            // Zebra stripe
+            if display_i % 2 == 1 {
+                cx.scene.push_rect(
+                    RectF::new(rect.x, y, rect.width, row_h),
+                    cx.theme.colors.list.row_background_alt,
+                    LAYER_CONTENT,
+                    None,
+                );
+            }
+
+            // Cumulative bar (full width)
             let bar_frac = (bid_cum / max_cum).min(1.0) as f32;
             let bar_w = rect.width * bar_frac;
             let alpha = 0.15 + 0.40 * bar_frac;
-            let bar_color = state.config.bid_color.with_alpha(alpha);
             cx.scene.push_rect(
                 RectF::new(rect.x + rect.width - bar_w, y, bar_w, row_h),
-                bar_color,
+                state.config.bid_color.with_alpha(alpha),
                 LAYER_CONTENT + 1,
                 None,
             );
 
+            // Text
             let text_y = y + (row_h - (metrics.ascent + metrics.descent)) / 2.0;
             let new_t = find_flash(&state.new_flashes, level.price, BookSideKind::Bid);
             let qty_t = find_flash(&state.qty_flashes, level.price, BookSideKind::Bid);
-
-            let bid_text = state.config.bid_color;
             let price_c = if new_t > 0.0 {
-                bid_text.lerp(Color::WHITE, new_t)
+                state.config.bid_color.lerp(Color::WHITE, new_t)
             } else {
-                bid_text
+                state.config.bid_color
             };
             let amount_c = if qty_t > 0.0 {
                 text_color.lerp(Color::WHITE, qty_t)
@@ -244,33 +265,38 @@ impl Widget for OrderBookBody {
                 text_color
             };
 
-            // Price (left-aligned)
             let run = cx
                 .text_engine
                 .shape(&format_price(&state.config, level.price), font_size);
             cx.text_engine
                 .draw(&run, col_price_left, text_y, price_c, cx.scene);
 
-            // Amount (right-aligned)
-            let amount_text = format_qty(&state.config, level.quantity);
-            let (aw, _) = cx.text_engine.measure(&amount_text, font_size);
-            let run = cx.text_engine.shape(&amount_text, font_size);
+            let atxt = format_qty(&state.config, level.quantity);
+            let (aw, _) = cx.text_engine.measure(&atxt, font_size);
+            let run = cx.text_engine.shape(&atxt, font_size);
             cx.text_engine
                 .draw(&run, col_amount_right - aw, text_y, amount_c, cx.scene);
 
-            // Total (right-aligned)
-            let total_text = format_total(&state.config, bid_cum);
-            let (tw, _) = cx.text_engine.measure(&total_text, font_size);
-            let run = cx.text_engine.shape(&total_text, font_size);
+            let ttxt = format_total(&state.config, bid_cum);
+            let (tw, _) = cx.text_engine.measure(&ttxt, font_size);
+            let run = cx.text_engine.shape(&ttxt, font_size);
             cx.text_engine
                 .draw(&run, col_total_right - tw, text_y, text_color, cx.scene);
 
             let row_idx = ask_count + 1 + display_i;
             if state.hovered_row == Some(row_idx) {
+                let hover_tint = cx.theme.colors.accents.primary.with_alpha(0.25);
                 cx.scene.push_rect(
                     RectF::new(rect.x, y, rect.width, row_h),
-                    Color::WHITE.with_alpha(0.10),
-                    LAYER_CONTENT + 4,
+                    hover_tint,
+                    LAYER_CONTENT + 5,
+                    None,
+                );
+                let edge = cx.theme.colors.accents.primary.with_alpha(0.9);
+                cx.scene.push_rect(
+                    RectF::new(rect.x, y, 3.0, row_h),
+                    edge,
+                    LAYER_CONTENT + 6,
                     None,
                 );
             }
