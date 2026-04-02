@@ -66,10 +66,10 @@ pub struct OrderBookConfig {
     pub total_formatter: Option<Arc<dyn Fn(f64) -> String + Send + Sync>>,
     /// Maximum visible levels per side. Default: 25.
     pub max_visible_per_side: usize,
-    /// Ask row background color. Default: red at low alpha.
-    pub ask_color: [f32; 4],
-    /// Bid row background color. Default: green at low alpha.
-    pub bid_color: [f32; 4],
+    /// Ask side color (used for bars, text).
+    pub ask_color: Color,
+    /// Bid side color (used for bars, text).
+    pub bid_color: Color,
 }
 
 impl Default for OrderBookConfig {
@@ -79,8 +79,8 @@ impl Default for OrderBookConfig {
             quantity_formatter: None,
             total_formatter: None,
             max_visible_per_side: 25,
-            ask_color: [0.8, 0.2, 0.2, 0.25],
-            bid_color: [0.2, 0.7, 0.3, 0.25],
+            ask_color: Color::from_hex(0xF05454),
+            bid_color: Color::from_hex(0x2ECC71),
         }
     }
 }
@@ -453,7 +453,6 @@ impl Widget for OrderBook {
         let padding_x = 6.0;
 
         let text_color = cx.theme.colors.typography.primary;
-        let _dim_color = cx.theme.colors.typography.secondary;
         let bg_color = cx.theme.colors.surfaces.content;
         let border_color = cx.theme.colors.borders.default;
 
@@ -556,12 +555,7 @@ impl Widget for OrderBook {
                 let bar_fraction = (cum / max_cum).min(1.0) as f32;
                 let bar_width = rect.width * bar_fraction;
                 let base_alpha = 0.15 + 0.40 * bar_fraction;
-                let ask_bar = Color::from_linear(
-                    self.config.ask_color[0],
-                    self.config.ask_color[1],
-                    self.config.ask_color[2],
-                    base_alpha,
-                );
+                let ask_bar = self.config.ask_color.with_alpha(base_alpha);
                 cx.scene.push_rect(
                     RectF::new(rect.x + rect.width - bar_width, paint_y, bar_width, row_h),
                     ask_bar,
@@ -585,17 +579,11 @@ impl Widget for OrderBook {
 
                 // Text
                 let text_y = paint_y + (row_h - (metrics.ascent + metrics.descent)) / 2.0;
-                let side_color = Color::from_linear(0.95, 0.35, 0.35, 1.0);
+                let ask_text_color = Color::from_hex(0xF05454);
                 let price_color = if new_flash_t > 0.0 {
-                    let t = new_flash_t;
-                    Color::from_linear(
-                        1.0 * t + side_color.r * (1.0 - t),
-                        1.0 * t + side_color.g * (1.0 - t),
-                        1.0 * t + side_color.b * (1.0 - t),
-                        1.0,
-                    )
+                    ask_text_color.lerp(Color::WHITE, new_flash_t)
                 } else {
-                    side_color
+                    ask_text_color
                 };
                 let run = cx
                     .text_engine
@@ -604,13 +592,7 @@ impl Widget for OrderBook {
                     .draw(&run, col_price_x, text_y, price_color, cx.scene);
 
                 let amount_color = if qty_flash_t > 0.0 {
-                    let t = qty_flash_t;
-                    Color::from_linear(
-                        1.0 * t + text_color.r * (1.0 - t),
-                        1.0 * t + text_color.g * (1.0 - t),
-                        1.0 * t + text_color.b * (1.0 - t),
-                        1.0,
-                    )
+                    text_color.lerp(Color::WHITE, qty_flash_t)
                 } else {
                     text_color
                 };
@@ -628,7 +610,7 @@ impl Widget for OrderBook {
                 if self.hovered_row == Some(row_index) {
                     cx.scene.push_rect(
                         RectF::new(rect.x, paint_y, rect.width, row_h),
-                        Color::from_linear(1.0, 1.0, 1.0, 0.06),
+                        Color::WHITE.with_alpha(0.06),
                         LAYER_CONTENT + 4,
                         None,
                     );
@@ -648,7 +630,7 @@ impl Widget for OrderBook {
                     LAYER_CONTENT + 1,
                     None,
                 );
-                let spread_bg = Color::from_linear(0.15, 0.15, 0.2, 0.8);
+                let spread_bg = Color::from_srgb(0.15, 0.15, 0.2, 0.8);
                 cx.scene.push_rect(
                     RectF::new(rect.x, paint_y, rect.width, spread_h),
                     spread_bg,
@@ -662,8 +644,8 @@ impl Widget for OrderBook {
                     PriceDirection::Unchanged => "",
                 };
                 let spread_color = match self.last_direction {
-                    PriceDirection::Up => Color::from_linear(0.3, 0.9, 0.3, 1.0),
-                    PriceDirection::Down => Color::from_linear(0.9, 0.3, 0.3, 1.0),
+                    PriceDirection::Up => Color::from_hex(0x2ECC71),
+                    PriceDirection::Down => Color::from_hex(0xF05454),
                     PriceDirection::Unchanged => text_color,
                 };
                 let spread_text = format!("{}{}", self.format_price(self.last_price), arrow);
@@ -709,12 +691,7 @@ impl Widget for OrderBook {
                 let bar_fraction = (bid_cum / max_cum).min(1.0) as f32;
                 let bar_width = rect.width * bar_fraction;
                 let base_alpha = 0.15 + 0.40 * bar_fraction;
-                let bid_bar = Color::from_linear(
-                    self.config.bid_color[0],
-                    self.config.bid_color[1],
-                    self.config.bid_color[2],
-                    base_alpha,
-                );
+                let bid_bar = self.config.bid_color.with_alpha(base_alpha);
                 cx.scene.push_rect(
                     RectF::new(rect.x + rect.width - bar_width, paint_y, bar_width, row_h),
                     bid_bar,
@@ -738,17 +715,11 @@ impl Widget for OrderBook {
 
                 // Text
                 let text_y = paint_y + (row_h - (metrics.ascent + metrics.descent)) / 2.0;
-                let side_color = Color::from_linear(0.2, 0.85, 0.4, 1.0);
+                let bid_text_color = Color::from_hex(0x2ECC71);
                 let price_color = if new_flash_t > 0.0 {
-                    let t = new_flash_t;
-                    Color::from_linear(
-                        1.0 * t + side_color.r * (1.0 - t),
-                        1.0 * t + side_color.g * (1.0 - t),
-                        1.0 * t + side_color.b * (1.0 - t),
-                        1.0,
-                    )
+                    bid_text_color.lerp(Color::WHITE, new_flash_t)
                 } else {
-                    side_color
+                    bid_text_color
                 };
                 let run = cx
                     .text_engine
@@ -757,13 +728,7 @@ impl Widget for OrderBook {
                     .draw(&run, col_price_x, text_y, price_color, cx.scene);
 
                 let amount_color = if qty_flash_t > 0.0 {
-                    let t = qty_flash_t;
-                    Color::from_linear(
-                        1.0 * t + text_color.r * (1.0 - t),
-                        1.0 * t + text_color.g * (1.0 - t),
-                        1.0 * t + text_color.b * (1.0 - t),
-                        1.0,
-                    )
+                    text_color.lerp(Color::WHITE, qty_flash_t)
                 } else {
                     text_color
                 };
@@ -781,7 +746,7 @@ impl Widget for OrderBook {
                 if self.hovered_row == Some(row_index) {
                     cx.scene.push_rect(
                         RectF::new(rect.x, paint_y, rect.width, row_h),
-                        Color::from_linear(1.0, 1.0, 1.0, 0.06),
+                        Color::WHITE.with_alpha(0.06),
                         LAYER_CONTENT + 4,
                         None,
                     );
@@ -807,13 +772,13 @@ impl Widget for OrderBook {
                 let bid_bar_w = rect.width * bid_frac;
                 cx.scene.push_rect(
                     RectF::new(rect.x, ratio_y, bid_bar_w, ratio_h),
-                    Color::from_linear(0.2, 0.6, 0.3, 0.7),
+                    Color::from_hex(0x2ECC71).with_alpha(0.7),
                     LAYER_CONTENT + 2,
                     None,
                 );
                 cx.scene.push_rect(
                     RectF::new(rect.x + bid_bar_w, ratio_y, rect.width - bid_bar_w, ratio_h),
-                    Color::from_linear(0.7, 0.2, 0.2, 0.7),
+                    Color::from_hex(0xF05454).with_alpha(0.7),
                     LAYER_CONTENT + 2,
                     None,
                 );
