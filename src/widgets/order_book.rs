@@ -441,13 +441,12 @@ impl Widget for OrderBook {
         let header_metrics = cx.text_engine.font_metrics(header_font);
         self.header_h = (header_metrics.ascent + header_metrics.descent + 8.0).ceil();
 
-        let metrics = cx.text_engine.font_metrics(font_size);
-        let row_h = (metrics.ascent + metrics.descent + cx.theme.list_geom.padding_x * 2.0).ceil();
+        let row_h = cx.theme.list_geom.row_height;
 
         {
             let mut state = self.state.borrow_mut();
             state.row_h = row_h;
-            state.spread_h = row_h * 1.5;
+            state.spread_h = row_h * 1.2;
         }
 
         // Layout ScrollArea child in the body region
@@ -475,20 +474,33 @@ impl Widget for OrderBook {
 
         // Header: PRICE / AMOUNT / TOTAL
         let header_font = font_size * 0.85;
-        let col_price_x = rect.x + padding_x;
-        let col_amount_x = rect.x + rect.width * 0.35;
-        let col_total_x = rect.x + rect.width * 0.65;
+        let left_margin = 24.0;
+        let col_price_left = rect.x + left_margin + padding_x;
+        let col_amount_right = rect.x + rect.width * 0.65;
+        let col_total_right = rect.x + rect.width - padding_x;
         let header_y = rect.y + 2.0;
 
-        for (label, x) in [
-            ("PRICE", col_price_x),
-            ("AMOUNT", col_amount_x),
-            ("TOTAL", col_total_x),
-        ] {
-            let run = cx.text_engine.shape(label, header_font);
-            cx.text_engine
-                .draw(&run, x, header_y, header_color, cx.scene);
-        }
+        // PRICE left-aligned
+        let run = cx.text_engine.shape("PRICE", header_font);
+        cx.text_engine
+            .draw(&run, col_price_left, header_y, header_color, cx.scene);
+
+        // AMOUNT right-aligned
+        let (aw, _) = cx.text_engine.measure("AMOUNT", header_font);
+        let run = cx.text_engine.shape("AMOUNT", header_font);
+        cx.text_engine.draw(
+            &run,
+            col_amount_right - aw,
+            header_y,
+            header_color,
+            cx.scene,
+        );
+
+        // TOTAL right-aligned
+        let (tw, _) = cx.text_engine.measure("TOTAL", header_font);
+        let run = cx.text_engine.shape("TOTAL", header_font);
+        cx.text_engine
+            .draw(&run, col_total_right - tw, header_y, header_color, cx.scene);
 
         // Separator under header
         let sep_y = rect.y + self.header_h - 1.0;

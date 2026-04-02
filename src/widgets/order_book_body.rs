@@ -61,9 +61,10 @@ impl Widget for OrderBookBody {
         let border_color = cx.theme.colors.borders.default;
         let padding_x = cx.theme.list_geom.padding_x;
 
-        let col_price_x = rect.x + padding_x;
-        let col_amount_x = rect.x + rect.width * 0.35;
-        let col_total_x = rect.x + rect.width * 0.65;
+        let left_margin = 24.0;
+        let col_price_left = rect.x + left_margin + padding_x;
+        let col_amount_right = rect.x + rect.width * 0.65;
+        let col_total_right = rect.x + rect.width - padding_x;
 
         let ask_count = state.asks.levels.len();
         let bid_count = state.bids.levels.len();
@@ -132,27 +133,32 @@ impl Widget for OrderBookBody {
                 text_color
             };
 
+            // Price (left-aligned)
             let run = cx
                 .text_engine
                 .shape(&format_price(&state.config, level.price), font_size);
             cx.text_engine
-                .draw(&run, col_price_x, text_y, price_c, cx.scene);
-            let run = cx
-                .text_engine
-                .shape(&format_qty(&state.config, level.quantity), font_size);
+                .draw(&run, col_price_left, text_y, price_c, cx.scene);
+
+            // Amount (right-aligned)
+            let amount_text = format_qty(&state.config, level.quantity);
+            let (aw, _) = cx.text_engine.measure(&amount_text, font_size);
+            let run = cx.text_engine.shape(&amount_text, font_size);
             cx.text_engine
-                .draw(&run, col_amount_x, text_y, amount_c, cx.scene);
-            let run = cx
-                .text_engine
-                .shape(&format_total(&state.config, cum), font_size);
+                .draw(&run, col_amount_right - aw, text_y, amount_c, cx.scene);
+
+            // Total (right-aligned)
+            let total_text = format_total(&state.config, cum);
+            let (tw, _) = cx.text_engine.measure(&total_text, font_size);
+            let run = cx.text_engine.shape(&total_text, font_size);
             cx.text_engine
-                .draw(&run, col_total_x, text_y, text_color, cx.scene);
+                .draw(&run, col_total_right - tw, text_y, text_color, cx.scene);
 
             // Hover
             if state.hovered_row == Some(display_i) {
                 cx.scene.push_rect(
                     RectF::new(rect.x, y, rect.width, row_h),
-                    Color::WHITE.with_alpha(0.06),
+                    Color::WHITE.with_alpha(0.10),
                     LAYER_CONTENT + 4,
                     None,
                 );
@@ -176,24 +182,23 @@ impl Widget for OrderBookBody {
             None,
         );
 
-        let arrow = match state.last_direction {
-            PriceDirection::Up => "\u{2191}",
-            PriceDirection::Down => "\u{2193}",
-            PriceDirection::Unchanged => "",
-        };
         let spread_color = match state.last_direction {
             PriceDirection::Up => Color::from_hex(0x2ECC71),
             PriceDirection::Down => Color::from_hex(0xF05454),
             PriceDirection::Unchanged => text_color,
         };
-        let spread_text = format!("{}{}", format_price(&state.config, state.last_price), arrow);
-        let spread_font = font_size * 1.5;
-        let (tw, _) = cx.text_engine.measure(&spread_text, spread_font);
-        let run = cx.text_engine.shape(&spread_text, spread_font);
+        let best_ask = state.asks.levels.first().map(|l| l.price);
+        let best_bid = state.bids.levels.first().map(|l| l.price);
+        let spread_text = match (best_ask, best_bid) {
+            (Some(ask), Some(bid)) => format_price(&state.config, ask - bid),
+            _ => "\u{2014}".to_string(),
+        };
+        let (stw, _) = cx.text_engine.measure(&spread_text, font_size);
+        let run = cx.text_engine.shape(&spread_text, font_size);
         cx.text_engine.draw(
             &run,
-            rect.x + (rect.width - tw) / 2.0,
-            y + (spread_h - spread_font) / 2.0,
+            rect.x + (rect.width - stw) / 2.0,
+            y + (spread_h - font_size) / 2.0,
             spread_color,
             cx.scene,
         );
@@ -239,27 +244,32 @@ impl Widget for OrderBookBody {
                 text_color
             };
 
+            // Price (left-aligned)
             let run = cx
                 .text_engine
                 .shape(&format_price(&state.config, level.price), font_size);
             cx.text_engine
-                .draw(&run, col_price_x, text_y, price_c, cx.scene);
-            let run = cx
-                .text_engine
-                .shape(&format_qty(&state.config, level.quantity), font_size);
+                .draw(&run, col_price_left, text_y, price_c, cx.scene);
+
+            // Amount (right-aligned)
+            let amount_text = format_qty(&state.config, level.quantity);
+            let (aw, _) = cx.text_engine.measure(&amount_text, font_size);
+            let run = cx.text_engine.shape(&amount_text, font_size);
             cx.text_engine
-                .draw(&run, col_amount_x, text_y, amount_c, cx.scene);
-            let run = cx
-                .text_engine
-                .shape(&format_total(&state.config, bid_cum), font_size);
+                .draw(&run, col_amount_right - aw, text_y, amount_c, cx.scene);
+
+            // Total (right-aligned)
+            let total_text = format_total(&state.config, bid_cum);
+            let (tw, _) = cx.text_engine.measure(&total_text, font_size);
+            let run = cx.text_engine.shape(&total_text, font_size);
             cx.text_engine
-                .draw(&run, col_total_x, text_y, text_color, cx.scene);
+                .draw(&run, col_total_right - tw, text_y, text_color, cx.scene);
 
             let row_idx = ask_count + 1 + display_i;
             if state.hovered_row == Some(row_idx) {
                 cx.scene.push_rect(
                     RectF::new(rect.x, y, rect.width, row_h),
-                    Color::WHITE.with_alpha(0.06),
+                    Color::WHITE.with_alpha(0.10),
                     LAYER_CONTENT + 4,
                     None,
                 );
