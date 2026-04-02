@@ -5,7 +5,7 @@
 //
 // INV-303-0: Projection-only. No book state ownership.
 
-use crate::core::event::{Event, EventPhase, PointerEventKind};
+use crate::core::event::{Event, EventPhase, KeyCode, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT};
@@ -124,6 +124,13 @@ pub struct OrderBook {
     /// Cached Y offset where data rows start (after headers).
     cached_rows_start_y: f32,
 
+    /// Scroll offset in rows (float for smooth scroll).
+    /// 0.0 = centered on spread. Positive = scrolled toward asks.
+    /// Negative = scrolled toward bids.
+    scroll_offset: f32,
+    /// True when user has manually scrolled (disables auto-center).
+    manual_scroll: bool,
+
     /// Pending events for consumer to drain.
     pending_events: Vec<OrderBookEvent>,
     /// Data update channel receiver.
@@ -148,6 +155,8 @@ impl OrderBook {
             hovered_row: None,
             cached_row_h: 0.0,
             cached_rows_start_y: 0.0,
+            scroll_offset: 0.0,
+            manual_scroll: false,
             pending_events: Vec::new(),
             update_rx: None,
         }
@@ -268,14 +277,31 @@ impl OrderBook {
     }
 
     /// Map a row index to the (price, side, quantity, classification) at that row.
+    /// Uses the visible counts derived from scroll state.
     fn row_to_level(
         &self,
         row_index: usize,
     ) -> Option<(f64, BookSideKind, f64, LevelClassification)> {
+        // Recompute visible counts (same logic as paint)
         let ask_count = self.asks.levels.len().min(self.config.max_visible_per_side);
-        if row_index < ask_count {
+        let bid_count = self.bids.levels.len().min(self.config.max_visible_per_side);
+        let row_h = self.cached_row_h;
+        if row_h <= 0.0 {
+            return None;
+        }
+        let spread_h = row_h * 1.5;
+        let ratio_h = 16.0_f32;
+        let data_area = self.layout_rect.height - self.cached_rows_start_y - spread_h - ratio_h;
+        let rows_per_half = ((data_area / 2.0) / row_h).floor().max(1.0) as usize;
+        let scroll_rows = self.scroll_offset.round() as isize;
+        let visible_asks =
+            (rows_per_half as isize + scroll_rows).clamp(0, ask_count as isize) as usize;
+        let visible_bids =
+            (rows_per_half as isize - scroll_rows).clamp(0, bid_count as isize) as usize;
+
+        if row_index < visible_asks {
             // Ask rows are displayed reversed (worst at top)
-            let data_idx = ask_count - 1 - row_index;
+            let data_idx = visible_asks - 1 - row_index;
             let level = &self.asks.levels[data_idx];
             return Some((
                 level.price,
@@ -284,14 +310,13 @@ impl OrderBook {
                 level.classification,
             ));
         }
-        let after_asks = row_index - ask_count;
+        let after_asks = row_index - visible_asks;
         // Skip 1 row for spread
         if after_asks == 0 {
-            return None; // spread row
+            return None;
         }
         let bid_index = after_asks - 1;
-        let bid_count = self.bids.levels.len().min(self.config.max_visible_per_side);
-        if bid_index < bid_count {
+        if bid_index < visible_bids {
             let level = &self.bids.levels[bid_index];
             return Some((
                 level.price,
@@ -463,9 +488,25 @@ impl Widget for OrderBook {
         );
         y += 1.0;
 
-        // ── Ask rows (reversed: worst ask at top, best ask at bottom) ──
+        // ── Scroll-aware visible window ──
         let ask_count = self.asks.levels.len().min(self.config.max_visible_per_side);
-        let ask_display: Vec<&BookLevel> = self.asks.levels[..ask_count].iter().rev().collect();
+        let bid_count = self.bids.levels.len().min(self.config.max_visible_per_side);
+
+        // Estimate how many rows fit per half (above/below spread)
+        let spread_h = row_h * 1.5;
+        let ratio_h = 16.0_f32;
+        let data_area = rect.height - (y - rect.y) - spread_h - ratio_h;
+        let rows_per_half = ((data_area / 2.0) / row_h).floor().max(1.0) as usize;
+
+        // Apply scroll offset to determine visible slice per side
+        let scroll_rows = self.scroll_offset.round() as isize;
+        let visible_asks =
+            (rows_per_half as isize + scroll_rows).clamp(0, ask_count as isize) as usize;
+        let visible_bids =
+            (rows_per_half as isize - scroll_rows).clamp(0, bid_count as isize) as usize;
+
+        // Ask display: take only visible_asks from the best end, then reverse for display
+        let ask_display: Vec<&BookLevel> = self.asks.levels[..visible_asks].iter().rev().collect();
 
         // Cumulative totals from best ask upward
         let ask_totals: Vec<f64> = {
@@ -479,9 +520,12 @@ impl Widget for OrderBook {
             t
         };
 
-        // Max cumulative for bar scaling
-        let max_ask_cum = ask_totals.first().copied().unwrap_or(0.001);
-        let bid_count = self.bids.levels.len().min(self.config.max_visible_per_side);
+        // Max cumulative for bar scaling (use full data, not just visible)
+        let max_ask_cum: f64 = self.asks.levels[..ask_count]
+            .iter()
+            .map(|l| l.quantity)
+            .sum::<f64>()
+            .max(0.001);
         let max_bid_cum: f64 = self.bids.levels[..bid_count]
             .iter()
             .map(|l| l.quantity)
@@ -587,7 +631,7 @@ impl Widget for OrderBook {
             // Find nearest ask row Y: the row whose price is closest
             let nearest_y = self.find_nearest_row_y(
                 price,
-                &self.asks.levels[..ask_count],
+                &self.asks.levels[..visible_asks],
                 ask_section_start_y,
                 row_h,
                 true,
@@ -611,14 +655,14 @@ impl Widget for OrderBook {
             }
             let y1 = self.find_nearest_row_y(
                 min_p,
-                &self.asks.levels[..ask_count],
+                &self.asks.levels[..visible_asks],
                 ask_section_start_y,
                 row_h,
                 true,
             );
             let y2 = self.find_nearest_row_y(
                 max_p,
-                &self.asks.levels[..ask_count],
+                &self.asks.levels[..visible_asks],
                 ask_section_start_y,
                 row_h,
                 true,
@@ -692,7 +736,7 @@ impl Widget for OrderBook {
         row_index += 1; // spread row
         let bid_section_start_y = y;
         let mut bid_cum = 0.0;
-        for level in self.bids.levels[..bid_count].iter() {
+        for level in self.bids.levels[..visible_bids].iter() {
             if y + row_h > rect.y + rect.height {
                 break;
             }
@@ -789,7 +833,7 @@ impl Widget for OrderBook {
             }
             let nearest_y = self.find_nearest_row_y(
                 price,
-                &self.bids.levels[..bid_count],
+                &self.bids.levels[..visible_bids],
                 bid_section_start_y,
                 row_h,
                 false,
@@ -813,14 +857,14 @@ impl Widget for OrderBook {
             }
             let y1 = self.find_nearest_row_y(
                 min_p,
-                &self.bids.levels[..bid_count],
+                &self.bids.levels[..visible_bids],
                 bid_section_start_y,
                 row_h,
                 false,
             );
             let y2 = self.find_nearest_row_y(
                 max_p,
-                &self.bids.levels[..bid_count],
+                &self.bids.levels[..visible_bids],
                 bid_section_start_y,
                 row_h,
                 false,
@@ -909,6 +953,11 @@ impl Widget for OrderBook {
             }
         }
 
+        // Auto-center when not manually scrolled
+        if !self.manual_scroll {
+            self.scroll_offset = 0.0;
+        }
+
         // Decay flashes
         let decay_new = 1.0 / 0.15; // 150ms
         let decay_ghost = 1.0 / 0.20; // 200ms
@@ -983,6 +1032,18 @@ impl Widget for OrderBook {
                         }
                         old != self.hovered_row
                     }
+                    PointerEventKind::Scroll { delta_y, .. } => {
+                        if !inside {
+                            return false;
+                        }
+                        self.scroll_offset += delta_y * 1.0;
+                        self.manual_scroll = true;
+                        // Clamp scroll
+                        let max_scroll = self.asks.levels.len() as f32;
+                        let min_scroll = -(self.bids.levels.len() as f32);
+                        self.scroll_offset = self.scroll_offset.clamp(min_scroll, max_scroll);
+                        true
+                    }
                     PointerEventKind::Down => {
                         if !inside {
                             return false;
@@ -1007,8 +1068,20 @@ impl Widget for OrderBook {
                     _ => false,
                 }
             }
+            Event::Key(ke) if ke.is_down && !ke.is_repeat => match ke.key_code {
+                KeyCode::Space => {
+                    self.scroll_offset = 0.0;
+                    self.manual_scroll = false;
+                    true
+                }
+                _ => false,
+            },
             _ => false,
         }
+    }
+
+    fn wants_scroll(&self) -> bool {
+        true
     }
 
     fn id(&self) -> WidgetInternalId {
