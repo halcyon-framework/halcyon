@@ -14,9 +14,10 @@
 * RFC-HAL-297 (Plot Tool System)
 * RFC-HAL-298 (Widget Spotlight — design only, implementation deferred)
 * RFC-HAL-299 (Plot Price Levels, Order Markers & Tags — Implemented)
-* RFC-HAL-300 (Order Book Visualization — Draft)
+* RFC-HAL-300 (Depth Bar Series — Draft)
 * RFC-HAL-301 (Heatmap Series — Draft)
 * RFC-HAL-302 (Indicator Series Types — Draft)
+* RFC-HAL-303 (Order Book Widget — Draft)
 
 ---
 

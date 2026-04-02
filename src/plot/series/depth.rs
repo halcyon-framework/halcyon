@@ -1,4 +1,4 @@
-// RFC-HAL-300: DepthBarSeries — Interactive Order Book Visualization
+// RFC-HAL-300: DepthBarSeries — Horizontal Depth Bars
 //
 // Horizontal bars at each price level. Bids extend left from center,
 // asks extend right. Separate sides, independent updates.

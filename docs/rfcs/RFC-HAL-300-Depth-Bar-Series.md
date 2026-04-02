@@ -1,6 +1,6 @@
-# RFC-HAL-300: **Order Book Visualization**
+# RFC-HAL-300: **Depth Bar Series**
 
-### *Interactive Depth Rendering with Level Identity, Metadata, and Cross-Widget Reflection*
+### *Horizontal Depth Bars with Level Classification and Interaction Events*
 
 **Author:** JC
 **Status:** Draft
