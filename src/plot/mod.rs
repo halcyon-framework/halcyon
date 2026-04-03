@@ -2059,7 +2059,7 @@ impl Plot {
         let mut text_y = rect.y + 8.0;
 
         let title_color = self.color_scheme.info_title;
-        let data_color = self.color_scheme.info_data;
+        let _data_color = self.color_scheme.info_data;
 
         // Static info lines (always visible)
         for line in &self.chart_info {
@@ -2112,16 +2112,46 @@ impl Plot {
                                     (c.body_top, c.body_bottom)
                                 };
 
-                                let mut ohlc = format!(
-                                    "O: {:.2}  H: {:.2}  L: {:.2}  C: {:.2}",
-                                    o, c.high, c.low, cl
-                                );
-                                if c.volume > 0.0 {
-                                    ohlc.push_str(&format!("  V: {:.0}", c.volume));
+                                let label_color = self.color_scheme.info_label;
+                                let value_color = self.color_scheme.info_data;
+                                let close_color = if c.is_up {
+                                    crate::core::paint::Color::from_srgb(0.18, 0.80, 0.44, 0.95)
+                                } else {
+                                    crate::core::paint::Color::from_srgb(0.94, 0.33, 0.33, 0.95)
+                                };
+
+                                let gap = 6.0_f32;
+                                let mut x = text_x;
+
+                                macro_rules! draw_pair {
+                                    ($label:expr, $lc:expr, $value:expr, $vc:expr) => {{
+                                        let lbl = $label;
+                                        let val = $value;
+                                        let lbl_run = cx.text_engine.shape(lbl, font_size);
+                                        let (lw, _) = cx.text_engine.measure(lbl, font_size);
+                                        cx.text_engine.draw(&lbl_run, x, text_y, $lc, cx.scene);
+                                        let val_run = cx.text_engine.shape(val, font_size);
+                                        let (vw, _) = cx.text_engine.measure(val, font_size);
+                                        cx.text_engine.draw(&val_run, x + lw, text_y, $vc, cx.scene);
+                                        x += lw + vw + gap;
+                                    }};
                                 }
-                                let run = cx.text_engine.shape(&ohlc, font_size);
-                                cx.text_engine
-                                    .draw(&run, text_x, text_y, data_color, cx.scene);
+
+                                let o_s = format!("{:.2}", o);
+                                let h_s = format!("{:.2}", c.high);
+                                let l_s = format!("{:.2}", c.low);
+                                let c_s = format!("{:.2}", cl);
+
+                                draw_pair!("O: ", label_color, &o_s, value_color);
+                                draw_pair!("H: ", label_color, &h_s, value_color);
+                                draw_pair!("L: ", label_color, &l_s, value_color);
+                                draw_pair!("C: ", label_color, &c_s, close_color);
+
+                                if c.volume > 0.0 {
+                                    let v_s = format!("{:.0}", c.volume);
+                                    draw_pair!("V: ", label_color, &v_s, value_color);
+                                }
+                                let _ = x;
                             }
                         }
                         break;
