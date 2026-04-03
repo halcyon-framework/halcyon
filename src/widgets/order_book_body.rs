@@ -221,6 +221,32 @@ impl Widget for OrderBookBody {
             spread_color,
             cx.scene,
         );
+
+        // Spread percentages at edges
+        let dim_text = cx.theme.colors.typography.secondary;
+        let pct_pad = 4.0_f32;
+
+        let bid_pct = format!("{:.1}%", bid_frac * 100.0);
+        let run = cx.text_engine.shape(&bid_pct, font_size);
+        cx.text_engine.draw(
+            &run,
+            rect.x + pct_pad,
+            y + (spread_h - font_size) / 2.0,
+            dim_text,
+            cx.scene,
+        );
+
+        let ask_pct = format!("{:.1}%", (1.0 - bid_frac) * 100.0);
+        let (apw, _) = cx.text_engine.measure(&ask_pct, font_size);
+        let run = cx.text_engine.shape(&ask_pct, font_size);
+        cx.text_engine.draw(
+            &run,
+            rect.x + rect.width - apw - pct_pad,
+            y + (spread_h - font_size) / 2.0,
+            dim_text,
+            cx.scene,
+        );
+
         y += spread_h;
 
         // ── Bid rows (best at top, worst at bottom) ──
@@ -229,8 +255,8 @@ impl Widget for OrderBookBody {
             let level = &state.bids.levels[display_i];
             bid_cum += level.quantity;
 
-            // Zebra stripe
-            if display_i % 2 == 1 {
+            // Zebra stripe — offset by ask rows + spread so stripes are continuous
+            if (ask_count + 1 + display_i) % 2 == 1 {
                 cx.scene.push_rect(
                     RectF::new(rect.x, y, rect.width, row_h),
                     cx.theme.colors.list.row_background_alt,
