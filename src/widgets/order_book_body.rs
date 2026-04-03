@@ -190,20 +190,20 @@ impl Widget for OrderBookBody {
         let bid_w = rect.width * bid_frac;
         cx.scene.push_rect(
             RectF::new(rect.x, y, bid_w, spread_h),
-            Color::from_hex(0x2ECC71).with_alpha(0.35),
+            state.config.bid_color.with_alpha(0.35),
             LAYER_CONTENT + 1,
             None,
         );
         cx.scene.push_rect(
             RectF::new(rect.x + bid_w, y, rect.width - bid_w, spread_h),
-            Color::from_hex(0xF05454).with_alpha(0.35),
+            state.config.ask_color.with_alpha(0.35),
             LAYER_CONTENT + 1,
             None,
         );
 
         let spread_color = match state.last_direction {
-            PriceDirection::Up => Color::from_hex(0x2ECC71),
-            PriceDirection::Down => Color::from_hex(0xF05454),
+            PriceDirection::Up => state.config.bid_color,
+            PriceDirection::Down => state.config.ask_color,
             PriceDirection::Unchanged => text_color,
         };
         let best_ask = state.asks.levels.first().map(|l| l.price);

@@ -9,6 +9,7 @@
 
 pub mod axis;
 pub mod axis_authority;
+pub mod color_scheme;
 pub mod grid;
 pub mod hit_proxy;
 pub mod price_level;
@@ -24,6 +25,7 @@ use renderer::{PlotRenderer, RenderParams};
 
 pub use axis::{Axis, AxisKind, ScalePolicy};
 pub use axis_authority::AxisAuthority;
+pub use color_scheme::PlotColorScheme;
 pub use probe::Probe;
 pub use render_pool::PlotRenderPool;
 pub use series::BookUpdateKind;
@@ -180,8 +182,8 @@ impl Default for LabelConfig {
             x_tick_count: 6,
             y_formatter: None,
             x_formatter: None,
-            color: crate::core::paint::Color::from_linear(0.8, 0.8, 0.8, 0.9),
-            bg_color: crate::core::paint::Color::from_linear(0.1, 0.1, 0.1, 0.7),
+            color: crate::core::paint::Color::from_srgb(0.8, 0.8, 0.8, 0.9),
+            bg_color: crate::core::paint::Color::from_srgb(0.1, 0.1, 0.1, 0.7),
         }
     }
 }
@@ -447,6 +449,8 @@ pub struct Plot {
     chart_info: Vec<String>,
     /// Pending order book events for consumer polling.
     pending_book_events: Vec<series::depth::BookEvent>,
+    /// Plot color scheme (background, grid, crosshair, etc.).
+    pub color_scheme: PlotColorScheme,
 }
 
 impl Plot {
@@ -512,6 +516,7 @@ impl Plot {
             pending_tool_outputs: Vec::new(),
             chart_info: Vec::new(),
             pending_book_events: Vec::new(),
+            color_scheme: PlotColorScheme::default(),
         }
     }
 
@@ -644,6 +649,11 @@ impl Plot {
     /// Set a single chart info line.
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.chart_info = vec![title.into()];
+        self
+    }
+
+    pub fn with_color_scheme(mut self, scheme: PlotColorScheme) -> Self {
+        self.color_scheme = scheme;
         self
     }
 
@@ -1352,6 +1362,7 @@ impl Plot {
             hidden_series: self.hidden_series.clone(),
             level_vertices,
             tool_overlay_vertices,
+            color_scheme: self.color_scheme.clone(),
         };
 
         pool.submit(
@@ -1558,7 +1569,7 @@ impl Plot {
         // Ghost line for active drag
         if let Some(ref drag) = self.level_drag {
             let ghost_y_px = transform.y_to_px(drag.original_y);
-            let ghost_color = [0.5, 0.5, 0.5, 0.3];
+            let ghost_color = self.color_scheme.ghost_line.to_array();
 
             let dash = 8.0;
             let gap = 4.0;
@@ -2047,8 +2058,8 @@ impl Plot {
         let text_x = rect.x + 8.0;
         let mut text_y = rect.y + 8.0;
 
-        let title_color = crate::core::paint::Color::from_linear(0.7, 0.7, 0.7, 0.6);
-        let data_color = crate::core::paint::Color::from_linear(0.8, 0.8, 0.8, 0.5);
+        let title_color = self.color_scheme.info_title;
+        let data_color = self.color_scheme.info_data;
 
         // Static info lines (always visible)
         for line in &self.chart_info {
@@ -2151,8 +2162,8 @@ impl Plot {
         let transform = Transform::from_view_state(&vs, rect.width, rect.height);
         let font_size = config.font_size;
 
-        let bg_color = crate::core::paint::Color::from_linear(0.15, 0.15, 0.2, 0.9);
-        let text_color = crate::core::paint::Color::from_linear(1.0, 1.0, 1.0, 0.95);
+        let bg_color = self.color_scheme.crosshair_label_background;
+        let text_color = self.color_scheme.crosshair_label_text;
         let padding_x = 4.0_f32;
         let padding_y = 2.0_f32;
         let label_layer: u32 = LAYER_CONTENT + 2;
@@ -2366,7 +2377,7 @@ impl Widget for Plot {
         // Tool gesture label
         if self.tool_gesture_active && self.active_tool_index > 0 {
             if let Some((label, lx, ly)) = self.tools[self.active_tool_index].gesture_label() {
-                let color = crate::core::paint::Color::from_linear(1.0, 1.0, 1.0, 0.9);
+                let color = self.color_scheme.tool_color;
                 let font_size = 11.0;
                 let run = cx.text_engine.shape(&label, font_size);
                 cx.text_engine

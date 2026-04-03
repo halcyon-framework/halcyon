@@ -3,6 +3,7 @@
 // Phase 3: PlotRenderPool. Renderer is wrapped in Arc<Mutex> and shared
 // with a pool of worker threads. Generation counters skip stale jobs.
 
+use super::color_scheme::PlotColorScheme;
 use crate::plot::grid;
 use crate::plot::series::candle::Vertex as OverlayVertex;
 use crate::plot::series::{PhysicalRect, Series};
@@ -40,6 +41,8 @@ pub(crate) struct RenderParams {
 
     /// Tool overlay vertices (measurement line, guides, etc.)
     pub tool_overlay_vertices: Vec<OverlayVertex>,
+
+    pub color_scheme: PlotColorScheme,
 }
 
 /// RFC-HAL-296 §22: GPU rendering engine for a single Plot.
@@ -289,7 +292,7 @@ impl PlotRenderer {
                 let cx = cx * sf;
                 let cy = cy * sf;
                 let lw = 1.0_f32;
-                let color = [0.8_f32, 0.8, 0.8, 0.7];
+                let color = params.color_scheme.crosshair.to_array();
 
                 let verts = [
                     // Horizontal line
@@ -380,7 +383,7 @@ impl PlotRenderer {
         // Synced crosshair from shared Probe
         let synced_crosshair_buffer = if let Some(px) = params.synced_crosshair_px {
             let lw = 1.0_f32;
-            let color = [0.5_f32, 0.5, 0.5, 0.5];
+            let color = params.color_scheme.synced_crosshair.to_array();
 
             let verts = [
                 OverlayVertex {
@@ -432,7 +435,7 @@ impl PlotRenderer {
             let by2 = by2 * sf;
 
             let lw = 2.0_f32;
-            let color = [0.2_f32, 0.5, 1.0, 0.5];
+            let color = params.color_scheme.box_selection_border.to_array();
 
             let left = bx1.min(bx2);
             let right = bx1.max(bx2);
@@ -564,7 +567,7 @@ impl PlotRenderer {
                 let (x1, y1, x2, y2) = (rect[0], rect[1], rect[2], rect[3]);
 
                 // Semi-transparent fill wash
-                let fill_color = [0.4_f32, 0.8, 1.0, 0.12];
+                let fill_color = params.color_scheme.selection_fill.to_array();
                 verts.push(OverlayVertex {
                     position: [x1, y1],
                     color: fill_color,
@@ -592,7 +595,7 @@ impl PlotRenderer {
 
                 // Thin bright border (1px)
                 let bw = 1.0_f32;
-                let border_color = [0.4_f32, 0.85, 1.0, 0.5];
+                let border_color = params.color_scheme.selection_border.to_array();
                 // Top
                 verts.push(OverlayVertex {
                     position: [x1, y1],
@@ -716,7 +719,14 @@ impl PlotRenderer {
 
         // Grid lines
         let grid_buffer = {
-            let grid_verts = grid::build_grid_vertices(&transform, w, h, 6, 4);
+            let grid_verts = grid::build_grid_vertices(
+                &transform,
+                w,
+                h,
+                6,
+                4,
+                params.color_scheme.grid.to_array(),
+            );
             if !grid_verts.is_empty() {
                 let data = bytemuck::cast_slice(&grid_verts);
                 Some((
@@ -752,11 +762,14 @@ impl PlotRenderer {
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.0,
-                            g: 0.0,
-                            b: 0.0,
-                            a: 1.0,
+                        load: wgpu::LoadOp::Clear({
+                            let bg = params.color_scheme.background;
+                            wgpu::Color {
+                                r: bg.r as f64,
+                                g: bg.g as f64,
+                                b: bg.b as f64,
+                                a: bg.a as f64,
+                            }
                         }),
                         store: wgpu::StoreOp::Store,
                     },

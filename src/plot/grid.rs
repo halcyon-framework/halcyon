@@ -55,8 +55,9 @@ pub fn build_grid_vertices(
     height_px: f32,
     x_target_ticks: usize,
     y_target_ticks: usize,
+    grid_color: [f32; 4],
 ) -> Vec<Vertex> {
-    let color = [0.25_f32, 0.25, 0.25, 0.08];
+    let color = grid_color;
     let line_width = 1.0_f32;
     let half_w = line_width * 0.5;
 
