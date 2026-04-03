@@ -56,6 +56,7 @@ pub mod section_header;
 pub mod segmented_control;
 pub mod separator_group;
 pub mod slider;
+pub mod sparkline;
 pub mod spin_box;
 pub mod split_pane;
 pub mod switch;
