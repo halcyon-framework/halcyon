@@ -38,6 +38,8 @@ struct PaintSnapshot {
     card_border_width: f32,
     row_ids: Vec<RowId>,
     selected_keys: HashSet<RowId>,
+    focus_key: Option<RowId>,
+    focused: bool,
     painter: Rc<dyn super::card_painter::CardPainter>,
 }
 
@@ -157,6 +159,8 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 card_border_width: cfg.card_border_width,
                 row_ids: state.row_ids.clone(),
                 selected_keys: state.selection.selected_keys.clone(),
+                focus_key: state.selection.focus_key,
+                focused: state.focused,
                 painter: state.painter.clone(),
             }
         };
@@ -210,6 +214,18 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                     2.0,
                     RoundedCorners::uniform(snap.card_radius),
                     LAYER_CONTENT + 3,
+                    None,
+                );
+            }
+
+            // Focus ring (Phase 3)
+            if snap.focused && snap.focus_key == Some(row_id) {
+                cx.scene.push_border_rounded_rect(
+                    card_rect,
+                    cx.theme.colors.borders.focus,
+                    2.0,
+                    RoundedCorners::uniform(snap.card_radius),
+                    LAYER_CONTENT + 4,
                     None,
                 );
             }

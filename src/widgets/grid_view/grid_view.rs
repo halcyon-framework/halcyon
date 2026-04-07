@@ -4,13 +4,18 @@
 // INV-310-1: Virtualized — only visible card rows painted.
 // INV-310-6: Does NOT use TabularSubstrate.
 
+use crate::core::event::{Event, EventPhase, FocusEvent, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::ordered_selection::{OrderedIndex, OrderedSelectionState, SelectionMode};
+use crate::core::ordered_selection::{
+    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode,
+    reduce_ordered_selection,
+};
 use crate::core::paint::{Color, LAYER_CONTENT};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::row::RowId;
 
@@ -71,6 +76,7 @@ impl Default for GridViewConfig {
 #[derive(Debug, Clone)]
 pub enum GridViewEvent {
     ItemClicked(RowId),
+    ItemActivated(RowId),
     SelectionChanged,
 }
 
@@ -112,6 +118,8 @@ pub(crate) struct GridViewState {
     pub selection: OrderedSelectionState<RowId>,
     /// Pending events for consumer polling.
     pub pending_events: Vec<GridViewEvent>,
+    /// Whether the container has keyboard focus (Phase 3).
+    pub focused: bool,
 }
 
 impl GridViewState {
@@ -131,6 +139,10 @@ pub struct GridView<S: DataSource> {
     state: Rc<RefCell<GridViewState>>,
     source: Rc<RefCell<S>>,
     scroll_area_id: Option<NodeId>,
+    /// Pending scroll-into-view target Y.
+    pending_scroll_to: Option<f32>,
+    /// Last layout viewport height (for page size computation).
+    last_body_h: f32,
 }
 
 impl<S: DataSource> GridView<S> {
@@ -146,9 +158,12 @@ impl<S: DataSource> GridView<S> {
                 painter,
                 selection: OrderedSelectionState::new(SelectionMode::Single),
                 pending_events: Vec::new(),
+                focused: false,
             })),
             source: Rc::new(RefCell::new(source)),
             scroll_area_id: None,
+            pending_scroll_to: None,
+            last_body_h: 0.0,
         }
     }
 
@@ -181,6 +196,14 @@ impl<S: DataSource> GridView<S> {
     pub fn take_events(&self) -> Vec<GridViewEvent> {
         std::mem::take(&mut self.state.borrow_mut().pending_events)
     }
+
+    /// Compute the number of visible card rows in the viewport.
+    fn page_rows(&self) -> usize {
+        let state = self.state.borrow();
+        let cfg = &state.config;
+        let row_stride = cfg.card_height + cfg.gap_y;
+        (self.last_body_h / row_stride).floor().max(1.0) as usize
+    }
 }
 
 impl<S: DataSource + 'static> WidgetDowncast for GridView<S> {
@@ -201,6 +224,8 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
     ) -> LayoutResult {
         let w = constraints.max_width;
         let h = constraints.max_height;
+
+        self.last_body_h = h;
 
         {
             let mut state = self.state.borrow_mut();
@@ -224,6 +249,17 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
             _cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
         }
 
+        // Apply pending scroll-into-view (same pattern as OrderBook)
+        if let Some(target_y) = self.pending_scroll_to.take() {
+            if let Some(sa_id) = self.scroll_area_id {
+                if let Some(node) = _cx.tree.node_mut(sa_id) {
+                    if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                        sa.scroll_to_y(target_y);
+                    }
+                }
+            }
+        }
+
         LayoutResult::fit(Size::new(w, h))
     }
 
@@ -240,6 +276,133 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
             let mut state = self.state.borrow_mut();
             state.row_ids = source.row_ids().to_vec();
         }
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Handle focus events in any phase
+        if let Event::Focus(fe) = event {
+            match fe {
+                FocusEvent::WidgetFocusGained(_) => {
+                    let mut state = self.state.borrow_mut();
+                    state.focused = true;
+                    // If no focus key yet, focus the first item
+                    if state.selection.focus_key.is_none() && !state.row_ids.is_empty() {
+                        let first = state.row_ids[0];
+                        state.selection.focus_key = Some(first);
+                        state.selection.anchor_key = Some(first);
+                    }
+                }
+                FocusEvent::WidgetFocusLost(_) => {
+                    self.state.borrow_mut().focused = false;
+                }
+                _ => {}
+            }
+            return false;
+        }
+
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        match event {
+            Event::Key(ke) if ke.is_down => {
+                let mut state = self.state.borrow_mut();
+                if matches!(state.config.policy, GridViewPolicy::DisplayOnly) {
+                    return false;
+                }
+                let cols = state.columns.max(1);
+                let count = state.row_ids.len();
+                if count == 0 {
+                    return false;
+                }
+
+                let current = state
+                    .selection
+                    .focus_key
+                    .and_then(|k| state.row_ids.iter().position(|r| *r == k))
+                    .unwrap_or(0);
+
+                let page_rows = {
+                    let cfg = &state.config;
+                    let row_stride = cfg.card_height + cfg.gap_y;
+                    (self.last_body_h / row_stride).floor().max(1.0) as usize
+                };
+
+                match ke.key_code {
+                    KeyCode::Enter => {
+                        if current < count {
+                            let row_id = state.row_ids[current];
+                            state
+                                .pending_events
+                                .push(GridViewEvent::ItemActivated(row_id));
+                        }
+                        return true;
+                    }
+                    KeyCode::Space => {
+                        let row_ids_snapshot = state.row_ids.clone();
+                        let oracle = RowIdOracle {
+                            row_ids: &row_ids_snapshot,
+                        };
+                        let result = reduce_ordered_selection(
+                            &mut state.selection,
+                            OrderedSelectionAction::ToggleFocused,
+                            &oracle,
+                        );
+                        if result.selection_changed {
+                            state.pending_events.push(GridViewEvent::SelectionChanged);
+                        }
+                        return true;
+                    }
+                    _ => {}
+                }
+
+                let new_index = match ke.key_code {
+                    KeyCode::Left => current.saturating_sub(1),
+                    KeyCode::Right => (current + 1).min(count.saturating_sub(1)),
+                    KeyCode::Up => current.saturating_sub(cols),
+                    KeyCode::Down => (current + cols).min(count.saturating_sub(1)),
+                    KeyCode::Home => 0,
+                    KeyCode::End => count.saturating_sub(1),
+                    KeyCode::PageUp => current.saturating_sub(cols * page_rows),
+                    KeyCode::PageDown => (current + cols * page_rows).min(count.saturating_sub(1)),
+                    _ => return false,
+                };
+
+                if new_index < count {
+                    let row_id = state.row_ids[new_index];
+                    let row_ids_snapshot = state.row_ids.clone();
+                    let oracle = RowIdOracle {
+                        row_ids: &row_ids_snapshot,
+                    };
+
+                    let action = if ke.modifiers.shift {
+                        OrderedSelectionAction::ExtendTo { key: row_id }
+                    } else {
+                        OrderedSelectionAction::Select { key: row_id }
+                    };
+
+                    let result = reduce_ordered_selection(&mut state.selection, action, &oracle);
+
+                    if result.selection_changed {
+                        state.pending_events.push(GridViewEvent::SelectionChanged);
+                    }
+
+                    // Compute scroll target for the focused card
+                    let cfg = &state.config;
+                    let card_row = new_index / cols;
+                    let row_stride = cfg.card_height + cfg.gap_y;
+                    let card_top = card_row as f32 * row_stride;
+                    drop(state);
+                    self.pending_scroll_to = Some(card_top);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn focusable(&self) -> bool {
+        true
     }
 
     fn id(&self) -> WidgetInternalId {
