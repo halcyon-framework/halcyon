@@ -28,7 +28,7 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnScrollDomain;
-use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, ValueState};
+use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
 
@@ -290,11 +290,6 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .substrate
                     .ordered_selection()
                     .is_selected(row_projection.row_id);
-                let text_color = if is_selected {
-                    list_colors.text_selected
-                } else {
-                    list_colors.text
-                };
 
                 for slot in core.substrate.geometry_view().scrollable_slots() {
                     // Skip dragged column — suppressed during drag-reorder.
@@ -326,24 +321,18 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     let cell_value = core
                         .adapter
                         .read_cell(row_projection.row_id, slot.column_id);
-                    let text = match cell_value {
-                        ValueState::Ready(CellValue::String(s)) => s,
-                        ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
-                        ValueState::Ready(CellValue::Float(f)) => format!("{:.2}", f),
-                        ValueState::Ready(CellValue::Bool(b)) => format!("{}", b),
-                        ValueState::Ready(CellValue::Null) => "—".to_string(),
-                        ValueState::Pending => "...".to_string(),
-                        ValueState::Missing => "".to_string(),
-                        ValueState::Denied { .. } => "[denied]".to_string(),
-                        ValueState::Error { .. } => "[error]".to_string(),
-                    };
-
                     let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
                     cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
-                    let run = cx.text_engine.shape(&text, font_size);
-                    let text_y = row_y + (row_height - run.height) / 2.0;
-                    cx.text_engine
-                        .draw(&run, cell_x + text_padding, text_y, text_color, cx.scene);
+                    core.cell_painter.paint_cell(
+                        cx,
+                        cell_rect,
+                        row_projection.row_id,
+                        slot.column_id,
+                        cell_value,
+                        is_selected,
+                        font_size,
+                        text_padding,
+                    );
                     cx.scene.end_clip();
                 }
             }
@@ -366,11 +355,6 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .substrate
                 .ordered_selection()
                 .is_selected(row_projection.row_id);
-            let text_color = if is_selected {
-                list_colors.text_selected
-            } else {
-                list_colors.text
-            };
 
             // Pinned background tint per row: after row background, before cell text.
             // Selection/focus overlays from Pass 1 remain dominant underneath.
@@ -409,24 +393,18 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 let cell_value = core
                     .adapter
                     .read_cell(row_projection.row_id, slot.column_id);
-                let text = match cell_value {
-                    ValueState::Ready(CellValue::String(s)) => s,
-                    ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
-                    ValueState::Ready(CellValue::Float(f)) => format!("{:.2}", f),
-                    ValueState::Ready(CellValue::Bool(b)) => format!("{}", b),
-                    ValueState::Ready(CellValue::Null) => "—".to_string(),
-                    ValueState::Pending => "...".to_string(),
-                    ValueState::Missing => "".to_string(),
-                    ValueState::Denied { .. } => "[denied]".to_string(),
-                    ValueState::Error { .. } => "[error]".to_string(),
-                };
-
                 let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
                 cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
-                let run = cx.text_engine.shape(&text, font_size);
-                let text_y = row_y + (row_height - run.height) / 2.0;
-                cx.text_engine
-                    .draw(&run, cell_x + text_padding, text_y, text_color, cx.scene);
+                core.cell_painter.paint_cell(
+                    cx,
+                    cell_rect,
+                    row_projection.row_id,
+                    slot.column_id,
+                    cell_value,
+                    is_selected,
+                    font_size,
+                    text_padding,
+                );
                 cx.scene.end_clip();
             }
         }

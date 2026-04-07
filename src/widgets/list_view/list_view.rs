@@ -298,6 +298,13 @@ impl<S: DataSource> ListView<S> {
         self
     }
 
+    /// Set a custom cell painter for rendering cell contents.
+    /// Default: text rendering (DefaultCellPainter).
+    pub fn with_cell_painter(self, painter: Box<dyn super::cell_painter::CellPainter>) -> Self {
+        self.core.borrow_mut().cell_painter = painter;
+        self
+    }
+
     /// Finalize configuration: capture default state and load persisted config.
     ///
     /// Call after all columns are added and before first paint.

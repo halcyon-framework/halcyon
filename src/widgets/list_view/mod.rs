@@ -41,6 +41,7 @@
 mod actions;
 mod body;
 mod cell_host;
+pub mod cell_painter;
 mod column_config_overlay;
 mod core;
 mod footer;
@@ -50,6 +51,7 @@ mod row_host;
 pub use actions::ListViewAction;
 pub use body::ListViewBody;
 pub use cell_host::{CellHost, CellKey, CellWidgetState};
+pub use cell_painter::{CellPainter, DefaultCellPainter};
 pub use core::{ListViewCore, ResizeState, RowId};
 pub use footer::ListViewFooter;
 pub use list_view::ListView;

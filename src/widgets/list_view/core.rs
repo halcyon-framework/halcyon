@@ -24,6 +24,8 @@ use crate::widgets::tabular_view::intents::{FocusIntent, SelectionIntent, Tabula
 pub use crate::widgets::tabular_view::row::RowId;
 use crate::widgets::tabular_view::view_config::{ViewConfigKey, ViewConfigStore};
 
+use super::cell_painter::{CellPainter, DefaultCellPainter};
+
 // =============================================================================
 // Resize State Machine (RFC-HAL-192)
 // =============================================================================
@@ -181,6 +183,9 @@ pub struct ListViewCore<S: DataSource> {
     /// are skipped to prevent text bleed-through under the ghost.
     /// None when drag is not active.
     pub ghost_occlude_range: Option<(f32, f32)>,
+
+    /// Custom cell painter. Default = text rendering.
+    pub cell_painter: Box<dyn CellPainter>,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -230,6 +235,7 @@ impl<S: DataSource> ListViewCore<S> {
             dragged_column_id: None,
             drag_visual_offsets: None,
             ghost_occlude_range: None,
+            cell_painter: Box::new(DefaultCellPainter),
         }
     }
 

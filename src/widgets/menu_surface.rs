@@ -137,12 +137,25 @@ impl MenuSurfaceOverlay {
         self.cached_popup_offset_x.set(anchor.0 - widget_rect.x);
         self.cached_popup_offset_y.set(anchor.1 - widget_rect.y);
 
-        // Compute popup width from widest item label
+        // Compute popup width from widest item label + icon + shortcut
         let mut max_label_width: f32 = 0.0;
         for item in items {
-            if let MenuItem::ActionRow { label, .. } = item {
+            if let MenuItem::ActionRow {
+                label,
+                icon,
+                shortcut,
+                ..
+            } = item
+            {
                 let (w, _) = cx.text_engine.measure(label, font_size);
-                max_label_width = max_label_width.max(w);
+                let icon_w = if icon.is_some() { font_size + 6.0 } else { 0.0 };
+                let shortcut_w = if let Some(s) = shortcut {
+                    let (sw, _) = cx.text_engine.measure(s, font_size);
+                    sw + 16.0 // gap between label and shortcut
+                } else {
+                    0.0
+                };
+                max_label_width = max_label_width.max(w + icon_w + shortcut_w);
             }
         }
         let popup_width = (max_label_width + padding_x * 2.0).max(min_width);
@@ -222,12 +235,22 @@ impl MenuSurfaceOverlay {
         let mut cursor_y = popup_rect.y;
         for (i, item) in items.iter().enumerate() {
             match item {
-                MenuItem::ActionRow { id: _, label } => {
-                    let run = cx.text_engine.shape(label, font_size);
-                    let text_x = popup_rect.x + padding_x;
-                    let text_y = cursor_y + (row_height - run.height) / 2.0;
+                MenuItem::ActionRow {
+                    id: _,
+                    label,
+                    icon,
+                    shortcut,
+                    disabled,
+                    submenu: _,
+                } => {
+                    let text_color = if *disabled {
+                        cx.theme.colors.typography.muted
+                    } else {
+                        list_colors.text
+                    };
 
-                    let bg_color = if highlighted_index == Some(i) {
+                    // Don't highlight disabled items
+                    let bg_color = if highlighted_index == Some(i) && !*disabled {
                         list_colors
                             .row_background
                             .lerp(list_colors.row_hover, hover_t)
@@ -235,13 +258,40 @@ impl MenuSurfaceOverlay {
                         list_colors.row_background
                     };
 
+                    let mut text_x = popup_rect.x + padding_x;
+
+                    // Leading icon
+                    if let Some(icon_id) = icon {
+                        let icon_size = font_size;
+                        let icon_y = cursor_y + (row_height - icon_size) / 2.0;
+                        let icon_color = if *disabled {
+                            cx.theme.colors.icons.muted
+                        } else {
+                            cx.theme.colors.icons.primary
+                        };
+                        if let Some(def) = cx.icon_registry.get(*icon_id) {
+                            cx.scene.push_icon(
+                                def,
+                                text_x,
+                                icon_y,
+                                icon_size,
+                                icon_color,
+                                POPUP_TEXT_LAYER,
+                            );
+                        }
+                        text_x += icon_size + 6.0; // icon + gap
+                    }
+
+                    let run = cx.text_engine.shape(label, font_size);
+                    let text_y = cursor_y + (row_height - run.height) / 2.0;
+
                     cx.scene.push_text_with_backgrounds(
                         &run,
                         text_x,
                         text_y,
-                        list_colors.text,
+                        text_color,
                         vec![TextBackgroundSpan {
-                            x_offset: -padding_x,
+                            x_offset: -(text_x - popup_rect.x),
                             y_offset: -(text_y - cursor_y),
                             width: popup_rect.width,
                             height: row_height,
@@ -250,6 +300,24 @@ impl MenuSurfaceOverlay {
                         POPUP_TEXT_LAYER,
                         None,
                     );
+
+                    // Trailing shortcut hint
+                    if let Some(hint) = shortcut {
+                        let hint_color = cx.theme.colors.typography.secondary;
+                        let (hw, _) = cx.text_engine.measure(hint, font_size);
+                        let hint_x = popup_rect.x + popup_width - padding_x - hw;
+                        let hint_run = cx.text_engine.shape(hint, font_size);
+                        cx.scene.push_text_with_backgrounds(
+                            &hint_run,
+                            hint_x,
+                            text_y,
+                            hint_color,
+                            vec![],
+                            POPUP_TEXT_LAYER,
+                            None,
+                        );
+                    }
+
                     cursor_y += row_height;
                 }
                 MenuItem::Separator => {
@@ -293,6 +361,9 @@ impl MenuSurfaceOverlay {
         }
 
         if let Some((idx, _id)) = Self::item_at_y(surface.items(), popup_y, row_height) {
+            if let Some(MenuItem::ActionRow { disabled: true, .. }) = surface.items().get(idx) {
+                return true; // disabled — ignore click
+            }
             surface.activate_index(idx);
         }
         true

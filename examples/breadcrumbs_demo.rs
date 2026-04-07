@@ -139,10 +139,18 @@ impl Screen for BreadcrumbsDemoScreen {
                 MenuItem::ActionRow {
                     id: 1,
                     label: "Home".to_string(),
+                    icon: None,
+                    shortcut: None,
+                    disabled: false,
+                    submenu: None,
                 },
                 MenuItem::ActionRow {
                     id: 2,
                     label: "Library".to_string(),
+                    icon: None,
+                    shortcut: None,
+                    disabled: false,
+                    submenu: None,
                 },
             ],
         );
