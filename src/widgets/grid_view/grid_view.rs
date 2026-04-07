@@ -4,7 +4,7 @@
 // INV-310-1: Virtualized — only visible card rows painted.
 // INV-310-6: Does NOT use TabularSubstrate.
 
-use crate::core::event::{Event, EventPhase, FocusEvent, KeyCode};
+use crate::core::event::{Event, EventPhase, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::ordered_selection::{
@@ -360,27 +360,21 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
         }
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // Handle focus events in any phase
-        if let Event::Focus(fe) = event {
-            match fe {
-                FocusEvent::WidgetFocusGained(_) => {
-                    let mut state = self.state.borrow_mut();
-                    state.focused = true;
-                    if state.selection.focus_key.is_none() && !state.row_ids.is_empty() {
-                        let first = state.row_ids[0];
-                        state.selection.focus_key = Some(first);
-                        state.selection.anchor_key = Some(first);
-                    }
-                }
-                FocusEvent::WidgetFocusLost(_) => {
-                    self.state.borrow_mut().focused = false;
-                }
-                _ => {}
-            }
-            return false;
+    fn on_focus(&mut self, _cx: &mut EventContext) {
+        let mut state = self.state.borrow_mut();
+        state.focused = true;
+        if state.selection.focus_key.is_none() && !state.row_ids.is_empty() {
+            let first = state.row_ids[0];
+            state.selection.focus_key = Some(first);
+            state.selection.anchor_key = Some(first);
         }
+    }
 
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.state.borrow_mut().focused = false;
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
         }
