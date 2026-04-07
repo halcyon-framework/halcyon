@@ -239,6 +239,57 @@ impl<S: DataSource> GridView<S> {
     }
 }
 
+/// Navigate focus to a new index, update selection, ensure-visible scroll.
+/// Free function to avoid borrow conflicts with RefCell<GridViewState>.
+fn navigate_to_index(
+    state: &mut GridViewState,
+    pending_scroll_to: &mut Option<f32>,
+    new_index: usize,
+    extend: bool,
+    cx: &mut EventContext,
+) {
+    let count = state.row_ids.len();
+    let cols = state.columns.max(1);
+    if new_index >= count {
+        return;
+    }
+
+    let row_id = state.row_ids[new_index];
+    let row_ids_snapshot = state.row_ids.clone();
+    let oracle = RowIdOracle {
+        row_ids: &row_ids_snapshot,
+    };
+
+    let action = if extend {
+        OrderedSelectionAction::ExtendTo { key: row_id }
+    } else {
+        OrderedSelectionAction::Select { key: row_id }
+    };
+
+    let result = reduce_ordered_selection(&mut state.selection, action, &oracle);
+
+    if result.selection_changed {
+        state.pending_events.push(GridViewEvent::SelectionChanged);
+    }
+
+    // Ensure-visible: only scroll if card is outside viewport
+    let cfg = &state.config;
+    let card_row = new_index / cols;
+    let row_stride = cfg.card_height + cfg.gap_y;
+    let card_top = card_row as f32 * row_stride;
+    let card_bottom = card_top + cfg.card_height;
+    let scroll_y = state.scroll_y;
+    let viewport_h = state.viewport_height;
+
+    if card_top < scroll_y {
+        *pending_scroll_to = Some(card_top);
+        cx.invalidate_layout();
+    } else if card_bottom > scroll_y + viewport_h {
+        *pending_scroll_to = Some(card_bottom - viewport_h);
+        cx.invalidate_layout();
+    }
+}
+
 impl<S: DataSource + 'static> WidgetDowncast for GridView<S> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -417,7 +468,7 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                     (self.last_body_h / row_stride).floor().max(1.0) as usize
                 };
 
-                // Early-return actions
+                // Early-return actions (control keys only — Event::Key path)
                 match ke.key_code {
                     KeyCode::Enter => {
                         if current < count {
@@ -443,48 +494,27 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                         }
                         return true;
                     }
-                    // Fix 10: Ctrl+A select all
-                    KeyCode::Character('a') if ke.modifiers.ctrl || ke.modifiers.meta => {
-                        if matches!(
-                            state.config.policy,
-                            GridViewPolicy::MultiSelect | GridViewPolicy::Reorderable
-                        ) {
-                            let row_ids_snapshot = state.row_ids.clone();
-                            let oracle = RowIdOracle {
-                                row_ids: &row_ids_snapshot,
-                            };
-                            reduce_ordered_selection(
-                                &mut state.selection,
-                                OrderedSelectionAction::SelectAll,
-                                &oracle,
-                            );
-                            state.pending_events.push(GridViewEvent::SelectionChanged);
-                        }
-                        return true;
-                    }
                     _ => {}
                 }
 
-                // Fix 9/11: Navigation with j/k vim keys and wrapping
+                // Arrow/Home/End/Page navigation (control keys — Event::Key path)
                 let new_index = match ke.key_code {
-                    KeyCode::Left | KeyCode::Character('h') => {
+                    KeyCode::Left => {
                         if current == 0 {
                             count.saturating_sub(1)
                         } else {
                             current - 1
                         }
                     }
-                    KeyCode::Right | KeyCode::Character('l') => {
+                    KeyCode::Right => {
                         if current >= count.saturating_sub(1) {
                             0
                         } else {
                             current + 1
                         }
                     }
-                    KeyCode::Up | KeyCode::Character('k') => current.saturating_sub(cols),
-                    KeyCode::Down | KeyCode::Character('j') => {
-                        (current + cols).min(count.saturating_sub(1))
-                    }
+                    KeyCode::Up => current.saturating_sub(cols),
+                    KeyCode::Down => (current + cols).min(count.saturating_sub(1)),
                     KeyCode::Home => 0,
                     KeyCode::End => count.saturating_sub(1),
                     KeyCode::PageUp => current.saturating_sub(cols * page_rows),
@@ -492,44 +522,93 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                     _ => return false,
                 };
 
-                if new_index < count {
-                    let row_id = state.row_ids[new_index];
-                    let row_ids_snapshot = state.row_ids.clone();
-                    let oracle = RowIdOracle {
-                        row_ids: &row_ids_snapshot,
-                    };
-
-                    let action = if ke.modifiers.shift {
-                        OrderedSelectionAction::ExtendTo { key: row_id }
-                    } else {
-                        OrderedSelectionAction::Select { key: row_id }
-                    };
-
-                    let result = reduce_ordered_selection(&mut state.selection, action, &oracle);
-
-                    if result.selection_changed {
-                        state.pending_events.push(GridViewEvent::SelectionChanged);
-                    }
-
-                    // Fix 8: ensure-visible instead of always-scroll
-                    let cfg = &state.config;
-                    let card_row = new_index / cols;
-                    let row_stride = cfg.card_height + cfg.gap_y;
-                    let card_top = card_row as f32 * row_stride;
-                    let card_bottom = card_top + cfg.card_height;
-                    let scroll_y = state.scroll_y;
-                    let viewport_h = state.viewport_height;
-                    drop(state);
-
-                    if card_top < scroll_y {
-                        self.pending_scroll_to = Some(card_top);
-                    } else if card_bottom > scroll_y + viewport_h {
-                        self.pending_scroll_to = Some(card_bottom - viewport_h);
-                    }
-                    // else: card already visible, don't scroll
-                }
+                navigate_to_index(
+                    &mut state,
+                    &mut self.pending_scroll_to,
+                    new_index,
+                    ke.modifiers.shift,
+                    _cx,
+                );
                 true
             }
+
+            // Character keys arrive via Event::Text, not Event::Key.
+            // Platform sends letter keys as TextInput, not KeyDown.
+            Event::Text(te) => {
+                let mut state = self.state.borrow_mut();
+                if matches!(state.config.policy, GridViewPolicy::DisplayOnly) {
+                    return false;
+                }
+                let cols = state.columns.max(1);
+                let count = state.row_ids.len();
+                if count == 0 {
+                    return false;
+                }
+
+                let shortcut_mod = te.modifiers.ctrl || te.modifiers.meta;
+
+                // Ctrl+A / Cmd+A: select all
+                if shortcut_mod && (te.text == "a" || te.text == "A") {
+                    if matches!(
+                        state.config.policy,
+                        GridViewPolicy::MultiSelect | GridViewPolicy::Reorderable
+                    ) {
+                        let row_ids_snapshot = state.row_ids.clone();
+                        let oracle = RowIdOracle {
+                            row_ids: &row_ids_snapshot,
+                        };
+                        reduce_ordered_selection(
+                            &mut state.selection,
+                            OrderedSelectionAction::SelectAll,
+                            &oracle,
+                        );
+                        state.pending_events.push(GridViewEvent::SelectionChanged);
+                    }
+                    return true;
+                }
+
+                // Don't handle character keys when modifiers are held
+                if shortcut_mod || te.modifiers.alt {
+                    return false;
+                }
+
+                let current = state
+                    .selection
+                    .focus_key
+                    .and_then(|k| state.row_ids.iter().position(|r| *r == k))
+                    .unwrap_or(0);
+
+                // hjkl vim navigation
+                let new_index = match te.text.as_str() {
+                    "h" => {
+                        if current == 0 {
+                            count.saturating_sub(1)
+                        } else {
+                            current - 1
+                        }
+                    }
+                    "l" => {
+                        if current >= count.saturating_sub(1) {
+                            0
+                        } else {
+                            current + 1
+                        }
+                    }
+                    "k" => current.saturating_sub(cols),
+                    "j" => (current + cols).min(count.saturating_sub(1)),
+                    _ => return false,
+                };
+
+                navigate_to_index(
+                    &mut state,
+                    &mut self.pending_scroll_to,
+                    new_index,
+                    te.modifiers.shift,
+                    _cx,
+                );
+                true
+            }
+
             _ => false,
         }
     }
