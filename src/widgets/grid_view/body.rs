@@ -41,6 +41,7 @@ struct PaintSnapshot {
     focus_key: Option<RowId>,
     focused: bool,
     hovered_index: Option<usize>,
+    viewport_height: f32,
     /// Indices of all dragged cards (empty if no drag).
     drag_source_indices: Vec<usize>,
     /// Primary dragged RowId (first in dragged_items).
@@ -225,6 +226,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 focus_key: state.selection.focus_key,
                 focused: state.focused,
                 hovered_index: state.hovered_index,
+                viewport_height: state.viewport_height,
                 drag_source_indices: drag_src_indices,
                 drag_primary_row_id: drag_primary,
                 drag_items: drag_items_vec,
@@ -237,7 +239,26 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
 
         let source = self.source.borrow();
 
-        for item_idx in 0..snap.item_count {
+        // Fix 7: Virtualization — only paint rows overlapping the viewport.
+        // rect.y is negative when scrolled (ScrollArea offsets the body).
+        // During drag, paint all rows (shift offsets may move cards across rows).
+        let is_dragging = !snap.drag_source_indices.is_empty();
+        let scroll_top = (-rect.y).max(0.0);
+        let scroll_bottom = scroll_top + snap.viewport_height;
+        let first_row = if is_dragging {
+            0
+        } else {
+            (scroll_top / snap.row_stride).floor() as usize
+        };
+        let last_row = if is_dragging {
+            (snap.item_count + snap.cols - 1) / snap.cols.max(1)
+        } else {
+            ((scroll_bottom / snap.row_stride).ceil() as usize).saturating_add(1)
+        };
+        let first_item = first_row * snap.cols;
+        let last_item = ((last_row) * snap.cols).min(snap.item_count);
+
+        for item_idx in first_item..last_item {
             let row = item_idx / snap.cols;
             let col = item_idx % snap.cols;
 
@@ -496,12 +517,10 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                                 let dx = pe.local_pos.0 - down_pos.0;
                                 let dy = pe.local_pos.1 - down_pos.1;
                                 if dx * dx + dy * dy > 25.0 {
-                                    // Past threshold — start drag
                                     let row_id = state_r.row_ids[armed_idx];
                                     let card_rect = self.card_rect_for_index(armed_idx, &state_r);
                                     let len = state_r.row_ids.len();
 
-                                    // Multi-item: collect dragged items (Phase 6)
                                     let dragged_items: Vec<RowId> =
                                         if state_r.selection.is_selected(row_id) {
                                             state_r
@@ -522,7 +541,6 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                                     drop(state_r);
 
                                     let mut state = self.state.borrow_mut();
-                                    // If dragged card wasn't selected, select it
                                     if dragged_items.len() == 1
                                         && !state.selection.is_selected(row_id)
                                     {
@@ -660,6 +678,8 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
 
                             true
                         } else {
+                            // Fix 5: Click on empty space clears hover
+                            self.state.borrow_mut().hovered_index = None;
                             false
                         }
                     }
@@ -668,6 +688,11 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
             }
             _ => false,
         }
+    }
+
+    // Fix 2: hit_testable
+    fn hit_testable(&self) -> bool {
+        true
     }
 
     fn id(&self) -> WidgetInternalId {

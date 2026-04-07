@@ -174,7 +174,7 @@ impl Screen for GridViewScreen {
         let gv_id = cx.mount_child(Box::new(grid_view));
 
         let scroll_area = ScrollArea::new_unwired()
-            .with_scrollbars(false)
+            .with_scrollbars(true)
             .with_vertical_inset(false);
         let sa_id = cx.tree.add_child(gv_id, Box::new(scroll_area), None, 0);
 

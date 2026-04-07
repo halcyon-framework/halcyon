@@ -136,6 +136,10 @@ pub(crate) struct GridViewState {
     pub hovered_index: Option<usize>,
     /// Available width (set during layout).
     pub available_width: f32,
+    /// Viewport height (set during layout).
+    pub viewport_height: f32,
+    /// Current scroll Y position (read from ScrollArea in layout).
+    pub scroll_y: f32,
     /// Shared painter delegate.
     pub painter: Rc<dyn CardPainter>,
     /// Selection state (RFC-HAL-310 §7).
@@ -187,6 +191,8 @@ impl<S: DataSource> GridView<S> {
                 columns: 1,
                 hovered_index: None,
                 available_width: 0.0,
+                viewport_height: 0.0,
+                scroll_y: 0.0,
                 painter,
                 selection: OrderedSelectionState::new(SelectionMode::Single),
                 pending_events: Vec::new(),
@@ -231,14 +237,6 @@ impl<S: DataSource> GridView<S> {
     pub fn take_events(&self) -> Vec<GridViewEvent> {
         std::mem::take(&mut self.state.borrow_mut().pending_events)
     }
-
-    /// Compute the number of visible card rows in the viewport.
-    fn page_rows(&self) -> usize {
-        let state = self.state.borrow();
-        let cfg = &state.config;
-        let row_stride = cfg.card_height + cfg.gap_y;
-        (self.last_body_h / row_stride).floor().max(1.0) as usize
-    }
 }
 
 impl<S: DataSource + 'static> WidgetDowncast for GridView<S> {
@@ -265,6 +263,7 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
         {
             let mut state = self.state.borrow_mut();
             state.available_width = w;
+            state.viewport_height = h;
 
             // Compute column count (INV-310-3)
             let cfg = &state.config;
@@ -284,6 +283,15 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
         if !children.is_empty() {
             _cx.layout_child(children[0], Constraints::new(w, w, h, h));
             _cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
+        }
+
+        // Read current scroll position from ScrollArea
+        if let Some(sa_id) = self.scroll_area_id {
+            if let Some(node) = _cx.tree.node(sa_id) {
+                if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
+                    self.state.borrow_mut().scroll_y = sa.visual_scroll_y();
+                }
+            }
         }
 
         // Apply pending scroll-into-view (same pattern as OrderBook)
@@ -415,6 +423,7 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                     (self.last_body_h / row_stride).floor().max(1.0) as usize
                 };
 
+                // Early-return actions
                 match ke.key_code {
                     KeyCode::Enter => {
                         if current < count {
@@ -440,14 +449,48 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                         }
                         return true;
                     }
+                    // Fix 10: Ctrl+A select all
+                    KeyCode::Character('a') if ke.modifiers.ctrl || ke.modifiers.meta => {
+                        if matches!(
+                            state.config.policy,
+                            GridViewPolicy::MultiSelect | GridViewPolicy::Reorderable
+                        ) {
+                            let row_ids_snapshot = state.row_ids.clone();
+                            let oracle = RowIdOracle {
+                                row_ids: &row_ids_snapshot,
+                            };
+                            reduce_ordered_selection(
+                                &mut state.selection,
+                                OrderedSelectionAction::SelectAll,
+                                &oracle,
+                            );
+                            state.pending_events.push(GridViewEvent::SelectionChanged);
+                        }
+                        return true;
+                    }
                     _ => {}
                 }
 
+                // Fix 9/11: Navigation with j/k vim keys and wrapping
                 let new_index = match ke.key_code {
-                    KeyCode::Left => current.saturating_sub(1),
-                    KeyCode::Right => (current + 1).min(count.saturating_sub(1)),
-                    KeyCode::Up => current.saturating_sub(cols),
-                    KeyCode::Down => (current + cols).min(count.saturating_sub(1)),
+                    KeyCode::Left => {
+                        if current == 0 {
+                            count.saturating_sub(1)
+                        } else {
+                            current - 1
+                        }
+                    }
+                    KeyCode::Right => {
+                        if current >= count.saturating_sub(1) {
+                            0
+                        } else {
+                            current + 1
+                        }
+                    }
+                    KeyCode::Up | KeyCode::Character('k') => current.saturating_sub(cols),
+                    KeyCode::Down | KeyCode::Character('j') => {
+                        (current + cols).min(count.saturating_sub(1))
+                    }
                     KeyCode::Home => 0,
                     KeyCode::End => count.saturating_sub(1),
                     KeyCode::PageUp => current.saturating_sub(cols * page_rows),
@@ -474,17 +517,43 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                         state.pending_events.push(GridViewEvent::SelectionChanged);
                     }
 
+                    // Fix 8: ensure-visible instead of always-scroll
                     let cfg = &state.config;
                     let card_row = new_index / cols;
                     let row_stride = cfg.card_height + cfg.gap_y;
                     let card_top = card_row as f32 * row_stride;
+                    let card_bottom = card_top + cfg.card_height;
+                    let scroll_y = state.scroll_y;
+                    let viewport_h = state.viewport_height;
                     drop(state);
-                    self.pending_scroll_to = Some(card_top);
+
+                    if card_top < scroll_y {
+                        self.pending_scroll_to = Some(card_top);
+                    } else if card_bottom > scroll_y + viewport_h {
+                        self.pending_scroll_to = Some(card_bottom - viewport_h);
+                    }
+                    // else: card already visible, don't scroll
                 }
                 true
             }
             _ => false,
         }
+    }
+
+    // Fix 1: hit_testable
+    fn hit_testable(&self) -> bool {
+        true
+    }
+
+    // Fix 3: needs_animation
+    fn needs_animation(&self) -> bool {
+        let state = self.state.borrow();
+        state.drag.is_some() || state.shift_offsets.iter().any(|s| s.abs() > 0.01)
+    }
+
+    // Fix 4: wants_scroll
+    fn wants_scroll(&self) -> bool {
+        true
     }
 
     fn focusable(&self) -> bool {
