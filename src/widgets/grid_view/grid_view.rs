@@ -83,6 +83,10 @@ pub enum GridViewEvent {
         item: RowId,
         insert_before: Option<RowId>,
     },
+    ItemsReordered {
+        items: Vec<RowId>,
+        insert_before: Option<RowId>,
+    },
 }
 
 // ─── OrderedIndex oracle for row_ids ────────────────────────────────────────
@@ -105,13 +109,13 @@ impl<'a> OrderedIndex<RowId> for RowIdOracle<'a> {
     }
 }
 
-// ─── Drag State (Phase 5) ───────────────────────────────────────────────────
+// ─── Drag State (Phase 5/6) ─────────────────────────────────────────────────
 
 pub(crate) struct DragState {
-    /// The item being dragged.
-    pub source_row_id: RowId,
-    /// Source position index in row_ids.
-    pub source_index: usize,
+    /// ALL items being dragged (1 for single, N for multi).
+    pub dragged_items: Vec<RowId>,
+    /// Source indices (sorted ascending).
+    pub source_indices: Vec<usize>,
     /// Current pointer position (relative to body).
     pub pointer: (f32, f32),
     /// Computed insertion index.
@@ -142,11 +146,11 @@ pub(crate) struct GridViewState {
     pub focused: bool,
     /// Last click for double-click detection (Phase 4).
     pub last_click: Option<(usize, std::time::Instant)>,
-    /// Active drag state (Phase 5).
+    /// Active drag state (Phase 5/6).
     pub drag: Option<DragState>,
     /// Armed drag: index + down position (not yet past threshold).
     pub drag_arm: Option<(usize, (f32, f32))>,
-    /// Per-card animated shift offset (0.0 = no shift, 1.0 = shifted by one slot).
+    /// Per-card animated shift offset.
     pub shift_offsets: Vec<f32>,
 }
 
@@ -209,7 +213,6 @@ impl<S: DataSource> GridView<S> {
     }
 
     /// Share selection state with another widget (e.g., ListView).
-    /// Enables List/Grid mode switching with preserved selection.
     pub fn with_selection(self, selection: &OrderedSelectionState<RowId>) -> Self {
         self.state.borrow_mut().selection = selection.clone();
         self
@@ -311,20 +314,21 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
             state.row_ids = source.row_ids().to_vec();
         }
 
-        // Animate shift offsets during drag (Phase 5)
+        // Animate shift offsets during drag (Phase 5/6)
         let mut state = self.state.borrow_mut();
         if let Some(ref drag) = state.drag {
             let insert = drag.insert_index;
-            let source_idx = drag.source_index;
+            let group_size = drag.dragged_items.len();
+            let source_indices = drag.source_indices.clone();
             let py = drag.pointer.1;
-            // Drop the drag ref before mutating shift_offsets
+
             let alpha = 1.0 - (-12.0 * dt).exp();
             let len = state.shift_offsets.len();
             for i in 0..len {
-                let target = if i != source_idx && i >= insert && i < source_idx {
-                    1.0
-                } else if i != source_idx && i > source_idx && i <= insert.saturating_sub(1) {
-                    -1.0
+                let target = if source_indices.contains(&i) {
+                    0.0
+                } else if i >= insert {
+                    group_size as f32
                 } else {
                     0.0
                 };
@@ -355,7 +359,6 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                 FocusEvent::WidgetFocusGained(_) => {
                     let mut state = self.state.borrow_mut();
                     state.focused = true;
-                    // If no focus key yet, focus the first item
                     if state.selection.focus_key.is_none() && !state.row_ids.is_empty() {
                         let first = state.row_ids[0];
                         state.selection.focus_key = Some(first);
@@ -376,7 +379,7 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
 
         match event {
             Event::Key(ke) if ke.is_down => {
-                // Escape cancels drag (Phase 5)
+                // Escape cancels drag
                 if ke.key_code == KeyCode::Escape {
                     let mut state = self.state.borrow_mut();
                     if state.drag.is_some() {
@@ -471,7 +474,6 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                         state.pending_events.push(GridViewEvent::SelectionChanged);
                     }
 
-                    // Compute scroll target for the focused card
                     let cfg = &state.config;
                     let card_row = new_index / cols;
                     let row_stride = cfg.card_height + cfg.gap_y;

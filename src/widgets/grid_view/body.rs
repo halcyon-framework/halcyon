@@ -1,12 +1,7 @@
 // RFC-HAL-310: GridViewBody — Card painter for the grid.
 //
-// Lives inside a ScrollArea. Paints all card rows.
-// ScrollArea handles clipping and scroll offset.
-// Phase 1: paints ALL cards; ScrollArea clips. Optimize in later phase if needed.
-// Phase 2: Selection via OrderedSelectionState + pointer event handling.
-// Phase 3: Focus ring rendering.
-// Phase 4: Hover, double-click.
-// Phase 5: Drag-to-reorder.
+// Phases 1-6: Static grid, selection, keyboard nav, hover, drag-to-reorder,
+// multi-item drag.
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -46,8 +41,12 @@ struct PaintSnapshot {
     focus_key: Option<RowId>,
     focused: bool,
     hovered_index: Option<usize>,
-    drag_source_index: Option<usize>,
-    drag_source_row_id: Option<RowId>,
+    /// Indices of all dragged cards (empty if no drag).
+    drag_source_indices: Vec<usize>,
+    /// Primary dragged RowId (first in dragged_items).
+    drag_primary_row_id: Option<RowId>,
+    /// All dragged RowIds.
+    drag_items: Vec<RowId>,
     drag_pointer: Option<(f32, f32)>,
     drag_grab_offset: Option<(f32, f32)>,
     shift_offsets: Vec<f32>,
@@ -89,7 +88,6 @@ impl<S: DataSource> GridViewBody<S> {
             return None;
         }
 
-        // Check pointer is inside card, not in gap
         let card_x = left_pad + col as f32 * col_stride;
         let card_y = row as f32 * row_stride;
         if px < card_x || px > card_x + cfg.card_width {
@@ -183,8 +181,6 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Extract everything from state into a snapshot, then drop the borrow
-        // so painter.paint_card can be called without RefCell conflicts.
         let snap = {
             let state = self.state.borrow();
             let cfg = &state.config;
@@ -200,15 +196,17 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 GridAlignment::Left => 0.0,
             };
 
-            let (drag_src_idx, drag_src_rid, drag_ptr, drag_grab) = match &state.drag {
-                Some(d) => (
-                    Some(d.source_index),
-                    Some(d.source_row_id),
-                    Some(d.pointer),
-                    Some(d.grab_offset),
-                ),
-                None => (None, None, None, None),
-            };
+            let (drag_src_indices, drag_primary, drag_items_vec, drag_ptr, drag_grab) =
+                match &state.drag {
+                    Some(d) => (
+                        d.source_indices.clone(),
+                        d.dragged_items.first().copied(),
+                        d.dragged_items.clone(),
+                        Some(d.pointer),
+                        Some(d.grab_offset),
+                    ),
+                    None => (Vec::new(), None, Vec::new(), None, None),
+                };
 
             PaintSnapshot {
                 cols,
@@ -227,8 +225,9 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 focus_key: state.selection.focus_key,
                 focused: state.focused,
                 hovered_index: state.hovered_index,
-                drag_source_index: drag_src_idx,
-                drag_source_row_id: drag_src_rid,
+                drag_source_indices: drag_src_indices,
+                drag_primary_row_id: drag_primary,
+                drag_items: drag_items_vec,
                 drag_pointer: drag_ptr,
                 drag_grab_offset: drag_grab,
                 shift_offsets: state.shift_offsets.clone(),
@@ -245,8 +244,8 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
             let base_x = rect.x + snap.left_pad + col as f32 * snap.col_stride;
             let base_y = rect.y + row as f32 * snap.row_stride;
 
-            // If this is the dragged card's original slot, paint placeholder
-            if snap.drag_source_index == Some(item_idx) {
+            // If this is any dragged card's original slot, paint placeholder
+            if snap.drag_source_indices.contains(&item_idx) {
                 let card_rect = RectF::new(base_x, base_y, snap.card_width, snap.card_height);
                 cx.scene.push_rounded_rect(
                     card_rect,
@@ -261,7 +260,6 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
             // Apply shift offset for drag animation
             let shift = snap.shift_offsets.get(item_idx).copied().unwrap_or(0.0);
             let (card_x, card_y) = if shift.abs() > 0.01 {
-                // Compute shifted position in linearized index space
                 let shifted_linear = item_idx as f32 + shift;
                 let shifted_col = shifted_linear % snap.cols as f32;
                 let shifted_row = shifted_linear / snap.cols as f32;
@@ -296,7 +294,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 );
             }
 
-            // Hover highlight (Phase 4)
+            // Hover highlight
             let is_hovered = snap.hovered_index == Some(item_idx);
             if is_hovered {
                 cx.scene.push_rounded_rect(
@@ -308,7 +306,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 );
             }
 
-            // Selection highlight (Phase 2)
+            // Selection highlight
             let row_id = snap.row_ids[item_idx];
             let is_selected = snap.selected_keys.contains(&row_id);
             if is_selected {
@@ -329,7 +327,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 );
             }
 
-            // Focus ring (Phase 3)
+            // Focus ring
             if snap.focused && snap.focus_key == Some(row_id) {
                 cx.scene.push_border_rounded_rect(
                     card_rect,
@@ -341,7 +339,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 );
             }
 
-            // Delegate to CardPainter for interior
+            // CardPainter
             let pad = snap.card_border_width + 4.0;
             let interior = RectF::new(
                 card_x + pad,
@@ -353,14 +351,37 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 .paint_card(cx, interior, row_id, is_selected, is_hovered, &*source);
         }
 
-        // Paint ghost card during drag (Phase 5)
-        if let (Some(ptr), Some(grab), Some(drag_rid)) = (
+        // Paint ghost card(s) during drag (Phase 5/6)
+        if let (Some(ptr), Some(grab), Some(primary_rid)) = (
             snap.drag_pointer,
             snap.drag_grab_offset,
-            snap.drag_source_row_id,
+            snap.drag_primary_row_id,
         ) {
             let ghost_x = rect.x + ptr.0 - grab.0;
             let ghost_y = rect.y + ptr.1 - grab.1;
+            let drag_count = snap.drag_items.len();
+
+            // Multi-item: paint stacked shadow cards behind the main ghost
+            if drag_count > 1 {
+                let stack_offset = 4.0;
+                for i in (1..drag_count.min(3)).rev() {
+                    let offset = i as f32 * stack_offset;
+                    let stack_rect = RectF::new(
+                        ghost_x + offset,
+                        ghost_y + offset,
+                        snap.card_width,
+                        snap.card_height,
+                    );
+                    cx.scene.push_rounded_rect(
+                        stack_rect,
+                        cx.theme.colors.surfaces.level1.with_alpha(0.6),
+                        RoundedCorners::uniform(snap.card_radius),
+                        LAYER_CONTENT + 9,
+                        None,
+                    );
+                }
+            }
+
             let ghost_rect = RectF::new(ghost_x, ghost_y, snap.card_width, snap.card_height);
 
             // Drop shadow
@@ -395,7 +416,33 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 snap.card_height - pad * 2.0,
             );
             snap.painter
-                .paint_card(cx, ghost_interior, drag_rid, true, false, &*source);
+                .paint_card(cx, ghost_interior, primary_rid, true, false, &*source);
+
+            // Count badge for multi-item drag
+            if drag_count > 1 {
+                let badge_text = format!("{}", drag_count);
+                let (bw, _) = cx.text_engine.measure(&badge_text, 11.0);
+                let badge_w = bw + 10.0;
+                let badge_h = 18.0;
+                let badge_x = ghost_x + snap.card_width - badge_w - 4.0;
+                let badge_y = ghost_y - badge_h / 2.0;
+
+                cx.scene.push_rounded_rect(
+                    RectF::new(badge_x, badge_y, badge_w, badge_h),
+                    cx.theme.colors.accents.primary,
+                    RoundedCorners::uniform(badge_h / 2.0),
+                    LAYER_CONTENT + 12,
+                    None,
+                );
+                let run = cx.text_engine.shape(&badge_text, 11.0);
+                cx.text_engine.draw(
+                    &run,
+                    badge_x + 5.0,
+                    badge_y + 2.0,
+                    cx.theme.colors.typography.inverse,
+                    cx.scene,
+                );
+            }
         }
     }
 
@@ -408,7 +455,6 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
             Event::Pointer(pe) => {
                 let state = self.state.borrow();
                 if matches!(state.config.policy, GridViewPolicy::DisplayOnly) {
-                    // Still track hover in DisplayOnly mode
                     drop(state);
                     if let PointerEventKind::Move = pe.kind {
                         let state = self.state.borrow();
@@ -454,12 +500,45 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                                     let row_id = state_r.row_ids[armed_idx];
                                     let card_rect = self.card_rect_for_index(armed_idx, &state_r);
                                     let len = state_r.row_ids.len();
+
+                                    // Multi-item: collect dragged items (Phase 6)
+                                    let dragged_items: Vec<RowId> =
+                                        if state_r.selection.is_selected(row_id) {
+                                            state_r
+                                                .row_ids
+                                                .iter()
+                                                .filter(|r| state_r.selection.is_selected(**r))
+                                                .copied()
+                                                .collect()
+                                        } else {
+                                            vec![row_id]
+                                        };
+                                    let source_indices: Vec<usize> = dragged_items
+                                        .iter()
+                                        .filter_map(|rid| {
+                                            state_r.row_ids.iter().position(|r| r == rid)
+                                        })
+                                        .collect();
                                     drop(state_r);
 
                                     let mut state = self.state.borrow_mut();
+                                    // If dragged card wasn't selected, select it
+                                    if dragged_items.len() == 1
+                                        && !state.selection.is_selected(row_id)
+                                    {
+                                        let row_ids_snapshot = state.row_ids.clone();
+                                        let oracle = RowIdOracle {
+                                            row_ids: &row_ids_snapshot,
+                                        };
+                                        reduce_ordered_selection(
+                                            &mut state.selection,
+                                            OrderedSelectionAction::Select { key: row_id },
+                                            &oracle,
+                                        );
+                                    }
                                     state.drag = Some(DragState {
-                                        source_row_id: row_id,
-                                        source_index: armed_idx,
+                                        dragged_items,
+                                        source_indices,
                                         pointer: pe.local_pos,
                                         insert_index: armed_idx,
                                         grab_offset: (
@@ -490,16 +569,25 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                         if is_dragging {
                             let mut state = self.state.borrow_mut();
                             if let Some(drag) = state.drag.take() {
-                                if drag.insert_index != drag.source_index {
+                                let first_source =
+                                    drag.source_indices.first().copied().unwrap_or(0);
+                                if drag.insert_index != first_source {
                                     let insert_before = if drag.insert_index < state.row_ids.len() {
                                         Some(state.row_ids[drag.insert_index])
                                     } else {
                                         None
                                     };
-                                    state.pending_events.push(GridViewEvent::ItemReordered {
-                                        item: drag.source_row_id,
-                                        insert_before,
-                                    });
+                                    if drag.dragged_items.len() == 1 {
+                                        state.pending_events.push(GridViewEvent::ItemReordered {
+                                            item: drag.dragged_items[0],
+                                            insert_before,
+                                        });
+                                    } else {
+                                        state.pending_events.push(GridViewEvent::ItemsReordered {
+                                            items: drag.dragged_items,
+                                            insert_before,
+                                        });
+                                    }
                                 }
                                 state.shift_offsets.clear();
                                 state.drag_arm = None;
@@ -522,12 +610,12 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                             let mut state = self.state.borrow_mut();
                             let row_id = state.row_ids[idx];
 
-                            // Arm drag if Reorderable (Phase 5)
+                            // Arm drag if Reorderable
                             if is_reorderable {
                                 state.drag_arm = Some((idx, pe.local_pos));
                             }
 
-                            // Double-click detection (Phase 4)
+                            // Double-click detection
                             let now = std::time::Instant::now();
                             let is_double = state
                                 .last_click
