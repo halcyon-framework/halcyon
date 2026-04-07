@@ -193,7 +193,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
             let total_cards_w =
                 cols as f32 * cfg.card_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
             let left_pad = match cfg.alignment {
-                GridAlignment::Center => ((rect.width - total_cards_w) / 2.0).max(0.0),
+                GridAlignment::Center => ((rect.width - total_cards_w) / 2.0).max(0.0).round(),
                 GridAlignment::Left => 0.0,
             };
 
@@ -262,8 +262,8 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
             let row = item_idx / snap.cols;
             let col = item_idx % snap.cols;
 
-            let base_x = rect.x + snap.left_pad + col as f32 * snap.col_stride;
-            let base_y = rect.y + row as f32 * snap.row_stride;
+            let base_x = (rect.x + snap.left_pad + col as f32 * snap.col_stride).round();
+            let base_y = (rect.y + row as f32 * snap.row_stride).round();
 
             // If this is any dragged card's original slot, paint placeholder
             if snap.drag_source_indices.contains(&item_idx) {
@@ -285,8 +285,8 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 let shifted_col = shifted_linear % snap.cols as f32;
                 let shifted_row = shifted_linear / snap.cols as f32;
                 (
-                    rect.x + snap.left_pad + shifted_col * snap.col_stride,
-                    rect.y + shifted_row.floor() * snap.row_stride,
+                    (rect.x + snap.left_pad + shifted_col * snap.col_stride).round(),
+                    (rect.y + shifted_row.floor() * snap.row_stride).round(),
                 )
             } else {
                 (base_x, base_y)
@@ -378,8 +378,8 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
             snap.drag_grab_offset,
             snap.drag_primary_row_id,
         ) {
-            let ghost_x = rect.x + ptr.0 - grab.0;
-            let ghost_y = rect.y + ptr.1 - grab.1;
+            let ghost_x = (rect.x + ptr.0 - grab.0).round();
+            let ghost_y = (rect.y + ptr.1 - grab.1).round();
             let drag_count = snap.drag_items.len();
 
             // Multi-item: paint stacked shadow cards behind the main ghost
