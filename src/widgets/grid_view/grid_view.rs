@@ -140,6 +140,8 @@ pub(crate) struct GridViewState {
     pub viewport_height: f32,
     /// Current scroll Y position (read from ScrollArea in layout).
     pub scroll_y: f32,
+    /// Requested scroll Y for auto-reveal (consumed by framework post-layout hook).
+    pub requested_scroll_y: Option<f32>,
     /// Shared painter delegate.
     pub painter: Rc<dyn CardPainter>,
     /// Selection state (RFC-HAL-310 §7).
@@ -175,8 +177,6 @@ pub struct GridView<S: DataSource> {
     state: Rc<RefCell<GridViewState>>,
     source: Rc<RefCell<S>>,
     scroll_area_id: Option<NodeId>,
-    /// Pending scroll-into-view target Y.
-    pending_scroll_to: Option<f32>,
     /// Last layout viewport height (for page size computation).
     last_body_h: f32,
 }
@@ -193,6 +193,7 @@ impl<S: DataSource> GridView<S> {
                 available_width: 0.0,
                 viewport_height: 0.0,
                 scroll_y: 0.0,
+                requested_scroll_y: None,
                 painter,
                 selection: OrderedSelectionState::new(SelectionMode::Single),
                 pending_events: Vec::new(),
@@ -204,7 +205,6 @@ impl<S: DataSource> GridView<S> {
             })),
             source: Rc::new(RefCell::new(source)),
             scroll_area_id: None,
-            pending_scroll_to: None,
             last_body_h: 0.0,
         }
     }
@@ -239,15 +239,9 @@ impl<S: DataSource> GridView<S> {
     }
 }
 
-/// Navigate focus to a new index, update selection, ensure-visible scroll.
+/// Navigate focus to a new index, update selection, request scroll reveal.
 /// Free function to avoid borrow conflicts with RefCell<GridViewState>.
-fn navigate_to_index(
-    state: &mut GridViewState,
-    pending_scroll_to: &mut Option<f32>,
-    new_index: usize,
-    extend: bool,
-    cx: &mut EventContext,
-) {
+fn navigate_to_index(state: &mut GridViewState, new_index: usize, extend: bool) {
     let count = state.row_ids.len();
     let cols = state.columns.max(1);
     if new_index >= count {
@@ -272,7 +266,9 @@ fn navigate_to_index(
         state.pending_events.push(GridViewEvent::SelectionChanged);
     }
 
-    // Ensure-visible: only scroll if card is outside viewport
+    // Request scroll reveal via framework post-layout hook.
+    // GridViewBody implements take_requested_scroll_y() which the framework
+    // picks up in post_layout_resolve_scroll_anchors and applies to ScrollArea.
     let cfg = &state.config;
     let card_row = new_index / cols;
     let row_stride = cfg.card_height + cfg.gap_y;
@@ -282,11 +278,9 @@ fn navigate_to_index(
     let viewport_h = state.viewport_height;
 
     if card_top < scroll_y {
-        *pending_scroll_to = Some(card_top);
-        cx.invalidate_layout();
+        state.requested_scroll_y = Some(card_top);
     } else if card_bottom > scroll_y + viewport_h {
-        *pending_scroll_to = Some(card_bottom - viewport_h);
-        cx.invalidate_layout();
+        state.requested_scroll_y = Some(card_bottom - viewport_h);
     }
 }
 
@@ -336,22 +330,11 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
             _cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
         }
 
-        // Read current scroll position from ScrollArea
+        // Read current scroll position from ScrollArea (for ensure-visible calculation)
         if let Some(sa_id) = self.scroll_area_id {
             if let Some(node) = _cx.tree.node(sa_id) {
                 if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
-                    self.state.borrow_mut().scroll_y = sa.visual_scroll_y();
-                }
-            }
-        }
-
-        // Apply pending scroll-into-view (same pattern as OrderBook)
-        if let Some(target_y) = self.pending_scroll_to.take() {
-            if let Some(sa_id) = self.scroll_area_id {
-                if let Some(node) = _cx.tree.node_mut(sa_id) {
-                    if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                        sa.scroll_to_y(target_y);
-                    }
+                    self.state.borrow_mut().scroll_y = sa.target_scroll_y();
                 }
             }
         }
@@ -394,19 +377,19 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                 state.shift_offsets[i] += (target - state.shift_offsets[i]) * alpha;
             }
 
-            // Auto-scroll near edges
+            // Auto-scroll near edges during drag
             let margin = 40.0;
             let speed = 200.0;
             let viewport_h = self.last_body_h;
-            drop(state);
+            let scroll_y = state.scroll_y;
             if py < margin && py > 0.0 {
                 let intensity = 1.0 - py / margin;
                 let delta = -speed * intensity * dt;
-                self.pending_scroll_to = Some(self.pending_scroll_to.unwrap_or(0.0) + delta);
+                state.requested_scroll_y = Some((scroll_y + delta).max(0.0));
             } else if py > viewport_h - margin && viewport_h > 0.0 {
                 let intensity = 1.0 - (viewport_h - py) / margin;
                 let delta = speed * intensity * dt;
-                self.pending_scroll_to = Some(self.pending_scroll_to.unwrap_or(0.0) + delta);
+                state.requested_scroll_y = Some(scroll_y + delta);
             }
         }
     }
@@ -522,13 +505,7 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                     _ => return false,
                 };
 
-                navigate_to_index(
-                    &mut state,
-                    &mut self.pending_scroll_to,
-                    new_index,
-                    ke.modifiers.shift,
-                    _cx,
-                );
+                navigate_to_index(&mut state, new_index, ke.modifiers.shift);
                 true
             }
 
@@ -599,13 +576,7 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                     _ => return false,
                 };
 
-                navigate_to_index(
-                    &mut state,
-                    &mut self.pending_scroll_to,
-                    new_index,
-                    te.modifiers.shift,
-                    _cx,
-                );
+                navigate_to_index(&mut state, new_index, te.modifiers.shift);
                 true
             }
 

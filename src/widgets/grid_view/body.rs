@@ -690,9 +690,12 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
         }
     }
 
-    // Fix 2: hit_testable
     fn hit_testable(&self) -> bool {
         true
+    }
+
+    fn take_requested_scroll_y(&mut self) -> Option<f32> {
+        self.state.borrow_mut().requested_scroll_y.take()
     }
 
     fn id(&self) -> WidgetInternalId {
