@@ -51,7 +51,7 @@ pub enum GridViewPolicy {
     DisplayOnly,
     SingleSelect,
     MultiSelect,
-    Reorderable, // Phase 5
+    Reorderable,
 }
 
 impl Default for GridViewConfig {
@@ -79,6 +79,10 @@ pub enum GridViewEvent {
     ItemDoubleClicked(RowId),
     ItemActivated(RowId),
     SelectionChanged,
+    ItemReordered {
+        item: RowId,
+        insert_before: Option<RowId>,
+    },
 }
 
 // ─── OrderedIndex oracle for row_ids ────────────────────────────────────────
@@ -99,6 +103,21 @@ impl<'a> OrderedIndex<RowId> for RowIdOracle<'a> {
     fn index_of(&self, key: RowId) -> Option<usize> {
         self.row_ids.iter().position(|r| *r == key)
     }
+}
+
+// ─── Drag State (Phase 5) ───────────────────────────────────────────────────
+
+pub(crate) struct DragState {
+    /// The item being dragged.
+    pub source_row_id: RowId,
+    /// Source position index in row_ids.
+    pub source_index: usize,
+    /// Current pointer position (relative to body).
+    pub pointer: (f32, f32),
+    /// Computed insertion index.
+    pub insert_index: usize,
+    /// Pointer offset from card top-left at drag start.
+    pub grab_offset: (f32, f32),
 }
 
 // ─── State ──────────────────────────────────────────────────────────────────
@@ -123,6 +142,12 @@ pub(crate) struct GridViewState {
     pub focused: bool,
     /// Last click for double-click detection (Phase 4).
     pub last_click: Option<(usize, std::time::Instant)>,
+    /// Active drag state (Phase 5).
+    pub drag: Option<DragState>,
+    /// Armed drag: index + down position (not yet past threshold).
+    pub drag_arm: Option<(usize, (f32, f32))>,
+    /// Per-card animated shift offset (0.0 = no shift, 1.0 = shifted by one slot).
+    pub shift_offsets: Vec<f32>,
 }
 
 impl GridViewState {
@@ -163,6 +188,9 @@ impl<S: DataSource> GridView<S> {
                 pending_events: Vec::new(),
                 focused: false,
                 last_click: None,
+                drag: None,
+                drag_arm: None,
+                shift_offsets: Vec::new(),
             })),
             source: Rc::new(RefCell::new(source)),
             scroll_area_id: None,
@@ -242,9 +270,11 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                 .max(1.0) as usize;
             state.columns = cols;
 
-            // Refresh row IDs from data source
-            let source = self.source.borrow();
-            state.row_ids = source.row_ids().to_vec();
+            // Refresh row IDs from data source (skip during drag to avoid flicker)
+            if state.drag.is_none() {
+                let source = self.source.borrow();
+                state.row_ids = source.row_ids().to_vec();
+            }
         }
 
         // ScrollArea gets full area
@@ -272,13 +302,49 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
             .push_rect(rect, cx.theme.colors.surfaces.content, LAYER_CONTENT, None);
     }
 
-    fn update(&mut self, _dt: f32) {
+    fn update(&mut self, dt: f32) {
         // Drain invalidation events from DataSource
         let events = self.source.borrow_mut().drain_invalidation_events();
         if !events.is_empty() {
             let source = self.source.borrow();
             let mut state = self.state.borrow_mut();
             state.row_ids = source.row_ids().to_vec();
+        }
+
+        // Animate shift offsets during drag (Phase 5)
+        let mut state = self.state.borrow_mut();
+        if let Some(ref drag) = state.drag {
+            let insert = drag.insert_index;
+            let source_idx = drag.source_index;
+            let py = drag.pointer.1;
+            // Drop the drag ref before mutating shift_offsets
+            let alpha = 1.0 - (-12.0 * dt).exp();
+            let len = state.shift_offsets.len();
+            for i in 0..len {
+                let target = if i != source_idx && i >= insert && i < source_idx {
+                    1.0
+                } else if i != source_idx && i > source_idx && i <= insert.saturating_sub(1) {
+                    -1.0
+                } else {
+                    0.0
+                };
+                state.shift_offsets[i] += (target - state.shift_offsets[i]) * alpha;
+            }
+
+            // Auto-scroll near edges
+            let margin = 40.0;
+            let speed = 200.0;
+            let viewport_h = self.last_body_h;
+            drop(state);
+            if py < margin && py > 0.0 {
+                let intensity = 1.0 - py / margin;
+                let delta = -speed * intensity * dt;
+                self.pending_scroll_to = Some(self.pending_scroll_to.unwrap_or(0.0) + delta);
+            } else if py > viewport_h - margin && viewport_h > 0.0 {
+                let intensity = 1.0 - (viewport_h - py) / margin;
+                let delta = speed * intensity * dt;
+                self.pending_scroll_to = Some(self.pending_scroll_to.unwrap_or(0.0) + delta);
+            }
         }
     }
 
@@ -310,6 +376,20 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
 
         match event {
             Event::Key(ke) if ke.is_down => {
+                // Escape cancels drag (Phase 5)
+                if ke.key_code == KeyCode::Escape {
+                    let mut state = self.state.borrow_mut();
+                    if state.drag.is_some() {
+                        state.drag = None;
+                        state.drag_arm = None;
+                        state.shift_offsets.clear();
+                        drop(state);
+                        _cx.release_pointer();
+                        return true;
+                    }
+                    return false;
+                }
+
                 let mut state = self.state.borrow_mut();
                 if matches!(state.config.policy, GridViewPolicy::DisplayOnly) {
                     return false;
