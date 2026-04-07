@@ -4,6 +4,8 @@
 // ScrollArea handles clipping and scroll offset.
 // Phase 1: paints ALL cards; ScrollArea clips. Optimize in later phase if needed.
 // Phase 2: Selection via OrderedSelectionState + pointer event handling.
+// Phase 3: Focus ring rendering.
+// Phase 4: Hover, double-click.
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -40,6 +42,7 @@ struct PaintSnapshot {
     selected_keys: HashSet<RowId>,
     focus_key: Option<RowId>,
     focused: bool,
+    hovered_index: Option<usize>,
     painter: Rc<dyn super::card_painter::CardPainter>,
 }
 
@@ -161,6 +164,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 selected_keys: state.selection.selected_keys.clone(),
                 focus_key: state.selection.focus_key,
                 focused: state.focused,
+                hovered_index: state.hovered_index,
                 painter: state.painter.clone(),
             }
         };
@@ -191,6 +195,18 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                     card_rect,
                     bc,
                     snap.card_border_width,
+                    RoundedCorners::uniform(snap.card_radius),
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+            }
+
+            // Hover highlight (Phase 4)
+            let is_hovered = snap.hovered_index == Some(item_idx);
+            if is_hovered {
+                cx.scene.push_rounded_rect(
+                    card_rect,
+                    cx.theme.colors.list.row_hover.with_alpha(0.5),
                     RoundedCorners::uniform(snap.card_radius),
                     LAYER_CONTENT + 1,
                     None,
@@ -239,7 +255,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 snap.card_height - pad * 2.0,
             );
             snap.painter
-                .paint_card(cx, interior, row_id, is_selected, false, &*source);
+                .paint_card(cx, interior, row_id, is_selected, is_hovered, &*source);
         }
     }
 
@@ -252,12 +268,29 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
             Event::Pointer(pe) => {
                 let state = self.state.borrow();
                 if matches!(state.config.policy, GridViewPolicy::DisplayOnly) {
+                    // Still track hover in DisplayOnly mode
+                    drop(state);
+                    if let PointerEventKind::Move = pe.kind {
+                        let state = self.state.borrow();
+                        let new_hover = self.hit_test_card(pe.local_pos.0, pe.local_pos.1, &state);
+                        drop(state);
+                        let mut state = self.state.borrow_mut();
+                        state.hovered_index = new_hover;
+                    }
                     return false;
                 }
                 let hit_index = self.hit_test_card(pe.local_pos.0, pe.local_pos.1, &state);
                 drop(state);
 
                 match pe.kind {
+                    PointerEventKind::Move => {
+                        let state = self.state.borrow();
+                        let new_hover = self.hit_test_card(pe.local_pos.0, pe.local_pos.1, &state);
+                        drop(state);
+                        let mut state = self.state.borrow_mut();
+                        state.hovered_index = new_hover;
+                        false // don't consume move events
+                    }
                     PointerEventKind::Down => {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
@@ -265,8 +298,27 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                         if let Some(idx) = hit_index {
                             let mut state = self.state.borrow_mut();
                             let row_id = state.row_ids[idx];
-                            // Clone row_ids for the oracle to avoid borrow conflict
-                            // with the mutable borrow of state.selection below.
+
+                            // Double-click detection (Phase 4)
+                            let now = std::time::Instant::now();
+                            let is_double = state
+                                .last_click
+                                .map(|(prev_idx, prev_time)| {
+                                    prev_idx == idx
+                                        && now.duration_since(prev_time).as_millis() < 400
+                                })
+                                .unwrap_or(false);
+
+                            if is_double {
+                                state
+                                    .pending_events
+                                    .push(GridViewEvent::ItemDoubleClicked(row_id));
+                                state.last_click = None;
+                                return true;
+                            }
+                            state.last_click = Some((idx, now));
+
+                            // Normal click selection logic
                             let row_ids_snapshot = state.row_ids.clone();
                             let oracle = RowIdOracle {
                                 row_ids: &row_ids_snapshot,

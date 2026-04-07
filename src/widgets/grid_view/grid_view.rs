@@ -76,6 +76,7 @@ impl Default for GridViewConfig {
 #[derive(Debug, Clone)]
 pub enum GridViewEvent {
     ItemClicked(RowId),
+    ItemDoubleClicked(RowId),
     ItemActivated(RowId),
     SelectionChanged,
 }
@@ -120,6 +121,8 @@ pub(crate) struct GridViewState {
     pub pending_events: Vec<GridViewEvent>,
     /// Whether the container has keyboard focus (Phase 3).
     pub focused: bool,
+    /// Last click for double-click detection (Phase 4).
+    pub last_click: Option<(usize, std::time::Instant)>,
 }
 
 impl GridViewState {
@@ -159,6 +162,7 @@ impl<S: DataSource> GridView<S> {
                 selection: OrderedSelectionState::new(SelectionMode::Single),
                 pending_events: Vec::new(),
                 focused: false,
+                last_click: None,
             })),
             source: Rc::new(RefCell::new(source)),
             scroll_area_id: None,
