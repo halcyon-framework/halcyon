@@ -34,6 +34,7 @@ pub mod fixed_spacer;
 pub mod flex;
 pub mod flex_spacer;
 pub mod flow_grid;
+pub mod grid_view;
 pub mod label;
 pub mod legend;
 pub mod list;
