@@ -473,14 +473,14 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
 
                 // Fix 9/11: Navigation with j/k vim keys and wrapping
                 let new_index = match ke.key_code {
-                    KeyCode::Left => {
+                    KeyCode::Left | KeyCode::Character('h') => {
                         if current == 0 {
                             count.saturating_sub(1)
                         } else {
                             current - 1
                         }
                     }
-                    KeyCode::Right => {
+                    KeyCode::Right | KeyCode::Character('l') => {
                         if current >= count.saturating_sub(1) {
                             0
                         } else {
