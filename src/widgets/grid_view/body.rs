@@ -3,20 +3,23 @@
 // Lives inside a ScrollArea. Paints all card rows.
 // ScrollArea handles clipping and scroll offset.
 // Phase 1: paints ALL cards; ScrollArea clips. Optimize in later phase if needed.
+// Phase 2: Selection via OrderedSelectionState + pointer event handling.
 
+use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::ordered_selection::{OrderedSelectionAction, reduce_ordered_selection};
 use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::row::RowId;
 
-use super::card_painter::CardPainter;
-use super::grid_view::{GridAlignment, GridViewState};
+use super::grid_view::{GridAlignment, GridViewEvent, GridViewPolicy, GridViewState, RowIdOracle};
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Snapshot of config values needed during paint, extracted from GridViewState
@@ -34,7 +37,8 @@ struct PaintSnapshot {
     card_border: Option<Color>,
     card_border_width: f32,
     row_ids: Vec<RowId>,
-    painter: Rc<dyn CardPainter>,
+    selected_keys: HashSet<RowId>,
+    painter: Rc<dyn super::card_painter::CardPainter>,
 }
 
 pub struct GridViewBody<S: DataSource> {
@@ -49,6 +53,44 @@ impl<S: DataSource> GridViewBody<S> {
             id: WidgetInternalId::new(),
             state,
             source,
+        }
+    }
+
+    /// Hit test: given a local position, return the card index if hit.
+    fn hit_test_card(&self, px: f32, py: f32, state: &GridViewState) -> Option<usize> {
+        let cfg = &state.config;
+        let cols = state.columns.max(1);
+        let col_stride = cfg.card_width + cfg.gap_x;
+        let row_stride = cfg.card_height + cfg.gap_y;
+
+        let total_w = cols as f32 * cfg.card_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
+        let left_pad = match cfg.alignment {
+            GridAlignment::Center => ((state.available_width - total_w) / 2.0).max(0.0),
+            GridAlignment::Left => 0.0,
+        };
+
+        let col = ((px - left_pad) / col_stride).floor() as isize;
+        let row = (py / row_stride).floor() as isize;
+
+        if col < 0 || col >= cols as isize || row < 0 {
+            return None;
+        }
+
+        // Check pointer is inside card, not in gap
+        let card_x = left_pad + col as f32 * col_stride;
+        let card_y = row as f32 * row_stride;
+        if px < card_x || px > card_x + cfg.card_width {
+            return None;
+        }
+        if py < card_y || py > card_y + cfg.card_height {
+            return None;
+        }
+
+        let idx = row as usize * cols + col as usize;
+        if idx < state.row_ids.len() {
+            Some(idx)
+        } else {
+            None
         }
     }
 }
@@ -114,6 +156,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 card_border: cfg.card_border,
                 card_border_width: cfg.card_border_width,
                 row_ids: state.row_ids.clone(),
+                selected_keys: state.selection.selected_keys.clone(),
                 painter: state.painter.clone(),
             }
         };
@@ -150,8 +193,28 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 );
             }
 
-            // Delegate to CardPainter for interior
+            // Selection highlight (Phase 2)
             let row_id = snap.row_ids[item_idx];
+            let is_selected = snap.selected_keys.contains(&row_id);
+            if is_selected {
+                cx.scene.push_rounded_rect(
+                    card_rect,
+                    cx.theme.colors.accents.primary.with_alpha(0.15),
+                    RoundedCorners::uniform(snap.card_radius),
+                    LAYER_CONTENT + 2,
+                    None,
+                );
+                cx.scene.push_border_rounded_rect(
+                    card_rect,
+                    cx.theme.colors.accents.primary,
+                    2.0,
+                    RoundedCorners::uniform(snap.card_radius),
+                    LAYER_CONTENT + 3,
+                    None,
+                );
+            }
+
+            // Delegate to CardPainter for interior
             let pad = snap.card_border_width + 4.0;
             let interior = RectF::new(
                 card_x + pad,
@@ -160,7 +223,66 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 snap.card_height - pad * 2.0,
             );
             snap.painter
-                .paint_card(cx, interior, row_id, false, false, &*source);
+                .paint_card(cx, interior, row_id, is_selected, false, &*source);
+        }
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        match event {
+            Event::Pointer(pe) => {
+                let state = self.state.borrow();
+                if matches!(state.config.policy, GridViewPolicy::DisplayOnly) {
+                    return false;
+                }
+                let hit_index = self.hit_test_card(pe.local_pos.0, pe.local_pos.1, &state);
+                drop(state);
+
+                match pe.kind {
+                    PointerEventKind::Down => {
+                        if pe.button != Some(PointerButton::Primary) {
+                            return false;
+                        }
+                        if let Some(idx) = hit_index {
+                            let mut state = self.state.borrow_mut();
+                            let row_id = state.row_ids[idx];
+                            // Clone row_ids for the oracle to avoid borrow conflict
+                            // with the mutable borrow of state.selection below.
+                            let row_ids_snapshot = state.row_ids.clone();
+                            let oracle = RowIdOracle {
+                                row_ids: &row_ids_snapshot,
+                            };
+
+                            let action = if pe.modifiers.ctrl || pe.modifiers.meta {
+                                OrderedSelectionAction::Toggle { key: row_id }
+                            } else if pe.modifiers.shift {
+                                OrderedSelectionAction::ExtendTo { key: row_id }
+                            } else {
+                                OrderedSelectionAction::Select { key: row_id }
+                            };
+
+                            let result =
+                                reduce_ordered_selection(&mut state.selection, action, &oracle);
+
+                            if result.selection_changed {
+                                state.pending_events.push(GridViewEvent::SelectionChanged);
+                            }
+                            state
+                                .pending_events
+                                .push(GridViewEvent::ItemClicked(row_id));
+
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
         }
     }
 

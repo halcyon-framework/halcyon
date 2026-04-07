@@ -6,7 +6,8 @@
 
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::LAYER_CONTENT;
+use crate::core::ordered_selection::{OrderedIndex, OrderedSelectionState, SelectionMode};
+use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -16,7 +17,6 @@ use crate::widgets::tabular_view::row::RowId;
 use super::body::GridViewBody;
 use super::card_painter::CardPainter;
 
-use crate::core::paint::Color;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -32,12 +32,21 @@ pub struct GridViewConfig {
     pub card_background: Option<Color>,
     pub card_border: Option<Color>,
     pub card_border_width: f32,
+    pub policy: GridViewPolicy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GridAlignment {
     Left,
     Center,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridViewPolicy {
+    DisplayOnly,
+    SingleSelect,
+    MultiSelect,
+    Reorderable, // Phase 5
 }
 
 impl Default for GridViewConfig {
@@ -52,14 +61,38 @@ impl Default for GridViewConfig {
             card_background: None,
             card_border: None,
             card_border_width: 1.0,
+            policy: GridViewPolicy::SingleSelect,
         }
     }
 }
 
-// ─── Events (placeholder for future phases) ─────────────────────────────────
+// ─── Events ─────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
-pub enum GridViewEvent {}
+pub enum GridViewEvent {
+    ItemClicked(RowId),
+    SelectionChanged,
+}
+
+// ─── OrderedIndex oracle for row_ids ────────────────────────────────────────
+
+pub(crate) struct RowIdOracle<'a> {
+    pub row_ids: &'a [RowId],
+}
+
+impl<'a> OrderedIndex<RowId> for RowIdOracle<'a> {
+    fn len(&self) -> usize {
+        self.row_ids.len()
+    }
+
+    fn key_at(&self, index: usize) -> RowId {
+        self.row_ids[index]
+    }
+
+    fn index_of(&self, key: RowId) -> Option<usize> {
+        self.row_ids.iter().position(|r| *r == key)
+    }
+}
 
 // ─── State ──────────────────────────────────────────────────────────────────
 
@@ -75,6 +108,20 @@ pub(crate) struct GridViewState {
     pub available_width: f32,
     /// Shared painter delegate.
     pub painter: Rc<dyn CardPainter>,
+    /// Selection state (RFC-HAL-310 §7).
+    pub selection: OrderedSelectionState<RowId>,
+    /// Pending events for consumer polling.
+    pub pending_events: Vec<GridViewEvent>,
+}
+
+impl GridViewState {
+    fn selection_mode_for_policy(policy: GridViewPolicy) -> SelectionMode {
+        match policy {
+            GridViewPolicy::DisplayOnly => SelectionMode::None,
+            GridViewPolicy::SingleSelect => SelectionMode::Single,
+            GridViewPolicy::MultiSelect | GridViewPolicy::Reorderable => SelectionMode::Multi,
+        }
+    }
 }
 
 // ─── GridView ───────────────────────────────────────────────────────────────
@@ -97,6 +144,8 @@ impl<S: DataSource> GridView<S> {
                 hovered_index: None,
                 available_width: 0.0,
                 painter,
+                selection: OrderedSelectionState::new(SelectionMode::Single),
+                pending_events: Vec::new(),
             })),
             source: Rc::new(RefCell::new(source)),
             scroll_area_id: None,
@@ -104,7 +153,18 @@ impl<S: DataSource> GridView<S> {
     }
 
     pub fn with_config(self, config: GridViewConfig) -> Self {
-        self.state.borrow_mut().config = config;
+        let mut state = self.state.borrow_mut();
+        let mode = GridViewState::selection_mode_for_policy(config.policy);
+        state.selection.selection_mode = mode;
+        state.config = config;
+        drop(state);
+        self
+    }
+
+    /// Share selection state with another widget (e.g., ListView).
+    /// Enables List/Grid mode switching with preserved selection.
+    pub fn with_selection(self, selection: &OrderedSelectionState<RowId>) -> Self {
+        self.state.borrow_mut().selection = selection.clone();
         self
     }
 
@@ -115,6 +175,11 @@ impl<S: DataSource> GridView<S> {
 
     pub fn set_scroll_area(&mut self, id: NodeId) {
         self.scroll_area_id = Some(id);
+    }
+
+    /// Take pending events for consumer polling.
+    pub fn take_events(&self) -> Vec<GridViewEvent> {
+        std::mem::take(&mut self.state.borrow_mut().pending_events)
     }
 }
 

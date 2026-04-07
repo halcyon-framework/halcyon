@@ -162,6 +162,7 @@ impl Screen for GridViewScreen {
             alignment: GridAlignment::Center,
             card_radius: 6.0,
             card_background: None,
+            policy: halcyon::widgets::grid_view::grid_view::GridViewPolicy::SingleSelect,
             card_border: Some(Color::from_srgb(0.3, 0.3, 0.4, 1.0)),
             card_border_width: 1.0,
         };
