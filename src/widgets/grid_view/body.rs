@@ -42,6 +42,7 @@ struct PaintSnapshot {
     focused: bool,
     hovered_index: Option<usize>,
     viewport_height: f32,
+    scroll_y: f32,
     /// Indices of all dragged cards (empty if no drag).
     drag_source_indices: Vec<usize>,
     /// Primary dragged RowId (first in dragged_items).
@@ -170,6 +171,10 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
         let state = self.state.borrow();
         let cfg = &state.config;
         let item_count = state.row_ids.len();
+        let width = constraints.max_width;
+        // Use state.columns (set by GridView container from full width).
+        // Body constraint width is narrower (scrollbar), but paint uses
+        // state.columns — they MUST agree or content_h is wrong.
         let cols = state.columns.max(1);
         let rows = (item_count + cols - 1) / cols;
         let content_h = if rows == 0 {
@@ -177,23 +182,26 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
         } else {
             rows as f32 * (cfg.card_height + cfg.gap_y) - cfg.gap_y
         };
-        let width = constraints.max_width;
         LayoutResult::new(Size::new(width, content_h), Size::new(width, content_h))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Snap to physical pixel boundary for crisp borders at any DPR
+        let dpr = cx.scene.scale_factor();
+        let snap_px = |v: f32| -> f32 { (v * dpr).round() / dpr };
+
         let snap = {
             let state = self.state.borrow();
             let cfg = &state.config;
             let cols = state.columns.max(1);
             let item_count = state.row_ids.len();
-            let col_stride = cfg.card_width + cfg.gap_x;
-            let row_stride = cfg.card_height + cfg.gap_y;
+            let col_stride = snap_px(cfg.card_width + cfg.gap_x);
+            let row_stride = snap_px(cfg.card_height + cfg.gap_y);
 
             let total_cards_w =
                 cols as f32 * cfg.card_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
             let left_pad = match cfg.alignment {
-                GridAlignment::Center => ((rect.width - total_cards_w) / 2.0).max(0.0).round(),
+                GridAlignment::Center => snap_px(((rect.width - total_cards_w) / 2.0).max(0.0)),
                 GridAlignment::Left => 0.0,
             };
 
@@ -215,8 +223,8 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 col_stride,
                 row_stride,
                 left_pad,
-                card_width: cfg.card_width,
-                card_height: cfg.card_height,
+                card_width: snap_px(cfg.card_width),
+                card_height: snap_px(cfg.card_height),
                 card_radius: cfg.card_radius,
                 card_bg: cfg.card_background,
                 card_border: cfg.card_border,
@@ -227,6 +235,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 focused: state.focused,
                 hovered_index: state.hovered_index,
                 viewport_height: state.viewport_height,
+                scroll_y: state.scroll_y,
                 drag_source_indices: drag_src_indices,
                 drag_primary_row_id: drag_primary,
                 drag_items: drag_items_vec,
@@ -240,10 +249,11 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
         let source = self.source.borrow();
 
         // Fix 7: Virtualization — only paint rows overlapping the viewport.
-        // rect.y is negative when scrolled (ScrollArea offsets the body).
+        // Scroll offset is applied at scene-graph level (ScrollNode), so rect.y
+        // does NOT reflect scroll position. Use state.scroll_y instead.
         // During drag, paint all rows (shift offsets may move cards across rows).
         let is_dragging = !snap.drag_source_indices.is_empty();
-        let scroll_top = (-rect.y).max(0.0);
+        let scroll_top = snap.scroll_y.max(0.0);
         let scroll_bottom = scroll_top + snap.viewport_height;
         let first_row = if is_dragging {
             0
@@ -258,12 +268,24 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
         let first_item = first_row * snap.cols;
         let last_item = ((last_row) * snap.cols).min(snap.item_count);
 
+        // Snap the body origin to physical pixel boundary. All card positions derived from this.
+        let origin_x = snap_px(rect.x);
+        let origin_y = snap_px(rect.y);
+
+        // GPU precision fix: at large scroll positions (row 185000 → Y ≈ 24M),
+        // f32 can't represent sub-pixel positions accurately. Tessellation of
+        // rounded corners produces blocky artifacts. Fix: paint cards at small
+        // offsets relative to first_row, and use a ScrollNode to position them.
+        let base_y_offset = first_row as f32 * snap.row_stride;
+        cx.scene.begin_scroll((0.0, -base_y_offset));
+
         for item_idx in first_item..last_item {
             let row = item_idx / snap.cols;
             let col = item_idx % snap.cols;
 
-            let base_x = (rect.x + snap.left_pad + col as f32 * snap.col_stride).round();
-            let base_y = (rect.y + row as f32 * snap.row_stride).round();
+            // Positions relative to first_row — keeps values small for GPU precision
+            let base_x = origin_x + snap.left_pad + col as f32 * snap.col_stride;
+            let base_y = origin_y + (row - first_row) as f32 * snap.row_stride;
 
             // If this is any dragged card's original slot, paint placeholder
             if snap.drag_source_indices.contains(&item_idx) {
@@ -285,8 +307,8 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 let shifted_col = shifted_linear % snap.cols as f32;
                 let shifted_row = shifted_linear / snap.cols as f32;
                 (
-                    (rect.x + snap.left_pad + shifted_col * snap.col_stride).round(),
-                    (rect.y + shifted_row.floor() * snap.row_stride).round(),
+                    origin_x + snap.left_pad + shifted_col * snap.col_stride,
+                    origin_y + (shifted_row.floor() - first_row as f32) * snap.row_stride,
                 )
             } else {
                 (base_x, base_y)
@@ -372,14 +394,16 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 .paint_card(cx, interior, row_id, is_selected, is_hovered, &*source);
         }
 
+        cx.scene.end_scroll();
+
         // Paint ghost card(s) during drag (Phase 5/6)
         if let (Some(ptr), Some(grab), Some(primary_rid)) = (
             snap.drag_pointer,
             snap.drag_grab_offset,
             snap.drag_primary_row_id,
         ) {
-            let ghost_x = (rect.x + ptr.0 - grab.0).round();
-            let ghost_y = (rect.y + ptr.1 - grab.1).round();
+            let ghost_x = (origin_x + ptr.0 - grab.0).round();
+            let ghost_y = (origin_y + ptr.1 - grab.1).round();
             let drag_count = snap.drag_items.len();
 
             // Multi-item: paint stacked shadow cards behind the main ghost
@@ -678,9 +702,13 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
 
                             true
                         } else {
-                            // Fix 5: Click on empty space clears hover
-                            self.state.borrow_mut().hovered_index = None;
-                            false
+                            // Empty space: clear hover, selection, and focus
+                            let mut state = self.state.borrow_mut();
+                            state.hovered_index = None;
+                            state.selection.selected_keys.clear();
+                            state.selection.focus_key = None;
+                            state.pending_events.push(GridViewEvent::SelectionChanged);
+                            true // consume — visual state changed
                         }
                     }
                     _ => false,
@@ -694,8 +722,19 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
         true
     }
 
+    fn on_hover_leave(&mut self, _cx: &mut EventContext) {
+        self.state.borrow_mut().hovered_index = None;
+    }
+
     fn take_requested_scroll_y(&mut self) -> Option<f32> {
-        self.state.borrow_mut().requested_scroll_y.take()
+        self.state.borrow_mut().pending_scroll_to.take()
+    }
+
+    fn sync_scroll(&mut self, scroll_y: f32) -> bool {
+        let mut state = self.state.borrow_mut();
+        let old = state.scroll_y;
+        state.scroll_y = scroll_y;
+        (old - scroll_y).abs() > 0.5
     }
 
     fn id(&self) -> WidgetInternalId {

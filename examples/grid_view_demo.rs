@@ -57,12 +57,7 @@ impl DataSource for MockGridSource {
 
     fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
         if column == self.name_col {
-            // Find index of this row
-            if let Some(idx) = self.row_ids.iter().position(|r| *r == row) {
-                ValueState::Ready(CellValue::String(format!("Card {}", idx)))
-            } else {
-                ValueState::Missing
-            }
+            ValueState::Ready(CellValue::String(format!("Card {}", row.raw())))
         } else {
             ValueState::Missing
         }
@@ -149,7 +144,7 @@ impl Screen for GridViewScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let name_col = ColumnId::new();
         let source = MockGridSource {
-            row_ids: (0..100).map(|_| RowId::new()).collect(),
+            row_ids: (0..1_000_000).map(|_| RowId::new()).collect(),
             name_col,
         };
         let painter: Rc<dyn CardPainter> = Rc::new(MockPainter { name_col });
@@ -184,17 +179,6 @@ impl Screen for GridViewScreen {
         if let Some(node) = cx.tree.node_mut(sa_id) {
             if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
                 sa.wire_content(body_id);
-            }
-        }
-
-        // Tell GridView about ScrollArea
-        if let Some(node) = cx.tree.node_mut(gv_id) {
-            if let Some(gv) = node
-                .widget
-                .as_any_mut()
-                .downcast_mut::<GridView<MockGridSource>>()
-            {
-                gv.set_scroll_area(sa_id);
             }
         }
 

@@ -15,7 +15,6 @@ use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::row::RowId;
 
@@ -140,8 +139,6 @@ pub(crate) struct GridViewState {
     pub viewport_height: f32,
     /// Current scroll Y position (read from ScrollArea in layout).
     pub scroll_y: f32,
-    /// Requested scroll Y for auto-reveal (consumed by framework post-layout hook).
-    pub requested_scroll_y: Option<f32>,
     /// Shared painter delegate.
     pub painter: Rc<dyn CardPainter>,
     /// Selection state (RFC-HAL-310 §7).
@@ -158,6 +155,9 @@ pub(crate) struct GridViewState {
     pub drag_arm: Option<(usize, (f32, f32))>,
     /// Per-card animated shift offset.
     pub shift_offsets: Vec<f32>,
+    /// Pending scroll-to-Y for auto-reveal. Set by keyboard nav,
+    /// consumed by body's take_requested_scroll_y().
+    pub pending_scroll_to: Option<f32>,
 }
 
 impl GridViewState {
@@ -176,7 +176,6 @@ pub struct GridView<S: DataSource> {
     id: WidgetInternalId,
     state: Rc<RefCell<GridViewState>>,
     source: Rc<RefCell<S>>,
-    scroll_area_id: Option<NodeId>,
     /// Last layout viewport height (for page size computation).
     last_body_h: f32,
 }
@@ -193,7 +192,6 @@ impl<S: DataSource> GridView<S> {
                 available_width: 0.0,
                 viewport_height: 0.0,
                 scroll_y: 0.0,
-                requested_scroll_y: None,
                 painter,
                 selection: OrderedSelectionState::new(SelectionMode::Single),
                 pending_events: Vec::new(),
@@ -202,9 +200,9 @@ impl<S: DataSource> GridView<S> {
                 drag: None,
                 drag_arm: None,
                 shift_offsets: Vec::new(),
+                pending_scroll_to: None,
             })),
             source: Rc::new(RefCell::new(source)),
-            scroll_area_id: None,
             last_body_h: 0.0,
         }
     }
@@ -229,17 +227,13 @@ impl<S: DataSource> GridView<S> {
         GridViewBody::new(self.state.clone(), self.source.clone())
     }
 
-    pub fn set_scroll_area(&mut self, id: NodeId) {
-        self.scroll_area_id = Some(id);
-    }
-
     /// Take pending events for consumer polling.
     pub fn take_events(&self) -> Vec<GridViewEvent> {
         std::mem::take(&mut self.state.borrow_mut().pending_events)
     }
 }
 
-/// Navigate focus to a new index, update selection, request scroll reveal.
+/// Navigate focus to a new index, update selection, return scroll target if off-screen.
 /// Free function to avoid borrow conflicts with RefCell<GridViewState>.
 fn navigate_to_index(state: &mut GridViewState, new_index: usize, extend: bool) {
     let count = state.row_ids.len();
@@ -266,9 +260,9 @@ fn navigate_to_index(state: &mut GridViewState, new_index: usize, extend: bool) 
         state.pending_events.push(GridViewEvent::SelectionChanged);
     }
 
-    // Request scroll reveal via framework post-layout hook.
-    // GridViewBody implements take_requested_scroll_y() which the framework
-    // picks up in post_layout_resolve_scroll_anchors and applies to ScrollArea.
+    // Compute scroll target for auto-reveal with breathing room.
+    // Like ScrollArea::resolve_reveal_rect, add margin so the focused card
+    // doesn't sit flush against the viewport edge.
     let cfg = &state.config;
     let card_row = new_index / cols;
     let row_stride = cfg.card_height + cfg.gap_y;
@@ -276,11 +270,12 @@ fn navigate_to_index(state: &mut GridViewState, new_index: usize, extend: bool) 
     let card_bottom = card_top + cfg.card_height;
     let scroll_y = state.scroll_y;
     let viewport_h = state.viewport_height;
+    let reveal_margin = cfg.gap_y;
 
-    if card_top < scroll_y {
-        state.requested_scroll_y = Some(card_top);
-    } else if card_bottom > scroll_y + viewport_h {
-        state.requested_scroll_y = Some(card_bottom - viewport_h);
+    if card_top < scroll_y + reveal_margin {
+        state.pending_scroll_to = Some((card_top - reveal_margin).max(0.0));
+    } else if card_bottom > scroll_y + viewport_h - reveal_margin {
+        state.pending_scroll_to = Some(card_bottom - viewport_h + reveal_margin);
     }
 }
 
@@ -330,15 +325,6 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
             _cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
         }
 
-        // Read current scroll position from ScrollArea (for ensure-visible calculation)
-        if let Some(sa_id) = self.scroll_area_id {
-            if let Some(node) = _cx.tree.node(sa_id) {
-                if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
-                    self.state.borrow_mut().scroll_y = sa.target_scroll_y();
-                }
-            }
-        }
-
         LayoutResult::fit(Size::new(w, h))
     }
 
@@ -382,16 +368,22 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
             let speed = 200.0;
             let viewport_h = self.last_body_h;
             let scroll_y = state.scroll_y;
-            if py < margin && py > 0.0 {
+            let drag_scroll = if py < margin && py > 0.0 {
                 let intensity = 1.0 - py / margin;
                 let delta = -speed * intensity * dt;
-                state.requested_scroll_y = Some((scroll_y + delta).max(0.0));
+                Some((scroll_y + delta).max(0.0))
             } else if py > viewport_h - margin && viewport_h > 0.0 {
                 let intensity = 1.0 - (viewport_h - py) / margin;
                 let delta = speed * intensity * dt;
-                state.requested_scroll_y = Some(scroll_y + delta);
+                Some(scroll_y + delta)
+            } else {
+                None
+            };
+            drop(state);
+            if let Some(y) = drag_scroll {
+                self.state.borrow_mut().pending_scroll_to = Some(y);
             }
-        }
+        } // end if drag
     }
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
@@ -482,20 +474,8 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
 
                 // Arrow/Home/End/Page navigation (control keys — Event::Key path)
                 let new_index = match ke.key_code {
-                    KeyCode::Left => {
-                        if current == 0 {
-                            count.saturating_sub(1)
-                        } else {
-                            current - 1
-                        }
-                    }
-                    KeyCode::Right => {
-                        if current >= count.saturating_sub(1) {
-                            0
-                        } else {
-                            current + 1
-                        }
-                    }
+                    KeyCode::Left => current.saturating_sub(1),
+                    KeyCode::Right => (current + 1).min(count.saturating_sub(1)),
                     KeyCode::Up => current.saturating_sub(cols),
                     KeyCode::Down => (current + cols).min(count.saturating_sub(1)),
                     KeyCode::Home => 0,
@@ -504,8 +484,11 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                     KeyCode::PageDown => (current + cols * page_rows).min(count.saturating_sub(1)),
                     _ => return false,
                 };
+                let new_index = new_index.min(count.saturating_sub(1));
 
-                navigate_to_index(&mut state, new_index, ke.modifiers.shift);
+                if new_index != current {
+                    navigate_to_index(&mut state, new_index, ke.modifiers.shift);
+                }
                 true
             }
 
@@ -557,26 +540,17 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
 
                 // hjkl vim navigation
                 let new_index = match te.text.as_str() {
-                    "h" => {
-                        if current == 0 {
-                            count.saturating_sub(1)
-                        } else {
-                            current - 1
-                        }
-                    }
-                    "l" => {
-                        if current >= count.saturating_sub(1) {
-                            0
-                        } else {
-                            current + 1
-                        }
-                    }
+                    "h" => current.saturating_sub(1),
+                    "l" => (current + 1).min(count.saturating_sub(1)),
                     "k" => current.saturating_sub(cols),
                     "j" => (current + cols).min(count.saturating_sub(1)),
                     _ => return false,
                 };
+                let new_index = new_index.min(count.saturating_sub(1));
 
-                navigate_to_index(&mut state, new_index, te.modifiers.shift);
+                if new_index != current {
+                    navigate_to_index(&mut state, new_index, te.modifiers.shift);
+                }
                 true
             }
 

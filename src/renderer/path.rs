@@ -348,28 +348,58 @@ impl Path {
             return path;
         }
 
+        // κ: cubic Bezier control point factor for circular arc approximation.
+        // 4 control points per quarter-circle: P0, P1=P0+κ·tangent, P2=P3+κ·tangent, P3.
+        // Max radial error: 0.027% of radius (vs 5.4% for quadratic).
+        const K: f32 = 0.5522847498;
+        let rk = r * K; // control point offset from arc endpoint
+
         // Start at top edge, after top-left corner arc
         path.move_to(x + r, y);
 
         // Top edge → top-right corner
         path.line_to(x + width - r, y);
-        // Top-right corner arc (quadratic Bezier with control at corner)
-        path.quad_to(x + width, y, x + width, y + r);
+        path.cubic_to(
+            x + width - r + rk,
+            y, // c1: along top edge
+            x + width,
+            y + r - rk, // c2: along right edge
+            x + width,
+            y + r, // end: start of right edge
+        );
 
         // Right edge → bottom-right corner
         path.line_to(x + width, y + height - r);
-        // Bottom-right corner arc
-        path.quad_to(x + width, y + height, x + width - r, y + height);
+        path.cubic_to(
+            x + width,
+            y + height - r + rk, // c1: along right edge
+            x + width - r + rk,
+            y + height, // c2: along bottom edge
+            x + width - r,
+            y + height, // end: start of bottom edge
+        );
 
         // Bottom edge → bottom-left corner
         path.line_to(x + r, y + height);
-        // Bottom-left corner arc
-        path.quad_to(x, y + height, x, y + height - r);
+        path.cubic_to(
+            x + r - rk,
+            y + height, // c1: along bottom edge
+            x,
+            y + height - r + rk, // c2: along left edge
+            x,
+            y + height - r, // end: start of left edge
+        );
 
         // Left edge → top-left corner
         path.line_to(x, y + r);
-        // Top-left corner arc
-        path.quad_to(x, y, x + r, y);
+        path.cubic_to(
+            x,
+            y + r - rk, // c1: along left edge
+            x + r - rk,
+            y, // c2: along top edge
+            x + r,
+            y, // end: back to start
+        );
 
         path.close();
         path
@@ -400,163 +430,153 @@ impl Path {
     /// # Returns
     /// A PathMesh representing the ring shape, or None if the border would be degenerate.
     pub(crate) fn build_ring_mesh(rect: RectF, radius: f32, border_width: f32) -> Option<PathMesh> {
-        // Validate inputs
         if border_width <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
             return None;
         }
 
-        // Clamp outer radius
-        let max_radius = (rect.width.min(rect.height) / 2.0).max(0.0);
-        let outer_radius = radius.clamp(0.0, max_radius);
+        let max_r = (rect.width.min(rect.height) / 2.0).max(0.0);
+        let r_out = radius.clamp(0.0, max_r);
 
-        // Inner rect is inset by border_width
-        let inner_x = rect.x + border_width;
-        let inner_y = rect.y + border_width;
-        let inner_w = rect.width - 2.0 * border_width;
-        let inner_h = rect.height - 2.0 * border_width;
+        let bw = border_width;
+        let inner_w = rect.width - 2.0 * bw;
+        let inner_h = rect.height - 2.0 * bw;
 
-        // Check for degenerate inner rect
         if inner_w <= 0.0 || inner_h <= 0.0 {
-            // Border is too thick - fill the entire outer rect instead
-            let outer_path =
-                Path::rounded_rect(rect.x, rect.y, rect.width, rect.height, outer_radius);
-            return Some(outer_path.to_mesh());
+            let p = Path::rounded_rect(rect.x, rect.y, rect.width, rect.height, r_out);
+            return Some(p.to_mesh());
         }
 
-        // Inner radius is reduced by border_width (but not below 0)
-        let inner_radius = (outer_radius - border_width).max(0.0);
+        let r_in = (r_out - bw).max(0.0);
 
-        // Debug assertions for ring geometry invariants
-        #[cfg(debug_assertions)]
-        {
-            // Inner radius must not exceed outer radius
-            debug_assert!(
-                inner_radius <= outer_radius,
-                "Ring mesh invariant violated: inner_radius ({}) > outer_radius ({})",
-                inner_radius,
-                outer_radius
-            );
-            // Inner rect must be strictly inside outer rect
-            debug_assert!(
-                inner_x >= rect.x && inner_y >= rect.y,
-                "Ring mesh invariant violated: inner rect origin ({}, {}) outside outer rect ({}, {})",
-                inner_x,
-                inner_y,
-                rect.x,
-                rect.y
-            );
-            debug_assert!(
-                inner_x + inner_w <= rect.x + rect.width
-                    && inner_y + inner_h <= rect.y + rect.height,
-                "Ring mesh invariant violated: inner rect extends beyond outer rect"
-            );
+        // Number of segments per corner arc.
+        // Scale with radius for quality, minimum 4.
+        let seg = ((r_out * 2.0).ceil() as usize).clamp(4, 16);
+
+        // Cubic Bezier evaluation at parameter t
+        fn cubic_eval(p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], p3: [f32; 2], t: f32) -> [f32; 2] {
+            let u = 1.0 - t;
+            let uu = u * u;
+            let tt = t * t;
+            [
+                uu * u * p0[0] + 3.0 * uu * t * p1[0] + 3.0 * u * tt * p2[0] + tt * t * p3[0],
+                uu * u * p0[1] + 3.0 * uu * t * p1[1] + 3.0 * u * tt * p2[1] + tt * t * p3[1],
+            ]
         }
 
-        // Create and flatten both contours
-        let outer_path = Path::rounded_rect(rect.x, rect.y, rect.width, rect.height, outer_radius);
-        let inner_path = Path::rounded_rect(inner_x, inner_y, inner_w, inner_h, inner_radius);
+        const K: f32 = 0.5522847498;
 
-        let outer_verts = outer_path.flatten();
-        let inner_verts = inner_path.flatten();
+        let ox = rect.x;
+        let oy = rect.y;
+        let ow = rect.width;
+        let oh = rect.height;
+        let ix = rect.x + bw;
+        let iy = rect.y + bw;
 
-        // Need at least 3 vertices in each contour
-        if outer_verts.len() < 3 || inner_verts.len() < 3 {
-            return None;
+        let rko = r_out * K;
+        let rki = r_in * K;
+
+        // 4 corners: top-right, bottom-right, bottom-left, top-left
+        let corners: [[[f32; 2]; 4]; 4] = [
+            [
+                [ox + ow - r_out, oy],
+                [ox + ow - r_out + rko, oy],
+                [ox + ow, oy + r_out - rko],
+                [ox + ow, oy + r_out],
+            ],
+            [
+                [ox + ow, oy + oh - r_out],
+                [ox + ow, oy + oh - r_out + rko],
+                [ox + ow - r_out + rko, oy + oh],
+                [ox + ow - r_out, oy + oh],
+            ],
+            [
+                [ox + r_out, oy + oh],
+                [ox + r_out - rko, oy + oh],
+                [ox, oy + oh - r_out + rko],
+                [ox, oy + oh - r_out],
+            ],
+            [
+                [ox, oy + r_out],
+                [ox, oy + r_out - rko],
+                [ox + r_out - rko, oy],
+                [ox + r_out, oy],
+            ],
+        ];
+
+        let corners_inner: [[[f32; 2]; 4]; 4] = [
+            [
+                [ix + inner_w - r_in, iy],
+                [ix + inner_w - r_in + rki, iy],
+                [ix + inner_w, iy + r_in - rki],
+                [ix + inner_w, iy + r_in],
+            ],
+            [
+                [ix + inner_w, iy + inner_h - r_in],
+                [ix + inner_w, iy + inner_h - r_in + rki],
+                [ix + inner_w - r_in + rki, iy + inner_h],
+                [ix + inner_w - r_in, iy + inner_h],
+            ],
+            [
+                [ix + r_in, iy + inner_h],
+                [ix + r_in - rki, iy + inner_h],
+                [ix, iy + inner_h - r_in + rki],
+                [ix, iy + inner_h - r_in],
+            ],
+            [
+                [ix, iy + r_in],
+                [ix, iy + r_in - rki],
+                [ix + r_in - rki, iy],
+                [ix + r_in, iy],
+            ],
+        ];
+
+        // Generate paired vertices: outer[i] <-> inner[i]
+        let total_pairs = 4 * seg;
+        let mut outer_verts = Vec::with_capacity(total_pairs);
+        let mut inner_verts = Vec::with_capacity(total_pairs);
+
+        for c in 0..4 {
+            let [p0, c1, c2, p3] = corners[c];
+            let [ip0, ic1, ic2, ip3] = corners_inner[c];
+            for s in 0..seg {
+                let t = s as f32 / seg as f32;
+                outer_verts.push(cubic_eval(p0, c1, c2, p3, t));
+                inner_verts.push(cubic_eval(ip0, ic1, ic2, ip3, t));
+            }
         }
 
-        // Triangulate the ring between the two contours
-        triangulate_ring(&outer_verts, &inner_verts)
+        // Build mesh: outer first, then inner
+        let n = outer_verts.len();
+        let inner_offset = n as u32;
+
+        let mut vertices = Vec::with_capacity(n * 2);
+        vertices.extend_from_slice(&outer_verts);
+        vertices.extend_from_slice(&inner_verts);
+
+        // Quad strip: for each pair (i, i+1), create 2 triangles
+        let mut indices = Vec::with_capacity(n * 6);
+        for i in 0..n {
+            let i0 = i as u32;
+            let i1 = ((i + 1) % n) as u32;
+            let j0 = inner_offset + i0;
+            let j1 = inner_offset + i1;
+
+            indices.push(i0);
+            indices.push(i1);
+            indices.push(j0);
+
+            indices.push(j0);
+            indices.push(i1);
+            indices.push(j1);
+        }
+
+        let bounds = compute_bounds(&vertices);
+        Some(PathMesh {
+            vertices,
+            indices,
+            bounds,
+        })
     }
-}
-
-/// Triangulate a ring (annulus) between two closed contours.
-///
-/// **Not a general polygon ring triangulator.** This is a simple greedy algorithm
-/// designed for rounded rectangle borders where both contours have similar vertex
-/// density and consistent winding. Do not use for arbitrary polygon pairs.
-///
-/// Both contours should wind in the same direction (CW or CCW from the same starting point).
-/// The outer contour forms the outside of the ring, inner forms the hole.
-///
-/// Uses a greedy approach to create triangles connecting the two contours,
-/// advancing along whichever contour has more remaining vertices proportionally.
-fn triangulate_ring(outer: &[[f32; 2]], inner: &[[f32; 2]]) -> Option<PathMesh> {
-    let n_outer = outer.len();
-    let n_inner = inner.len();
-
-    if n_outer < 3 || n_inner < 3 {
-        return None;
-    }
-
-    // Combine vertices: outer first, then inner
-    let mut vertices = Vec::with_capacity(n_outer + n_inner);
-    vertices.extend_from_slice(outer);
-    vertices.extend_from_slice(inner);
-
-    // Inner vertices start at index n_outer
-    let inner_offset = n_outer as u32;
-
-    // Create triangles using a simple approach:
-    // Walk both contours, creating triangles that connect them.
-    // For each edge on the outer contour, create triangles to the inner contour.
-    let mut indices = Vec::with_capacity((n_outer + n_inner) * 3);
-
-    let mut i_outer = 0usize;
-    let mut i_inner = 0usize;
-    let mut triangles_created = 0usize;
-    let max_triangles = n_outer + n_inner;
-
-    // Create initial triangle
-    while triangles_created < max_triangles {
-        let o0 = i_outer % n_outer;
-        let o1 = (i_outer + 1) % n_outer;
-        let i0 = i_inner % n_inner;
-        let i1 = (i_inner + 1) % n_inner;
-
-        // Decide whether to advance outer or inner based on which creates better triangles.
-        // Use a simple heuristic: advance the one with more remaining vertices proportionally.
-        let outer_remaining = n_outer - i_outer;
-        let inner_remaining = n_inner - i_inner;
-
-        if outer_remaining == 0 && inner_remaining == 0 {
-            break;
-        }
-
-        // Prefer advancing the contour with more remaining vertices
-        let advance_outer = if inner_remaining == 0 {
-            true
-        } else if outer_remaining == 0 {
-            false
-        } else {
-            // Advance the one with higher ratio of remaining to total
-            (outer_remaining * n_inner) >= (inner_remaining * n_outer)
-        };
-
-        if advance_outer {
-            // Triangle: O[i], O[i+1], I[j]
-            indices.push(o0 as u32);
-            indices.push(o1 as u32);
-            indices.push(inner_offset + i0 as u32);
-            i_outer += 1;
-        } else {
-            // Triangle: O[i], I[j], I[j+1]
-            indices.push(o0 as u32);
-            indices.push(inner_offset + i0 as u32);
-            indices.push(inner_offset + i1 as u32);
-            i_inner += 1;
-        }
-
-        triangles_created += 1;
-    }
-
-    // Compute bounds from all vertices
-    let bounds = compute_bounds(&vertices);
-
-    Some(PathMesh {
-        vertices,
-        indices,
-        bounds,
-    })
 }
 
 // ============================================================================
@@ -1003,7 +1023,7 @@ fn point_in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool
 // ============================================================================
 
 /// Compute the axis-aligned bounding box of a set of points.
-fn compute_bounds(points: &[[f32; 2]]) -> RectF {
+pub(crate) fn compute_bounds(points: &[[f32; 2]]) -> RectF {
     if points.is_empty() {
         return RectF::zero();
     }
