@@ -1202,6 +1202,8 @@ impl Batcher {
         let hx = scrolled_rect.width / 2.0;
         let hy = scrolled_rect.height / 2.0;
 
+        let fill_premul = Color::premul(color.r, color.g, color.b, color.a);
+
         let clip_state = self.clip_state();
         let key = DrawBatchKey::sdf_rect(clip_state.hash, z_index);
         let order_key = self.next_order_key();
@@ -1209,7 +1211,7 @@ impl Batcher {
             key,
             data: PrimitiveData::SdfRect {
                 quad_rect,
-                fill_color: color,
+                fill_color: fill_premul,
                 border_color: Color::TRANSPARENT,
                 rect_center: (cx, cy),
                 rect_half_size: (hx, hy),
@@ -1274,18 +1276,13 @@ impl Batcher {
         let hy = scrolled_rect.height / 2.0;
 
         // Premultiply colors
-        let fill_premul = Color {
-            r: fill_color.r * fill_color.a,
-            g: fill_color.g * fill_color.a,
-            b: fill_color.b * fill_color.a,
-            a: fill_color.a,
-        };
-        let border_premul = Color {
-            r: border_color.r * border_color.a,
-            g: border_color.g * border_color.a,
-            b: border_color.b * border_color.a,
-            a: border_color.a,
-        };
+        let fill_premul = Color::premul(fill_color.r, fill_color.g, fill_color.b, fill_color.a);
+        let border_premul = Color::premul(
+            border_color.r,
+            border_color.g,
+            border_color.b,
+            border_color.a,
+        );
 
         let clip_state = self.clip_state();
         let key = DrawBatchKey::sdf_rect(clip_state.hash, z_index);
@@ -2184,6 +2181,8 @@ impl Batcher {
         let mut color_picker_sv_index_offset: u32 = 0;
         let mut radial_gauge_vertex_offset: u32 = 0;
         let mut radial_gauge_index_offset: u32 = 0;
+        let mut sdf_rect_vertex_offset: u32 = 0;
+        let mut sdf_rect_index_offset: u32 = 0;
 
         for prim in &self.primitives {
             // Check if we can extend the current batch
@@ -2211,6 +2210,7 @@ impl Batcher {
                     PipelineId::RadialGauge => {
                         (radial_gauge_vertex_offset, radial_gauge_index_offset)
                     }
+                    PipelineId::SdfRect => (sdf_rect_vertex_offset, sdf_rect_index_offset),
                     _ => (rect_vertex_offset, rect_index_offset),
                 };
                 current_batch = Some(BatchBuilder::new(
@@ -2246,6 +2246,10 @@ impl Batcher {
                     PipelineId::RadialGauge => {
                         radial_gauge_vertex_offset += v_count;
                         radial_gauge_index_offset += i_count;
+                    }
+                    PipelineId::SdfRect => {
+                        sdf_rect_vertex_offset += v_count;
+                        sdf_rect_index_offset += i_count;
                     }
                     _ => {
                         rect_vertex_offset += v_count;

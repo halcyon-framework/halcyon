@@ -148,7 +148,18 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                         matches!(p.data, crate::renderer::batcher::PrimitiveData::Text { .. })
                     })
                     .count();
-                let bg_affecting_count = rect_nodes + path_count;
+                let sdf_rect_count = self
+                    .batcher
+                    .primitives()
+                    .iter()
+                    .filter(|p| {
+                        matches!(
+                            p.data,
+                            crate::renderer::batcher::PrimitiveData::SdfRect { .. }
+                        )
+                    })
+                    .count();
+                let bg_affecting_count = rect_nodes + path_count + sdf_rect_count;
 
                 // HAL_DEBUG_BG_PREPASS: Log per-surface scene and batch counts
                 if std::env::var("HAL_DEBUG_BG_PREPASS").is_ok() {

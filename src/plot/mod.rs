@@ -2132,7 +2132,13 @@ impl Plot {
                                         cx.text_engine.draw(&lbl_run, x, text_y, $lc, cx.scene);
                                         let val_run = cx.text_engine.shape(val, font_size);
                                         let (vw, _) = cx.text_engine.measure(val, font_size);
-                                        cx.text_engine.draw(&val_run, x + lw, text_y, $vc, cx.scene);
+                                        cx.text_engine.draw(
+                                            &val_run,
+                                            x + lw,
+                                            text_y,
+                                            $vc,
+                                            cx.scene,
+                                        );
                                         x += lw + vw + gap;
                                     }};
                                 }
