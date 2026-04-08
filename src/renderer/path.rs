@@ -531,14 +531,14 @@ impl Path {
         ];
 
         // Generate paired vertices: outer[i] <-> inner[i]
-        let total_pairs = 4 * seg;
+        let total_pairs = 4 * (seg + 1);
         let mut outer_verts = Vec::with_capacity(total_pairs);
         let mut inner_verts = Vec::with_capacity(total_pairs);
 
         for c in 0..4 {
             let [p0, c1, c2, p3] = corners[c];
             let [ip0, ic1, ic2, ip3] = corners_inner[c];
-            for s in 0..seg {
+            for s in 0..=seg {
                 let t = s as f32 / seg as f32;
                 outer_verts.push(cubic_eval(p0, c1, c2, p3, t));
                 inner_verts.push(cubic_eval(ip0, ic1, ic2, ip3, t));

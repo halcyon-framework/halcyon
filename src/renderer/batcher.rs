@@ -46,7 +46,10 @@ use crate::compositor::SceneKey;
 use crate::core::math::{Point, RectF};
 use crate::core::scene::{Color, SceneNode, TextBackgroundSpan, ZIndex};
 use crate::renderer::mesh_cache::{MeshCache, MeshCacheKey, PixelSnapMode};
-use crate::renderer::path::{Path, PathDebugMode, PathDraw, tessellate_and_snap};
+use crate::renderer::path::{
+    Path, PathDebugMode, PathDraw, PathMesh, StrokeCap, StrokeJoin, StrokeParams,
+    tessellate_and_snap,
+};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -1237,21 +1240,51 @@ impl Batcher {
             self.add_path(path_draw, z_index);
         }
 
-        // Draw border as ring (outer - inner rounded rect) if visible
-        // This renders the border as a single filled shape, avoiding seams from stroke approach
-        // INV-PATH-ORDER-STABILITY: Border ring uses PATH_SORT_BIAS_BORDER
-        // INV-VMP-009: Ring mesh is pre-computed by build_ring_mesh — bypasses cache
+        // Draw border via stroke mesh — uniform thickness by construction.
+        // INV-PATH-ORDER-STABILITY: Border uses PATH_SORT_BIAS_BORDER
         if border_color.a > 0.001 && border_width > 0.0 {
-            if let Some(ring_mesh) = Path::build_ring_mesh(rect, radius, border_width) {
-                let color_arr = [
-                    border_color.r,
-                    border_color.g,
-                    border_color.b,
-                    border_color.a,
-                ];
-                let path_draw = PathDraw::fill(ring_mesh, color_arr, self.current_scene_key)
-                    .with_sort_bias(PATH_SORT_BIAS_BORDER);
-                self.add_path(path_draw, z_index);
+            // Build a rounded rect path centered on the border midline.
+            // Stroke expands by half_width on each side, so the path must
+            // be inset by half the border_width from the outer rect edge.
+            let hw = border_width / 2.0;
+            let mid_rect = RectF::new(
+                rect.x + hw,
+                rect.y + hw,
+                rect.width - border_width,
+                rect.height - border_width,
+            );
+            let mid_radius = (radius - hw).max(0.0);
+
+            if mid_rect.width > 0.0 && mid_rect.height > 0.0 {
+                let path = Path::rounded_rect(
+                    mid_rect.x,
+                    mid_rect.y,
+                    mid_rect.width,
+                    mid_rect.height,
+                    mid_radius,
+                );
+                let stroke_params = StrokeParams {
+                    width: border_width,
+                    join: StrokeJoin::Round,
+                    cap: StrokeCap::Butt,
+                    miter_limit: 4.0,
+                };
+                if let Some(stroke_mesh) = path.build_stroke_mesh(stroke_params) {
+                    let path_mesh = PathMesh {
+                        vertices: stroke_mesh.vertices,
+                        indices: stroke_mesh.indices,
+                        bounds: stroke_mesh.bounds,
+                    };
+                    let color_arr = [
+                        border_color.r,
+                        border_color.g,
+                        border_color.b,
+                        border_color.a,
+                    ];
+                    let path_draw = PathDraw::fill(path_mesh, color_arr, self.current_scene_key)
+                        .with_sort_bias(PATH_SORT_BIAS_BORDER);
+                    self.add_path(path_draw, z_index);
+                }
             }
         }
     }
