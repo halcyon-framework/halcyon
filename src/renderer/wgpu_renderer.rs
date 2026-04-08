@@ -31,7 +31,7 @@ use crate::renderer::pipelines::path_pipeline::PathVertex;
 use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeline};
 use crate::renderer::staging_pool::StagingBufferPool;
 use crate::renderer::text_vertex::TextVertex;
-use crate::renderer::vertex::ImageVertex;
+use crate::renderer::vertex::{ImageVertex, SdfRectVertex};
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 
@@ -67,6 +67,8 @@ const GRADIENT_SHADER_SRC: &str = include_str!("shaders/gradient.wgsl");
 const COLOR_PICKER_SV_SHADER_SRC: &str = include_str!("shaders/color_picker_sv.wgsl");
 /// RFC-HAL-278: RadialGauge shader source.
 const RADIAL_GAUGE_SHADER_SRC: &str = include_str!("shaders/radial_gauge.wgsl");
+/// RFC-R-022: SDF RoundedRect shader source.
+const SDF_RECT_SHADER_SRC: &str = include_str!("shaders/sdf_rect.wgsl");
 
 /// RFC-R-013-v2: Maximum number of unique shadow param sets per frame.
 /// Each takes one aligned slot (256 bytes) in the shadow params buffer.
@@ -556,6 +558,12 @@ pub struct WgpuRenderer {
     radial_gauge_index_buffer: Option<wgpu::Buffer>,
     radial_gauge_vertex_capacity: u32,
     radial_gauge_index_capacity: u32,
+    // RFC-R-022: SDF RoundedRect pipeline
+    sdf_rect_pipeline: Option<wgpu::RenderPipeline>,
+    sdf_rect_vertex_buffer: Option<wgpu::Buffer>,
+    sdf_rect_index_buffer: Option<wgpu::Buffer>,
+    sdf_rect_vertex_capacity: u32,
+    sdf_rect_index_capacity: u32,
     #[cfg(target_os = "macos")]
     text_engine: BackendTextEngine<CoreTextBackend>,
     #[cfg(target_os = "windows")]
@@ -1191,6 +1199,10 @@ impl WgpuRenderer {
             }],
         });
 
+        // RFC-R-022: SDF RoundedRect pipeline
+        let sdf_rect_pipeline =
+            Self::create_sdf_rect_pipeline(&device, surface_format, &rect_globals_layout);
+
         Self {
             instance,
             device,
@@ -1233,6 +1245,11 @@ impl WgpuRenderer {
             radial_gauge_index_buffer: None,
             radial_gauge_vertex_capacity: 0,
             radial_gauge_index_capacity: 0,
+            sdf_rect_pipeline: Some(sdf_rect_pipeline),
+            sdf_rect_vertex_buffer: None,
+            sdf_rect_index_buffer: None,
+            sdf_rect_vertex_capacity: 0,
+            sdf_rect_index_capacity: 0,
             text_engine,
             vertex_buffer: None,
             index_buffer: None,
@@ -3395,6 +3412,166 @@ impl WgpuRenderer {
         offsets
     }
 
+    /// RFC-R-022: Create the SDF rounded rect pipeline.
+    /// Only uses globals at group(0) — all shape params are per-vertex.
+    fn create_sdf_rect_pipeline(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        globals_layout: &wgpu::BindGroupLayout,
+    ) -> wgpu::RenderPipeline {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("SDF Rect Shader"),
+            source: wgpu::ShaderSource::Wgsl(SDF_RECT_SHADER_SRC.into()),
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("SDF Rect Pipeline Layout"),
+            bind_group_layouts: &[globals_layout],
+            push_constant_ranges: &[],
+        });
+
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("SDF Rect Pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[SdfRectVertex::desc()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent::OVER,
+                        alpha: wgpu::BlendComponent::OVER,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        })
+    }
+
+    /// RFC-R-022: Build SDF rect vertex/index data from surface primitives.
+    fn build_sdf_rect_buffers_from_surface_primitives(
+        primitives: &[crate::renderer::batcher::FlatPrimitive],
+    ) -> (Vec<SdfRectVertex>, Vec<u16>) {
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+
+        for prim in primitives.iter() {
+            if let PrimitiveData::SdfRect {
+                quad_rect,
+                fill_color,
+                border_color,
+                rect_center,
+                rect_half_size,
+                radius,
+                border_width,
+            } = &prim.data
+            {
+                let base = vertices.len() as u16;
+                let fc = [fill_color.r, fill_color.g, fill_color.b, fill_color.a];
+                let bc = [
+                    border_color.r,
+                    border_color.g,
+                    border_color.b,
+                    border_color.a,
+                ];
+                let center = [rect_center.0, rect_center.1];
+                let half = [rect_half_size.0, rect_half_size.1];
+
+                let make_vert = |pos: [f32; 2]| SdfRectVertex {
+                    position: pos,
+                    fill_color: fc,
+                    border_color: bc,
+                    rect_center: center,
+                    rect_half_size: half,
+                    radius: *radius,
+                    border_width: *border_width,
+                };
+
+                vertices.push(make_vert([quad_rect.x, quad_rect.y]));
+                vertices.push(make_vert([quad_rect.x + quad_rect.width, quad_rect.y]));
+                vertices.push(make_vert([
+                    quad_rect.x + quad_rect.width,
+                    quad_rect.y + quad_rect.height,
+                ]));
+                vertices.push(make_vert([quad_rect.x, quad_rect.y + quad_rect.height]));
+
+                indices.push(base);
+                indices.push(base + 1);
+                indices.push(base + 2);
+                indices.push(base + 2);
+                indices.push(base + 3);
+                indices.push(base);
+            }
+        }
+
+        (vertices, indices)
+    }
+
+    /// RFC-R-022: Upload SDF rect vertex/index data to dedicated GPU buffers.
+    fn update_sdf_rect_gpu_buffers(&mut self, vertices: &[SdfRectVertex], indices: &[u16]) {
+        let vertex_count = vertices.len() as u32;
+        let index_count = indices.len() as u32;
+
+        if vertex_count == 0 || index_count == 0 {
+            return;
+        }
+
+        let need_realloc = self.sdf_rect_vertex_buffer.is_none()
+            || vertex_count > self.sdf_rect_vertex_capacity
+            || index_count > self.sdf_rect_index_capacity;
+
+        if need_realloc {
+            let new_vertex_capacity = (vertex_count * 3 / 2).max(64);
+            let new_index_capacity = (index_count * 3 / 2).max(128);
+
+            self.sdf_rect_vertex_buffer =
+                Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("SDF Rect Vertex Buffer"),
+                    size: (new_vertex_capacity as usize * std::mem::size_of::<SdfRectVertex>())
+                        as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+
+            self.sdf_rect_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("SDF Rect Index Buffer"),
+                size: (new_index_capacity as usize * std::mem::size_of::<u16>()) as u64,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+
+            self.sdf_rect_vertex_capacity = new_vertex_capacity;
+            self.sdf_rect_index_capacity = new_index_capacity;
+        }
+
+        if let Some(ref vb) = self.sdf_rect_vertex_buffer {
+            self.queue
+                .write_buffer(vb, 0, bytemuck::cast_slice(vertices));
+        }
+        if let Some(ref ib) = self.sdf_rect_index_buffer {
+            self.queue
+                .write_buffer(ib, 0, bytemuck::cast_slice(indices));
+        }
+    }
+
     /// Convert text quad to NDC using physical coordinates.
     ///
     /// For text rendering, we need pixel-perfect alignment between atlas bitmaps
@@ -4340,6 +4517,9 @@ impl WgpuRenderer {
         // RFC-R-012-v2: Separate gradient vertex/index accumulation
         let mut all_gradient_vertices: Vec<GradientVertex> = Vec::new();
         let mut all_gradient_indices: Vec<u16> = Vec::new();
+        // RFC-R-022: Separate SDF rect vertex/index accumulation
+        let mut all_sdf_rect_vertices: Vec<SdfRectVertex> = Vec::new();
+        let mut all_sdf_rect_indices: Vec<u16> = Vec::new();
 
         for surface_desc in draw_plan.surface_stack.iter() {
             let surface_id = surface_desc.id;
@@ -4540,7 +4720,8 @@ impl WgpuRenderer {
                         crate::renderer::batcher::PipelineId::Shadow => {}
                         crate::renderer::batcher::PipelineId::Gradient => {}
                         crate::renderer::batcher::PipelineId::ColorPickerSv => {}
-                        crate::renderer::batcher::PipelineId::RadialGauge => {} // dedicated radial gauge buffers
+                        crate::renderer::batcher::PipelineId::RadialGauge => {}
+                        crate::renderer::batcher::PipelineId::SdfRect => {} // RFC-R-022: dedicated SDF rect buffers
                         _ => {
                             batch.vertex_range.start += global_vertex_offset;
                             batch.index_range.start += global_index_offset;
@@ -4654,6 +4835,12 @@ impl WgpuRenderer {
                 if !surf_rg_verts.is_empty() {
                     self.update_radial_gauge_gpu_buffers(&surf_rg_verts, &surf_rg_idxs);
                 }
+
+                // RFC-R-022: Build and accumulate SDF rect vertices for this surface
+                let (surf_sdf_verts, surf_sdf_idxs) =
+                    Self::build_sdf_rect_buffers_from_surface_primitives(&scene.primitives);
+                all_sdf_rect_vertices.extend(surf_sdf_verts);
+                all_sdf_rect_indices.extend(surf_sdf_idxs);
 
                 // Update global offsets for next surface
                 global_vertex_offset += scene.total_vertices;
@@ -4779,6 +4966,9 @@ impl WgpuRenderer {
         // RFC-R-012-v2: Upload gradient geometry to dedicated GPU buffers
         self.update_gradient_gpu_buffers(&all_gradient_vertices, &all_gradient_indices);
 
+        // RFC-R-022: Upload SDF rect geometry to dedicated GPU buffers
+        self.update_sdf_rect_gpu_buffers(&all_sdf_rect_vertices, &all_sdf_rect_indices);
+
         // INV-SIZE-001: Use first target's dimensions for text rendering
         let (text_scale_factor, text_physical_w, text_physical_h) =
             if let Some(first) = target_descriptors.first() {
@@ -4880,6 +5070,7 @@ impl WgpuRenderer {
                 PrimitiveData::GradientRect { .. } => {} // RFC-R-012-v2: separate gradient buffers
                 PrimitiveData::ColorPickerSv { .. } => {} // RFC-HAL-272: separate SV buffers
                 PrimitiveData::RadialGauge { .. } => {} // RFC-HAL-278: separate radial gauge buffers
+                PrimitiveData::SdfRect { .. } => {}     // RFC-R-022: separate SDF rect buffers
             }
         }
 
@@ -5644,6 +5835,46 @@ impl WgpuRenderer {
                 }
             }
 
+            // RFC-R-022: Render SDF rect batches in bg prepass
+            if let (Some(vb), Some(ib)) =
+                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
+            {
+                if let Some(pipeline) = &self.sdf_rect_pipeline {
+                    bg_pass.set_pipeline(pipeline);
+                    bg_pass.set_vertex_buffer(0, vb.slice(..));
+                    bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                    bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                    for batch in frame_batches.batches.iter() {
+                        if batch.scene_key.get() != target_scene_key {
+                            continue;
+                        }
+                        if batch.key.pipeline != crate::renderer::batcher::PipelineId::SdfRect {
+                            continue;
+                        }
+
+                        let clip_ref = if batch.clip_state.is_none() {
+                            None
+                        } else {
+                            Some(&batch.clip_state.rect)
+                        };
+                        let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                            clip_ref,
+                            logical_size.0,
+                            logical_size.1,
+                            physical_size.0,
+                            physical_size.1,
+                            scale_factor,
+                        );
+                        bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                        let start = batch.index_range.start;
+                        let end = batch.index_range.end();
+                        bg_pass.draw_indexed(start..end, 0, 0..1);
+                    }
+                }
+            }
+
             // Render path draws for this target
             #[cfg(debug_assertions)]
             debug_assert!(
@@ -6022,6 +6253,46 @@ impl WgpuRenderer {
                     let start = batch.index_range.start;
                     let end = batch.index_range.end();
                     main_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // RFC-R-022: Render SDF rect batches (main pass underlay)
+            if let (Some(vb), Some(ib)) =
+                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
+            {
+                if let Some(pipeline) = &self.sdf_rect_pipeline {
+                    main_pass.set_pipeline(pipeline);
+                    main_pass.set_vertex_buffer(0, vb.slice(..));
+                    main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                    main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                    for batch in frame_batches.batches[..overlay_start].iter() {
+                        if batch.scene_key.get() != target_scene_key {
+                            continue;
+                        }
+                        if batch.key.pipeline != crate::renderer::batcher::PipelineId::SdfRect {
+                            continue;
+                        }
+
+                        let clip_ref = if batch.clip_state.is_none() {
+                            None
+                        } else {
+                            Some(&batch.clip_state.rect)
+                        };
+                        let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                            clip_ref,
+                            logical_size.0,
+                            logical_size.1,
+                            physical_size.0,
+                            physical_size.1,
+                            scale_factor,
+                        );
+                        main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                        let start = batch.index_range.start;
+                        let end = batch.index_range.end();
+                        main_pass.draw_indexed(start..end, 0, 0..1);
+                    }
                 }
             }
 
@@ -6508,6 +6779,50 @@ impl WgpuRenderer {
                     let start = batch.index_range.start;
                     let end = batch.index_range.end();
                     overlay_pass.draw_indexed(start..end, 0, 0..1);
+                }
+            }
+
+            // RFC-R-022: SDF rect dispatch (overlay pass)
+            if let (Some(vb), Some(ib)) =
+                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
+            {
+                if let Some(pipeline) = &self.sdf_rect_pipeline {
+                    overlay_pass.set_pipeline(pipeline);
+                    overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                    overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                    overlay_pass.set_bind_group(
+                        0,
+                        &self.rect_globals_bind_group,
+                        &[globals_offset],
+                    );
+
+                    for batch in frame_batches.batches[overlay_start..].iter() {
+                        if batch.scene_key.get() != target_scene_key {
+                            continue;
+                        }
+                        if batch.key.pipeline != crate::renderer::batcher::PipelineId::SdfRect {
+                            continue;
+                        }
+
+                        let clip_ref = if batch.clip_state.is_none() {
+                            None
+                        } else {
+                            Some(&batch.clip_state.rect)
+                        };
+                        let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                            clip_ref,
+                            logical_size.0,
+                            logical_size.1,
+                            physical_size.0,
+                            physical_size.1,
+                            scale_factor,
+                        );
+                        overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                        let start = batch.index_range.start;
+                        let end = batch.index_range.end();
+                        overlay_pass.draw_indexed(start..end, 0, 0..1);
+                    }
                 }
             }
 

@@ -259,6 +259,8 @@ pub enum PipelineId {
     Gradient = 8, // RFC-R-012-v2
     ColorPickerSv = 9, // RFC-HAL-272
     RadialGauge = 10,  // RFC-HAL-278
+    /// RFC-R-022: SDF rounded rect pipeline
+    SdfRect = 11,
 }
 
 /// Key that determines batch compatibility
@@ -382,6 +384,11 @@ impl DrawBatchKey {
             Some(param_hash),
             z_layer,
         )
+    }
+
+    /// RFC-R-022: Create a key for SDF rounded rect primitives.
+    pub fn sdf_rect(clip_hash: u64, z_layer: ZIndex) -> Self {
+        Self::new(PipelineId::SdfRect, clip_hash, None, z_layer)
     }
 
     /// RFC-R-003: Create a key for shape primitives
@@ -577,6 +584,20 @@ pub enum PrimitiveData {
         thickness: f32,
         track_color: [f32; 4],
         fill_color: [f32; 4],
+    },
+    /// RFC-R-022: SDF-evaluated rounded rect (fill + optional border).
+    /// Shape evaluated analytically in fragment shader — no tessellation.
+    SdfRect {
+        /// Expanded quad rect (rect + 1px AA padding on each side)
+        quad_rect: RectF,
+        fill_color: Color,
+        border_color: Color,
+        /// Rect center for SDF evaluation (in logical coords)
+        rect_center: (f32, f32),
+        /// Rect half-size for SDF evaluation
+        rect_half_size: (f32, f32),
+        radius: f32,
+        border_width: f32,
     },
 }
 
@@ -1150,51 +1171,60 @@ impl Batcher {
         color: Color,
         radius: f32,
         z_index: ZIndex,
-        mesh_cache: &mut MeshCache,
-        scale_factor: f32,
-        current_frame: u64,
+        _mesh_cache: &mut MeshCache,
+        _scale_factor: f32,
+        _current_frame: u64,
     ) {
-        // RFC-HAL-085: Route through path pipeline for rounded corners
-        if radius > 0.0 && color.a > 0.001 {
-            // P-001: Build mesh from unscrolled rect; add_path applies scroll once.
-            let path = Path::rounded_rect(rect.x, rect.y, rect.width, rect.height, radius);
-            // RFC-264 M3: Cache-first tessellation
-            let path_hash = path.content_hash();
-            let bounds = path.bounds();
-            let snap_mode = PixelSnapMode::Center;
-            let key = MeshCacheKey {
-                path_hash,
-                render_width_q: MeshCacheKey::quantize_size(bounds.width),
-                render_height_q: MeshCacheKey::quantize_size(bounds.height),
-                stroke_width_q: 0,
-                is_fill: true,
-                dpr_q: MeshCacheKey::quantize_dpr(scale_factor),
-                snap_mode,
-            };
-            let mesh = if let Some(cached) = mesh_cache.get(&key, current_frame) {
-                cached.clone()
-            } else {
-                let mesh = tessellate_and_snap(&path, snap_mode, scale_factor);
-                mesh_cache.insert(key, mesh.clone(), current_frame);
-                mesh
-            };
-            let color_arr = [color.r, color.g, color.b, color.a];
-            // INV-PATH-ORDER-STABILITY: Use background bias for generic rounded rects
-            let path_draw = PathDraw::fill(mesh, color_arr, self.current_scene_key)
-                .with_sort_bias(PATH_SORT_BIAS_BACKGROUND);
-            self.add_path(path_draw, z_index);
-        } else {
-            // No radius or transparent - rect pipeline; scroll applied by add_rect.
+        if color.a < 0.001 {
+            return;
+        }
+
+        if radius <= 0.0 {
+            // No radius: use rect pipeline (fast path)
             let scrolled_rect = self.apply_scroll_to_rect(rect);
             self.add_rect(scrolled_rect, color, z_index);
+            return;
         }
+
+        let scrolled_rect = self.apply_scroll_to_rect(rect);
+
+        // Expand quad by 1px for AA blending room
+        let expand = 1.0;
+        let quad_rect = RectF::new(
+            scrolled_rect.x - expand,
+            scrolled_rect.y - expand,
+            scrolled_rect.width + expand * 2.0,
+            scrolled_rect.height + expand * 2.0,
+        );
+
+        let cx = scrolled_rect.x + scrolled_rect.width / 2.0;
+        let cy = scrolled_rect.y + scrolled_rect.height / 2.0;
+        let hx = scrolled_rect.width / 2.0;
+        let hy = scrolled_rect.height / 2.0;
+
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::sdf_rect(clip_state.hash, z_index);
+        let order_key = self.next_order_key();
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::SdfRect {
+                quad_rect,
+                fill_color: color,
+                border_color: Color::TRANSPARENT,
+                rect_center: (cx, cy),
+                rect_half_size: (hx, hy),
+                radius,
+                border_width: 0.0,
+            },
+            clip_state,
+            order_key,
+        });
     }
 
-    /// Add a rounded border (fill + ring border) via the path pipeline.
+    /// Add a rounded border (fill + optional border) via the SDF rect pipeline.
     ///
+    /// RFC-R-022: Renders fill + border analytically in fragment shader.
     /// INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry.
-    /// Renders as: fill (if not transparent) + ring border (outer - inner rounded rect).
-    /// Uses ring mesh triangulation for correct border geometry without seams.
     pub fn add_rounded_border(
         &mut self,
         rect: RectF,
@@ -1203,90 +1233,77 @@ impl Batcher {
         border_width: f32,
         radius: f32,
         z_index: ZIndex,
-        mesh_cache: &mut MeshCache,
-        scale_factor: f32,
-        current_frame: u64,
+        _mesh_cache: &mut MeshCache,
+        _scale_factor: f32,
+        _current_frame: u64,
     ) {
-        // Contract P-001: Build all PathMesh geometry from unscrolled rect.
-        // Scroll is applied once by add_path (via transform translation).
-
-        // Draw fill if not transparent
-        // INV-PATH-ORDER-STABILITY: Background fill uses PATH_SORT_BIAS_BACKGROUND
-        if fill_color.a > 0.001 {
-            let path = Path::rounded_rect(rect.x, rect.y, rect.width, rect.height, radius);
-            // RFC-264 M3: Cache-first tessellation
-            let path_hash = path.content_hash();
-            let bounds = path.bounds();
-            let snap_mode = PixelSnapMode::Center;
-            let key = MeshCacheKey {
-                path_hash,
-                render_width_q: MeshCacheKey::quantize_size(bounds.width),
-                render_height_q: MeshCacheKey::quantize_size(bounds.height),
-                stroke_width_q: 0,
-                is_fill: true,
-                dpr_q: MeshCacheKey::quantize_dpr(scale_factor),
-                snap_mode,
-            };
-            let mesh = if let Some(cached) = mesh_cache.get(&key, current_frame) {
-                cached.clone()
-            } else {
-                let mesh = tessellate_and_snap(&path, snap_mode, scale_factor);
-                mesh_cache.insert(key, mesh.clone(), current_frame);
-                mesh
-            };
-            let color_arr = [fill_color.r, fill_color.g, fill_color.b, fill_color.a];
-            let path_draw = PathDraw::fill(mesh, color_arr, self.current_scene_key)
-                .with_sort_bias(PATH_SORT_BIAS_BACKGROUND);
-            self.add_path(path_draw, z_index);
+        if fill_color.a < 0.001 && border_color.a < 0.001 {
+            return;
+        }
+        if fill_color.a < 0.001 && border_width <= 0.0 {
+            return;
         }
 
-        // Draw border via stroke mesh — uniform thickness by construction.
-        // INV-PATH-ORDER-STABILITY: Border uses PATH_SORT_BIAS_BORDER
-        if border_color.a > 0.001 && border_width > 0.0 {
-            // Build a rounded rect path centered on the border midline.
-            // Stroke expands by half_width on each side, so the path must
-            // be inset by half the border_width from the outer rect edge.
-            let hw = border_width / 2.0;
-            let mid_rect = RectF::new(
-                rect.x + hw,
-                rect.y + hw,
-                rect.width - border_width,
-                rect.height - border_width,
-            );
-            let mid_radius = (radius - hw).max(0.0);
-
-            if mid_rect.width > 0.0 && mid_rect.height > 0.0 {
-                let path = Path::rounded_rect(
-                    mid_rect.x,
-                    mid_rect.y,
-                    mid_rect.width,
-                    mid_rect.height,
-                    mid_radius,
-                );
-                let stroke_params = StrokeParams {
-                    width: border_width,
-                    join: StrokeJoin::Round,
-                    cap: StrokeCap::Butt,
-                    miter_limit: 4.0,
-                };
-                if let Some(stroke_mesh) = path.build_stroke_mesh(stroke_params) {
-                    let path_mesh = PathMesh {
-                        vertices: stroke_mesh.vertices,
-                        indices: stroke_mesh.indices,
-                        bounds: stroke_mesh.bounds,
-                    };
-                    let color_arr = [
-                        border_color.r,
-                        border_color.g,
-                        border_color.b,
-                        border_color.a,
-                    ];
-                    let path_draw = PathDraw::fill(path_mesh, color_arr, self.current_scene_key)
-                        .with_sort_bias(PATH_SORT_BIAS_BORDER);
-                    self.add_path(path_draw, z_index);
-                }
-            }
+        if radius <= 0.0 && border_width <= 0.0 {
+            // No radius, no border: plain rect
+            let scrolled_rect = self.apply_scroll_to_rect(rect);
+            self.add_rect(scrolled_rect, fill_color, z_index);
+            return;
         }
+
+        if radius <= 0.0 {
+            // Sharp corners with border: existing rect border pipeline
+            self.add_border_rect(rect, fill_color, border_color, border_width, 0.0, z_index);
+            return;
+        }
+
+        let scrolled_rect = self.apply_scroll_to_rect(rect);
+
+        // Expand quad by 1px for AA + border outer edge
+        let expand = 1.0;
+        let quad_rect = RectF::new(
+            scrolled_rect.x - expand,
+            scrolled_rect.y - expand,
+            scrolled_rect.width + expand * 2.0,
+            scrolled_rect.height + expand * 2.0,
+        );
+
+        let cx = scrolled_rect.x + scrolled_rect.width / 2.0;
+        let cy = scrolled_rect.y + scrolled_rect.height / 2.0;
+        let hx = scrolled_rect.width / 2.0;
+        let hy = scrolled_rect.height / 2.0;
+
+        // Premultiply colors
+        let fill_premul = Color {
+            r: fill_color.r * fill_color.a,
+            g: fill_color.g * fill_color.a,
+            b: fill_color.b * fill_color.a,
+            a: fill_color.a,
+        };
+        let border_premul = Color {
+            r: border_color.r * border_color.a,
+            g: border_color.g * border_color.a,
+            b: border_color.b * border_color.a,
+            a: border_color.a,
+        };
+
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::sdf_rect(clip_state.hash, z_index);
+        let order_key = self.next_order_key();
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::SdfRect {
+                quad_rect,
+                fill_color: fill_premul,
+                border_color: border_premul,
+                rect_center: (cx, cy),
+                rect_half_size: (hx, hy),
+                radius,
+                border_width,
+            },
+            clip_state,
+            order_key,
+        });
     }
 
     /// Add a text primitive with optional background spans.
@@ -2405,6 +2422,7 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
         PrimitiveData::GradientRect { .. } => (4, 6), // One quad per gradient rect
         PrimitiveData::ColorPickerSv { .. } => (4, 6), // RFC-HAL-272: One quad per SV square
         PrimitiveData::RadialGauge { .. } => (4, 6), // RFC-HAL-278: One quad per gauge
+        PrimitiveData::SdfRect { .. } => (4, 6), // RFC-R-022: One quad per SDF rect
     }
 }
 

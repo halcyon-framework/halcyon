@@ -241,3 +241,75 @@ impl ImageVertex {
         }
     }
 }
+
+// ============================================================================
+// RFC-R-022: SDF RoundedRect pipeline vertex
+// ============================================================================
+
+/// RFC-R-022: Vertex for SDF rounded rect pipeline.
+/// All shape params are per-vertex (flat interpolated) to enable
+/// batching all rounded rects into one draw call.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct SdfRectVertex {
+    pub position: [f32; 2],
+    pub fill_color: [f32; 4],
+    pub border_color: [f32; 4],
+    pub rect_center: [f32; 2],
+    pub rect_half_size: [f32; 2],
+    pub radius: f32,
+    pub border_width: f32,
+}
+
+impl SdfRectVertex {
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                // position
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // fill_color
+                wgpu::VertexAttribute {
+                    offset: 8,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                // border_color
+                wgpu::VertexAttribute {
+                    offset: 24,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                // rect_center
+                wgpu::VertexAttribute {
+                    offset: 40,
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // rect_half_size
+                wgpu::VertexAttribute {
+                    offset: 48,
+                    shader_location: 4,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // radius
+                wgpu::VertexAttribute {
+                    offset: 56,
+                    shader_location: 5,
+                    format: wgpu::VertexFormat::Float32,
+                },
+                // border_width
+                wgpu::VertexAttribute {
+                    offset: 60,
+                    shader_location: 6,
+                    format: wgpu::VertexFormat::Float32,
+                },
+            ],
+        }
+    }
+}
