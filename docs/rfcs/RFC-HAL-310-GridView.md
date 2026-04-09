@@ -1,220 +1,292 @@
-# RFC-HAL-310: **GridView — Virtualized Card Grid**
+# RFC-HAL-310: **Navigator — Multi-View Content Browser**
 
-### *Tile-Based Data Browser with Shared DataSource Contract*
+### *Configurable Data Browser with View Modes and Hierarchical Navigation*
 
 **Author:** Daedalus
-**Status:** Draft
+**Status:** Draft (v2 — supersedes GridView-only draft)
 **Depends on:** RFC-HAL-002 (Constitution), RFC-HAL-188 (DataSource),
-RFC-HAL-086 (ScrollArea), RFC-HAL-135 (Selection)
+RFC-HAL-086 (ScrollArea), RFC-HAL-135 (Selection),
+RFC-HAL-228 (NavigationHost), RFC-HAL-231 (Navigation Guard)
 
 ---
 
 # 1. Purpose
 
-A virtualized grid of fixed-size cards for browsing data
-collections. Consumer provides a `DataSource` (same trait as
-ListView) and a `CardPainter` delegate that paints card
-contents. GridView handles layout, virtualization, selection,
-and keyboard navigation.
+Navigator is a configurable content browsing widget. At
+minimum, it's a flat grid of cards. At maximum, it's a
+multi-view data browser with hierarchical navigation
+integrated through NavigationHost.
 
-GridView is the visual complement to ListView. They share the
-same `DataSource` and `OrderedSelectionState`. The consumer
-switches between grid (visual scanning) and list (dense table)
-views over the same data, with selection preserved.
+The widget scales from simple to complex via configuration,
+not subclassing:
+
+| Complexity | What |
+|---|---|
+| Minimal | Cards in a grid (current GridView) |
+| + view modes | Grid / List / Thumbnail via SegmentedControl |
+| + navigation | Double-click drills in, back goes up |
+| + integration | NavigationHost coordination with external controls |
+
+Navigator owns the **content projection**. Everything else —
+tree sidebars, breadcrumbs, search bars, status strips — is
+composed AROUND Navigator by the consumer.
 
 ---
 
-# 2. What GridView Is NOT
+# 2. Architectural Position
 
+```
+NavigationHost (RFC-HAL-228 — framework core)
+    ↕ NavigationIntent / NavigationState
+Navigator (this RFC — content projection widget)
+    ├── view_mode: Grid | List | Thumbnail | SmallIcon
+    ├── data: Rc<RefCell<dyn NavigatorDataSource>>
+    ├── painter: Rc<dyn CardPainter> (for Grid/Thumbnail modes)
+    ├── selection: OrderedSelectionState<RowId>
+    ├── policy: NavigatorPolicy
+    └── navigation: Option<NavigatorNavigation>
+
+    ↕ NavigationIntent (same bus)
+Consumer's sidebar / breadcrumbs / search (composed AROUND)
+```
+
+**Two layers of navigation:**
+
+- **NavigationHost** — screen-level. Push/Pop screens.
+  Framework infrastructure owned by App. Navigator does
+  NOT own NavigationHost.
+- **Navigator** — content-level. Browse items, drill into
+  folders, switch view modes. A widget that participates
+  on the NavigationHost bus.
+
+Navigator emits `NavigationIntent::NavigateTo(node_id)` when
+the user drills in. NavigationHost resolves it (guard-gated).
+Navigator observes `NavigationState.current` and re-queries
+its DataSource for the new location's items.
+
+External controls (tree sidebar, breadcrumbs) emit the same
+intents on the same bus. Navigator doesn't know or care who
+initiated the navigation.
+
+---
+
+# 3. What Navigator Is NOT
+
+- **Not NavigationHost.** Navigator is a participant on the
+  NavigationHost bus, not the bus itself. Navigator does not
+  own navigation state — NavigationHost does.
 - **Not FlowGrid.** FlowGrid is a CSS flex-wrap layout
-  primitive. No virtualization, no identity, no selection, no
-  keyboard nav. GridView is a data browsing widget.
-- **Not a spreadsheet.** No cell editing, no column headers,
-  no per-cell typing. GridView renders opaque cards.
-- **Not a layout container.** Children are not widgets in the
-  tree. Cards are painted by a delegate closure. This avoids
-  the cost of creating/destroying widget tree nodes during
-  virtualization — the same principle as ListView's text
-  rendering.
-- **Not an image gallery.** No async thumbnail loading built
-  in. A consumer could implement async loading via the
-  CardPainter, but that's consumer-side composition.
+  primitive. No virtualization, no identity, no selection.
+- **Not a spreadsheet.** No cell editing, no column headers
+  (List mode uses ListView internally, which has headers).
+- **Not a layout container.** Cards are delegate-painted,
+  not widget children.
+- **Not a file manager.** Navigator doesn't know what
+  "files" or "folders" are. The consumer's DataSource
+  defines what items exist at a location and which items
+  are navigable containers.
 
 ---
 
-# 3. Architecture
-
-```
-GridView (container, owns config + selection + scroll state)
-  └─ ScrollArea (vertical only, no horizontal scroll)
-       └─ GridViewBody (paints visible card rows)
-```
-
-Same pattern as OrderBook: container + ScrollArea + body.
-`Rc<RefCell<GridViewState>>` shares state between container
-and body.
-
-## 3.1 Tile Layout Model
-
-Cards have fixed dimensions (`card_width × card_height`) set
-by the consumer. Cards flow left-to-right, top-to-bottom.
-Column count is computed from available width:
-
-```
-columns = floor((available_width + gap_x) / (card_width + gap_x))
-columns = max(columns, 1)
-```
-
-Remaining horizontal space is distributed as padding (centered)
-or left-aligned per config.
-
-Row count:
-
-```
-rows = ceil(item_count / columns)
-```
-
-Total content height:
-
-```
-content_height = rows * (card_height + gap_y) - gap_y
-```
-
-## 3.2 Virtualization
-
-Same principle as ListView: only visible card rows are
-realized. A "card row" is a horizontal band of `columns`
-cards.
-
-```
-first_visible_row = floor(scroll_offset_y / (card_height + gap_y))
-last_visible_row = ceil((scroll_offset_y + viewport_height) / (card_height + gap_y))
-```
-
-Cards in rows outside `[first_visible_row, last_visible_row]`
-are not painted. This gives constant rendering cost regardless
-of item count.
-
-## 3.3 DataSource Integration
-
-GridView uses the FROZEN `DataSource` trait from
-`tabular_view/data_adapter.rs`. The consumer implements
-`DataSource` exactly once — the same implementation serves
-both ListView and GridView.
-
-GridView calls:
-- `row_ids()` — gets the item sequence
-- `read_cell(row_id, column_id)` — the CardPainter reads
-  cell values for the card it's painting
-- `drain_invalidation_events()` — triggers repaint on
-  data changes
-
-GridView does NOT use `TabularSubstrate`. It has no column
-model, no column geometry engine, no header domain. The
-virtualization is simpler: fixed-size tiles in a flow layout.
-
----
-
-# 4. Data Model
+# 4. View Modes
 
 ```rust
-pub struct GridViewConfig {
-    /// Card width in logical pixels.
-    pub card_width: f32,
-    /// Card height in logical pixels.
-    pub card_height: f32,
-    /// Horizontal gap between cards. Default: 12.0.
-    pub gap_x: f32,
-    /// Vertical gap between card rows. Default: 12.0.
-    pub gap_y: f32,
-    /// Horizontal alignment when cards don't fill the row.
-    pub alignment: GridAlignment,
-    /// Card corner radius. Default: 4.0.
-    pub card_radius: f32,
-    /// Card background color. None = theme surfaces.content.
-    pub card_background: Option<Color>,
-    /// Card border color. None = theme borders.subtle.
-    pub card_border: Option<Color>,
-    /// Card border width. Default: 1.0.
-    pub card_border_width: f32,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavigatorViewMode {
+    /// Cards in a tile grid. Consumer provides CardPainter.
+    Grid,
+    /// Columnar table. Uses ListView internally.
+    List,
+    /// Large preview cards (bigger grid, preview-oriented painter).
+    Thumbnail,
+    /// Compact icon + name in horizontal flow.
+    SmallIcon,
 }
+```
 
-pub enum GridAlignment {
-    /// Cards start from left edge, remaining space on right.
-    Left,
-    /// Cards centered horizontally, equal padding on sides.
-    Center,
+Each mode is a different layout strategy over the SAME
+DataSource with the SAME selection state. The consumer
+switches mode at runtime — Navigator rebuilds its internal
+content widget. Selection transfers.
+
+### 4.1 Mode Implementation
+
+| Mode | Internal widget | Card size |
+|---|---|---|
+| Grid | GridViewBody (current impl) | Config-driven |
+| List | ListView (existing widget) | Row height from theme |
+| Thumbnail | GridViewBody with large cards | Config-driven (e.g., 160×140) |
+| SmallIcon | GridViewBody with small cards | Config-driven (e.g., 140×22) |
+
+Grid, Thumbnail, and SmallIcon all use the same GridViewBody
+with different `NavigatorConfig` presets. List delegates to
+the existing ListView widget.
+
+### 4.2 Config Presets
+
+```rust
+impl NavigatorConfig {
+    /// Standard card grid — 200×140, 12px gaps.
+    pub fn grid() -> Self { ... }
+
+    /// Columnar table — delegates to ListView.
+    pub fn list() -> Self { ... }
+
+    /// Large preview tiles — 160×140, 12px gaps.
+    pub fn thumbnail() -> Self { ... }
+
+    /// Compact icon + name — 140×22, 4px gaps.
+    pub fn small_icon() -> Self { ... }
+
+    /// Classic OS icon view — 80×72, 8px gaps.
+    pub fn icon() -> Self { ... }
+
+    /// Wide tile — 240×60, icon left, text right.
+    pub fn tile() -> Self { ... }
 }
+```
 
-impl Default for GridViewConfig {
-    fn default() -> Self {
-        Self {
-            card_width: 200.0,
-            card_height: 140.0,
-            gap_x: 12.0,
-            gap_y: 12.0,
-            alignment: GridAlignment::Left,
-            card_radius: 4.0,
-            card_background: None,
-            card_border: None,
-            card_border_width: 1.0,
-        }
+---
+
+# 5. NavigatorDataSource
+
+Extends the FROZEN `DataSource` trait with one concept: an
+item can be a navigable container.
+
+```rust
+pub trait NavigatorDataSource: DataSource {
+    /// If this item is a navigable container, return its
+    /// NavigationNodeId. Items with children can be drilled
+    /// into via double-click or Enter.
+    ///
+    /// Default: None (flat collection, no hierarchy).
+    fn navigation_node(&self, row: RowId) -> Option<NavigationNodeId> {
+        None
+    }
+
+    /// Return items at the given navigation location.
+    /// Called when NavigationHost's current node changes.
+    ///
+    /// Default: delegates to row_ids() (flat, ignores location).
+    fn items_at(&self, _location: NavigationNodeId) -> &[RowId] {
+        self.row_ids()
+    }
+}
+```
+
+**Flat usage:** Don't override either method. Navigator
+behaves as the current GridView — flat list, no hierarchy.
+
+**Hierarchical usage:** Override both. `navigation_node`
+maps items to locations. `items_at` returns the items
+visible at a location. Navigator calls `items_at(current)`
+when the location changes.
+
+`DataSource` is FROZEN. `NavigatorDataSource` is a new trait
+that requires `DataSource`. Existing DataSource impls work
+unchanged (just add an empty `impl NavigatorDataSource for
+MySource {}`).
+
+---
+
+# 6. Navigation Integration
+
+### 6.1 NavigatorNavigation
+
+Optional. Navigator works without it (flat mode, current
+GridView behavior).
+
+```rust
+pub struct NavigatorNavigation {
+    /// Reference to the shared NavigationHost.
+    pub host: Rc<RefCell<NavigationHost>>,
+    /// Observed location (last-seen NavigationState.current).
+    /// When host.state.current != observed, Navigator re-queries.
+    observed_location: NavigationNodeId,
+}
+```
+
+### 6.2 Internal Navigation (double-click / Enter)
+
+When the user double-clicks or presses Enter on a navigable
+item:
+
+```rust
+if let Some(node_id) = data.navigation_node(row_id) {
+    host.borrow_mut().apply(NavigationIntent::NavigateTo(node_id));
+    // NavigationHost updates state
+    // Navigator observes change in update(), re-queries items_at()
+}
+```
+
+### 6.3 External Navigation
+
+An external control (tree sidebar, breadcrumb) calls
+`host.borrow_mut().apply(NavigationIntent::NavigateTo(...))`.
+Navigator sees the state change in `update()` and re-queries.
+No coupling between Navigator and the external control.
+
+### 6.4 Back Navigation
+
+Escape (when nothing is selected) or a Back button emits
+`NavigationIntent::NavigateBack`. NavigationHost pops the
+path. Navigator re-queries.
+
+### 6.5 Location Change Detection
+
+In `update()`:
+
+```rust
+if let Some(ref mut nav) = self.navigation {
+    let host = nav.host.borrow();
+    if host.current() != nav.observed_location {
+        nav.observed_location = host.current();
+        // Re-query data source for new location
+        let source = self.source.borrow();
+        let items = source.items_at(nav.observed_location);
+        self.state.borrow_mut().row_ids = items.to_vec();
     }
 }
 ```
 
 ---
 
-# 5. CardPainter
-
-GridView does not paint card internals. A consumer-provided
-painter handles all card content:
+# 7. Data Model
 
 ```rust
-pub trait CardPainter {
-    /// Paint the contents of a single card.
-    ///
-    /// `rect` is the card's interior rect (after border/radius).
-    /// `row_id` identifies the data row.
-    /// `selected` is true if this card is in the selection set.
-    /// `hovered` is true if the pointer is over this card.
-    ///
-    /// The painter reads data via the DataSource (passed as &dyn)
-    /// and paints using the PaintContext's scene/text_engine.
-    fn paint_card(
-        &self,
-        cx: &mut PaintContext,
-        rect: RectF,
-        row_id: RowId,
-        selected: bool,
-        hovered: bool,
-    );
+pub struct NavigatorConfig {
+    /// Card width in logical pixels.
+    pub card_width: f32,
+    /// Card height in logical pixels.
+    pub card_height: f32,
+    /// Horizontal gap between cards.
+    pub gap_x: f32,
+    /// Vertical gap between card rows.
+    pub gap_y: f32,
+    /// Horizontal alignment when cards don't fill the row.
+    pub alignment: GridAlignment,
+    /// Card corner radius.
+    pub card_radius: f32,
+    /// Card background color. None = theme surfaces.content.
+    pub card_background: Option<Color>,
+    /// Card border color. None = theme borders.subtle.
+    pub card_border: Option<Color>,
+    /// Card border width.
+    pub card_border_width: f32,
+    /// Active view mode.
+    pub view_mode: NavigatorViewMode,
+    /// Interaction policy.
+    pub policy: NavigatorPolicy,
 }
 ```
 
-GridView paints the card chrome (background, border, selection
-highlight, hover effect). The CardPainter paints the interior.
-This separation means GridView handles all interaction visual
-feedback without the painter needing to know about selection
-or hover state.
+---
 
-### 5.1 Why Not a Closure?
+# 8. CardPainter
 
-A closure `Fn(&mut PaintContext, RectF, RowId, bool, bool)`
-would work but can't hold references to the DataSource (borrow
-conflict with GridView holding `&mut DataSource` for
-invalidation draining). A trait object with a separate `paint`
-call avoids this.
-
-The consumer implements `CardPainter` on a struct that holds
-an `Rc<RefCell<MyDataSource>>` or reads from a shared data
-store. This is the same pattern as ListView's DataAdapter.
-
-### 5.2 DataSource Access in CardPainter
-
-The CardPainter accesses cell values through the DataSource.
-GridView passes a `&dyn DataSource` reference to the painter
-(read-only during paint — Constitution §4.7):
+Same as current GridView. Navigator does not paint card
+internals. A consumer-provided painter handles all card
+content:
 
 ```rust
 pub trait CardPainter {
@@ -230,136 +302,74 @@ pub trait CardPainter {
 }
 ```
 
-This gives the painter typed cell access without needing to
-store a reference to the data source.
+Navigator paints chrome (background, border, selection
+highlight, hover). CardPainter paints interior. Active in
+Grid, Thumbnail, and SmallIcon modes. Ignored in List mode
+(ListView handles cell rendering via its own painter/adapter).
 
----
+### 8.1 Built-In IconCardPainter (Future)
 
-# 6. Consumer API
-
-```rust
-// Construction
-let grid = GridView::new(data_source)
-    .with_config(GridViewConfig {
-        card_width: 220.0,
-        card_height: 160.0,
-        gap_x: 16.0,
-        gap_y: 16.0,
-        ..Default::default()
-    })
-    .with_card_painter(Box::new(MyCardPainter));
-
-// Shared selection (for List ↔ Grid switching)
-let selection = Rc::new(RefCell::new(OrderedSelectionState::new()));
-let grid = grid.with_selection(selection.clone());
-let list = list_view.with_selection(selection.clone());
-
-// Events
-let events = grid.take_events();
-// GridViewEvent::ItemClicked(RowId)
-// GridViewEvent::ItemDoubleClicked(RowId)
-// GridViewEvent::SelectionChanged
-```
-
-## 6.1 List ↔ Grid Mode Switching
-
-The consumer manages the mode enum and builds the appropriate
-widget in `build()`:
+Standard icon + label layout for the common case:
 
 ```rust
-match self.view_mode {
-    ViewMode::Grid => {
-        let grid = GridView::new(self.data_source.clone())
-            .with_config(grid_config)
-            .with_card_painter(Box::new(painter))
-            .with_selection(self.selection.clone());
-        cx.tree.add_child(root, Box::new(grid), None, 0);
-    }
-    ViewMode::List => {
-        let list = ListView::new()
-            .with_adapter(adapter)
-            .with_columns(columns)
-            .with_selection(self.selection.clone());
-        cx.tree.add_child(root, Box::new(list), None, 0);
-    }
+pub struct IconCardPainter {
+    icon_fn: Box<dyn Fn(RowId, &dyn DataSource) -> Option<(IconId, Color)>>,
+    name_column: ColumnId,
+    detail_column: Option<ColumnId>,
+    icon_size: f32,
+    max_label_lines: u8,
 }
 ```
 
-Selection state is shared via `Rc<RefCell<OrderedSelectionState>>`.
-Switching mode preserves selection. No framework coordination
-needed — the consumer manages the shared state.
+Paints icon centered at top, name centered below, optional
+detail line. Suitable for icon_view and grid presets.
+Future addition — not in initial implementation.
 
 ---
 
-# 7. Selection
+# 9. Selection
 
 Reuses `OrderedSelectionState` from `src/core/ordered_selection/`.
 
-- **Click** — select card. Clears previous selection (single mode).
-- **Ctrl/Cmd + Click** — toggle card in selection (multi mode).
-- **Shift + Click** — range select from anchor to clicked card.
-  Range follows row-major order (left-to-right, top-to-bottom).
-- **Arrow keys** — move cursor. Left/Right within row, Up/Down
-  across rows. Selection follows cursor (or extends with Shift).
-- **Home/End** — first/last item.
-- **PageUp/PageDown** — scroll by viewport height.
+Identical to current GridView selection. Shared with ListView
+via `Rc<RefCell<OrderedSelectionState>>` for mode switching.
 
-Selection highlight: card border changes to
-`theme.colors.accents.primary` or a filled overlay tint.
-GridView paints this, not the CardPainter.
+Selection persists across view mode changes. Selection clears
+on location change (navigating to a different folder).
 
 ---
 
-# 8. Keyboard Navigation
-
-GridView must be `focusable() -> true`.
+# 10. Keyboard Navigation
 
 | Key | Action |
 |-----|--------|
-| ← | Move cursor left (previous item) |
-| → | Move cursor right (next item) |
+| ← | Move cursor left (clamp at start) |
+| → | Move cursor right (clamp at end) |
 | ↑ | Move cursor up (same column, previous row) |
 | ↓ | Move cursor down (same column, next row) |
-| Home | Move to first item |
-| End | Move to last item |
-| PageUp | Scroll up by viewport height |
-| PageDown | Scroll down by viewport height |
-| Enter | Emit ItemActivated event |
+| h/j/k/l | Vim: left/down/up/right (clamp, no wrap) |
+| Home | First item |
+| End | Last item |
+| PageUp/Down | Scroll by viewport height |
+| Enter | Activate item. If navigable → drill in |
 | Space | Toggle selection on cursor item |
-| Ctrl+A | Select all |
+| Ctrl+A | Select all (Multi/Reorderable) |
+| Escape | Clear selection. If navigation enabled and selection already clear → navigate back |
 
-Cursor movement scrolls to keep the focused card visible
-(same as ListView's scroll-into-view behavior).
-
----
-
-# 9. Hover
-
-Pointer hit-testing by grid position:
-
-```
-col = floor((pointer_x - left_padding) / (card_width + gap_x))
-row = floor((pointer_y + scroll_offset) / (card_height + gap_y))
-item_index = row * columns + col
-```
-
-Bounds check: `col < columns && item_index < item_count`.
-
-Hovered card gets a subtle background tint
-(`theme.colors.list.row_hover`) and the `hovered` flag is
-passed to the CardPainter.
+Cursor movement auto-reveals with breathing room
+(`reveal_margin = gap_y`).
 
 ---
 
-# 10. Policy
+# 11. Policy
 
 ```rust
-pub enum GridViewPolicy {
+pub enum NavigatorPolicy {
     /// Display only. No selection, no keyboard nav, no drag.
     DisplayOnly,
-    /// Single selection. Click selects one card.
+    /// Single selection. Click selects one item.
     SingleSelect,
-    /// Multi selection. Ctrl/Shift click for multi-select.
+    /// Multi selection. Ctrl/Shift for multi-select.
     MultiSelect,
     /// Multi selection + drag-to-reorder.
     Reorderable,
@@ -370,303 +380,248 @@ Default: `SingleSelect`.
 
 ---
 
-# 11. Rendering
-
-## 11.1 GridView Container Paint
-
-- Background: `theme.colors.surfaces.content`
-- Delegates to ScrollArea → GridViewBody
-
-## 11.2 GridViewBody Paint
-
-For each visible card row:
-1. Compute row Y from scroll offset
-2. For each card in the row:
-   a. Compute card rect (x, y, card_width, card_height)
-   b. Paint card background (rounded rect, config color or theme)
-   c. Paint card border (if configured)
-   d. Paint selection highlight (if selected)
-   e. Paint hover effect (if hovered)
-   f. Call `CardPainter::paint_card()` with interior rect
-
-## 11.3 Scroll
-
-Vertical only. No horizontal scroll — column count adapts to
-width. ScrollArea handles the mechanics. GridViewBody reports
-content height.
-
----
-
 # 12. Events
 
 ```rust
-pub enum GridViewEvent {
-    /// Single click on a card.
+pub enum NavigatorEvent {
+    /// Single click on an item.
     ItemClicked(RowId),
-    /// Double click on a card.
+    /// Double click on an item.
     ItemDoubleClicked(RowId),
-    /// Enter key on focused card.
+    /// Enter key on focused item (or double-click on non-navigable).
     ItemActivated(RowId),
     /// Selection set changed.
     SelectionChanged,
-    /// Drag reorder completed (Reorderable policy only).
-    /// Consumer must reorder their DataSource accordingly.
+    /// User drilled into a navigable item (Enter or double-click).
+    /// Consumer should verify NavigationHost state updated.
+    Navigated(NavigationNodeId),
+    /// Drag reorder completed.
     ItemReordered {
-        /// The item that was dragged.
         item: RowId,
-        /// Insert before this item. None = drop at end.
+        insert_before: Option<RowId>,
+    },
+    /// Multi-item drag reorder completed.
+    ItemsReordered {
+        items: Vec<RowId>,
         insert_before: Option<RowId>,
     },
 }
 ```
 
-Consumer polls via `grid.take_events()`.
+---
+
+# 13. Architecture (Internal)
+
+```
+Navigator (container — owns config, navigation, mode)
+  └─ ScrollArea (vertical only)
+       └─ NavigatorBody (paints visible items in current mode)
+```
+
+Same Container + ScrollArea + Body pattern as OrderBook and
+the current GridView. `Rc<RefCell<NavigatorState>>` shared
+between container and body.
+
+NavigatorBody handles Grid/Thumbnail/SmallIcon modes
+directly (same as current GridViewBody). For List mode,
+Navigator swaps the body for a ListView child. The
+ScrollArea + body subtree is rebuilt on mode change.
 
 ---
 
-# 12.1 Drag-to-Reorder
+# 14. Drag-to-Reorder
 
-Enabled only in `Reorderable` policy mode. Implements the
-canonical drag-reorder pattern: drag a card, other cards
-animate aside to reveal the insertion gap, drop to commit.
-
-## 12.1.1 Drag Initiation
-
-- Pointer down on a card → start tracking
-- Pointer moves > 5px from down position → drag begins
-- The dragged card is "lifted": rendered as a ghost at elevated
-  z-index, following the pointer with a slight offset
-
-## 12.1.2 Ghost Card
-
-During drag, the original card position shows an empty slot
-(dim outline or transparent placeholder). The dragged card
-renders at `LAYER_CONTENT + 10` following the pointer:
-
-```rust
-struct DragState {
-    /// The item being dragged.
-    source_row_id: RowId,
-    /// Source position index in row_ids.
-    source_index: usize,
-    /// Current pointer position (logical pixels, relative to body).
-    pointer: (f32, f32),
-    /// Computed insertion index (before which item to insert).
-    insert_index: usize,
-}
-```
-
-The ghost card is painted by calling `CardPainter::paint_card()`
-at the pointer-following position with a drop shadow and
-slight scale-up (1.05×) for depth cue.
-
-## 12.1.3 Gap Animation
-
-As the pointer moves, GridViewBody computes the insertion
-index from the pointer position:
-
-```
-target_col = floor((pointer_x - left_padding) / (card_width + gap_x))
-target_row = floor((pointer_y + scroll_offset) / (card_height + gap_y))
-insert_index = target_row * columns + target_col
-insert_index = clamp(insert_index, 0, item_count)
-```
-
-Cards at and after `insert_index` shift by one position
-(right, wrapping to next row). The shift is purely visual —
-an offset applied during paint, not a layout change.
-
-Each card maintains an `animated_offset: f32` that eases
-toward 0.0 (no shift) or 1.0 (shifted by one card slot).
-Easing: exponential decay in `update()`, same pattern as
-PriceLevel display_y.
-
-```rust
-// In update(), for each card:
-let target = if card_index >= insert_index && card_index != source_index {
-    1.0  // shift right by one slot
-} else {
-    0.0  // no shift
-};
-let alpha = 1.0 - (-12.0 * dt).exp();
-animated_offset += (target - animated_offset) * alpha;
-```
-
-During paint, each card's position is offset by
-`animated_offset * (card_width + gap_x)` in the flow
-direction. Cards wrap across rows naturally because the offset
-is applied in linearized index space, then converted back to
-(col, row) coordinates.
-
-## 12.1.4 Drop
-
-- Pointer up → commit reorder
-- Emit `GridViewEvent::ItemReordered { item, insert_before }`
-- Consumer receives the event, reorders their DataSource's
-  `row_ids()`, emits `DataInvalidationEvent::BaseOrderReplaced`
-- GridView drains the invalidation in the next `update()`,
-  rebuilds its cached row list, and cards snap to final positions
-
-## 12.1.5 Cancel
-
-- Escape key or pointer leaves the widget → cancel drag
-- Ghost card animates back to source position
-- No event emitted
-
-## 12.1.6 Auto-Scroll During Drag
-
-When the pointer is within 40px of the top or bottom edge of
-the viewport during drag, auto-scroll at a speed proportional
-to proximity. Same pattern as proximity-scroll in other
-widgets (RFC-HAL-268).
-
-## 12.1.7 Multi-Item Drag
-
-When multiple cards are selected and one of them is dragged,
-all selected cards move as a group. The ghost shows a stacked
-card count badge (e.g., "3" in a circle). The gap opens for
-the group size, not a single card.
-
-## 12.1.8 Constitutional Compliance
-
-- **No layout mutation during drag.** Card offsets are
-  computed in `update()` and applied during `paint()`. The
-  layout pass sees the same fixed grid. Constitution §4.7.
-- **No tree mutation during drag.** The ghost card is painted
-  by the body, not added as a widget. Constitution §3.8.
-- **Deferred mutation only.** The reorder is committed via
-  an event to the consumer. The consumer mutates the DataSource
-  between frames. Constitution §4.2.
-- **No cross-widget references.** Drag state is owned by the
-  GridViewBody. Constitution §3.1.
+Identical to current GridView (§12.1 of the original RFC).
+Ghost card, gap animation via shift_offsets, multi-item
+drag with stacked count badge. Only active in Reorderable
+policy and Grid/Thumbnail/SmallIcon modes. Not supported
+in List mode (ListView has its own column drag-reorder).
 
 ---
 
-# 13. Invariants
+# 15. Invariants
 
-**INV-310-0:** GridView uses the FROZEN `DataSource` trait.
-No extensions, no wrappers, no modified contracts.
+**INV-310-0:** Navigator uses `NavigatorDataSource` which
+extends the FROZEN `DataSource` trait. No modifications to
+DataSource.
 
-**INV-310-1:** Virtualized. Only visible card rows are
-realized and painted. Off-screen cards cost zero rendering.
+**INV-310-1:** Virtualized. Only visible items painted.
 
-**INV-310-2:** Card dimensions are fixed per config. No
-per-card variable sizing.
+**INV-310-2:** Card dimensions fixed per config.
 
 **INV-310-3:** Column count adapts to available width.
-`columns = floor((width + gap) / (card_width + gap))`.
 
-**INV-310-4:** Selection uses `OrderedSelectionState`. Same
-instance can be shared with ListView for mode switching.
+**INV-310-4:** Selection uses `OrderedSelectionState`.
+Shared with ListView for mode switching.
 
-**INV-310-5:** CardPainter receives a read-only DataSource
-reference during paint. No mutation during paint
-(Constitution §4.7).
+**INV-310-5:** CardPainter receives read-only DataSource
+during paint. No mutation. Constitution §4.7.
 
-**INV-310-6:** GridView does NOT use TabularSubstrate. No
-column model, no column geometry, no header domain.
+**INV-310-6:** Does NOT use TabularSubstrate (Grid modes).
+List mode delegates to ListView which uses it.
 
-**INV-310-7:** Drag reorder is visual-only during drag. Card
-offsets computed in `update()`, applied in `paint()`. No layout
-mutation, no tree mutation during drag. Constitution §4.7/§3.8.
+**INV-310-7:** Drag reorder visual-only during drag.
+Constitution §4.7/§3.8.
 
-**INV-310-8:** Reorder commits via event to consumer. GridView
-never mutates DataSource.row_ids() directly. Consumer owns the
-reorder, GridView projects it.
+**INV-310-8:** Reorder commits via event. Navigator never
+mutates DataSource directly.
 
----
+**INV-310-9:** Navigator does NOT own NavigationHost.
+Navigator participates on the bus. NavigationHost is owned
+by the consumer (Screen, App, or shared context).
 
-# 14. Forbidden Behaviors
+**INV-310-10:** Location changes are detected in `update()`.
+Navigator re-queries DataSource for the new location.
+No data mutation during paint or layout.
 
-**FORBID-310-0:** GridView must NOT create child widgets in
-the tree for cards. Cards are painted by the delegate. Widget
-tree cost must be constant regardless of item count.
-
-**FORBID-310-1:** GridView must NOT horizontal scroll. Column
-count adapts to width. If only 1 card fits, so be it.
-
-**FORBID-310-2:** GridView must NOT mutate DataSource during
-paint or layout. Invalidation events are drained in `update()`.
-
-**FORBID-310-3:** GridView must NOT sort or filter data.
-Consumer controls row order via DataSource.row_ids().
-
-**FORBID-310-4:** GridView must NOT mutate DataSource row order
-during drag. Reorder is committed via event after drop. The
-consumer owns the mutation.
+**INV-310-11:** View mode changes rebuild the body subtree.
+Selection persists. Scroll position resets.
 
 ---
 
-# 15. Acceptance Criteria
+# 16. Forbidden Behaviors
 
-1. Renders fixed-size cards in a flow layout
-2. Virtualizes: 10K items with 20 visible = 20 cards painted
-3. Click selects a card
-4. Ctrl/Shift click for multi-select
-5. Arrow keys navigate the grid
-6. Scroll to keep focused card visible
-7. CardPainter receives correct RowId and selection state
-8. Column count adapts when window resizes
-9. Shared selection state transfers between GridView and ListView
-10. DisplayOnly mode: no selection, no keyboard nav
-11. Double-click emits ItemDoubleClicked
-12. Enter emits ItemActivated
-13. Hover highlights correct card
-14. Reorderable: drag card → other cards animate aside
-15. Reorderable: drop emits ItemReordered event
-16. Reorderable: cancel (Escape) returns card to source
-17. Reorderable: auto-scroll near edges during drag
-18. Reorderable: multi-select drag shows group count badge
+**FORBID-310-0:** Navigator must NOT create child widgets
+for cards. Cards are delegate-painted. Widget tree cost is
+constant regardless of item count.
 
----
+**FORBID-310-1:** No horizontal scroll in Grid modes.
+Column count adapts to width.
 
-# 16. Implementation Phases
+**FORBID-310-2:** No DataSource mutation during paint/layout.
 
-**Phase 1:** Static grid. GridView + ScrollArea + GridViewBody.
-Fixed cards, no selection, no keyboard. CardPainter delegate.
-Demo with mock data showing 100 cards.
+**FORBID-310-3:** No sorting or filtering by Navigator.
+Consumer controls row order via DataSource.
 
-**Phase 2:** Selection. Click, Ctrl+Click, Shift+Click.
-Selection highlight. Policy enum. Shared
-`OrderedSelectionState` with ListView demo.
+**FORBID-310-4:** No DataSource row order mutation during drag.
 
-**Phase 3:** Keyboard. Arrow navigation, Home/End, PageUp/
-PageDown, Enter, Space. Scroll-into-view.
+**FORBID-310-5:** Navigator must NOT own or create a
+NavigationHost. It receives an optional reference.
 
-**Phase 4:** Polish. Hover effect, double-click, resize
-adaptation, alignment modes.
-
-**Phase 5:** Drag-to-reorder. Single item drag with ghost
-card + gap animation. Drop emits ItemReordered. Cancel via
-Escape. Auto-scroll near edges.
-
-**Phase 6:** Multi-item drag. Selected group moves as unit.
-Stacked badge count. Gap opens for group size.
+**FORBID-310-6:** Navigator must NOT directly mutate
+NavigationHost state outside of `apply()`. All navigation
+goes through the intent mechanism.
 
 ---
 
-# 17. Consistency Matrix (RFC-HAL-002A)
+# 17. Consumer API
+
+### 17.1 Flat (no navigation, current GridView equivalent)
+
+```rust
+let nav = Navigator::new(source, painter)
+    .with_config(NavigatorConfig::grid());
+```
+
+### 17.2 With view switching
+
+```rust
+// Consumer's toolbar has a SegmentedControl
+let nav = Navigator::new(source, painter)
+    .with_config(NavigatorConfig::grid());
+
+// On mode change:
+nav.set_view_mode(NavigatorViewMode::List);
+nav.set_view_mode(NavigatorViewMode::Thumbnail);
+```
+
+### 17.3 With hierarchical navigation
+
+```rust
+let host = Rc::new(RefCell::new(NavigationHost::new(ROOT_NODE)));
+
+let nav = Navigator::new(source, painter)
+    .with_config(NavigatorConfig::grid())
+    .with_navigation(host.clone());
+
+// External tree sidebar uses same host:
+// host.borrow_mut().apply(NavigationIntent::NavigateTo(folder_id));
+// Navigator picks it up in update() automatically.
+```
+
+### 17.4 Full browser composition (consumer-side)
+
+```rust
+// Consumer's Screen::build():
+let split = SplitPane::horizontal();
+    // Left: TreeView wired to same NavigationHost
+    // Right: Navigator
+let breadcrumbs = Breadcrumbs::from_nav_path(host.borrow().path());
+let mode_switcher = SegmentedControl::new(["Grid", "List", "Thumb"]);
+let navigator = Navigator::new(source, painter)
+    .with_config(NavigatorConfig::grid())
+    .with_navigation(host.clone());
+```
+
+Navigator owns the content projection. Everything around
+it is the consumer's composition.
+
+---
+
+# 18. Implementation Phases
+
+Current GridView code (Phases 1-6) is preserved. The
+evolution path:
+
+**Phase 7:** Rename GridView → Navigator. Types:
+`Navigator`, `NavigatorBody`, `NavigatorConfig`,
+`NavigatorState`, `NavigatorEvent`, `NavigatorPolicy`,
+`NavigatorViewMode`. Module: `src/widgets/navigator/`.
+
+**Phase 8:** Add `NavigatorDataSource` trait. Default
+impls return flat behavior. Add `NavigatorNavigation`
+struct. Wire location change detection in `update()`.
+
+**Phase 9:** Add `NavigatorViewMode` enum and config
+presets. Grid mode = current behavior. List mode
+creates ListView internally.
+
+**Phase 10:** Wire NavigationHost integration. Double-click
+on navigable item emits `NavigateTo`. Escape with empty
+selection emits `NavigateBack`. Location change re-queries
+data.
+
+---
+
+# 19. Acceptance Criteria
+
+All original GridView criteria (1-18) remain valid, plus:
+
+19. View mode switching preserves selection
+20. NavigatorDataSource with flat defaults = GridView behavior
+21. Double-click on navigable item drills in via NavigationHost
+22. External navigation (tree sidebar) updates Navigator content
+23. Escape with no selection navigates back (if navigation enabled)
+24. Location change clears selection
+25. Config presets produce correct card sizes
+
+---
+
+# 20. Consistency Matrix (RFC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|
-| A — Retained-Mode Ownership | Preserved. GridView in tree. Cards are NOT tree nodes (delegate-painted). |
-| B — Phase Separation | Preserved. Data drained in update(). Paint is pure. |
-| C — ID-based Identity | Preserved. Items identified by RowId. |
-| D — Pure Data | Preserved. DataSource is pure data. CardPainter is pure rendering. |
-| E — GPU-First | Preserved. Renders via standard scene graph (push_rect, push_path, text). |
-| F — Sovereignty | Preserved. No OS interaction. |
-
-No permanent invariants weakened.
+| A — Retained-Mode Ownership | Preserved. Navigator in tree. Cards delegate-painted. |
+| B — Phase Separation | Preserved. Navigation detected in update(). Paint pure. |
+| C — ID-based Identity | Preserved. Items by RowId. Locations by NavigationNodeId. |
+| D — Pure Data | Preserved. DataSource is pure. CardPainter is pure rendering. |
+| E — GPU-First | Preserved. Standard scene graph primitives. |
+| F — Sovereignty | Preserved. NavigationHost is Halcyon-owned, not OS. |
 
 ---
 
-# 18. Relationship to Existing Code
+# 21. Relationship to Existing Code
 
 | Component | Relationship |
 |-----------|-------------|
-| `DataSource` (RFC-188) | **Reused.** Exact same FROZEN trait. |
-| `OrderedSelectionState` | **Reused.** Shared instance for List↔Grid. |
+| `DataSource` (RFC-188) | **Extended.** `NavigatorDataSource` adds hierarchy. FROZEN contract unchanged. |
+| `NavigationHost` (RFC-228) | **Integrated.** Navigator participates on the bus. Does not own it. |
+| `NavigationGuard` (RFC-231) | **Respected.** All navigation goes through guard-gated `apply()`. |
+| `OrderedSelectionState` | **Reused.** Shared across view modes and with external ListView. |
 | `ScrollArea` (RFC-086) | **Reused.** Vertical scroll container. |
-| `TabularSubstrate` | **NOT used.** No columns. |
-| `FlowGrid` | **NOT related.** FlowGrid is layout; GridView is data browser. |
-| `ListView` | **Peer.** Same DataSource, same selection. Different layout. |
+| `ListView` | **Used internally** for List view mode. |
+| `TabularSubstrate` | **NOT used** by Grid modes. Used by ListView in List mode. |
+| `FlowGrid` | **NOT related.** Layout primitive, not a data browser. |
+| `Breadcrumbs` (RFC-220) | **Consumer composes.** Projects NavigationHost path. |
+| `TreeView` (RFC-262) | **Consumer composes.** Sidebar that shares NavigationHost. |
+| `SegmentedControl` (RFC-274) | **Consumer composes.** View mode switcher. |
