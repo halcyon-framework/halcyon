@@ -171,10 +171,15 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
         // state.columns — they MUST agree or content_h is wrong.
         let cols = state.columns.max(1);
         let rows = (item_count + cols - 1) / cols;
+        let item_h = if cfg.item_height > 0.0 {
+            cfg.item_height
+        } else {
+            24.0 // Fallback row height for modes not yet wired
+        };
         let content_h = if rows == 0 {
             0.0
         } else {
-            rows as f32 * (cfg.item_height + cfg.gap_y) - cfg.gap_y
+            rows as f32 * (item_h + cfg.gap_y) - cfg.gap_y
         };
         LayoutResult::new(Size::new(width, content_h), Size::new(width, content_h))
     }
@@ -217,8 +222,16 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
                 col_stride,
                 row_stride,
                 left_pad,
-                item_width: snap_px(cfg.item_width),
-                item_height: snap_px(cfg.item_height),
+                item_width: if cfg.item_width > 0.0 {
+                    snap_px(cfg.item_width)
+                } else {
+                    snap_px(state.available_width)
+                },
+                item_height: if cfg.item_height > 0.0 {
+                    snap_px(cfg.item_height)
+                } else {
+                    snap_px(24.0)
+                },
                 row_ids: state.row_ids.clone(),
                 selected_keys: state.selection.selected_keys.clone(),
                 focus_key: state.selection.focus_key,

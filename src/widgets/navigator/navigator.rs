@@ -268,6 +268,23 @@ impl NavigatorConfig {
             alignment: GridAlignment::Left,
         }
     }
+
+    /// Return the config preset for a given view mode.
+    /// Details and List return icon() — they will be handled
+    /// by widget swapping in a future task.
+    pub fn for_mode(mode: NavigatorViewMode) -> Self {
+        match mode {
+            NavigatorViewMode::SmallIcon => Self::small_icon(),
+            NavigatorViewMode::Icon => Self::icon(),
+            NavigatorViewMode::LargeIcon => Self::large_icon(),
+            NavigatorViewMode::ExtraLargeIcon => Self::extra_large_icon(),
+            NavigatorViewMode::Tile => Self::tile(),
+            NavigatorViewMode::Content => Self::content(),
+            // Details/List use different internal widgets — config
+            // is irrelevant. Fall back to icon for now.
+            NavigatorViewMode::Details | NavigatorViewMode::List => Self::icon(),
+        }
+    }
 }
 
 // ─── Events ─────────────────────────────────────────────────────────────────
@@ -326,6 +343,8 @@ pub(crate) struct DragState {
 pub(crate) struct NavigatorState {
     pub config: NavigatorConfig,
     pub policy: NavigatorPolicy,
+    /// Current view mode.
+    pub view_mode: NavigatorViewMode,
     /// Cached row IDs from DataSource.
     pub row_ids: Vec<RowId>,
     /// Computed column count for current width.
@@ -377,6 +396,7 @@ impl<S: DataSource> Navigator<S> {
             state: Rc::new(RefCell::new(NavigatorState {
                 config: NavigatorConfig::default(),
                 policy: policy.clone(),
+                view_mode: policy.default_mode,
                 row_ids: Vec::new(),
                 columns: 1,
                 hovered_index: None,
@@ -407,9 +427,33 @@ impl<S: DataSource> Navigator<S> {
         let mut state = self.state.borrow_mut();
         state.selection.selection_mode = policy.selection_mode;
         state.selection.interaction_model = policy.interaction_model;
+        state.view_mode = policy.default_mode;
+        state.config = NavigatorConfig::for_mode(policy.default_mode);
         state.policy = policy;
         drop(state);
         self
+    }
+
+    /// Switch view mode at runtime. Rejects modes not in
+    /// policy.allowed_modes (INV-310-12). Applies the
+    /// corresponding config preset and resets scroll.
+    pub fn set_view_mode(&self, mode: NavigatorViewMode) {
+        let mut state = self.state.borrow_mut();
+        if !state.policy.allowed_modes.contains(&mode) {
+            return; // INV-310-12: mode not allowed
+        }
+        if state.view_mode == mode {
+            return; // no-op
+        }
+        state.view_mode = mode;
+        state.config = NavigatorConfig::for_mode(mode);
+        // Reset scroll position (INV-310-9)
+        state.scroll_y = 0.0;
+        state.pending_scroll_to = Some(0.0);
+        // Emit event
+        state
+            .pending_events
+            .push(NavigatorEvent::ViewModeChanged(mode));
     }
 
     /// Share selection state with another widget (e.g., ListView).
@@ -503,9 +547,13 @@ impl<S: DataSource + 'static> Widget for Navigator<S> {
 
             // Compute column count (INV-310-3)
             let cfg = &state.config;
-            let cols = ((w + cfg.gap_x) / (cfg.item_width + cfg.gap_x))
-                .floor()
-                .max(1.0) as usize;
+            let cols = if cfg.item_width > 0.0 {
+                ((w + cfg.gap_x) / (cfg.item_width + cfg.gap_x))
+                    .floor()
+                    .max(1.0) as usize
+            } else {
+                1 // Full-width mode (Content, Details, List)
+            };
             state.columns = cols;
 
             // Refresh row IDs from data source (skip during drag to avoid flicker)

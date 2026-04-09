@@ -1,4 +1,4 @@
-// Grid View Demo — 100 mock items in a card grid layout
+// Navigator Demo — 1M mock items in a content browser
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
@@ -23,7 +23,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    let app = App::new(AppConfig::new("Grid View Demo").with_size(900.0, 700.0));
+    let app = App::new(AppConfig::new("Navigator Demo").with_size(900.0, 700.0));
     app.run(NavigatorScreen::new());
 }
 
