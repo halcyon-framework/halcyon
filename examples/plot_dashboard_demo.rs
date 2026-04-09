@@ -71,6 +71,7 @@ fn generate_candles(count: usize, base_price: f64, seed_offset: usize) -> Vec<Re
             body_bottom,
             is_up: close >= open,
             volume: 0.0,
+            body_color_override: None,
         });
 
         price = close;
@@ -203,7 +204,8 @@ impl DashboardScreen {
             y_tick_count: 3,
             x_tick_count: 4,
             y_formatter: None,
-            x_formatter: Some(Arc::new(|val: f64| {
+            x_formatter: Some(Arc::new(|ctx: halcyon::plot::axis::AxisFormatContext| {
+                let val = ctx.value;
                 let total_mins = (val / 60.0) as i64;
                 let hours = total_mins / 60;
                 let mins = total_mins % 60;

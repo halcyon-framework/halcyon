@@ -35,15 +35,30 @@ pub enum ScalePolicy {
     Manual,
 }
 
+/// Context provided to adaptive axis formatters.
+/// Enables formatting decisions based on visible range
+/// and tick density, not just the value itself.
+#[derive(Debug, Clone, Copy)]
+pub struct AxisFormatContext {
+    /// The value being formatted.
+    pub value: f64,
+    /// Visible range minimum on this axis.
+    pub range_min: f64,
+    /// Visible range maximum on this axis.
+    pub range_max: f64,
+    /// Distance between adjacent ticks.
+    pub tick_interval: f64,
+}
+
 /// Axis configuration for one dimension of a Plot.
 pub struct Axis {
     /// Coordinate interpretation and formatting.
     pub kind: AxisKind,
     /// How this axis auto-scales in response to visible data.
     pub scale_policy: ScalePolicy,
-    /// Label formatting callback (value → display string).
+    /// Label formatting callback (context → display string).
     /// Consumer provides domain-specific formatting via with_formatter().
-    pub formatter: Option<Box<dyn Fn(f64) -> String>>,
+    pub formatter: Option<Box<dyn Fn(AxisFormatContext) -> String>>,
     /// Whether axis labels are visible.
     pub show_labels: bool,
     /// Whether gridlines are drawn for this axis.
@@ -73,7 +88,7 @@ impl Axis {
     }
 
     /// Set a custom label formatter.
-    pub fn with_formatter(mut self, f: impl Fn(f64) -> String + 'static) -> Self {
+    pub fn with_formatter(mut self, f: impl Fn(AxisFormatContext) -> String + 'static) -> Self {
         self.formatter = Some(Box::new(f));
         self
     }

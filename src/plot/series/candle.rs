@@ -5,6 +5,7 @@
 // behind bodies via the overlay pipeline.
 
 use super::{PhysicalRect, Series};
+use crate::core::scene::Color;
 use crate::plot::transform::Transform;
 
 // ========================================================================
@@ -31,6 +32,11 @@ pub struct RenderCandle {
     pub is_up: bool,
     /// Volume (optional — 0.0 if unavailable).
     pub volume: f64,
+    /// Optional body color override. When Some, replaces the
+    /// default up/down color for this candle's body fill.
+    /// Wicks still use the standard color. Consumer uses this
+    /// for confidence coloring, interpolation markers, etc.
+    pub body_color_override: Option<Color>,
 }
 
 #[repr(C)]
@@ -391,10 +397,14 @@ impl CandleSeries {
                 (body_top_px, body_bottom_px)
             };
 
-            let color = if c.is_up {
+            let base_color = if c.is_up {
                 self.up_color
             } else {
                 self.down_color
+            };
+            let color = match c.body_color_override {
+                Some(ov) => [ov.r, ov.g, ov.b, ov.a],
+                None => base_color,
             };
 
             let wick_x = (x1 + x2) / 2.0;

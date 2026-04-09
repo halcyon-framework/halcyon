@@ -97,6 +97,7 @@ impl LiveState {
                 body_bottom,
                 is_up: close >= open,
                 volume: 0.0,
+                body_color_override: None,
             });
 
             price = close;
@@ -249,6 +250,7 @@ fn spawn_ticker(
                         body_bottom: open,
                         is_up: true,
                         volume: 0.0,
+                        body_color_override: None,
                     };
                     state.candles.push(new_candle.clone());
                     if tx
@@ -462,7 +464,8 @@ impl Screen for LiveScreen {
             y_tick_count: 5,
             x_tick_count: 6,
             y_formatter: None,
-            x_formatter: Some(Arc::new(|val: f64| {
+            x_formatter: Some(Arc::new(|ctx: halcyon::plot::axis::AxisFormatContext| {
+                let val = ctx.value;
                 let total_mins = (val / 60.0) as i64;
                 let hours = total_mins / 60;
                 let mins = total_mins % 60;

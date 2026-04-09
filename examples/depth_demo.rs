@@ -50,6 +50,7 @@ fn generate_mock_candles(count: usize, base_price: f64, interval: f64) -> Vec<Re
             body_bottom: open.min(close),
             is_up: close >= open,
             volume: 100.0 + r.abs() * 500.0,
+            body_color_override: None,
         });
     }
     candles
@@ -181,7 +182,8 @@ impl Screen for DepthScreen {
             y_tick_count: 5,
             x_tick_count: 6,
             y_formatter: None,
-            x_formatter: Some(Arc::new(|val: f64| {
+            x_formatter: Some(Arc::new(|ctx: halcyon::plot::axis::AxisFormatContext| {
+                let val = ctx.value;
                 let total_mins = (val / 60.0) as i64;
                 let hours = total_mins / 60;
                 let mins = total_mins % 60;

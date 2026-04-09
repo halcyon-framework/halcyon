@@ -165,9 +165,11 @@ pub struct LabelConfig {
     /// Target tick count for X axis. Default 6.
     pub x_tick_count: usize,
     /// Custom formatter for Y axis values. None = default format_value.
-    pub y_formatter: Option<Arc<dyn Fn(f64) -> String + Send + Sync>>,
+    pub y_formatter:
+        Option<Arc<dyn Fn(crate::plot::axis::AxisFormatContext) -> String + Send + Sync>>,
     /// Custom formatter for X axis values. None = default format_value.
-    pub x_formatter: Option<Arc<dyn Fn(f64) -> String + Send + Sync>>,
+    pub x_formatter:
+        Option<Arc<dyn Fn(crate::plot::axis::AxisFormatContext) -> String + Send + Sync>>,
     /// Label text color.
     pub color: crate::core::paint::Color,
     /// Label background color.
@@ -1809,11 +1811,21 @@ impl Plot {
 
         // Y-axis labels (right edge)
         let y_ticks = calculate_ticks(vs.y_min, vs.y_max, config.y_tick_count);
+        let y_tick_interval = if y_ticks.len() >= 2 {
+            (y_ticks[1] - y_ticks[0]).abs()
+        } else {
+            vs.y_max - vs.y_min
+        };
         for &tick in &y_ticks {
             let py = transform.y_to_px(tick);
 
             let text = match &config.y_formatter {
-                Some(f) => f(tick),
+                Some(f) => f(crate::plot::axis::AxisFormatContext {
+                    value: tick,
+                    range_min: vs.y_min,
+                    range_max: vs.y_max,
+                    tick_interval: y_tick_interval,
+                }),
                 None => format_value(tick),
             };
             let (text_w, _) = cx.text_engine.measure(&text, font_size);
@@ -1845,11 +1857,21 @@ impl Plot {
 
         // X-axis labels (bottom edge)
         let x_ticks = calculate_ticks(vs.x_min, vs.x_max, config.x_tick_count);
+        let x_tick_interval = if x_ticks.len() >= 2 {
+            (x_ticks[1] - x_ticks[0]).abs()
+        } else {
+            vs.x_max - vs.x_min
+        };
         for &tick in &x_ticks {
             let px = transform.x_to_px(tick);
 
             let text = match &config.x_formatter {
-                Some(f) => f(tick),
+                Some(f) => f(crate::plot::axis::AxisFormatContext {
+                    value: tick,
+                    range_min: vs.x_min,
+                    range_max: vs.x_max,
+                    tick_interval: x_tick_interval,
+                }),
                 None => format_value(tick),
             };
             let (text_w, _) = cx.text_engine.measure(&text, font_size);
@@ -1925,7 +1947,6 @@ impl Plot {
         let line_height = 12.0;
         let padding_x = 6.0;
         let padding_y = 3.0;
-        let tag_w = 80.0;
 
         for level in &self.price_levels {
             if level.tag.is_empty() {
@@ -1934,6 +1955,17 @@ impl Plot {
             if level.display_y < vs.y_min || level.display_y > vs.y_max {
                 continue;
             }
+
+            // Measure tag width from actual text
+            let tag_w = level
+                .tag
+                .iter()
+                .map(|line| {
+                    let (w, _) = cx.text_engine.measure(&line.text, font_size);
+                    w
+                })
+                .fold(0.0f32, f32::max)
+                + padding_x * 2.0;
 
             let y_px = transform.y_to_px(level.display_y);
 
@@ -1979,6 +2011,17 @@ impl Plot {
             let anchor_x_px = transform.x_to_px(tag_item.x);
             let anchor_y_px = transform.y_to_px(tag_item.y);
             let t_h = tag_item.tag.len() as f32 * line_height + padding_y * 2.0;
+
+            // Measure tag width from actual text
+            let tag_w = tag_item
+                .tag
+                .iter()
+                .map(|line| {
+                    let (w, _) = cx.text_engine.measure(&line.text, font_size);
+                    w
+                })
+                .fold(0.0f32, f32::max)
+                + padding_x * 2.0;
 
             let (tx, ty) = match tag_item.anchor {
                 TagAnchor::Above => (anchor_x_px - tag_w / 2.0, anchor_y_px - t_h - 4.0),
@@ -2207,7 +2250,12 @@ impl Plot {
         // Y-axis label (right edge)
         let world_y = transform.px_to_y(cy_local);
         let y_text = if let Some(ref fmt) = config.y_formatter {
-            fmt(world_y)
+            fmt(crate::plot::axis::AxisFormatContext {
+                value: world_y,
+                range_min: vs.y_min,
+                range_max: vs.y_max,
+                tick_interval: vs.y_max - vs.y_min,
+            })
         } else {
             crate::plot::grid::format_value(world_y)
         };
@@ -2239,7 +2287,12 @@ impl Plot {
         // X-axis label (bottom edge)
         let world_x = transform.px_to_x(cx_local);
         let x_text = if let Some(ref fmt) = config.x_formatter {
-            fmt(world_x)
+            fmt(crate::plot::axis::AxisFormatContext {
+                value: world_x,
+                range_min: vs.x_min,
+                range_max: vs.x_max,
+                tick_interval: vs.x_max - vs.x_min,
+            })
         } else {
             crate::plot::grid::format_value(world_x)
         };

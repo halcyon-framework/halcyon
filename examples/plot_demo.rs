@@ -69,6 +69,7 @@ fn generate_candles(count: usize, base_price: f64) -> Vec<RenderCandle> {
             body_bottom,
             is_up: close >= open,
             volume: 0.0,
+            body_color_override: None,
         });
 
         price = close;

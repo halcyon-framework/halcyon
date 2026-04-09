@@ -75,6 +75,7 @@ fn generate_candles(count: usize, base_price: f64, seed_offset: usize) -> Vec<Re
             body_bottom,
             is_up: close >= open,
             volume: 0.0,
+            body_color_override: None,
         });
 
         price = close;
@@ -303,19 +304,22 @@ impl PlotQuadScreen {
             y_tick_count: 5,
             x_tick_count: 6,
             y_formatter: None,
-            x_formatter: Some(std::sync::Arc::new(|val: f64| {
-                let total_mins = (val / 60.0) as i64;
-                let days = total_mins / 1440;
-                let hours = (total_mins % 1440) / 60;
-                let mins = total_mins % 60;
-                if days > 0 {
-                    format!("{}d {}h", days, hours)
-                } else if hours > 0 {
-                    format!("{}h {:02}m", hours, mins)
-                } else {
-                    format!("{}m", mins)
-                }
-            })),
+            x_formatter: Some(std::sync::Arc::new(
+                |ctx: halcyon::plot::axis::AxisFormatContext| {
+                    let val = ctx.value;
+                    let total_mins = (val / 60.0) as i64;
+                    let days = total_mins / 1440;
+                    let hours = (total_mins % 1440) / 60;
+                    let mins = total_mins % 60;
+                    if days > 0 {
+                        format!("{}d {}h", days, hours)
+                    } else if hours > 0 {
+                        format!("{}h {:02}m", hours, mins)
+                    } else {
+                        format!("{}m", mins)
+                    }
+                },
+            )),
             ..halcyon::plot::LabelConfig::default()
         };
         plot = plot.with_label_config(Some(label_config));
