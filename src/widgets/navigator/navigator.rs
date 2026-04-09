@@ -1,4 +1,4 @@
-// RFC-HAL-310: GridView — Virtualized Card Grid
+// RFC-HAL-310: Navigator — Virtualized Card Grid
 //
 // INV-310-0: Uses FROZEN DataSource trait.
 // INV-310-1: Virtualized — only visible card rows painted.
@@ -18,7 +18,7 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::row::RowId;
 
-use super::body::GridViewBody;
+use super::body::NavigatorBody;
 use super::card_painter::CardPainter;
 
 use std::cell::RefCell;
@@ -26,7 +26,7 @@ use std::rc::Rc;
 
 // ─── Config ─────────────────────────────────────────────────────────────────
 
-pub struct GridViewConfig {
+pub struct NavigatorConfig {
     pub card_width: f32,
     pub card_height: f32,
     pub gap_x: f32,
@@ -36,7 +36,7 @@ pub struct GridViewConfig {
     pub card_background: Option<Color>,
     pub card_border: Option<Color>,
     pub card_border_width: f32,
-    pub policy: GridViewPolicy,
+    pub policy: NavigatorPolicy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,14 +46,14 @@ pub enum GridAlignment {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GridViewPolicy {
+pub enum NavigatorPolicy {
     DisplayOnly,
     SingleSelect,
     MultiSelect,
     Reorderable,
 }
 
-impl Default for GridViewConfig {
+impl Default for NavigatorConfig {
     fn default() -> Self {
         Self {
             card_width: 200.0,
@@ -65,7 +65,7 @@ impl Default for GridViewConfig {
             card_background: None,
             card_border: None,
             card_border_width: 1.0,
-            policy: GridViewPolicy::SingleSelect,
+            policy: NavigatorPolicy::SingleSelect,
         }
     }
 }
@@ -73,7 +73,7 @@ impl Default for GridViewConfig {
 // ─── Events ─────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
-pub enum GridViewEvent {
+pub enum NavigatorEvent {
     ItemClicked(RowId),
     ItemDoubleClicked(RowId),
     ItemActivated(RowId),
@@ -125,8 +125,8 @@ pub(crate) struct DragState {
 
 // ─── State ──────────────────────────────────────────────────────────────────
 
-pub(crate) struct GridViewState {
-    pub config: GridViewConfig,
+pub(crate) struct NavigatorState {
+    pub config: NavigatorConfig,
     /// Cached row IDs from DataSource.
     pub row_ids: Vec<RowId>,
     /// Computed column count for current width.
@@ -144,7 +144,7 @@ pub(crate) struct GridViewState {
     /// Selection state (RFC-HAL-310 §7).
     pub selection: OrderedSelectionState<RowId>,
     /// Pending events for consumer polling.
-    pub pending_events: Vec<GridViewEvent>,
+    pub pending_events: Vec<NavigatorEvent>,
     /// Whether the container has keyboard focus (Phase 3).
     pub focused: bool,
     /// Last click for double-click detection (Phase 4).
@@ -160,32 +160,32 @@ pub(crate) struct GridViewState {
     pub pending_scroll_to: Option<f32>,
 }
 
-impl GridViewState {
-    fn selection_mode_for_policy(policy: GridViewPolicy) -> SelectionMode {
+impl NavigatorState {
+    fn selection_mode_for_policy(policy: NavigatorPolicy) -> SelectionMode {
         match policy {
-            GridViewPolicy::DisplayOnly => SelectionMode::None,
-            GridViewPolicy::SingleSelect => SelectionMode::Single,
-            GridViewPolicy::MultiSelect | GridViewPolicy::Reorderable => SelectionMode::Multi,
+            NavigatorPolicy::DisplayOnly => SelectionMode::None,
+            NavigatorPolicy::SingleSelect => SelectionMode::Single,
+            NavigatorPolicy::MultiSelect | NavigatorPolicy::Reorderable => SelectionMode::Multi,
         }
     }
 }
 
-// ─── GridView ───────────────────────────────────────────────────────────────
+// ─── Navigator ───────────────────────────────────────────────────────────────
 
-pub struct GridView<S: DataSource> {
+pub struct Navigator<S: DataSource> {
     id: WidgetInternalId,
-    state: Rc<RefCell<GridViewState>>,
+    state: Rc<RefCell<NavigatorState>>,
     source: Rc<RefCell<S>>,
     /// Last layout viewport height (for page size computation).
     last_body_h: f32,
 }
 
-impl<S: DataSource> GridView<S> {
+impl<S: DataSource> Navigator<S> {
     pub fn new(source: S, painter: Rc<dyn CardPainter>) -> Self {
         Self {
             id: WidgetInternalId::new(),
-            state: Rc::new(RefCell::new(GridViewState {
-                config: GridViewConfig::default(),
+            state: Rc::new(RefCell::new(NavigatorState {
+                config: NavigatorConfig::default(),
                 row_ids: Vec::new(),
                 columns: 1,
                 hovered_index: None,
@@ -207,9 +207,9 @@ impl<S: DataSource> GridView<S> {
         }
     }
 
-    pub fn with_config(self, config: GridViewConfig) -> Self {
+    pub fn with_config(self, config: NavigatorConfig) -> Self {
         let mut state = self.state.borrow_mut();
-        let mode = GridViewState::selection_mode_for_policy(config.policy);
+        let mode = NavigatorState::selection_mode_for_policy(config.policy);
         state.selection.selection_mode = mode;
         state.config = config;
         drop(state);
@@ -223,19 +223,19 @@ impl<S: DataSource> GridView<S> {
     }
 
     /// Create the body widget. Shares state and data source with this container via Rc.
-    pub fn create_body(&self) -> GridViewBody<S> {
-        GridViewBody::new(self.state.clone(), self.source.clone())
+    pub fn create_body(&self) -> NavigatorBody<S> {
+        NavigatorBody::new(self.state.clone(), self.source.clone())
     }
 
     /// Take pending events for consumer polling.
-    pub fn take_events(&self) -> Vec<GridViewEvent> {
+    pub fn take_events(&self) -> Vec<NavigatorEvent> {
         std::mem::take(&mut self.state.borrow_mut().pending_events)
     }
 }
 
 /// Navigate focus to a new index, update selection, return scroll target if off-screen.
-/// Free function to avoid borrow conflicts with RefCell<GridViewState>.
-fn navigate_to_index(state: &mut GridViewState, new_index: usize, extend: bool) {
+/// Free function to avoid borrow conflicts with RefCell<NavigatorState>.
+fn navigate_to_index(state: &mut NavigatorState, new_index: usize, extend: bool) {
     let count = state.row_ids.len();
     let cols = state.columns.max(1);
     if new_index >= count {
@@ -257,7 +257,7 @@ fn navigate_to_index(state: &mut GridViewState, new_index: usize, extend: bool) 
     let result = reduce_ordered_selection(&mut state.selection, action, &oracle);
 
     if result.selection_changed {
-        state.pending_events.push(GridViewEvent::SelectionChanged);
+        state.pending_events.push(NavigatorEvent::SelectionChanged);
     }
 
     // Compute scroll target for auto-reveal with breathing room.
@@ -279,7 +279,7 @@ fn navigate_to_index(state: &mut GridViewState, new_index: usize, extend: bool) 
     }
 }
 
-impl<S: DataSource + 'static> WidgetDowncast for GridView<S> {
+impl<S: DataSource + 'static> WidgetDowncast for Navigator<S> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -288,7 +288,7 @@ impl<S: DataSource + 'static> WidgetDowncast for GridView<S> {
     }
 }
 
-impl<S: DataSource + 'static> Widget for GridView<S> {
+impl<S: DataSource + 'static> Widget for Navigator<S> {
     fn layout(
         &mut self,
         _cx: &mut LayoutContext,
@@ -422,7 +422,7 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                 }
 
                 let mut state = self.state.borrow_mut();
-                if matches!(state.config.policy, GridViewPolicy::DisplayOnly) {
+                if matches!(state.config.policy, NavigatorPolicy::DisplayOnly) {
                     return false;
                 }
                 let cols = state.columns.max(1);
@@ -450,7 +450,7 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                             let row_id = state.row_ids[current];
                             state
                                 .pending_events
-                                .push(GridViewEvent::ItemActivated(row_id));
+                                .push(NavigatorEvent::ItemActivated(row_id));
                         }
                         return true;
                     }
@@ -465,7 +465,7 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                             &oracle,
                         );
                         if result.selection_changed {
-                            state.pending_events.push(GridViewEvent::SelectionChanged);
+                            state.pending_events.push(NavigatorEvent::SelectionChanged);
                         }
                         return true;
                     }
@@ -496,7 +496,7 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
             // Platform sends letter keys as TextInput, not KeyDown.
             Event::Text(te) => {
                 let mut state = self.state.borrow_mut();
-                if matches!(state.config.policy, GridViewPolicy::DisplayOnly) {
+                if matches!(state.config.policy, NavigatorPolicy::DisplayOnly) {
                     return false;
                 }
                 let cols = state.columns.max(1);
@@ -511,7 +511,7 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                 if shortcut_mod && (te.text == "a" || te.text == "A") {
                     if matches!(
                         state.config.policy,
-                        GridViewPolicy::MultiSelect | GridViewPolicy::Reorderable
+                        NavigatorPolicy::MultiSelect | NavigatorPolicy::Reorderable
                     ) {
                         let row_ids_snapshot = state.row_ids.clone();
                         let oracle = RowIdOracle {
@@ -522,7 +522,7 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
                             OrderedSelectionAction::SelectAll,
                             &oracle,
                         );
-                        state.pending_events.push(GridViewEvent::SelectionChanged);
+                        state.pending_events.push(NavigatorEvent::SelectionChanged);
                     }
                     return true;
                 }
@@ -583,6 +583,6 @@ impl<S: DataSource + 'static> Widget for GridView<S> {
     }
 
     fn debug_type_name(&self) -> &'static str {
-        "GridView"
+        "Navigator"
     }
 }

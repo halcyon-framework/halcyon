@@ -6,8 +6,8 @@ use halcyon::core::math::RectF;
 use halcyon::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
 use halcyon::core::widget::{PaintContext, Widget};
 use halcyon::prelude::*;
-use halcyon::widgets::grid_view::card_painter::CardPainter;
-use halcyon::widgets::grid_view::grid_view::{GridAlignment, GridView, GridViewConfig};
+use halcyon::widgets::navigator::card_painter::CardPainter;
+use halcyon::widgets::navigator::navigator::{GridAlignment, Navigator, NavigatorConfig};
 use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
@@ -22,7 +22,7 @@ fn main() {
         .init();
 
     let app = App::new(AppConfig::new("Grid View Demo").with_size(900.0, 700.0));
-    app.run(GridViewScreen::new());
+    app.run(NavigatorScreen::new());
 }
 
 // ─── Mock DataSource ────────────────────────────────────────────────────────
@@ -126,12 +126,12 @@ impl CardPainter for MockPainter {
 
 // ─── Screen ─────────────────────────────────────────────────────────────────
 
-struct GridViewScreen {
+struct NavigatorScreen {
     needs_rebuild: bool,
     placeholder: Label,
 }
 
-impl GridViewScreen {
+impl NavigatorScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
@@ -140,7 +140,7 @@ impl GridViewScreen {
     }
 }
 
-impl Screen for GridViewScreen {
+impl Screen for NavigatorScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let name_col = ColumnId::new();
         let source = MockGridSource {
@@ -149,7 +149,7 @@ impl Screen for GridViewScreen {
         };
         let painter: Rc<dyn CardPainter> = Rc::new(MockPainter { name_col });
 
-        let config = GridViewConfig {
+        let config = NavigatorConfig {
             card_width: 180.0,
             card_height: 120.0,
             gap_x: 12.0,
@@ -157,16 +157,16 @@ impl Screen for GridViewScreen {
             alignment: GridAlignment::Center,
             card_radius: 6.0,
             card_background: None,
-            policy: halcyon::widgets::grid_view::grid_view::GridViewPolicy::SingleSelect,
+            policy: halcyon::widgets::navigator::navigator::NavigatorPolicy::SingleSelect,
             card_border: Some(Color::from_srgb(0.3, 0.3, 0.4, 1.0)),
             card_border_width: 1.0,
         };
 
-        let grid_view = GridView::new(source, painter).with_config(config);
-        let body = grid_view.create_body();
+        let navigator = Navigator::new(source, painter).with_config(config);
+        let body = navigator.create_body();
 
-        // Wire tree: GridView -> ScrollArea -> GridViewBody
-        let gv_id = cx.mount_child(Box::new(grid_view));
+        // Wire tree: Navigator -> ScrollArea -> NavigatorBody
+        let gv_id = cx.mount_child(Box::new(navigator));
 
         let scroll_area = ScrollArea::new_unwired()
             .with_scrollbars(true)

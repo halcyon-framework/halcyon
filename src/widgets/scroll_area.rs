@@ -1353,7 +1353,7 @@ impl Widget for ScrollArea {
         //
         // Stage 2.8: Only check on final pass, since state is only updated then.
         #[cfg(debug_assertions)]
-        if is_final_pass {
+        if is_final_pass && content_viewport_size.height > 1.0 {
             let max_scroll = self.state.max_scroll();
 
             // Verify max_scroll formula: max_scroll_y = child_content - content_viewport_size

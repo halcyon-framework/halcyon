@@ -4363,6 +4363,10 @@ impl WgpuRenderer {
         surface_id: crate::compositor::SurfaceId,
         physical_size: (u32, u32),
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
+        if physical_size.0 == 0 || physical_size.1 == 0 {
+            return Ok(());
+        }
+
         let resize_start = std::time::Instant::now();
 
         // Build configuration (renderer is the single authority)

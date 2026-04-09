@@ -1,4 +1,4 @@
-// RFC-HAL-310: GridViewBody — Card painter for the grid.
+// RFC-HAL-310: NavigatorBody — Card painter for the grid.
 //
 // Phases 1-6: Static grid, selection, keyboard nav, hover, drag-to-reorder,
 // multi-item drag.
@@ -14,15 +14,15 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::row::RowId;
 
-use super::grid_view::{
-    DragState, GridAlignment, GridViewEvent, GridViewPolicy, GridViewState, RowIdOracle,
+use super::navigator::{
+    DragState, GridAlignment, NavigatorEvent, NavigatorPolicy, NavigatorState, RowIdOracle,
 };
 
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-/// Snapshot of config values needed during paint, extracted from GridViewState
+/// Snapshot of config values needed during paint, extracted from NavigatorState
 /// to avoid holding the RefCell borrow during painter callbacks.
 struct PaintSnapshot {
     cols: usize,
@@ -55,14 +55,14 @@ struct PaintSnapshot {
     painter: Rc<dyn super::card_painter::CardPainter>,
 }
 
-pub struct GridViewBody<S: DataSource> {
+pub struct NavigatorBody<S: DataSource> {
     id: WidgetInternalId,
-    pub(crate) state: Rc<RefCell<GridViewState>>,
+    pub(crate) state: Rc<RefCell<NavigatorState>>,
     source: Rc<RefCell<S>>,
 }
 
-impl<S: DataSource> GridViewBody<S> {
-    pub(crate) fn new(state: Rc<RefCell<GridViewState>>, source: Rc<RefCell<S>>) -> Self {
+impl<S: DataSource> NavigatorBody<S> {
+    pub(crate) fn new(state: Rc<RefCell<NavigatorState>>, source: Rc<RefCell<S>>) -> Self {
         Self {
             id: WidgetInternalId::new(),
             state,
@@ -71,7 +71,7 @@ impl<S: DataSource> GridViewBody<S> {
     }
 
     /// Hit test: given a local position, return the card index if hit.
-    fn hit_test_card(&self, px: f32, py: f32, state: &GridViewState) -> Option<usize> {
+    fn hit_test_card(&self, px: f32, py: f32, state: &NavigatorState) -> Option<usize> {
         let cfg = &state.config;
         let cols = state.columns.max(1);
         let col_stride = cfg.card_width + cfg.gap_x;
@@ -108,7 +108,7 @@ impl<S: DataSource> GridViewBody<S> {
     }
 
     /// Compute card rect for an index (in body-local coordinates).
-    fn card_rect_for_index(&self, idx: usize, state: &GridViewState) -> RectF {
+    fn card_rect_for_index(&self, idx: usize, state: &NavigatorState) -> RectF {
         let cfg = &state.config;
         let cols = state.columns.max(1);
         let col_stride = cfg.card_width + cfg.gap_x;
@@ -131,7 +131,7 @@ impl<S: DataSource> GridViewBody<S> {
     }
 
     /// Compute insertion index from pointer position during drag.
-    fn compute_insert_index(&self, px: f32, py: f32, state: &GridViewState) -> usize {
+    fn compute_insert_index(&self, px: f32, py: f32, state: &NavigatorState) -> usize {
         let cfg = &state.config;
         let cols = state.columns.max(1);
         let col_stride = cfg.card_width + cfg.gap_x;
@@ -152,7 +152,7 @@ impl<S: DataSource> GridViewBody<S> {
     }
 }
 
-impl<S: DataSource + 'static> WidgetDowncast for GridViewBody<S> {
+impl<S: DataSource + 'static> WidgetDowncast for NavigatorBody<S> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -161,7 +161,7 @@ impl<S: DataSource + 'static> WidgetDowncast for GridViewBody<S> {
     }
 }
 
-impl<S: DataSource + 'static> Widget for GridViewBody<S> {
+impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
     fn layout(
         &mut self,
         _cx: &mut LayoutContext,
@@ -172,7 +172,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
         let cfg = &state.config;
         let item_count = state.row_ids.len();
         let width = constraints.max_width;
-        // Use state.columns (set by GridView container from full width).
+        // Use state.columns (set by Navigator container from full width).
         // Body constraint width is narrower (scrollbar), but paint uses
         // state.columns — they MUST agree or content_h is wrong.
         let cols = state.columns.max(1);
@@ -499,7 +499,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
         match event {
             Event::Pointer(pe) => {
                 let state = self.state.borrow();
-                if matches!(state.config.policy, GridViewPolicy::DisplayOnly) {
+                if matches!(state.config.policy, NavigatorPolicy::DisplayOnly) {
                     drop(state);
                     if let PointerEventKind::Move = pe.kind {
                         let state = self.state.borrow();
@@ -512,7 +512,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                 }
                 let hit_index = self.hit_test_card(pe.local_pos.0, pe.local_pos.1, &state);
                 let is_dragging = state.drag.is_some();
-                let is_reorderable = matches!(state.config.policy, GridViewPolicy::Reorderable);
+                let is_reorderable = matches!(state.config.policy, NavigatorPolicy::Reorderable);
                 drop(state);
 
                 match pe.kind {
@@ -620,12 +620,12 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                                         None
                                     };
                                     if drag.dragged_items.len() == 1 {
-                                        state.pending_events.push(GridViewEvent::ItemReordered {
+                                        state.pending_events.push(NavigatorEvent::ItemReordered {
                                             item: drag.dragged_items[0],
                                             insert_before,
                                         });
                                     } else {
-                                        state.pending_events.push(GridViewEvent::ItemsReordered {
+                                        state.pending_events.push(NavigatorEvent::ItemsReordered {
                                             items: drag.dragged_items,
                                             insert_before,
                                         });
@@ -670,7 +670,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                             if is_double {
                                 state
                                     .pending_events
-                                    .push(GridViewEvent::ItemDoubleClicked(row_id));
+                                    .push(NavigatorEvent::ItemDoubleClicked(row_id));
                                 state.last_click = None;
                                 return true;
                             }
@@ -694,11 +694,11 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                                 reduce_ordered_selection(&mut state.selection, action, &oracle);
 
                             if result.selection_changed {
-                                state.pending_events.push(GridViewEvent::SelectionChanged);
+                                state.pending_events.push(NavigatorEvent::SelectionChanged);
                             }
                             state
                                 .pending_events
-                                .push(GridViewEvent::ItemClicked(row_id));
+                                .push(NavigatorEvent::ItemClicked(row_id));
 
                             true
                         } else {
@@ -707,7 +707,7 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
                             state.hovered_index = None;
                             state.selection.selected_keys.clear();
                             state.selection.focus_key = None;
-                            state.pending_events.push(GridViewEvent::SelectionChanged);
+                            state.pending_events.push(NavigatorEvent::SelectionChanged);
                             true // consume — visual state changed
                         }
                     }
@@ -742,6 +742,6 @@ impl<S: DataSource + 'static> Widget for GridViewBody<S> {
     }
 
     fn debug_type_name(&self) -> &'static str {
-        "GridViewBody"
+        "NavigatorBody"
     }
 }

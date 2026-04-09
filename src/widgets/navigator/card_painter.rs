@@ -7,7 +7,7 @@ use crate::widgets::tabular_view::row::RowId;
 
 /// Consumer-provided delegate for painting card contents.
 ///
-/// GridView paints card chrome (background, border).
+/// Navigator paints card chrome (background, border).
 /// CardPainter paints the interior.
 pub trait CardPainter {
     fn paint_card(
