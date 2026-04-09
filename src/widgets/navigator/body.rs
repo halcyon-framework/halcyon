@@ -10,10 +10,11 @@ use crate::core::ordered_selection::{OrderedSelectionAction, reduce_ordered_sele
 use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners, ShadowMode};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::model::navigation_host::NavigationIntent;
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::row::RowId;
 
+use super::data_source::NavigatorDataSource;
 use super::navigator::{DragState, GridAlignment, NavigatorEvent, NavigatorState, RowIdOracle};
 
 use std::cell::RefCell;
@@ -49,13 +50,13 @@ struct PaintSnapshot {
     painter: Rc<dyn super::card_painter::CardPainter>,
 }
 
-pub struct NavigatorBody<S: DataSource> {
+pub struct NavigatorBody<S: NavigatorDataSource> {
     id: WidgetInternalId,
     pub(crate) state: Rc<RefCell<NavigatorState>>,
     source: Rc<RefCell<S>>,
 }
 
-impl<S: DataSource> NavigatorBody<S> {
+impl<S: NavigatorDataSource> NavigatorBody<S> {
     pub(crate) fn new(state: Rc<RefCell<NavigatorState>>, source: Rc<RefCell<S>>) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -146,7 +147,7 @@ impl<S: DataSource> NavigatorBody<S> {
     }
 }
 
-impl<S: DataSource + 'static> WidgetDowncast for NavigatorBody<S> {
+impl<S: NavigatorDataSource + 'static> WidgetDowncast for NavigatorBody<S> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -155,7 +156,7 @@ impl<S: DataSource + 'static> WidgetDowncast for NavigatorBody<S> {
     }
 }
 
-impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
+impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
     fn layout(
         &mut self,
         _cx: &mut LayoutContext,
@@ -613,6 +614,28 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
                                 state
                                     .pending_events
                                     .push(NavigatorEvent::ItemDoubleClicked(row_id));
+
+                                // Drill into navigable item on double-click
+                                if state.policy.navigation_enabled {
+                                    if let Some(ref nav) = state.navigation {
+                                        let host_rc = nav.host.clone();
+                                        let source = self.source.borrow();
+                                        if let Some(node_id) = source.navigation_node(row_id) {
+                                            drop(source);
+                                            drop(state);
+                                            host_rc
+                                                .borrow_mut()
+                                                .apply(NavigationIntent::NavigateTo(node_id));
+                                            let mut state = self.state.borrow_mut();
+                                            state
+                                                .pending_events
+                                                .push(NavigatorEvent::Navigated(node_id));
+                                            state.last_click = None;
+                                            return true;
+                                        }
+                                    }
+                                }
+
                                 state.last_click = None;
                                 return true;
                             }

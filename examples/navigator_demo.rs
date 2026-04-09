@@ -7,6 +7,7 @@ use halcyon::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
 use halcyon::core::widget::{PaintContext, Widget};
 use halcyon::prelude::*;
 use halcyon::widgets::navigator::card_painter::CardPainter;
+use halcyon::widgets::navigator::data_source::NavigatorDataSource;
 use halcyon::widgets::navigator::navigator::{
     GridAlignment, Navigator, NavigatorConfig, NavigatorPolicy,
 };
@@ -73,6 +74,8 @@ impl DataSource for MockGridSource {
         Vec::new()
     }
 }
+
+impl NavigatorDataSource for MockGridSource {}
 
 // ─── Mock CardPainter ───────────────────────────────────────────────────────
 

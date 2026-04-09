@@ -14,13 +14,14 @@ use crate::core::ordered_selection::{
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId};
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::intent_policy::{ActivationMode, RangePolicy};
 use crate::widgets::tabular_view::row::RowId;
 
 use super::body::NavigatorBody;
 use super::card_painter::CardPainter;
+use super::data_source::NavigatorDataSource;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -301,6 +302,9 @@ pub enum NavigatorEvent {
     SelectionChanged,
     /// View mode changed.
     ViewModeChanged(NavigatorViewMode),
+    /// User drilled into a navigable item.
+    /// Only emitted when policy.navigation_enabled == true.
+    Navigated(NavigationNodeId),
 }
 
 // ─── OrderedIndex oracle for row_ids ────────────────────────────────────────
@@ -336,6 +340,18 @@ pub(crate) struct DragState {
     pub insert_index: usize,
     /// Pointer offset from card top-left at drag start.
     pub grab_offset: (f32, f32),
+}
+
+// ─── Navigation ────────────────────────────────────────────────────────────
+
+/// Optional navigation state. When present, Navigator
+/// participates on the NavigationHost bus.
+pub(crate) struct NavigatorNavigation {
+    /// Reference to the shared NavigationHost.
+    pub host: Rc<RefCell<NavigationHost>>,
+    /// Last-seen location. When host.current() differs,
+    /// Navigator re-queries DataSource.
+    pub observed_location: NavigationNodeId,
 }
 
 // ─── State ──────────────────────────────────────────────────────────────────
@@ -376,11 +392,13 @@ pub(crate) struct NavigatorState {
     /// Pending scroll-to-Y for auto-reveal. Set by keyboard nav,
     /// consumed by body's take_requested_scroll_y().
     pub pending_scroll_to: Option<f32>,
+    /// Optional navigation integration (RFC-HAL-310 §8).
+    pub navigation: Option<NavigatorNavigation>,
 }
 
 // ─── Navigator ───────────────────────────────────────────────────────────────
 
-pub struct Navigator<S: DataSource> {
+pub struct Navigator<S: NavigatorDataSource> {
     id: WidgetInternalId,
     state: Rc<RefCell<NavigatorState>>,
     source: Rc<RefCell<S>>,
@@ -388,7 +406,7 @@ pub struct Navigator<S: DataSource> {
     last_body_h: f32,
 }
 
-impl<S: DataSource> Navigator<S> {
+impl<S: NavigatorDataSource> Navigator<S> {
     pub fn new(source: S, painter: Rc<dyn CardPainter>) -> Self {
         let policy = NavigatorPolicy::default();
         Self {
@@ -412,6 +430,7 @@ impl<S: DataSource> Navigator<S> {
                 drag_arm: None,
                 shift_offsets: Vec::new(),
                 pending_scroll_to: None,
+                navigation: None,
             })),
             source: Rc::new(RefCell::new(source)),
             last_body_h: 0.0,
@@ -454,6 +473,17 @@ impl<S: DataSource> Navigator<S> {
         state
             .pending_events
             .push(NavigatorEvent::ViewModeChanged(mode));
+    }
+
+    /// Enable hierarchical navigation via NavigationHost.
+    /// Only effective when policy.navigation_enabled == true.
+    pub fn with_navigation(self, host: Rc<RefCell<NavigationHost>>) -> Self {
+        let current = host.borrow().current();
+        self.state.borrow_mut().navigation = Some(NavigatorNavigation {
+            host,
+            observed_location: current,
+        });
+        self
     }
 
     /// Share selection state with another widget (e.g., ListView).
@@ -519,7 +549,7 @@ fn navigate_to_index(state: &mut NavigatorState, new_index: usize, extend: bool)
     }
 }
 
-impl<S: DataSource + 'static> WidgetDowncast for Navigator<S> {
+impl<S: NavigatorDataSource + 'static> WidgetDowncast for Navigator<S> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -528,7 +558,7 @@ impl<S: DataSource + 'static> WidgetDowncast for Navigator<S> {
     }
 }
 
-impl<S: DataSource + 'static> Widget for Navigator<S> {
+impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
     fn layout(
         &mut self,
         _cx: &mut LayoutContext,
@@ -578,6 +608,35 @@ impl<S: DataSource + 'static> Widget for Navigator<S> {
     }
 
     fn update(&mut self, dt: f32) {
+        // RFC-HAL-310 §8.5: Detect navigation location changes.
+        // Re-query DataSource when NavigationHost's current node changes.
+        {
+            let mut state = self.state.borrow_mut();
+            let location_changed = if let Some(ref mut nav) = state.navigation {
+                let host = nav.host.borrow();
+                if host.current() != nav.observed_location {
+                    nav.observed_location = host.current();
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            if location_changed {
+                let location = state.navigation.as_ref().unwrap().observed_location;
+                let source = self.source.borrow();
+                state.row_ids = source.items_at(location);
+                // Clear selection on location change (acceptance criterion 23)
+                state.selection.selected_keys.clear();
+                state.selection.focus_key = None;
+                state.selection.anchor_key = None;
+                // Reset scroll
+                state.pending_scroll_to = Some(0.0);
+            }
+        }
+
         // Drain invalidation events from DataSource
         let events = self.source.borrow_mut().drain_invalidation_events();
         if !events.is_empty() {
@@ -654,6 +713,7 @@ impl<S: DataSource + 'static> Widget for Navigator<S> {
                 // Escape cancels drag
                 if ke.key_code == KeyCode::Escape {
                     let mut state = self.state.borrow_mut();
+                    // Cancel drag first
                     if state.drag.is_some() {
                         state.drag = None;
                         state.drag_arm = None;
@@ -662,6 +722,28 @@ impl<S: DataSource + 'static> Widget for Navigator<S> {
                         _cx.release_pointer();
                         return true;
                     }
+
+                    // Clear selection if non-empty
+                    if !state.selection.selected_keys.is_empty() {
+                        state.selection.selected_keys.clear();
+                        state.selection.focus_key = None;
+                        state.pending_events.push(NavigatorEvent::SelectionChanged);
+                        return true;
+                    }
+
+                    // Navigate back if selection already empty and nav enabled
+                    if state.policy.navigation_enabled {
+                        if let Some(ref nav) = state.navigation {
+                            let host_rc = nav.host.clone();
+                            let path_len = host_rc.borrow().path().len();
+                            if path_len > 1 {
+                                drop(state);
+                                host_rc.borrow_mut().apply(NavigationIntent::NavigateBack);
+                                return true;
+                            }
+                        }
+                    }
+
                     return false;
                 }
 
@@ -692,6 +774,28 @@ impl<S: DataSource + 'static> Widget for Navigator<S> {
                     KeyCode::Enter => {
                         if current < count {
                             let row_id = state.row_ids[current];
+
+                            // Check if item is navigable and navigation enabled
+                            if state.policy.navigation_enabled {
+                                if let Some(ref nav) = state.navigation {
+                                    let host_rc = nav.host.clone();
+                                    let source = self.source.borrow();
+                                    if let Some(node_id) = source.navigation_node(row_id) {
+                                        drop(source);
+                                        drop(state);
+                                        host_rc
+                                            .borrow_mut()
+                                            .apply(NavigationIntent::NavigateTo(node_id));
+                                        let mut state = self.state.borrow_mut();
+                                        state
+                                            .pending_events
+                                            .push(NavigatorEvent::Navigated(node_id));
+                                        return true;
+                                    }
+                                }
+                            }
+
+                            // Non-navigable or navigation disabled: activate
                             state
                                 .pending_events
                                 .push(NavigatorEvent::ItemActivated(row_id));
