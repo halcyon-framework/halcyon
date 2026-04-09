@@ -1508,7 +1508,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let header_border_rect =
             RectF::new(rect.x, header_y + self.header_height - 1.0, rect.width, 1.0);
         cx.scene
-            .push_rect(header_border_rect, cx.theme.colors.borders.default, 0, None);
+            .push_rect(header_border_rect, cx.theme.colors.borders.default, 1, None);
 
         // =====================================================================
         // BODY REGION (painted by ScrollArea child via tree traversal)

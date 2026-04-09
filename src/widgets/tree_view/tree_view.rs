@@ -862,7 +862,7 @@ impl Widget for TreeView {
                 cx.scene.push_rect(
                     RectF::new(sep_x, rect.y, sep_width, header_h),
                     sep_color,
-                    LAYER_CONTENT,
+                    LAYER_CONTENT + 1,
                     None,
                 );
             }
@@ -874,7 +874,7 @@ impl Widget for TreeView {
         cx.scene.push_rect(
             RectF::new(rect.x, rect.y + header_h - 1.0, rect.width, 1.0),
             separator_color,
-            LAYER_CONTENT,
+            LAYER_CONTENT + 1,
             None,
         );
     }
