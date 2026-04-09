@@ -23,7 +23,7 @@ fn test_all_scrollable_default() {
     model.push(Column::new(200.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 450.0, 1);
+    table.resolve(&model, 450.0, 1, 1.0);
 
     assert_eq!(table.pinned_count(1), 0);
     assert_eq!(table.pinned_width(1), 0.0);
@@ -48,7 +48,7 @@ fn test_pinned_left_partition() {
     model.push(Column::new(150.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     assert_eq!(table.pinned_count(1), 1);
     assert_eq!(table.pinned_width(1), 80.0);
@@ -80,7 +80,7 @@ fn test_all_pinned() {
     model.push(Column::new(150.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     assert_eq!(table.pinned_count(1), 2);
     assert_eq!(table.pinned_width(1), 250.0);
@@ -93,7 +93,7 @@ fn test_all_pinned() {
 fn test_zero_columns() {
     let model = ColumnModel::new();
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     assert_eq!(table.pinned_count(1), 0);
     assert_eq!(table.pinned_width(1), 0.0);
@@ -112,7 +112,7 @@ fn test_hidden_pinned_excluded() {
     model.push(Column::new(200.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     assert_eq!(table.pinned_count(1), 0);
     assert_eq!(table.pinned_width(1), 0.0);
@@ -136,7 +136,7 @@ fn test_pinned_elastic_panics() {
     model.push(Column::new(200.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn test_scrollable_elastic_allowed() {
     model.push(Column::new(0.0).with_flex(1.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     // Pinned: 80px. Scrollable available: 500 - 80 = 420. Fixed: 100. Flex: 320.
     assert_eq!(table.pinned_width(1), 80.0);
@@ -167,7 +167,7 @@ fn test_multiple_scrollable_elastic_panics() {
     model.push(Column::new(0.0).with_flex(2.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 }
 
 // =============================================================================
@@ -181,7 +181,7 @@ fn test_slot_carries_scroll_domain() {
     model.push(Column::new(200.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     let view = GeometryView::new(&table, 1);
 
@@ -208,7 +208,7 @@ fn test_pinned_slots_iterator() {
     model.push(Column::new(200.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     let view = GeometryView::new(&table, 1);
     let pinned: Vec<_> = view.pinned_slots().collect();
@@ -227,7 +227,7 @@ fn test_scrollable_slots_iterator() {
     model.push(Column::new(150.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     let view = GeometryView::new(&table, 1);
     let scrollable: Vec<_> = view.scrollable_slots().collect();
@@ -251,10 +251,10 @@ fn test_geometry_independent_of_scroll() {
     model.push(Column::new(200.0));
 
     let mut table1 = ColumnGeometryTable::new();
-    table1.resolve(&model, 500.0, 1);
+    table1.resolve(&model, 500.0, 1, 1.0);
 
     let mut table2 = ColumnGeometryTable::new();
-    table2.resolve(&model, 500.0, 1);
+    table2.resolve(&model, 500.0, 1, 1.0);
 
     // Both tables produce identical geometry.
     assert_eq!(table1.total_width(1), table2.total_width(1));

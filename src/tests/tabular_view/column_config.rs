@@ -219,7 +219,7 @@ fn pinned_right_geometry_partition() {
     model.push(Column::new(70.0).with_scroll_domain(ColumnScrollDomain::PinnedRight));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 600.0, 1);
+    table.resolve(&model, 600.0, 1, 1.0);
 
     // 3-way partition counts.
     assert_eq!(table.pinned_count(1), 1);
@@ -254,7 +254,7 @@ fn pinned_right_geometry_view_slots() {
     model.push(Column::new(70.0).with_scroll_domain(ColumnScrollDomain::PinnedRight));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     let view = GeometryView::new(&table, 1);
 
@@ -282,7 +282,7 @@ fn pinned_right_elastic_panics() {
     );
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 }
 
 // =============================================================================

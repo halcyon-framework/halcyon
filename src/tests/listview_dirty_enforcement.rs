@@ -159,7 +159,7 @@ fn test_row_widgets_survive_reorder() {
     // Realize rows into host.
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     // Verify all 5 rows are in host.
@@ -173,7 +173,7 @@ fn test_row_widgets_survive_reorder() {
         .reorder_rows(vec![4, 3, 2, 1, 0]);
 
     // Re-realize rows.
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     // CRITICAL: Host count should still be 5 (widgets reused, not recreated).
@@ -209,7 +209,7 @@ fn test_row_widgets_survive_scroll() {
     // Realize rows at scroll position 0.
     let viewport = RectF::new(0.0, 0.0, 200.0, 100.0); // Small viewport
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     let initial_count = list_view.debug_row_host_count();
@@ -217,7 +217,7 @@ fn test_row_widgets_survive_scroll() {
 
     // Scroll down significantly.
     list_view.set_scroll_y(500.0);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     // CRITICAL: Host count should be >= initial (widgets accumulated, not evicted).
@@ -249,7 +249,7 @@ fn test_cell_widgets_survive_value_invalidation() {
     // Realize rows and cells.
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
     for &row_id in &row_ids {
         list_view.realize_cells_for_row(row_id);
@@ -299,7 +299,7 @@ fn test_cell_widgets_survive_policy_invalidation() {
     // Realize rows and cells.
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
     for &row_id in &row_ids {
         list_view.realize_cells_for_row(row_id);
@@ -345,7 +345,7 @@ fn test_widgets_recreated_only_on_identity_death() {
     // Realize rows.
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     assert_eq!(list_view.debug_row_host_count(), 5);
@@ -378,7 +378,7 @@ fn test_widgets_recreated_only_on_identity_death() {
     );
 
     // Re-realize with new rows.
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
     assert_eq!(
         list_view.debug_row_host_count(),
@@ -404,7 +404,7 @@ fn test_extent_changed_no_recreation() {
     // Realize rows.
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
     for &row_id in &row_ids {
         list_view.realize_cells_for_row(row_id);
@@ -617,7 +617,7 @@ fn test_multiple_invalidation_types_no_recreation() {
     // Realize.
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
     for &row_id in &row_ids {
         list_view.realize_cells_for_row(row_id);

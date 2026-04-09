@@ -17,6 +17,7 @@
 //              In debug builds, this MUST panic.
 // =============================================================================
 
+use crate::core::math::snap_to_physical;
 use crate::model::tabular::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 
 /// Resolved geometry for a single column.
@@ -99,8 +100,8 @@ pub struct ColumnGeometryEngine {
 /// Rounding to nearest integer pixel matches the layout pixel grid policy used
 /// throughout geometry resolution (all x_offsets and widths are pixel-snapped).
 #[inline]
-fn snap_width(w: f32) -> f32 {
-    w.round()
+fn snap_width(w: f32, sf: f32) -> f32 {
+    snap_to_physical(w, sf)
 }
 
 impl ColumnGeometryEngine {
@@ -311,6 +312,7 @@ impl ColumnGeometryEngine {
         model: &ColumnModel,
         available_width: f32,
         evaluation_epoch: u64,
+        scale_factor: f32,
     ) {
         // INVARIANT-5: Cannot re-resolve within the same evaluation
         if self.resolved && self.evaluation_epoch == evaluation_epoch {
@@ -335,7 +337,7 @@ impl ColumnGeometryEngine {
 
         // RFC-HAL-258: Pure execution — no internal short-circuit.
         // The substrate decides whether to call resolve() or stamp_epoch().
-        let snapped_width = snap_width(available_width);
+        let snapped_width = snap_width(available_width, scale_factor);
 
         // Debug: panic if model version AND width are both unchanged.
         // This means the substrate should have called stamp_epoch() instead.
@@ -430,7 +432,7 @@ impl ColumnGeometryEngine {
         for col in &pinned {
             let logical_width = col.preferred_width.clamp(col.min_width, col.max_width);
             x_accum += logical_width as f64;
-            let next_snapped = (x_accum as f32).round();
+            let next_snapped = snap_to_physical(x_accum as f32, scale_factor);
             let snapped_width = next_snapped - x_snapped;
             self.entries.push(ResolvedColumnGeometry {
                 column_id: col.id,
@@ -489,7 +491,7 @@ impl ColumnGeometryEngine {
             };
 
             x_accum += logical_width as f64;
-            let next_snapped = (x_accum as f32).round();
+            let next_snapped = snap_to_physical(x_accum as f32, scale_factor);
             let snapped_width = next_snapped - x_snapped;
 
             self.entries.push(ResolvedColumnGeometry {
@@ -529,10 +531,15 @@ impl ColumnGeometryEngine {
     ///
     /// Returns true if `resolve()` should be called, false if `stamp_epoch()` suffices.
     /// Uses the exact same dirty condition as the INV-RESOLVE-PURE guard.
-    pub(crate) fn needs_resolve(&self, model: &ColumnModel, available_width: f32) -> bool {
+    pub(crate) fn needs_resolve(
+        &self,
+        model: &ColumnModel,
+        available_width: f32,
+        scale_factor: f32,
+    ) -> bool {
         !self.resolved
             || model.version() != self.model_version
-            || snap_width(available_width) != self.last_available_width
+            || snap_width(available_width, scale_factor) != self.last_available_width
     }
 
     /// Explicitly invalidate geometry, forcing re-resolution on next resolve() call.
@@ -674,7 +681,7 @@ impl Default for ColumnGeometryEngine {
 /// and is used concretely by TabularSubstrate.
 pub(crate) trait GeometryEngine {
     /// Resolve column geometry from the model (full recompute).
-    fn resolve(&mut self, model: &ColumnModel, available_width: f32, epoch: u64);
+    fn resolve(&mut self, model: &ColumnModel, available_width: f32, epoch: u64, scale_factor: f32);
     /// Stamp epoch without recomputing geometry.
     fn stamp_epoch(&mut self, epoch: u64);
     /// Check if geometry has been resolved for the current evaluation.
@@ -686,8 +693,14 @@ pub(crate) trait GeometryEngine {
 }
 
 impl GeometryEngine for ColumnGeometryEngine {
-    fn resolve(&mut self, model: &ColumnModel, available_width: f32, epoch: u64) {
-        ColumnGeometryEngine::resolve(self, model, available_width, epoch)
+    fn resolve(
+        &mut self,
+        model: &ColumnModel,
+        available_width: f32,
+        epoch: u64,
+        scale_factor: f32,
+    ) {
+        ColumnGeometryEngine::resolve(self, model, available_width, epoch, scale_factor)
     }
 
     fn stamp_epoch(&mut self, epoch: u64) {

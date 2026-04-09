@@ -29,7 +29,7 @@ fn hide_middle_column_shrinks_geometry() {
     model.set_visible(b_id, false);
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     assert_eq!(table.len(1), 2);
     assert_eq!(table.total_width(1), 300.0);
@@ -53,14 +53,14 @@ fn hide_pinned_column_shrinks_pinned_domain() {
     model.push(col_s1);
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
     assert_eq!(table.pinned_count(1), 2);
     assert_eq!(table.pinned_width(1), 140.0);
 
     // Hide one pinned column, re-resolve.
     model.set_visible(p1_id, false);
     table.invalidate();
-    table.resolve(&model, 500.0, 2);
+    table.resolve(&model, 500.0, 2, 1.0);
 
     assert_eq!(table.pinned_count(2), 1);
     assert_eq!(table.pinned_width(2), 60.0);
@@ -87,13 +87,13 @@ fn toggle_preserves_order() {
     // Hide B, resolve.
     model.set_visible(b_id, false);
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
     assert_eq!(table.len(1), 2);
 
     // Show B, re-resolve.
     model.set_visible(b_id, true);
     table.invalidate();
-    table.resolve(&model, 500.0, 2);
+    table.resolve(&model, 500.0, 2, 1.0);
 
     assert_eq!(table.len(2), 3);
     let cols = table.columns(2);
@@ -116,7 +116,7 @@ fn visibility_does_not_change_domain_membership() {
     model.set_visible(p_id, true);
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     assert_eq!(table.pinned_count(1), 1);
     let pinned = table.pinned_columns(1);
@@ -168,7 +168,7 @@ fn hidden_column_excluded_from_header_slots() {
     model.set_visible(b_id, false);
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     let view = GeometryView::new(&table, 1);
     let mut header = HeaderDomain::new(30.0);

@@ -326,8 +326,9 @@ impl ScrollArea {
     /// of any cached separator position.
     fn is_in_separator_hit_band(&self, local_x: f32) -> bool {
         // Convert from ScrollArea-local to geometry-origin.
-        // Bands are in geometry-origin space; local_x already includes content_offset.
-        let content_x = local_x + self.horizontal_scroll_offset();
+        // Bands are in geometry-origin space (body-local). Subtract content_offset
+        // to remove the child positioning offset, then add scroll to get content coords.
+        let content_x = local_x - self.content_offset + self.horizontal_scroll_offset();
 
         self.cached_separator_bands
             .iter()

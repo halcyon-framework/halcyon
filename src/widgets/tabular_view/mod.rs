@@ -870,13 +870,13 @@ impl TabularSubstrate {
     ///
     /// # Panics
     /// Panics if body viewport has zero height (must call set_body_viewport first).
-    pub fn prepare_evaluation(&mut self, available_width: f32) {
+    pub fn prepare_evaluation(&mut self, available_width: f32, scale_factor: f32) {
         // Step 0: Process topology — engine owns ALL gating (RFC-HAL-258).
         self.ensure_topology();
 
         // Step 1: Resolve column geometry (only if not already resolved this evaluation)
         if !self.evaluation_guard.is_geometry_resolved() {
-            self.resolve_geometry(available_width);
+            self.resolve_geometry(available_width, scale_factor);
         }
 
         // Step 2: Realize visible rows using sorted_indices (gated by virtualization_dirty).
@@ -968,7 +968,7 @@ impl TabularSubstrate {
     /// Layout phase = resolution phase. No geometry reads may occur until this
     /// has run. This method also drains any pre-existing VisibleRangeToken to
     /// prevent INV-VZ-34 in subsequent frames.
-    pub(crate) fn resolve_layout_geometry(&mut self, available_width: f32) {
+    pub(crate) fn resolve_layout_geometry(&mut self, available_width: f32, scale_factor: f32) {
         // RFC-HAL-164: Begin new evaluation frame.
         self.evaluation_guard.begin_evaluation();
         self.evaluation_guard.enter_layout();
@@ -987,7 +987,7 @@ impl TabularSubstrate {
 
         // RFC-HAL-168: Resolve column geometry — unconditional, no conditional
         // based on virtualization or dirty flags.
-        self.resolve_geometry(available_width);
+        self.resolve_geometry(available_width, scale_factor);
 
         // RFC-HAL-166: Project header cells from resolved geometry.
         let epoch = self.evaluation_guard.evaluation_epoch();
@@ -2319,7 +2319,7 @@ impl TabularSubstrate {
     ///
     /// RFC-HAL-258: Substrate decides recompute vs epoch-stamp.
     /// No engine autonomy — all full recompute triggers are substrate-driven.
-    fn resolve_geometry(&mut self, available_width: f32) {
+    fn resolve_geometry(&mut self, available_width: f32, scale_factor: f32) {
         // RFC-HAL-258: Topology → Virtualization invalidation invariant.
         debug_assert!(
             !self.row_topology.is_topology_dirty() || self.engine_invalidation.virtualization_dirty,
@@ -2338,7 +2338,7 @@ impl TabularSubstrate {
         // RFC-HAL-258: Substrate decides recompute vs epoch-stamp.
         if self.engine_invalidation.geometry_dirty {
             self.geometry_table
-                .resolve(&self.column_model, available_width, epoch);
+                .resolve(&self.column_model, available_width, epoch, scale_factor);
         } else {
             self.geometry_table.stamp_epoch(epoch);
         }
@@ -2401,7 +2401,7 @@ impl TabularSubstrate {
     /// RFC-HAL-258: Uses the substrate's dirty-flag-aware path, not the engine directly.
     /// This also calls mark_geometry_resolved() internally.
     pub(crate) fn test_resolve_geometry(&mut self, available_width: f32) {
-        self.resolve_geometry(available_width);
+        self.resolve_geometry(available_width, 1.0);
     }
 
     /// Test accessor: debug geometry resolve counters.
@@ -2528,7 +2528,7 @@ impl Widget for TabularSubstrate {
 
         // RFC-HAL-168: Resolve column geometry - single resolution point
         let available_width = constraints.max_width;
-        self.resolve_geometry(available_width);
+        self.resolve_geometry(available_width, 1.0);
 
         // RFC-HAL-166: Project header cells from resolved geometry
         // RFC-HAL-168: Use GeometryView for epoch-safe access
@@ -3191,7 +3191,7 @@ mod tests {
         view.body.set_scroll_y(scroll_y);
 
         view.evaluation_guard.begin_evaluation();
-        view.resolve_geometry(100.0);
+        view.resolve_geometry(100.0, 1.0);
         let sorted = view.row_topology.sorted_indices();
         let version = view.row_topology.topology_version();
         let (first, last, y_off) = view.virtualization.compute_visible_range(
@@ -3306,7 +3306,7 @@ mod tests {
         // Manually set topology clean + virtualization dirty so prepare_evaluation realizes
         view.test_set_topology_dirty(false);
         view.engine_invalidation.virtualization_dirty = true;
-        view.prepare_evaluation(200.0);
+        view.prepare_evaluation(200.0, 1.0);
 
         // Assert: visible rows start at row 0
         let realized = view.body.realized_rows();
@@ -3374,7 +3374,7 @@ mod tests {
         // Realize
         view.test_set_topology_dirty(false);
         view.engine_invalidation.virtualization_dirty = true;
-        view.prepare_evaluation(200.0);
+        view.prepare_evaluation(200.0, 1.0);
 
         // Token must be consumed (None after prepare_evaluation)
         assert!(

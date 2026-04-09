@@ -1223,6 +1223,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             }
         }
 
+        // Cache scale factor for body layout's geometry resolution.
+        self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
+
         let core = self.core.borrow();
 
         // Paint overall background.
@@ -1367,9 +1370,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 }
                 let sep_x = if let Some(offsets) = drag_visual_offsets {
                     let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
-                    snap_to_physical(base_x + visual_x + slot.width - 1.0 - scroll_x, sf)
+                    snap_to_physical(base_x + visual_x + slot.width - scroll_x, sf) - 1.0
                 } else {
-                    snap_to_physical(base_x + slot.x + slot.width - 1.0 - scroll_x, sf)
+                    snap_to_physical(base_x + slot.x + slot.width - scroll_x, sf) - 1.0
                 };
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
                 cx.scene
@@ -1460,9 +1463,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 }
                 let sep_x = if let Some(offsets) = drag_visual_offsets {
                     let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
-                    snap_to_physical(base_x + visual_x + slot.width - 1.0, sf)
+                    snap_to_physical(base_x + visual_x + slot.width, sf) - 1.0
                 } else {
-                    snap_to_physical(base_x + slot.x + slot.width - 1.0, sf)
+                    snap_to_physical(base_x + slot.x + slot.width, sf) - 1.0
                 };
                 let is_boundary = boundary_left_column_id == Some(slot.column_id)
                     || boundary_right_column_id == Some(slot.column_id);
@@ -1775,9 +1778,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     return;
                 }
                 let sep_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
-                    snap_to_physical(base_x + slot.x + slot.width - 1.0, sf)
+                    snap_to_physical(base_x + slot.x + slot.width, sf) - 1.0
                 } else {
-                    snap_to_physical(base_x + slot.x + slot.width - 1.0 - scroll_x, sf)
+                    snap_to_physical(base_x + slot.x + slot.width - scroll_x, sf) - 1.0
                 };
                 let (sep_width, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
@@ -1949,12 +1952,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                                     // INV-MIN-WIDTH: apply_column_width handles all clamping.
                                     self.apply_column_width(column_id, new_width);
-
-                                    // TEMP DEBUG: Prove drag handler is running
-                                    eprintln!(
-                                        "[DEBUG ListView.Dragging] delta_x={} new_width={} apply_column_width CALLED",
-                                        delta_x, new_width
-                                    );
 
                                     // Mark Body dirty so it re-resolves geometry with new column width.
                                     // INV-RESIZE-LAYOUT: Body.layout() calls resolve_layout_geometry

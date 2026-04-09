@@ -16,7 +16,7 @@ fn test_basic_resolution() {
     model.push(Column::new(200.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 450.0, 1);
+    table.resolve(&model, 450.0, 1, 1.0);
 
     assert!(table.is_resolved());
     assert_eq!(table.len(1), 3);
@@ -38,7 +38,7 @@ fn test_flex_distribution() {
     model.push(Column::new(0.0).with_flex(1.0)); // Single flex absorbs remainder
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 400.0, 1);
+    table.resolve(&model, 400.0, 1, 1.0);
 
     let columns = table.columns(1);
     assert_eq!(columns[0].width, 100.0);
@@ -61,8 +61,8 @@ fn test_double_resolution_panics() {
     model.push(Column::new(100.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 100.0, 1);
-    table.resolve(&model, 100.0, 1); // Should panic - same frame
+    table.resolve(&model, 100.0, 1, 1.0);
+    table.resolve(&model, 100.0, 1, 1.0); // Should panic - same frame
 }
 
 #[test]
@@ -71,9 +71,9 @@ fn test_resolution_different_frames_allowed() {
     model.push(Column::new(100.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 100.0, 1);
+    table.resolve(&model, 100.0, 1, 1.0);
     table.invalidate();
-    table.resolve(&model, 100.0, 2); // Different frame - OK
+    table.resolve(&model, 100.0, 2, 1.0); // Different frame - OK
     assert!(table.is_resolved());
 }
 
@@ -84,7 +84,7 @@ fn test_geometry_view_access() {
     model.push(Column::new(150.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 250.0, 1);
+    table.resolve(&model, 250.0, 1, 1.0);
 
     let view = GeometryView::new(&table, 1);
     assert_eq!(view.len(), 2);
@@ -115,7 +115,7 @@ fn test_elastic_cap_violation_panics() {
     model.push(Column::new(0.0).with_flex(1.0));
     model.push(Column::new(0.0).with_flex(2.0));
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 300.0, 1);
+    table.resolve(&model, 300.0, 1, 1.0);
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn test_single_elastic_absorbs_remainder() {
     model.push(Column::new(100.0));
     model.push(Column::new(0.0).with_flex(1.0));
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 400.0, 1);
+    table.resolve(&model, 400.0, 1, 1.0);
     let cols = table.columns(1);
     assert_eq!(cols[0].width, 100.0);
     assert_eq!(cols[1].width, 300.0);

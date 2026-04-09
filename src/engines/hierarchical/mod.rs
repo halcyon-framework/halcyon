@@ -409,10 +409,14 @@ impl HierarchicalTabularSubstrate {
         self.evaluation_epoch += 1;
         if self
             .geometry
-            .needs_resolve(&self.column_model, available_width)
+            .needs_resolve(&self.column_model, available_width, 1.0)
         {
-            self.geometry
-                .resolve(&self.column_model, available_width, self.evaluation_epoch);
+            self.geometry.resolve(
+                &self.column_model,
+                available_width,
+                self.evaluation_epoch,
+                1.0,
+            );
         } else {
             self.geometry.stamp_epoch(self.evaluation_epoch);
         }

@@ -25,7 +25,7 @@ fn test_separator_positions_basic() {
     model.push(Column::new(200.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 450.0, 1);
+    table.resolve(&model, 450.0, 1, 1.0);
 
     let columns = table.columns(1);
     let total_height = 124.0; // header 24 + body 100
@@ -59,7 +59,7 @@ fn test_separator_count() {
     model.push(Column::new(50.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 250.0, 1);
+    table.resolve(&model, 250.0, 1, 1.0);
 
     let mut count = 0;
     emit_column_separators(table.columns(1), 100.0, None, |_, _| {
@@ -75,7 +75,7 @@ fn test_no_separator_single_column() {
     model.push(Column::new(200.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 200.0, 1);
+    table.resolve(&model, 200.0, 1, 1.0);
 
     let mut count = 0;
     emit_column_separators(table.columns(1), 100.0, None, |_, _| {
@@ -90,7 +90,7 @@ fn test_no_separator_empty() {
     let model = ColumnModel::new();
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 500.0, 1);
+    table.resolve(&model, 500.0, 1, 1.0);
 
     let mut count = 0;
     emit_column_separators(table.columns(1), 100.0, None, |_, _| {
@@ -115,7 +115,7 @@ fn test_separator_hidden_columns() {
     model.set_visible(col_b_id, false);
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 300.0, 1); // visible: 100 + 200 = 300
+    table.resolve(&model, 300.0, 1, 1.0); // visible: 100 + 200 = 300
 
     // Only 2 visible columns resolved
     assert_eq!(table.columns(1).len(), 2);
@@ -136,7 +136,7 @@ fn test_separator_height_spans_full() {
     model.push(Column::new(100.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 200.0, 1);
+    table.resolve(&model, 200.0, 1, 1.0);
 
     let header_height = 24.0;
     let body_height = 100.0;
@@ -162,7 +162,7 @@ fn test_separator_hover_color() {
     model.push(Column::new(100.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 300.0, 1);
+    table.resolve(&model, 300.0, 1, 1.0);
 
     let mut colors: Vec<Color> = Vec::new();
     emit_column_separators(table.columns(1), 100.0, Some(col_a_id), |_, color| {

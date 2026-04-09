@@ -815,7 +815,7 @@ fn invalidation_graph_geometry_requires_dirty_flag() {
         view.test_resolve_geometry(width);
         let scroll_y = view.body_ref().scroll_y();
         let _ = view.update_visible_range_from_scroll(scroll_y);
-        view.prepare_evaluation(width);
+        view.prepare_evaluation(width, 1.0);
     }
 
     // Initial frame: geometry_dirty starts true → full recompute.
@@ -910,7 +910,7 @@ fn stable_frame_stamps_epoch_not_full_recompute() {
     view.test_resolve_geometry(COLUMN_WIDTH);
     let scroll_y = view.body_ref().scroll_y();
     let _ = view.update_visible_range_from_scroll(scroll_y);
-    view.prepare_evaluation(COLUMN_WIDTH);
+    view.prepare_evaluation(COLUMN_WIDTH, 1.0);
 
     let (full, short) = view.debug_geometry_counters();
     assert_eq!(full, 1, "First frame must trigger exactly one full resolve");
@@ -924,7 +924,7 @@ fn stable_frame_stamps_epoch_not_full_recompute() {
     view.test_resolve_geometry(COLUMN_WIDTH);
     let scroll_y = view.body_ref().scroll_y();
     let _ = view.update_visible_range_from_scroll(scroll_y);
-    view.prepare_evaluation(COLUMN_WIDTH);
+    view.prepare_evaluation(COLUMN_WIDTH, 1.0);
 
     let (full, short) = view.debug_geometry_counters();
     assert_eq!(
@@ -1008,7 +1008,7 @@ fn resolve_layout_geometry_drains_stale_token() {
     // Phase 2: Now mark as embedded and call resolve_layout_geometry.
     // This simulates the "stale token from previous frame" scenario.
     view.set_listview_embedded();
-    view.resolve_layout_geometry(COLUMN_WIDTH);
+    view.resolve_layout_geometry(COLUMN_WIDTH, 1.0);
 
     // Token must be drained.
     assert!(
@@ -1049,7 +1049,7 @@ fn standalone_token_path_produces_consumes_realizes() {
     );
 
     // Consume token via prepare_evaluation.
-    view.prepare_evaluation(COLUMN_WIDTH);
+    view.prepare_evaluation(COLUMN_WIDTH, 1.0);
     assert!(
         !view.test_has_visible_range_token(),
         "Token must be consumed after prepare_evaluation"

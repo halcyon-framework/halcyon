@@ -186,6 +186,10 @@ pub struct ListViewCore<S: DataSource> {
 
     /// Custom cell painter. Default = text rendering.
     pub cell_painter: Box<dyn CellPainter>,
+
+    /// Cached scale factor for physical pixel snapping.
+    /// Set by ListView paint(), used by body layout() for geometry resolution.
+    pub scale_factor: f32,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -236,6 +240,7 @@ impl<S: DataSource> ListViewCore<S> {
             drag_visual_offsets: None,
             ghost_occlude_range: None,
             cell_painter: Box::new(DefaultCellPainter),
+            scale_factor: 1.0,
         }
     }
 

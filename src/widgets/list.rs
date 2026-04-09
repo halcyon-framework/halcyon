@@ -878,7 +878,7 @@ impl Widget for List {
         // sync_scroll stores scroll_y → layout produces token → prepare_evaluation consumes it.
         self.tabular.begin_evaluation();
         self.tabular.update_visible_range_from_scroll(self.scroll_y);
-        self.tabular.prepare_evaluation(width);
+        self.tabular.prepare_evaluation(width, 1.0);
 
         // layout_bounds = viewport height, content_size = full content height.
         // ScrollArea uses content_size for scroll extent calculation.

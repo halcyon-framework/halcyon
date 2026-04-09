@@ -191,7 +191,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // Layout phase = resolution phase — structurally guaranteed, not incidental.
         {
             let mut core = self.core.borrow_mut();
-            core.substrate.resolve_layout_geometry(available_width);
+            let sf = core.scale_factor;
+            core.substrate.resolve_layout_geometry(available_width, sf);
         }
 
         // Read resolved state for layout result.
@@ -464,7 +465,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .as_ref()
                     .and_then(|o| o.get(&slot.column_id).copied())
                     .unwrap_or(slot.x);
-                let sep_x = snap_to_physical(base_x + visual_x + slot.width - 1.0, sf);
+                let sep_x = snap_to_physical(base_x + visual_x + slot.width, sf) - 1.0;
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
                 cx.scene
                     .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
@@ -486,7 +487,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .as_ref()
                     .and_then(|o| o.get(&slot.column_id).copied())
                     .unwrap_or(slot.x);
-                let sep_x = snap_to_physical(base_x + visual_x + slot.width - 1.0, sf);
+                let sep_x = snap_to_physical(base_x + visual_x + slot.width, sf) - 1.0;
                 let (sep_width, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
                 } else {
@@ -517,7 +518,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .as_ref()
                 .and_then(|o| o.get(&slot.column_id).copied())
                 .unwrap_or(slot.x);
-            let sep_x = snap_to_physical(base_x + visual_x + slot.width - 1.0 + scroll_x, sf);
+            let sep_x = snap_to_physical(base_x + visual_x + slot.width + scroll_x, sf) - 1.0;
             let is_boundary = boundary_left_column_id == Some(slot.column_id)
                 || boundary_right_column_id == Some(slot.column_id);
             let sep_color = if is_boundary {
@@ -545,7 +546,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .as_ref()
                 .and_then(|o| o.get(&slot.column_id).copied())
                 .unwrap_or(slot.x);
-            let sep_x = snap_to_physical(base_x + visual_x + slot.width - 1.0 + scroll_x, sf);
+            let sep_x = snap_to_physical(base_x + visual_x + slot.width + scroll_x, sf) - 1.0;
             let (sep_width, sep_color) = if is_active {
                 (2.0, cx.theme.colors.borders.focus)
             } else {

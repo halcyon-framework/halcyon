@@ -427,7 +427,7 @@ fn test_sort_realization_identity_stable_and_order_differs() {
     let mut col_model = ColumnModel::new();
     col_model.push(Column::new(100.0));
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&col_model, 300.0, 1);
+    table.resolve(&col_model, 300.0, 1, 1.0);
     let view = GeometryView::new(&table, 1);
 
     // Reversed sorted order: [4, 3, 2, 1, 0]
@@ -484,7 +484,7 @@ fn test_sorted_virtualization_respects_scroll() {
     let mut col_model = ColumnModel::new();
     col_model.push(Column::new(100.0));
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&col_model, 300.0, 1);
+    table.resolve(&col_model, 300.0, 1, 1.0);
     let view = GeometryView::new(&table, 1);
 
     // Reversed sorted order: [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]

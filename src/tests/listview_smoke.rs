@@ -323,7 +323,7 @@ fn test_row_host_lifecycle_creates_entries() {
     // We need to set viewport and prepare_evaluation to realize rows.
     let viewport = RectF::new(0.0, 0.0, 200.0, 300.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
 
     // Now call realize_row_host to populate RowHost.
     list_view.realize_row_host();
@@ -347,7 +347,7 @@ fn test_row_host_cleared_on_base_order_replaced() {
     // Realize rows.
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     assert_eq!(list_view.debug_row_host_count(), 5);
@@ -369,7 +369,7 @@ fn test_row_host_cleared_on_base_order_replaced() {
     );
 
     // Re-realize to get new entries.
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
     assert_eq!(
         list_view.debug_row_host_count(),
@@ -394,7 +394,7 @@ fn test_cells_invalidated_marks_rows_for_rebind() {
     // Realize rows.
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     // Get some row IDs to invalidate.
@@ -433,7 +433,7 @@ fn test_policy_invalidated_marks_rows_for_rebind() {
     // Realize rows.
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     // Emit PolicyInvalidated (all).
@@ -792,12 +792,12 @@ fn test_scroll_position_after_base_order_replaced_with_smaller_dataset() {
     // Configure viewport.
     let viewport = RectF::new(0.0, 0.0, 200.0, 300.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
 
     // Scroll deep into the list (row height = 24px, so 1000 rows = 24000px content).
     // Scroll to position 20000px (near the end).
     list_view.set_scroll_y(20000.0);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     // Verify we have realized rows at deep scroll position.
@@ -822,7 +822,7 @@ fn test_scroll_position_after_base_order_replaced_with_smaller_dataset() {
     assert!(result.base_order_replaced, "Should be BaseOrderReplaced");
 
     // Re-prepare substrate evaluation after rebuild.
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
 
     // Realize rows after BaseOrderReplaced.
     list_view.realize_row_host();

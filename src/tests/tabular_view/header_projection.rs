@@ -18,7 +18,7 @@ fn setup_geometry() -> ColumnGeometryTable {
     model.push(Column::new(200.0));
 
     let mut table = ColumnGeometryTable::new();
-    table.resolve(&model, 450.0, 1);
+    table.resolve(&model, 450.0, 1, 1.0);
     table
 }
 

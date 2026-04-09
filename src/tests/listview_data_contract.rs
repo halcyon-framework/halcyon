@@ -181,7 +181,7 @@ fn test_cells_invalidated_drives_binding_dirty() {
     // Realize rows into host
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     let initial_count = list_view.debug_row_host_count();
@@ -217,7 +217,7 @@ fn test_cells_invalidated_all_drives_binding_dirty_all() {
     // Realize rows
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     let initial_count = list_view.debug_row_host_count();
@@ -249,7 +249,7 @@ fn test_policy_invalidated_drives_policy_dirty() {
     // Realize rows
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     let initial_count = list_view.debug_row_host_count();
@@ -278,7 +278,7 @@ fn test_policy_invalidated_all_drives_policy_dirty_all() {
     // Realize rows
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     let initial_count = list_view.debug_row_host_count();
@@ -311,7 +311,7 @@ fn test_base_order_replaced_triggers_identity_death() {
     // Realize rows
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     assert_eq!(list_view.debug_row_host_count(), 5);
@@ -353,7 +353,7 @@ fn test_non_identity_invalidation_never_clears_hosts() {
     // Realize rows and cells
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
     for &row_id in &row_ids {
         list_view.realize_cells_for_row(row_id);
@@ -395,7 +395,7 @@ fn test_invalidation_then_drain_produces_clean_widgets() {
     // Realize rows
     let viewport = RectF::new(0.0, 0.0, 200.0, 200.0);
     list_view.substrate_mut().set_body_viewport(viewport);
-    list_view.substrate_mut().prepare_evaluation(200.0);
+    list_view.substrate_mut().prepare_evaluation(200.0, 1.0);
     list_view.realize_row_host();
 
     // Fire invalidation
