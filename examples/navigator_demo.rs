@@ -3,7 +3,7 @@
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::math::RectF;
-use halcyon::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
+use halcyon::core::paint::{Color, LAYER_CONTENT, RoundedCorners, ShadowMode};
 use halcyon::core::widget::{PaintContext, Widget};
 use halcyon::prelude::*;
 use halcyon::widgets::navigator::card_painter::CardPainter;
@@ -87,7 +87,52 @@ impl CardPainter for MockPainter {
         let radius = 6.0;
         let corners = RoundedCorners::uniform(radius);
 
-        // Background — tinted on hover/selection
+        // Selection glow (ring mode — behind card)
+        if selected {
+            cx.scene.push_shadow(
+                rect,
+                radius,
+                ShadowMode::Ring,
+                (0.0, 0.0),
+                1.0,
+                4.0,
+                cx.theme.colors.accents.primary.with_alpha(0.6),
+                LAYER_CONTENT - 1,
+                None,
+            );
+        }
+
+        // Focus ring glow (tighter — behind card)
+        if focused {
+            cx.scene.push_shadow(
+                rect,
+                radius,
+                ShadowMode::Ring,
+                (0.0, 0.0),
+                0.0,
+                2.0,
+                cx.theme.colors.borders.focus.with_alpha(0.8),
+                LAYER_CONTENT - 1,
+                None,
+            );
+        }
+
+        // Hover — subtle drop shadow lift
+        if hovered && !selected {
+            cx.scene.push_shadow(
+                rect,
+                radius,
+                ShadowMode::Drop,
+                (0.0, 2.0),
+                0.0,
+                6.0,
+                Color::from_srgb(0.0, 0.0, 0.0, 0.15),
+                LAYER_CONTENT - 1,
+                None,
+            );
+        }
+
+        // Background — tinted on selection
         let base_bg = cx.theme.colors.surfaces.level1;
         let bg = if selected {
             Color::from_srgb(
@@ -96,47 +141,22 @@ impl CardPainter for MockPainter {
                 base_bg.b * 0.85 + cx.theme.colors.accents.primary.b * 0.15,
                 base_bg.a,
             )
-        } else if hovered {
-            cx.theme.colors.list.row_hover
         } else {
             base_bg
         };
         cx.scene
             .push_rounded_rect(rect, bg, corners, LAYER_CONTENT, None);
 
-        // Border — accent on selection, subtle otherwise
-        let border_color = if selected {
-            cx.theme.colors.accents.primary
-        } else {
-            Color::from_srgb(0.3, 0.3, 0.4, 1.0)
-        };
-        let border_width = if selected { 2.0 } else { 1.0 };
+        // Default card border — always thin, subtle
+        let border_color = Color::from_srgb(0.3, 0.3, 0.4, 1.0);
         cx.scene.push_border_rounded_rect(
             rect,
             border_color,
-            border_width,
+            1.0,
             corners,
             LAYER_CONTENT + 1,
             None,
         );
-
-        // Focus ring (outside the card border)
-        if focused {
-            let focus_rect = RectF::new(
-                rect.x - 2.0,
-                rect.y - 2.0,
-                rect.width + 4.0,
-                rect.height + 4.0,
-            );
-            cx.scene.push_border_rounded_rect(
-                focus_rect,
-                cx.theme.colors.borders.focus,
-                2.0,
-                RoundedCorners::uniform(radius + 2.0),
-                LAYER_CONTENT + 5,
-                None,
-            );
-        }
 
         // Text label
         let name = match data.read_cell(row_id, self.name_col) {
