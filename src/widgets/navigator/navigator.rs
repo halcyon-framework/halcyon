@@ -8,14 +8,15 @@ use crate::core::event::{Event, EventPhase, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::ordered_selection::{
-    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode,
-    reduce_ordered_selection,
+    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionInteractionModel,
+    SelectionMode, reduce_ordered_selection,
 };
-use crate::core::paint::{Color, LAYER_CONTENT};
+use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::data_adapter::DataSource;
+use crate::widgets::tabular_view::intent_policy::{ActivationMode, RangePolicy};
 use crate::widgets::tabular_view::row::RowId;
 
 use super::body::NavigatorBody;
@@ -26,17 +27,20 @@ use std::rc::Rc;
 
 // ─── Config ─────────────────────────────────────────────────────────────────
 
+/// RFC-HAL-310 §6: Layout configuration for grid-based modes.
+/// Contains ONLY layout geometry. No visual chrome.
+/// Visual item styling is the CardPainter's responsibility.
 pub struct NavigatorConfig {
-    pub card_width: f32,
-    pub card_height: f32,
+    /// Item width in logical pixels (grid-based modes).
+    pub item_width: f32,
+    /// Item height in logical pixels (grid-based modes).
+    pub item_height: f32,
+    /// Horizontal gap between items.
     pub gap_x: f32,
+    /// Vertical gap between item rows.
     pub gap_y: f32,
+    /// Horizontal alignment when items don't fill the row.
     pub alignment: GridAlignment,
-    pub card_radius: f32,
-    pub card_background: Option<Color>,
-    pub card_border: Option<Color>,
-    pub card_border_width: f32,
-    pub policy: NavigatorPolicy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,27 +49,223 @@ pub enum GridAlignment {
     Center,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NavigatorPolicy {
-    DisplayOnly,
-    SingleSelect,
-    MultiSelect,
-    Reorderable,
+/// RFC-HAL-310 §4: Available view modes for content projection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NavigatorViewMode {
+    /// Columnar table with headers. Uses ListView internally.
+    Details,
+    /// Compact icon + name, column-first flow. Uses List internally.
+    List,
+    /// Small icon centered, name below. Grid flow.
+    SmallIcon,
+    /// Medium icon centered, name below. Grid flow.
+    Icon,
+    /// Large icon centered, name below. Grid flow.
+    LargeIcon,
+    /// Extra large icon/preview, name below. Grid flow.
+    ExtraLargeIcon,
+    /// Wide card: icon left, name + metadata right. Grid flow.
+    Tile,
+    /// Full-width row: icon left, metadata stacked right.
+    Content,
+}
+
+/// RFC-HAL-310 §5: Composable interaction policy.
+/// Each axis is independently configurable.
+/// Follows the TabularIntentPolicy pattern (RFC-HAL-200).
+#[derive(Debug, Clone)]
+pub struct NavigatorPolicy {
+    /// Which view modes are available. Navigator rejects
+    /// set_view_mode() calls for modes not in this list.
+    /// Single entry = mode switching disabled.
+    pub allowed_modes: Vec<NavigatorViewMode>,
+    /// Default view mode. Must be in allowed_modes.
+    pub default_mode: NavigatorViewMode,
+    /// Selection cardinality: None / Single / Multi.
+    pub selection_mode: SelectionMode,
+    /// Immediate (mutate on input) vs Transactional
+    /// (working set, requires explicit commit).
+    pub interaction_model: SelectionInteractionModel,
+    /// When activation callbacks fire.
+    pub activation_mode: ActivationMode,
+    /// Whether Shift+click/nav performs range selection.
+    pub range_selection: RangePolicy,
+    /// Whether hierarchical drill-in navigation is enabled.
+    pub navigation_enabled: bool,
+}
+
+impl NavigatorPolicy {
+    /// Display only. No selection, no keyboard nav.
+    pub fn display_only() -> Self {
+        Self {
+            allowed_modes: vec![NavigatorViewMode::Icon],
+            default_mode: NavigatorViewMode::Icon,
+            selection_mode: SelectionMode::None,
+            interaction_model: SelectionInteractionModel::Immediate,
+            activation_mode: ActivationMode::ExplicitOnly,
+            range_selection: RangePolicy::Disabled,
+            navigation_enabled: false,
+        }
+    }
+
+    /// Single-select browser.
+    pub fn single_select() -> Self {
+        Self {
+            allowed_modes: vec![
+                NavigatorViewMode::Details,
+                NavigatorViewMode::Icon,
+                NavigatorViewMode::Tile,
+            ],
+            default_mode: NavigatorViewMode::Details,
+            selection_mode: SelectionMode::Single,
+            interaction_model: SelectionInteractionModel::Immediate,
+            activation_mode: ActivationMode::OnDoubleClick,
+            range_selection: RangePolicy::Disabled,
+            navigation_enabled: false,
+        }
+    }
+
+    /// Multi-select browser.
+    pub fn multi_select() -> Self {
+        Self {
+            allowed_modes: vec![
+                NavigatorViewMode::Details,
+                NavigatorViewMode::Icon,
+                NavigatorViewMode::Tile,
+                NavigatorViewMode::LargeIcon,
+            ],
+            default_mode: NavigatorViewMode::Details,
+            selection_mode: SelectionMode::Multi,
+            interaction_model: SelectionInteractionModel::Immediate,
+            activation_mode: ActivationMode::OnDoubleClick,
+            range_selection: RangePolicy::ShiftRange,
+            navigation_enabled: false,
+        }
+    }
+
+    /// Full file browser. All modes, navigation, multi-select.
+    pub fn file_browser() -> Self {
+        Self {
+            allowed_modes: vec![
+                NavigatorViewMode::Details,
+                NavigatorViewMode::List,
+                NavigatorViewMode::SmallIcon,
+                NavigatorViewMode::Icon,
+                NavigatorViewMode::LargeIcon,
+                NavigatorViewMode::ExtraLargeIcon,
+                NavigatorViewMode::Tile,
+                NavigatorViewMode::Content,
+            ],
+            default_mode: NavigatorViewMode::Details,
+            selection_mode: SelectionMode::Multi,
+            interaction_model: SelectionInteractionModel::Immediate,
+            activation_mode: ActivationMode::OnDoubleClick,
+            range_selection: RangePolicy::ShiftRange,
+            navigation_enabled: true,
+        }
+    }
+
+    /// Asset picker with transactional selection.
+    pub fn asset_picker() -> Self {
+        Self {
+            allowed_modes: vec![
+                NavigatorViewMode::Details,
+                NavigatorViewMode::Icon,
+                NavigatorViewMode::Tile,
+            ],
+            default_mode: NavigatorViewMode::Icon,
+            selection_mode: SelectionMode::Multi,
+            interaction_model: SelectionInteractionModel::Transactional,
+            activation_mode: ActivationMode::ExplicitOnly,
+            range_selection: RangePolicy::ShiftRange,
+            navigation_enabled: true,
+        }
+    }
+}
+
+impl Default for NavigatorPolicy {
+    fn default() -> Self {
+        Self::single_select()
+    }
 }
 
 impl Default for NavigatorConfig {
     fn default() -> Self {
         Self {
-            card_width: 200.0,
-            card_height: 140.0,
+            item_width: 100.0,
+            item_height: 96.0,
             gap_x: 12.0,
             gap_y: 12.0,
             alignment: GridAlignment::Left,
-            card_radius: 4.0,
-            card_background: None,
-            card_border: None,
-            card_border_width: 1.0,
-            policy: NavigatorPolicy::SingleSelect,
+        }
+    }
+}
+
+impl NavigatorConfig {
+    pub fn details() -> Self {
+        Self {
+            item_width: 0.0,
+            item_height: 0.0,
+            gap_x: 0.0,
+            gap_y: 0.0,
+            alignment: GridAlignment::Left,
+        }
+    }
+    pub fn list() -> Self {
+        Self {
+            item_width: 0.0,
+            item_height: 0.0,
+            gap_x: 0.0,
+            gap_y: 0.0,
+            alignment: GridAlignment::Left,
+        }
+    }
+    pub fn small_icon() -> Self {
+        Self {
+            item_width: 80.0,
+            item_height: 80.0,
+            gap_x: 8.0,
+            gap_y: 8.0,
+            alignment: GridAlignment::Left,
+        }
+    }
+    pub fn icon() -> Self {
+        Self::default()
+    }
+    pub fn large_icon() -> Self {
+        Self {
+            item_width: 128.0,
+            item_height: 120.0,
+            gap_x: 12.0,
+            gap_y: 12.0,
+            alignment: GridAlignment::Left,
+        }
+    }
+    pub fn extra_large_icon() -> Self {
+        Self {
+            item_width: 256.0,
+            item_height: 220.0,
+            gap_x: 16.0,
+            gap_y: 16.0,
+            alignment: GridAlignment::Left,
+        }
+    }
+    pub fn tile() -> Self {
+        Self {
+            item_width: 240.0,
+            item_height: 60.0,
+            gap_x: 8.0,
+            gap_y: 4.0,
+            alignment: GridAlignment::Left,
+        }
+    }
+    pub fn content() -> Self {
+        Self {
+            item_width: 0.0,
+            item_height: 64.0,
+            gap_x: 0.0,
+            gap_y: 2.0,
+            alignment: GridAlignment::Left,
         }
     }
 }
@@ -74,18 +274,16 @@ impl Default for NavigatorConfig {
 
 #[derive(Debug, Clone)]
 pub enum NavigatorEvent {
+    /// Single click on an item.
     ItemClicked(RowId),
+    /// Double click on an item.
     ItemDoubleClicked(RowId),
+    /// Item activated (per activation_mode policy).
     ItemActivated(RowId),
+    /// Selection set changed.
     SelectionChanged,
-    ItemReordered {
-        item: RowId,
-        insert_before: Option<RowId>,
-    },
-    ItemsReordered {
-        items: Vec<RowId>,
-        insert_before: Option<RowId>,
-    },
+    /// View mode changed.
+    ViewModeChanged(NavigatorViewMode),
 }
 
 // ─── OrderedIndex oracle for row_ids ────────────────────────────────────────
@@ -127,6 +325,7 @@ pub(crate) struct DragState {
 
 pub(crate) struct NavigatorState {
     pub config: NavigatorConfig,
+    pub policy: NavigatorPolicy,
     /// Cached row IDs from DataSource.
     pub row_ids: Vec<RowId>,
     /// Computed column count for current width.
@@ -160,16 +359,6 @@ pub(crate) struct NavigatorState {
     pub pending_scroll_to: Option<f32>,
 }
 
-impl NavigatorState {
-    fn selection_mode_for_policy(policy: NavigatorPolicy) -> SelectionMode {
-        match policy {
-            NavigatorPolicy::DisplayOnly => SelectionMode::None,
-            NavigatorPolicy::SingleSelect => SelectionMode::Single,
-            NavigatorPolicy::MultiSelect | NavigatorPolicy::Reorderable => SelectionMode::Multi,
-        }
-    }
-}
-
 // ─── Navigator ───────────────────────────────────────────────────────────────
 
 pub struct Navigator<S: DataSource> {
@@ -182,10 +371,12 @@ pub struct Navigator<S: DataSource> {
 
 impl<S: DataSource> Navigator<S> {
     pub fn new(source: S, painter: Rc<dyn CardPainter>) -> Self {
+        let policy = NavigatorPolicy::default();
         Self {
             id: WidgetInternalId::new(),
             state: Rc::new(RefCell::new(NavigatorState {
                 config: NavigatorConfig::default(),
+                policy: policy.clone(),
                 row_ids: Vec::new(),
                 columns: 1,
                 hovered_index: None,
@@ -193,7 +384,7 @@ impl<S: DataSource> Navigator<S> {
                 viewport_height: 0.0,
                 scroll_y: 0.0,
                 painter,
-                selection: OrderedSelectionState::new(SelectionMode::Single),
+                selection: OrderedSelectionState::new(policy.selection_mode),
                 pending_events: Vec::new(),
                 focused: false,
                 last_click: None,
@@ -208,10 +399,15 @@ impl<S: DataSource> Navigator<S> {
     }
 
     pub fn with_config(self, config: NavigatorConfig) -> Self {
+        self.state.borrow_mut().config = config;
+        self
+    }
+
+    pub fn with_policy(self, policy: NavigatorPolicy) -> Self {
         let mut state = self.state.borrow_mut();
-        let mode = NavigatorState::selection_mode_for_policy(config.policy);
-        state.selection.selection_mode = mode;
-        state.config = config;
+        state.selection.selection_mode = policy.selection_mode;
+        state.selection.interaction_model = policy.interaction_model;
+        state.policy = policy;
         drop(state);
         self
     }
@@ -265,9 +461,9 @@ fn navigate_to_index(state: &mut NavigatorState, new_index: usize, extend: bool)
     // doesn't sit flush against the viewport edge.
     let cfg = &state.config;
     let card_row = new_index / cols;
-    let row_stride = cfg.card_height + cfg.gap_y;
+    let row_stride = cfg.item_height + cfg.gap_y;
     let card_top = card_row as f32 * row_stride;
-    let card_bottom = card_top + cfg.card_height;
+    let card_bottom = card_top + cfg.item_height;
     let scroll_y = state.scroll_y;
     let viewport_h = state.viewport_height;
     let reveal_margin = cfg.gap_y;
@@ -307,7 +503,7 @@ impl<S: DataSource + 'static> Widget for Navigator<S> {
 
             // Compute column count (INV-310-3)
             let cfg = &state.config;
-            let cols = ((w + cfg.gap_x) / (cfg.card_width + cfg.gap_x))
+            let cols = ((w + cfg.gap_x) / (cfg.item_width + cfg.gap_x))
                 .floor()
                 .max(1.0) as usize;
             state.columns = cols;
@@ -422,7 +618,7 @@ impl<S: DataSource + 'static> Widget for Navigator<S> {
                 }
 
                 let mut state = self.state.borrow_mut();
-                if matches!(state.config.policy, NavigatorPolicy::DisplayOnly) {
+                if state.policy.selection_mode == SelectionMode::None {
                     return false;
                 }
                 let cols = state.columns.max(1);
@@ -439,7 +635,7 @@ impl<S: DataSource + 'static> Widget for Navigator<S> {
 
                 let page_rows = {
                     let cfg = &state.config;
-                    let row_stride = cfg.card_height + cfg.gap_y;
+                    let row_stride = cfg.item_height + cfg.gap_y;
                     (self.last_body_h / row_stride).floor().max(1.0) as usize
                 };
 
@@ -496,7 +692,7 @@ impl<S: DataSource + 'static> Widget for Navigator<S> {
             // Platform sends letter keys as TextInput, not KeyDown.
             Event::Text(te) => {
                 let mut state = self.state.borrow_mut();
-                if matches!(state.config.policy, NavigatorPolicy::DisplayOnly) {
+                if state.policy.selection_mode == SelectionMode::None {
                     return false;
                 }
                 let cols = state.columns.max(1);
@@ -509,10 +705,7 @@ impl<S: DataSource + 'static> Widget for Navigator<S> {
 
                 // Ctrl+A / Cmd+A: select all
                 if shortcut_mod && (te.text == "a" || te.text == "A") {
-                    if matches!(
-                        state.config.policy,
-                        NavigatorPolicy::MultiSelect | NavigatorPolicy::Reorderable
-                    ) {
+                    if state.policy.selection_mode == SelectionMode::Multi {
                         let row_ids_snapshot = state.row_ids.clone();
                         let oracle = RowIdOracle {
                             row_ids: &row_ids_snapshot,

@@ -7,7 +7,9 @@ use halcyon::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
 use halcyon::core::widget::{PaintContext, Widget};
 use halcyon::prelude::*;
 use halcyon::widgets::navigator::card_painter::CardPainter;
-use halcyon::widgets::navigator::navigator::{GridAlignment, Navigator, NavigatorConfig};
+use halcyon::widgets::navigator::navigator::{
+    GridAlignment, Navigator, NavigatorConfig, NavigatorPolicy,
+};
 use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
@@ -88,6 +90,22 @@ impl CardPainter for MockPainter {
         _hovered: bool,
         data: &dyn DataSource,
     ) {
+        // Painter owns all visuals — paint card background
+        let bg = cx.theme.colors.surfaces.level1;
+        cx.scene
+            .push_rounded_rect(rect, bg, RoundedCorners::uniform(6.0), LAYER_CONTENT, None);
+
+        // Card border
+        let border_color = Color::from_srgb(0.3, 0.3, 0.4, 1.0);
+        cx.scene.push_border_rounded_rect(
+            rect,
+            border_color,
+            1.0,
+            RoundedCorners::uniform(6.0),
+            LAYER_CONTENT + 1,
+            None,
+        );
+
         // Read name from data source
         let name = match data.read_cell(row_id, self.name_col) {
             ValueState::Ready(CellValue::String(s)) => s,
@@ -98,18 +116,18 @@ impl CardPainter for MockPainter {
         let run = cx.text_engine.shape(&name, 13.0);
         cx.text_engine.draw(
             &run,
-            rect.x + 4.0,
-            rect.y + 4.0,
+            rect.x + 8.0,
+            rect.y + 8.0,
             cx.theme.colors.typography.primary,
             cx.scene,
         );
 
         // Paint a colored rect as placeholder content
         let color_rect = RectF::new(
-            rect.x + 4.0,
-            rect.y + 24.0,
-            rect.width - 8.0,
-            rect.height - 32.0,
+            rect.x + 8.0,
+            rect.y + 28.0,
+            rect.width - 16.0,
+            rect.height - 36.0,
         );
         // Color based on row_id for variety
         let hue = (row_id.raw() % 7) as f32 / 7.0;
@@ -150,19 +168,16 @@ impl Screen for NavigatorScreen {
         let painter: Rc<dyn CardPainter> = Rc::new(MockPainter { name_col });
 
         let config = NavigatorConfig {
-            card_width: 180.0,
-            card_height: 120.0,
+            item_width: 180.0,
+            item_height: 120.0,
             gap_x: 12.0,
             gap_y: 12.0,
             alignment: GridAlignment::Center,
-            card_radius: 6.0,
-            card_background: None,
-            policy: halcyon::widgets::navigator::navigator::NavigatorPolicy::SingleSelect,
-            card_border: Some(Color::from_srgb(0.3, 0.3, 0.4, 1.0)),
-            card_border_width: 1.0,
         };
 
-        let navigator = Navigator::new(source, painter).with_config(config);
+        let navigator = Navigator::new(source, painter)
+            .with_config(config)
+            .with_policy(NavigatorPolicy::multi_select());
         let body = navigator.create_body();
 
         // Wire tree: Navigator -> ScrollArea -> NavigatorBody

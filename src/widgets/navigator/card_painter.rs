@@ -5,10 +5,14 @@ use crate::core::widget::PaintContext;
 use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::row::RowId;
 
-/// Consumer-provided delegate for painting card contents.
+/// Consumer-provided delegate for painting item content.
 ///
-/// Navigator paints card chrome (background, border).
-/// CardPainter paints the interior.
+/// Navigator paints interaction overlays (hover, selection,
+/// focus ring). CardPainter owns ALL item visuals — background,
+/// icon, text, borders, whatever the consumer wants.
+///
+/// `rect` is the full item rect. The painter has complete
+/// control over what to draw within it.
 pub trait CardPainter {
     fn paint_card(
         &self,

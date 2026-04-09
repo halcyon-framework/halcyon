@@ -14,9 +14,7 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::row::RowId;
 
-use super::navigator::{
-    DragState, GridAlignment, NavigatorEvent, NavigatorPolicy, NavigatorState, RowIdOracle,
-};
+use super::navigator::{DragState, GridAlignment, NavigatorEvent, NavigatorState, RowIdOracle};
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -30,12 +28,8 @@ struct PaintSnapshot {
     col_stride: f32,
     row_stride: f32,
     left_pad: f32,
-    card_width: f32,
-    card_height: f32,
-    card_radius: f32,
-    card_bg: Option<Color>,
-    card_border: Option<Color>,
-    card_border_width: f32,
+    item_width: f32,
+    item_height: f32,
     row_ids: Vec<RowId>,
     selected_keys: HashSet<RowId>,
     focus_key: Option<RowId>,
@@ -74,10 +68,10 @@ impl<S: DataSource> NavigatorBody<S> {
     fn hit_test_card(&self, px: f32, py: f32, state: &NavigatorState) -> Option<usize> {
         let cfg = &state.config;
         let cols = state.columns.max(1);
-        let col_stride = cfg.card_width + cfg.gap_x;
-        let row_stride = cfg.card_height + cfg.gap_y;
+        let col_stride = cfg.item_width + cfg.gap_x;
+        let row_stride = cfg.item_height + cfg.gap_y;
 
-        let total_w = cols as f32 * cfg.card_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
+        let total_w = cols as f32 * cfg.item_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
         let left_pad = match cfg.alignment {
             GridAlignment::Center => ((state.available_width - total_w) / 2.0).max(0.0),
             GridAlignment::Left => 0.0,
@@ -92,10 +86,10 @@ impl<S: DataSource> NavigatorBody<S> {
 
         let card_x = left_pad + col as f32 * col_stride;
         let card_y = row as f32 * row_stride;
-        if px < card_x || px > card_x + cfg.card_width {
+        if px < card_x || px > card_x + cfg.item_width {
             return None;
         }
-        if py < card_y || py > card_y + cfg.card_height {
+        if py < card_y || py > card_y + cfg.item_height {
             return None;
         }
 
@@ -111,10 +105,10 @@ impl<S: DataSource> NavigatorBody<S> {
     fn card_rect_for_index(&self, idx: usize, state: &NavigatorState) -> RectF {
         let cfg = &state.config;
         let cols = state.columns.max(1);
-        let col_stride = cfg.card_width + cfg.gap_x;
-        let row_stride = cfg.card_height + cfg.gap_y;
+        let col_stride = cfg.item_width + cfg.gap_x;
+        let row_stride = cfg.item_height + cfg.gap_y;
 
-        let total_w = cols as f32 * cfg.card_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
+        let total_w = cols as f32 * cfg.item_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
         let left_pad = match cfg.alignment {
             GridAlignment::Center => ((state.available_width - total_w) / 2.0).max(0.0),
             GridAlignment::Left => 0.0,
@@ -125,8 +119,8 @@ impl<S: DataSource> NavigatorBody<S> {
         RectF::new(
             left_pad + c as f32 * col_stride,
             r as f32 * row_stride,
-            cfg.card_width,
-            cfg.card_height,
+            cfg.item_width,
+            cfg.item_height,
         )
     }
 
@@ -134,10 +128,10 @@ impl<S: DataSource> NavigatorBody<S> {
     fn compute_insert_index(&self, px: f32, py: f32, state: &NavigatorState) -> usize {
         let cfg = &state.config;
         let cols = state.columns.max(1);
-        let col_stride = cfg.card_width + cfg.gap_x;
-        let row_stride = cfg.card_height + cfg.gap_y;
+        let col_stride = cfg.item_width + cfg.gap_x;
+        let row_stride = cfg.item_height + cfg.gap_y;
 
-        let total_w = cols as f32 * cfg.card_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
+        let total_w = cols as f32 * cfg.item_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
         let left_pad = match cfg.alignment {
             GridAlignment::Center => ((state.available_width - total_w) / 2.0).max(0.0),
             GridAlignment::Left => 0.0,
@@ -180,7 +174,7 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
         let content_h = if rows == 0 {
             0.0
         } else {
-            rows as f32 * (cfg.card_height + cfg.gap_y) - cfg.gap_y
+            rows as f32 * (cfg.item_height + cfg.gap_y) - cfg.gap_y
         };
         LayoutResult::new(Size::new(width, content_h), Size::new(width, content_h))
     }
@@ -195,11 +189,11 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
             let cfg = &state.config;
             let cols = state.columns.max(1);
             let item_count = state.row_ids.len();
-            let col_stride = snap_px(cfg.card_width + cfg.gap_x);
-            let row_stride = snap_px(cfg.card_height + cfg.gap_y);
+            let col_stride = snap_px(cfg.item_width + cfg.gap_x);
+            let row_stride = snap_px(cfg.item_height + cfg.gap_y);
 
             let total_cards_w =
-                cols as f32 * cfg.card_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
+                cols as f32 * cfg.item_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
             let left_pad = match cfg.alignment {
                 GridAlignment::Center => snap_px(((rect.width - total_cards_w) / 2.0).max(0.0)),
                 GridAlignment::Left => 0.0,
@@ -223,12 +217,8 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
                 col_stride,
                 row_stride,
                 left_pad,
-                card_width: snap_px(cfg.card_width),
-                card_height: snap_px(cfg.card_height),
-                card_radius: cfg.card_radius,
-                card_bg: cfg.card_background,
-                card_border: cfg.card_border,
-                card_border_width: cfg.card_border_width,
+                item_width: snap_px(cfg.item_width),
+                item_height: snap_px(cfg.item_height),
                 row_ids: state.row_ids.clone(),
                 selected_keys: state.selection.selected_keys.clone(),
                 focus_key: state.selection.focus_key,
@@ -289,11 +279,10 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
 
             // If this is any dragged card's original slot, paint placeholder
             if snap.drag_source_indices.contains(&item_idx) {
-                let card_rect = RectF::new(base_x, base_y, snap.card_width, snap.card_height);
-                cx.scene.push_rounded_rect(
+                let card_rect = RectF::new(base_x, base_y, snap.item_width, snap.item_height);
+                cx.scene.push_rect(
                     card_rect,
                     cx.theme.colors.borders.subtle.with_alpha(0.3),
-                    RoundedCorners::uniform(snap.card_radius),
                     LAYER_CONTENT,
                     None,
                 );
@@ -313,37 +302,14 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
             } else {
                 (base_x, base_y)
             };
-            let card_rect = RectF::new(card_x, card_y, snap.card_width, snap.card_height);
-
-            // Card background
-            let bg = snap.card_bg.unwrap_or(cx.theme.colors.surfaces.level1);
-            cx.scene.push_rounded_rect(
-                card_rect,
-                bg,
-                RoundedCorners::uniform(snap.card_radius),
-                LAYER_CONTENT,
-                None,
-            );
-
-            // Card border
-            if let Some(bc) = snap.card_border {
-                cx.scene.push_border_rounded_rect(
-                    card_rect,
-                    bc,
-                    snap.card_border_width,
-                    RoundedCorners::uniform(snap.card_radius),
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-            }
+            let card_rect = RectF::new(card_x, card_y, snap.item_width, snap.item_height);
 
             // Hover highlight
             let is_hovered = snap.hovered_index == Some(item_idx);
             if is_hovered {
-                cx.scene.push_rounded_rect(
+                cx.scene.push_rect(
                     card_rect,
-                    cx.theme.colors.list.row_hover.with_alpha(0.5),
-                    RoundedCorners::uniform(snap.card_radius),
+                    cx.theme.colors.list.row_hover,
                     LAYER_CONTENT + 1,
                     None,
                 );
@@ -353,18 +319,16 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
             let row_id = snap.row_ids[item_idx];
             let is_selected = snap.selected_keys.contains(&row_id);
             if is_selected {
-                cx.scene.push_rounded_rect(
+                cx.scene.push_rect(
                     card_rect,
                     cx.theme.colors.accents.primary.with_alpha(0.15),
-                    RoundedCorners::uniform(snap.card_radius),
                     LAYER_CONTENT + 2,
                     None,
                 );
-                cx.scene.push_border_rounded_rect(
+                cx.scene.push_border_rect(
                     card_rect,
                     cx.theme.colors.accents.primary,
                     2.0,
-                    RoundedCorners::uniform(snap.card_radius),
                     LAYER_CONTENT + 3,
                     None,
                 );
@@ -372,26 +336,18 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
 
             // Focus ring
             if snap.focused && snap.focus_key == Some(row_id) {
-                cx.scene.push_border_rounded_rect(
+                cx.scene.push_border_rect(
                     card_rect,
                     cx.theme.colors.borders.focus,
                     2.0,
-                    RoundedCorners::uniform(snap.card_radius),
                     LAYER_CONTENT + 4,
                     None,
                 );
             }
 
-            // CardPainter
-            let pad = snap.card_border_width + 4.0;
-            let interior = RectF::new(
-                card_x + pad,
-                card_y + pad,
-                snap.card_width - pad * 2.0,
-                snap.card_height - pad * 2.0,
-            );
+            // CardPainter — full item rect, painter owns all visuals
             snap.painter
-                .paint_card(cx, interior, row_id, is_selected, is_hovered, &*source);
+                .paint_card(cx, card_rect, row_id, is_selected, is_hovered, &*source);
         }
 
         cx.scene.end_scroll();
@@ -414,25 +370,24 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
                     let stack_rect = RectF::new(
                         ghost_x + offset,
                         ghost_y + offset,
-                        snap.card_width,
-                        snap.card_height,
+                        snap.item_width,
+                        snap.item_height,
                     );
-                    cx.scene.push_rounded_rect(
+                    cx.scene.push_rect(
                         stack_rect,
                         cx.theme.colors.surfaces.level1.with_alpha(0.6),
-                        RoundedCorners::uniform(snap.card_radius),
                         LAYER_CONTENT + 9,
                         None,
                     );
                 }
             }
 
-            let ghost_rect = RectF::new(ghost_x, ghost_y, snap.card_width, snap.card_height);
+            let ghost_rect = RectF::new(ghost_x, ghost_y, snap.item_width, snap.item_height);
 
             // Drop shadow
             cx.scene.push_shadow(
                 ghost_rect,
-                snap.card_radius,
+                0.0,
                 ShadowMode::Drop,
                 (0.0, 4.0),
                 0.0,
@@ -442,26 +397,17 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
                 None,
             );
 
-            // Card background (elevated)
-            let ghost_bg = snap.card_bg.unwrap_or(cx.theme.colors.surfaces.level2);
-            cx.scene.push_rounded_rect(
+            // Ghost background (elevated)
+            cx.scene.push_rect(
                 ghost_rect,
-                ghost_bg,
-                RoundedCorners::uniform(snap.card_radius),
+                cx.theme.colors.surfaces.level2,
                 LAYER_CONTENT + 11,
                 None,
             );
 
-            // CardPainter for ghost interior
-            let pad = snap.card_border_width + 4.0;
-            let ghost_interior = RectF::new(
-                ghost_x + pad,
-                ghost_y + pad,
-                snap.card_width - pad * 2.0,
-                snap.card_height - pad * 2.0,
-            );
+            // CardPainter for ghost — full rect
             snap.painter
-                .paint_card(cx, ghost_interior, primary_rid, true, false, &*source);
+                .paint_card(cx, ghost_rect, primary_rid, true, false, &*source);
 
             // Count badge for multi-item drag
             if drag_count > 1 {
@@ -469,7 +415,7 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
                 let (bw, _) = cx.text_engine.measure(&badge_text, 11.0);
                 let badge_w = bw + 10.0;
                 let badge_h = 18.0;
-                let badge_x = ghost_x + snap.card_width - badge_w - 4.0;
+                let badge_x = ghost_x + snap.item_width - badge_w - 4.0;
                 let badge_y = ghost_y - badge_h / 2.0;
 
                 cx.scene.push_rounded_rect(
@@ -499,7 +445,9 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
         match event {
             Event::Pointer(pe) => {
                 let state = self.state.borrow();
-                if matches!(state.config.policy, NavigatorPolicy::DisplayOnly) {
+                if state.policy.selection_mode
+                    == crate::core::ordered_selection::SelectionMode::None
+                {
                     drop(state);
                     if let PointerEventKind::Move = pe.kind {
                         let state = self.state.borrow();
@@ -512,7 +460,7 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
                 }
                 let hit_index = self.hit_test_card(pe.local_pos.0, pe.local_pos.1, &state);
                 let is_dragging = state.drag.is_some();
-                let is_reorderable = matches!(state.config.policy, NavigatorPolicy::Reorderable);
+                let is_reorderable = false; // Reorder deferred (RFC-HAL-310 §14)
                 drop(state);
 
                 match pe.kind {
@@ -610,27 +558,8 @@ impl<S: DataSource + 'static> Widget for NavigatorBody<S> {
                         // Drop during drag
                         if is_dragging {
                             let mut state = self.state.borrow_mut();
-                            if let Some(drag) = state.drag.take() {
-                                let first_source =
-                                    drag.source_indices.first().copied().unwrap_or(0);
-                                if drag.insert_index != first_source {
-                                    let insert_before = if drag.insert_index < state.row_ids.len() {
-                                        Some(state.row_ids[drag.insert_index])
-                                    } else {
-                                        None
-                                    };
-                                    if drag.dragged_items.len() == 1 {
-                                        state.pending_events.push(NavigatorEvent::ItemReordered {
-                                            item: drag.dragged_items[0],
-                                            insert_before,
-                                        });
-                                    } else {
-                                        state.pending_events.push(NavigatorEvent::ItemsReordered {
-                                            items: drag.dragged_items,
-                                            insert_before,
-                                        });
-                                    }
-                                }
+                            if let Some(_drag) = state.drag.take() {
+                                // Reorder events deferred (RFC-HAL-310 §14)
                                 state.shift_offsets.clear();
                                 state.drag_arm = None;
                             }
