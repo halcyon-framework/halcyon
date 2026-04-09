@@ -195,7 +195,6 @@ impl Screen for TreeViewDemoScreen {
         // Add ScrollArea (unwired) as child of TreeView.
         // Enable horizontal scrollbar and wire scroll link for header alignment.
         let scroll_area = ScrollArea::new_unwired()
-            .with_vertical_inset(false)
             .enable_horizontal_scrollbar(true)
             .with_horizontal_scroll_link(hscroll_link);
         let scroll_area_id = cx

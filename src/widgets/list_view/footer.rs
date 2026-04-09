@@ -25,7 +25,7 @@ use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -75,7 +75,7 @@ impl<S: DataSource> ListViewFooter<S> {
     /// INV-RESIZE-EXCLUSIVE: Used for yielding to resize arming.
     /// Pinned columns: test in viewport-local space (no scroll adjustment).
     /// Scrollable columns: convert to content-local by adding scroll_x.
-    fn is_in_separator_hit_zone(&self, local_x: f32, root_inset: f32) -> bool {
+    fn is_in_separator_hit_zone(&self, local_x: f32) -> bool {
         let core = self.core.borrow();
         let scroll_x = core
             .horizontal_scroll_link
@@ -84,7 +84,7 @@ impl<S: DataSource> ListViewFooter<S> {
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
-            let sep_x = root_inset + slot.x + slot.width - 1.0;
+            let sep_x = slot.x + slot.width - 1.0;
             let test_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
                 local_x // pinned (left or right): viewport-local
             } else {
@@ -136,18 +136,14 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         cx.scene
             .push_rect(rect, cx.theme.colors.list.header_background, 0, None);
 
-        // Root inset matches header/body alignment.
-        let root_inset = cx.theme.geometry.root_inset;
-
         // INV-PAINT-HSCROLL-1: Read scroll_x for footer alignment with body.
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
 
-        // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
-        // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
-        let base_x = (rect.x + root_inset).floor();
+        let sf = cx.scene.scale_factor();
+        let base_x = snap_to_physical(rect.x, sf);
 
         // =====================================================================
         // INV-SEP-Z-PRIORITY: Active > Hovered > Border > Normal separators
@@ -168,7 +164,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
 
         // Pinned background tint: color differentiation from scrollable columns.
         if pinned_width > 0.0 {
-            let pinned_bg = RectF::new(rect.x, rect.y, root_inset + pinned_width, rect.height);
+            let pinned_bg = RectF::new(rect.x, rect.y, pinned_width, rect.height);
             cx.scene
                 .push_rect(pinned_bg, cx.theme.colors.list.pinned_tint, 0, None);
         }
@@ -213,7 +209,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x = (base_x + slot.x + slot.width - 1.0 - scroll_x).round();
+                let sep_x = snap_to_physical(base_x + slot.x + slot.width, sf) - 1.0 - scroll_x;
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
                 cx.scene
                     .push_rect(sep_rect, cx.theme.colors.borders.default, 1, None);
@@ -232,7 +228,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
             if is_active || is_hovered {
                 continue;
             }
-            let sep_x = (base_x + slot.x + slot.width - 1.0).round();
+            let sep_x = snap_to_physical(base_x + slot.x + slot.width, sf) - 1.0;
             let is_boundary = boundary_left_column_id == Some(slot.column_id)
                 || boundary_right_column_id == Some(slot.column_id);
             let sep_color = if is_boundary {
@@ -267,7 +263,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 if !is_active && !is_hovered {
                     continue;
                 }
-                let sep_x = (base_x + slot.x + slot.width - 1.0 - scroll_x).round();
+                let sep_x = snap_to_physical(base_x + slot.x + slot.width, sf) - 1.0 - scroll_x;
                 let (sep_width, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
                 } else {
@@ -290,7 +286,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
             if !is_active && !is_hovered {
                 continue;
             }
-            let sep_x = (base_x + slot.x + slot.width - 1.0).round();
+            let sep_x = snap_to_physical(base_x + slot.x + slot.width, sf) - 1.0;
             let (sep_width, sep_color) = if is_active {
                 (2.0, cx.theme.colors.borders.focus)
             } else {
@@ -327,9 +323,8 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
 
             // Check separator hit zone.
             let local_x = pe.global_pos.0 - rect.x;
-            let root_inset = 8.0; // Approximate - exact value set by theme during paint
 
-            if self.is_in_separator_hit_zone(local_x, root_inset) {
+            if self.is_in_separator_hit_zone(local_x) {
                 // In separator zone: return false to bubble to ListView for resize arming.
                 return false;
             }

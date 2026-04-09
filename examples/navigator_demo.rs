@@ -228,9 +228,7 @@ impl Screen for NavigatorScreen {
         // Wire tree: Navigator -> ScrollArea -> NavigatorBody
         let gv_id = cx.mount_child(Box::new(navigator));
 
-        let scroll_area = ScrollArea::new_unwired()
-            .with_scrollbars(true)
-            .with_vertical_inset(false);
+        let scroll_area = ScrollArea::new_unwired().with_scrollbars(true);
         let sa_id = cx.tree.add_child(gv_id, Box::new(scroll_area), None, 0);
 
         let body_id = cx.tree.add_child(sa_id, Box::new(body), None, 0);

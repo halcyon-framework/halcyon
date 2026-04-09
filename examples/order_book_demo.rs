@@ -191,9 +191,7 @@ impl Screen for OrderBookScreen {
         // Wire tree: OrderBook → ScrollArea → OrderBookBody
         let ob_id = cx.mount_child(Box::new(order_book));
 
-        let scroll_area = ScrollArea::new_unwired()
-            .with_scrollbars(false)
-            .with_vertical_inset(false);
+        let scroll_area = ScrollArea::new_unwired().with_scrollbars(false);
         let sa_id = cx.tree.add_child(ob_id, Box::new(scroll_area), None, 0);
 
         let body_id = cx.tree.add_child(sa_id, Box::new(body), None, 0);

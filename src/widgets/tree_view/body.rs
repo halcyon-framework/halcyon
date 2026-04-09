@@ -132,8 +132,6 @@ pub struct TreeViewBody {
     first_sorted: usize,
     /// Viewport height from last layout.
     viewport_height: f32,
-    /// Cached root_inset from theme (for separator hit-test coordinate conversion in handle_event).
-    root_inset: f32,
     /// Disclosure toggle child widget nodes keyed by stable node_id (INV-UI-IDENTITY-STABLE).
     disclosure_nodes: HashMap<u64, crate::core::widget_tree::NodeId>,
     /// Cached tree-column clip rect (widget-local) for framework child clipping via clip_bounds().
@@ -152,7 +150,6 @@ impl TreeViewBody {
             visible_rows: Vec::new(),
             first_sorted: 0,
             viewport_height: 0.0,
-            root_inset: 0.0,
             disclosure_nodes: HashMap::new(),
             tree_col_clip: None,
             #[cfg(debug_assertions)]
@@ -208,10 +205,7 @@ impl TreeViewBody {
             return false;
         }
 
-        // Convert viewport-local X to geometry-origin space.
-        // body.rect.x = ScrollArea.x + root_inset, geometry origin = ScrollArea.x.
-        // Pointer viewport-local → geometry-origin: add scroll_x + root_inset.
-        let geometry_x = local_x + scroll_x + self.root_inset;
+        let geometry_x = local_x + scroll_x;
         slots[..slots.len() - 1].iter().any(|slot| {
             (geometry_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH
         })
@@ -245,7 +239,6 @@ impl Widget for TreeViewBody {
             0
         };
         self.viewport_height = available_height;
-        self.root_inset = cx.theme.geometry.root_inset;
         let content_height = total_count as f32 * row_height;
 
         // --- Child widget reconciliation (INV-UI-IDENTITY-STABLE) ---
@@ -272,14 +265,7 @@ impl Widget for TreeViewBody {
                 (tree_slot.x, tree_slot.width)
             };
 
-            // INV-MIN-WIDTH-NO-OVERFLOW: Effective clip boundary accounts for root_inset
-            // offset (body content is shifted right by root_inset relative to header origin)
-            // and the 1px separator occupying the last pixel of slot width.
-            // In paint, clip right = round(base_x + slot.x + slot.width - 1.0) where
-            // base_x = rect.x - root_inset. In content-local (layout) coords the
-            // effective right edge is approximately tree_slot_x + tree_slot_width - root_inset - 1.0.
-            let root_inset = cx.theme.geometry.root_inset;
-            let effective_right = tree_slot_x + tree_slot_width - root_inset - 1.0;
+            let effective_right = tree_slot_x + tree_slot_width - 1.0;
 
             // clip_bounds() child clip: constrain all children (DisclosureToggle) to tree column.
             // Widget-local coords: framework converts via abs_rect.x + clip_rect.x.
@@ -421,13 +407,8 @@ impl Widget for TreeViewBody {
 
         let first_sorted = self.first_sorted;
 
-        // INV-CLIP-EDGE-ON-SEPARATOR: Canonical base_x for separator + clip alignment.
-        // ScrollArea positions body at root_inset within the viewport, so
-        // rect.x = TreeView.x + root_inset. Header uses TreeView.x directly.
-        // Subtract root_inset to get header-aligned coordinate origin.
-        let root_inset = cx.theme.geometry.root_inset;
         let sf = cx.scene.scale_factor();
-        let base_x = snap_to_physical(rect.x - root_inset, sf);
+        let base_x = snap_to_physical(rect.x, sf);
         let snapped_y = snap_to_physical(rect.y, sf);
 
         // INV-TV-PAINT-CONTENT-COORDS: Canonical Y for every per-row primitive.
@@ -446,7 +427,7 @@ impl Widget for TreeViewBody {
             let is_focused = core.selection.is_focused(vr.node_id);
             if is_selected || is_focused {
                 let row_y = row_y_abs(i);
-                let row_rect = RectF::new(base_x + root_inset, row_y, row_bg_width, row_height);
+                let row_rect = RectF::new(base_x, row_y, row_bg_width, row_height);
                 if is_selected {
                     let sel_color = if core.focused {
                         list_colors.row_selected
@@ -470,7 +451,7 @@ impl Widget for TreeViewBody {
 
         // --- Guide lines (clipped to tree column) ---
         if let Some(ts) = tree_slot {
-            let tree_col_x = base_x + root_inset + ts.x;
+            let tree_col_x = base_x + ts.x;
 
             let row_projections: Vec<_> = self
                 .visible_rows
@@ -544,7 +525,7 @@ impl Widget for TreeViewBody {
             self.paint_query_count.set(self.paint_query_count.get() + 4);
 
             for slot in &slots {
-                let cell_x = base_x + root_inset + slot.x;
+                let cell_x = base_x + slot.x;
                 // INV-CLIP-EDGE-ON-SEPARATOR: Clip right edge matches separator X.
                 let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
                 let cell_clip_w = (col_sep_x - cell_x).max(0.0);
@@ -739,7 +720,7 @@ impl Widget for TreeViewBody {
                             .horizontal_scroll_link
                             .as_ref()
                             .map_or(0.0, |l| l.get());
-                        let geometry_x = local_x + scroll_x + self.root_inset;
+                        let geometry_x = local_x + scroll_x;
                         if let Some(layout) = core.hts.try_column_layout() {
                             let slots: Vec<_> = layout.header_slots().collect();
                             let nearest = slots[..slots.len().saturating_sub(1)]
@@ -751,7 +732,7 @@ impl Widget for TreeViewBody {
                                 .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
                             eprintln!(
                                 "[BODY PointerDown] global=({:.1},{:.1}) rect=({:.1},{:.1}) \
-                                 local_x={:.1} scroll_x={:.1} root_inset={:.1} geometry_x={:.1} \
+                                 local_x={:.1} scroll_x={:.1} geometry_x={:.1} \
                                  is_on_separator={} nearest_sep={:?}",
                                 pe.global_pos.0,
                                 pe.global_pos.1,
@@ -759,7 +740,6 @@ impl Widget for TreeViewBody {
                                 rect.y,
                                 local_x,
                                 scroll_x,
-                                self.root_inset,
                                 geometry_x,
                                 _on_sep,
                                 nearest,

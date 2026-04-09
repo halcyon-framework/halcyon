@@ -277,7 +277,6 @@ impl Screen for ListViewDemoScreen {
         // Disable vertical inset so body content touches header directly.
         // Enable horizontal scrollbar and wire scroll link + freeze.
         let scroll_area = ScrollArea::new_unwired()
-            .with_vertical_inset(false)
             .enable_horizontal_scrollbar(true)
             .with_horizontal_scroll_link(hscroll_link)
             .with_horizontal_freeze(hscroll_freeze);

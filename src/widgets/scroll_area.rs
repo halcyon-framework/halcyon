@@ -157,10 +157,6 @@ pub struct ScrollArea {
     /// INV-ROOT-INSET-SCROLLABLE: Used to position child at (root_inset, root_inset).
     /// Clip origin is (0, 0), so the inset is visible at scroll=0 and scrolls away.
     content_offset: f32,
-    /// Whether to apply vertical inset (top/bottom padding).
-    /// Default: true. Set to false for ListView body where content should touch header.
-    use_vertical_inset: bool,
-
     /// Cached separator X positions for geometry-gated PointerDown forwarding.
     ///
     /// INV-RESIZE-ARM-FORWARDING (HARDENED): PointerDown only bubbles to parent
@@ -214,18 +210,10 @@ impl ScrollArea {
             warned_no_tight_constraints: false,
             container_size: Size::zero(),
             content_offset: 0.0,
-            use_vertical_inset: true,
             cached_separator_bands: Vec::new(),
             horizontal_freeze: None,
             proximity: ProximityScrollState::default(),
         }
-    }
-
-    /// Disable vertical inset (top/bottom padding).
-    /// Use for ListView body where content should touch the header directly.
-    pub fn with_vertical_inset(mut self, enabled: bool) -> Self {
-        self.use_vertical_inset = enabled;
-        self
     }
 
     /// Wire the content NodeId (RFC-HAL-154: deferred wiring phase only).
@@ -1156,35 +1144,10 @@ impl Widget for ScrollArea {
         };
 
         // =======================================================================
-        // INV-ROOT-INSET-SCROLLABLE: root_inset is scroll-domain padding.
-        // =======================================================================
-        // ScrollArea consumes root_inset here (and ONLY here) to position content.
-        // - Scrollbars use container_size (full allocation) for their track/thumb.
-        // - Content constraints use content_viewport_size (container minus inset).
-        // - Child positioned at (inset_x, inset_y) in container.
-        // - Clip at (0, 0) so inset is visible at scroll=0 and scrolls away.
-        // - viewport_extent = container; content_extent = child + 2*inset.
-        // =======================================================================
-        let root_inset = cx.theme.geometry.root_inset;
-        // Horizontal inset always applied (for scrollbar). Vertical inset is optional
-        // (disabled for ListView body where content should touch header).
-        let inset_x = root_inset;
-        let inset_y = if self.use_vertical_inset {
-            root_inset
-        } else {
-            0.0
-        };
-        let content_viewport_size = Size::new(
-            (container_size.width - 2.0 * inset_x).max(0.0),
-            (container_size.height - 2.0 * inset_y).max(0.0),
-        );
+        let content_viewport_size = container_size;
 
-        // Cache geometry for scrollbar hit testing and child positioning.
-        // - container_size: scrollbar positioning uses full allocation
-        // - content_offset: child positioned at (offset_x, offset_y); clip at (0,0)
-        // INV-ROOT-INSET-SCROLLABLE: content_offset positions child, NOT clip origin.
         self.container_size = container_size;
-        self.content_offset = root_inset; // Used for scrollbar positioning (horizontal)
+        self.content_offset = 0.0;
 
         // Track old extents for drag cancellation check
         let old_viewport = self.state.viewport_extent;
@@ -1239,10 +1202,9 @@ impl Widget for ScrollArea {
             content_viewport_size.height
         );
 
-        // Position content at (inset_x, inset_y) - scrollbars remain at container edges
         cx.set_child_rect(
             content,
-            RectF::new(inset_x, inset_y, child_rect_width, child_rect_height),
+            RectF::new(0.0, 0.0, child_rect_width, child_rect_height),
         );
 
         // Stage 2.8: Only update scroll metrics on the final/tight pass.
@@ -1270,12 +1232,7 @@ impl Widget for ScrollArea {
                 "Child returned INFINITY content_size; non-virtualizing children with finite \
                  sub-widgets should return finite content_size even with unbounded constraints"
             );
-            // INV-ROOT-INSET-SCROLLABLE: Expand content by inset (horizontal + optional vertical).
-            let expanded_content = Size::new(
-                content_size.width + 2.0 * inset_x,
-                content_size.height + 2.0 * inset_y,
-            );
-            self.state.set_content_extent(expanded_content);
+            self.state.set_content_extent(content_size);
 
             // Stage 2.5: Clamp state.logical_offset to new valid range on resize.
             // This ensures scrollbar paint uses a valid offset immediately, without
@@ -1286,7 +1243,7 @@ impl Widget for ScrollArea {
             // smooth mirrors state extents so update_visual() clamps correctly.
             // INV-ROOT-INSET-SCROLLABLE: Use same expanded extents as state.
             self.smooth.set_viewport_size(container_size);
-            self.smooth.set_content_size(expanded_content);
+            self.smooth.set_content_size(content_size);
 
             // Stage 2.5: Clamp smooth offsets to new valid range on resize.
             // This ensures scroll_offset() returns a valid visual position immediately,
@@ -1308,11 +1265,11 @@ impl Widget for ScrollArea {
             // that require drag cancellation.
             //
             // FIX A2: old_content is content_extent which includes 2*root_inset.
-            // We must compare it to expanded_content (also includes 2*root_inset),
+            // We must compare it to content_size (also includes 2*root_inset),
             // NOT content_size (which excludes root_inset). Comparing like-with-like
             // prevents the delta from root_inset from triggering spurious drag cancellation.
-            let content_changed = (old_content.width - expanded_content.width).abs() > 0.5
-                || (old_content.height - expanded_content.height).abs() > 0.5;
+            let content_changed = (old_content.width - content_size.width).abs() > 0.5
+                || (old_content.height - content_size.height).abs() > 0.5;
 
             if content_changed && (self.scrollbar_v.dragging || self.scrollbar_h.dragging) {
                 self.scrollbar_v.dragging = false;
@@ -1913,7 +1870,7 @@ impl ScrollArea {
         // content_offset (from root_inset) insets the List within ScrollArea. The scrollbar
         // track should span only the visible content area, not extend into the inset margins.
         let inset = self.content_offset;
-        let v_inset = if self.use_vertical_inset { inset } else { 0.0 };
+        let v_inset = 0.0;
         let inset_height = (rect.height - 2.0 * v_inset).max(0.0);
         let inset_width = (rect.width - 2.0 * inset).max(0.0);
         let local_rect = RectF::new(0.0, 0.0, rect.width, inset_height);
@@ -2064,7 +2021,7 @@ impl ScrollArea {
         // INV-SCROLLBAR-INSET: Scrollbar aligned with content area, offset by content_offset.
         let container = self.container_size;
         let inset = self.content_offset;
-        let v_inset = if self.use_vertical_inset { inset } else { 0.0 };
+        let v_inset = 0.0;
         let inset_height = (container.height - 2.0 * v_inset).max(0.0);
         let inset_width = (container.width - 2.0 * inset).max(0.0);
         let v_visible =
@@ -2300,7 +2257,7 @@ impl ScrollArea {
         // INV-SCROLLBAR-INSET: Scrollbar aligned with content area, offset by content_offset.
         let container = self.container_size;
         let inset = self.content_offset;
-        let v_inset = if self.use_vertical_inset { inset } else { 0.0 };
+        let v_inset = 0.0;
         let inset_height = (container.height - 2.0 * v_inset).max(0.0);
         let inset_width = (container.width - 2.0 * inset).max(0.0);
         let v_visible =

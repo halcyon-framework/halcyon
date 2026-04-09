@@ -499,8 +499,7 @@ impl GeometrySpec {
                         handle_visual_width: 3.0,
                         radius: 2.0,
                     },
-                    // EnterpriseGrid: tight but non-zero inset for visual finish
-                    root_inset: 6.0,
+                    root_inset: 0.0,
                 }
             }
             DensityMode::Regular => {
@@ -630,8 +629,7 @@ impl GeometrySpec {
                         handle_visual_width: 3.0,
                         radius: 2.0,
                     },
-                    // Regular: balanced desktop inset
-                    root_inset: 8.0,
+                    root_inset: 0.0,
                 }
             }
             DensityMode::Comfortable => {
@@ -761,8 +759,7 @@ impl GeometrySpec {
                         handle_visual_width: 4.0,
                         radius: 3.0,
                     },
-                    // Comfortable: relaxed touch-friendly inset
-                    root_inset: 12.0,
+                    root_inset: 0.0,
                 }
             }
         }

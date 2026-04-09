@@ -109,9 +109,6 @@ pub struct ListView<S: DataSource> {
     /// Whether footer widget has been taken (for tree construction).
     footer_taken: bool,
 
-    /// Cached root_inset from theme (set during layout for event hit-testing).
-    root_inset: f32,
-
     /// Cached font_size from theme (for auto-size text measurement).
     font_size: f32,
 
@@ -172,7 +169,6 @@ impl<S: DataSource> ListView<S> {
             body_rect: RectF::zero(),
             body_taken: false,
             footer_taken: false,
-            root_inset: 0.0,
             font_size: 14.0,   // Default; updated from theme in layout
             text_padding: 6.0, // Default; updated from theme in layout
             resize_state: ResizeState::Idle,
@@ -646,7 +642,7 @@ impl<S: DataSource> ListView<S> {
         // only between adjacent columns, never after the last column.
         let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
         for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
-            let sep_x = self.root_inset + slot.x + slot.width - 1.0;
+            let sep_x = slot.x + slot.width - 1.0;
 
             // Pinned columns: test in viewport-local space (no scroll adjustment).
             // Scrollable columns: convert to content-local by adding scroll_x.
@@ -672,7 +668,7 @@ impl<S: DataSource> ListView<S> {
             .as_ref()
             .map_or(0.0, |l| l.get());
         for slot in core.substrate.geometry_view().header_slots() {
-            let slot_left = self.root_inset + slot.x;
+            let slot_left = slot.x;
             let slot_right = slot_left + slot.width;
             let test_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
                 local_x
@@ -834,7 +830,7 @@ impl<S: DataSource> ListView<S> {
             .as_ref()
             .map_or(0.0, |l| l.get());
         let pinned_width = core.substrate.geometry_view().pinned_width();
-        let base_x = (rect.x + self.root_inset).floor();
+        let base_x = rect.x.floor();
 
         let slots: Vec<_> = core
             .substrate
@@ -985,7 +981,7 @@ impl<S: DataSource> ListView<S> {
         let Some(rect) = cx.widget_global_rect() else {
             return;
         };
-        let base_x = (rect.x + self.root_inset).floor();
+        let base_x = rect.x.floor();
 
         let core = self.core.borrow();
         let scroll_x = core
@@ -1118,7 +1114,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         self.header_height = self.core.borrow().substrate.header().height();
 
         // Cache theme values for event handling (auto-size uses these).
-        self.root_inset = cx.theme.geometry.root_inset;
         self.font_size = cx.theme.typography.font_size;
         self.text_padding = cx.theme.list_geom.padding_x;
 
@@ -1235,10 +1230,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.list_geom.padding_x;
 
-        // ScrollArea positions body content at root_inset. Apply same offset to header
-        // so columns align with body cells.
-        let root_inset = cx.theme.geometry.root_inset;
-
         // =====================================================================
         // HEADER PAINTING (fixed at top)
         // INV-PAINT-HSCROLL-1: Header reads scroll_x from HorizontalScrollLink.
@@ -1263,7 +1254,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
         let sf = cx.scene.scale_factor();
         let phys_px = 1.0 / sf;
-        let base_x = snap_to_physical(rect.x + root_inset, sf);
+        let base_x = snap_to_physical(rect.x, sf);
 
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
         let all_header_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
@@ -1371,9 +1362,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 }
                 let sep_x = if let Some(offsets) = drag_visual_offsets {
                     let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
-                    snap_to_physical(base_x + visual_x + slot.width - scroll_x, sf) - phys_px
+                    snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px - scroll_x
                 } else {
-                    snap_to_physical(base_x + slot.x + slot.width - scroll_x, sf) - phys_px
+                    snap_to_physical(base_x + slot.x + slot.width, sf) - phys_px - scroll_x
                 };
                 let sep_rect = RectF::new(sep_x, rect.y, phys_px, self.header_height);
                 cx.scene
@@ -1387,12 +1378,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         {
             // Pinned background tint: color differentiation from scrollable columns.
             if pinned_width > 0.0 {
-                let pinned_bg = RectF::new(
-                    rect.x,
-                    header_y,
-                    root_inset + pinned_width,
-                    self.header_height,
-                );
+                let pinned_bg = RectF::new(rect.x, header_y, pinned_width, self.header_height);
                 cx.scene
                     .push_rect(pinned_bg, cx.theme.colors.list.pinned_tint, 0, None);
             }
@@ -1559,8 +1545,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 .as_ref()
                 .map_or(0.0, |l| l.get());
             let scroll_y = core.substrate.scroll_y();
-            let root_inset = cx.theme.geometry.root_inset;
-            let base_x = (rect.x + root_inset).floor();
+
+            let base_x = rect.x.floor();
             let font_size = cx.theme.typography.font_size;
             let text_padding = cx.theme.list_geom.padding_x;
 
@@ -1739,9 +1725,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         let core = self.core.borrow();
 
-        // Same root_inset offset as header painting to align separators.
-        let root_inset = cx.theme.geometry.root_inset;
-
         // INV-PAINT-HSCROLL-1: Read scroll_x for overlay separator alignment.
         let scroll_x = core
             .horizontal_scroll_link
@@ -1752,7 +1735,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
         let sf = cx.scene.scale_factor();
         let phys_px = 1.0 / sf;
-        let base_x = snap_to_physical(rect.x + root_inset, sf);
+        let base_x = snap_to_physical(rect.x, sf);
 
         // =====================================================================
         // INV-SEP-Z-PRIORITY: Phase 3 - Hovered/Active separators (above border)
@@ -1782,7 +1765,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 let sep_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
                     snap_to_physical(base_x + slot.x + slot.width, sf) - phys_px
                 } else {
-                    snap_to_physical(base_x + slot.x + slot.width - scroll_x, sf) - phys_px
+                    snap_to_physical(base_x + slot.x + slot.width, sf) - phys_px - scroll_x
                 };
                 let (sep_width, sep_color) = if is_active {
                     (2.0 * phys_px, cx.theme.colors.borders.focus)

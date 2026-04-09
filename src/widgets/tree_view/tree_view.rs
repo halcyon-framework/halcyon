@@ -824,8 +824,12 @@ impl Widget for TreeView {
                 snapped_x + slot.x
             };
 
-            // Per-slot separator X (same formula used for separator paint below).
-            let sep_x = snap_to_physical(visual_x + slot.width - 1.0, sf);
+            // Per-slot separator X: snap in content space, subtract scroll raw.
+            let sep_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                snap_to_physical(snapped_x + slot.x + slot.width - 1.0, sf) - scroll_x
+            } else {
+                snap_to_physical(snapped_x + slot.x + slot.width - 1.0, sf)
+            };
 
             // Per-slot clip: constrain title text to column boundary.
             // Clip right edge = separator X, ensuring consistent rounding.
