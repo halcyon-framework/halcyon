@@ -1427,12 +1427,7 @@ impl Batcher {
         });
     }
 
-    /// Add a line segment shape primitive
-    ///
-    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// RFC-R-002: Assigns monotonically increasing order_key.
-    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
-    /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
+    /// Add a line segment — routed through the path stroke pipeline.
     pub fn add_line(
         &mut self,
         a: crate::core::math::Point,
@@ -1441,30 +1436,35 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
-        let scrolled_a = self.apply_scroll_to_point(a);
-        let scrolled_b = self.apply_scroll_to_point(b);
-        let clip_state = self.clip_state();
-        let key = DrawBatchKey::shape(clip_state.hash, 2, z_index); // 2 = Line
-        let order_key = self.next_order_key();
-        self.primitives.push(FlatPrimitive {
-            key,
-            data: PrimitiveData::Line {
-                a: scrolled_a,
-                b: scrolled_b,
-                width,
-                color,
-            },
-            clip_state,
-            order_key,
-        });
+        if color.a < 0.001 || width <= 0.0 {
+            return;
+        }
+
+        // Build a line segment path (unscrolled — add_path applies scroll)
+        let mut path = Path::new();
+        path.move_to(a.x, a.y);
+        path.line_to(b.x, b.y);
+
+        let stroke_params = StrokeParams {
+            width,
+            join: StrokeJoin::Miter,
+            cap: StrokeCap::Butt,
+            miter_limit: 4.0,
+        };
+
+        if let Some(stroke_mesh) = path.build_stroke_mesh(stroke_params) {
+            let path_mesh = PathMesh {
+                vertices: stroke_mesh.vertices,
+                indices: stroke_mesh.indices,
+                bounds: stroke_mesh.bounds,
+            };
+            let color_arr = [color.r, color.g, color.b, color.a];
+            let path_draw = PathDraw::fill(path_mesh, color_arr, self.current_scene_key());
+            self.add_path(path_draw, z_index);
+        }
     }
 
-    /// Add a polyline shape primitive
-    ///
-    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// RFC-R-002: Assigns monotonically increasing order_key.
-    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
-    /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
+    /// Add a polyline — routed through the path stroke pipeline.
     pub fn add_polyline(
         &mut self,
         points: Vec<crate::core::math::Point>,
@@ -1472,24 +1472,34 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
-        // RFC-HAL-086 Stage 7: Apply scroll offset to all points
-        let scrolled_points: Vec<_> = points
-            .iter()
-            .map(|p| self.apply_scroll_to_point(*p))
-            .collect();
-        let clip_state = self.clip_state();
-        let key = DrawBatchKey::shape(clip_state.hash, 3, z_index); // 3 = Polyline
-        let order_key = self.next_order_key();
-        self.primitives.push(FlatPrimitive {
-            key,
-            data: PrimitiveData::Polyline {
-                points: scrolled_points,
-                width,
-                color,
-            },
-            clip_state,
-            order_key,
-        });
+        if color.a < 0.001 || width <= 0.0 || points.len() < 2 {
+            return;
+        }
+
+        // Build a polyline path (unscrolled — add_path applies scroll)
+        let mut path = Path::new();
+        path.move_to(points[0].x, points[0].y);
+        for p in &points[1..] {
+            path.line_to(p.x, p.y);
+        }
+
+        let stroke_params = StrokeParams {
+            width,
+            join: StrokeJoin::Miter,
+            cap: StrokeCap::Butt,
+            miter_limit: 4.0,
+        };
+
+        if let Some(stroke_mesh) = path.build_stroke_mesh(stroke_params) {
+            let path_mesh = PathMesh {
+                vertices: stroke_mesh.vertices,
+                indices: stroke_mesh.indices,
+                bounds: stroke_mesh.bounds,
+            };
+            let color_arr = [color.r, color.g, color.b, color.a];
+            let path_draw = PathDraw::fill(path_mesh, color_arr, self.current_scene_key());
+            self.add_path(path_draw, z_index);
+        }
     }
 
     /// Add a generic shape primitive (placeholder for future expansion)
