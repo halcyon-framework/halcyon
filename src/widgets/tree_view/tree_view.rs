@@ -781,10 +781,6 @@ impl Widget for TreeView {
         let theme = cx.theme;
         let header_h = self.header_height;
 
-        // Background at z=0. Header/footer/body content paint at LAYER_CONTENT.
-        cx.scene
-            .push_rect(rect, theme.colors.list.row_background, 0, None);
-
         // --- Header ---
         let header_rect = RectF::new(rect.x, rect.y, rect.width, header_h);
         cx.scene.push_rect(

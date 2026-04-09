@@ -624,10 +624,8 @@ impl Widget for TreeViewBody {
         // Slot source: header_slots() — same boundary definition as TreeView header.
         // (header_slots and body_slots return identical data; explicit for parity.)
         //
-        // Z-layer: LAYER_CONTENT — TreeView::paint() pushes a full-widget background
-        // at LAYER_CONTENT; z=0 body content is covered by it. Body items at
-        // LAYER_CONTENT are visible because their clip_hash (inside ScrollArea)
-        // sorts after the TreeView's clip_hash=0 within the same z-layer.
+        // RFC-PM-007: Separators at LAYER_CONTENT + 1, active/hover at +2.
+        // Must be strictly above backgrounds to avoid clip-hash ordering flicker.
         //
         // Separator Y: Body is inside ScrollArea's ScrollNode which applies
         // (-scroll_x, -scroll_y). Separators must be authored at rect.y + scroll_y
@@ -654,7 +652,7 @@ impl Widget for TreeViewBody {
                 cx.scene.push_rect(
                     sep_rect,
                     cx.theme.colors.borders.subtle,
-                    LAYER_CONTENT,
+                    LAYER_CONTENT + 1,
                     None,
                 );
             }
@@ -674,7 +672,8 @@ impl Widget for TreeViewBody {
                     (2.0, cx.theme.colors.borders.default)
                 };
                 let sep_rect = RectF::new(sep_x, rect.y + scroll_y, sep_w, rect.height);
-                cx.scene.push_rect(sep_rect, sep_color, LAYER_CONTENT, None);
+                cx.scene
+                    .push_rect(sep_rect, sep_color, LAYER_CONTENT + 2, None);
             }
         }
 
