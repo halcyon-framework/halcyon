@@ -71,7 +71,8 @@ impl Window {
     ) -> Self {
         let window_attributes = WinitWindow::default_attributes()
             .with_title(title)
-            .with_inner_size(winit::dpi::LogicalSize::new(width, height));
+            .with_inner_size(winit::dpi::LogicalSize::new(width, height))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(64.0, 64.0));
 
         let winit_window = event_loop.create_window(window_attributes).unwrap();
 
