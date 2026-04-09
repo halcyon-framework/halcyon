@@ -9,7 +9,7 @@ use halcyon::prelude::*;
 use halcyon::widgets::navigator::card_painter::CardPainter;
 use halcyon::widgets::navigator::data_source::NavigatorDataSource;
 use halcyon::widgets::navigator::navigator::{
-    GridAlignment, Navigator, NavigatorConfig, NavigatorPolicy,
+    Navigator, NavigatorConfig, NavigatorPolicy, NavigatorViewMode,
 };
 use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::tabular_view::data_adapter::{
@@ -33,16 +33,6 @@ fn main() {
 struct MockGridSource {
     row_ids: Vec<RowId>,
     name_col: ColumnId,
-}
-
-impl MockGridSource {
-    fn new(count: usize) -> Self {
-        let row_ids: Vec<RowId> = (0..count).map(|_| RowId::new()).collect();
-        Self {
-            row_ids,
-            name_col: ColumnId::new(),
-        }
-    }
 }
 
 impl DataSource for MockGridSource {
@@ -89,33 +79,70 @@ impl CardPainter for MockPainter {
         cx: &mut PaintContext,
         rect: RectF,
         row_id: RowId,
-        _selected: bool,
-        _hovered: bool,
+        selected: bool,
+        hovered: bool,
+        focused: bool,
         data: &dyn DataSource,
     ) {
-        // Painter owns all visuals — paint card background
-        let bg = cx.theme.colors.surfaces.level1;
-        cx.scene
-            .push_rounded_rect(rect, bg, RoundedCorners::uniform(6.0), LAYER_CONTENT, None);
+        let radius = 6.0;
+        let corners = RoundedCorners::uniform(radius);
 
-        // Card border
-        let border_color = Color::from_srgb(0.3, 0.3, 0.4, 1.0);
+        // Background — tinted on hover/selection
+        let base_bg = cx.theme.colors.surfaces.level1;
+        let bg = if selected {
+            Color::from_srgb(
+                base_bg.r * 0.85 + cx.theme.colors.accents.primary.r * 0.15,
+                base_bg.g * 0.85 + cx.theme.colors.accents.primary.g * 0.15,
+                base_bg.b * 0.85 + cx.theme.colors.accents.primary.b * 0.15,
+                base_bg.a,
+            )
+        } else if hovered {
+            cx.theme.colors.list.row_hover
+        } else {
+            base_bg
+        };
+        cx.scene
+            .push_rounded_rect(rect, bg, corners, LAYER_CONTENT, None);
+
+        // Border — accent on selection, subtle otherwise
+        let border_color = if selected {
+            cx.theme.colors.accents.primary
+        } else {
+            Color::from_srgb(0.3, 0.3, 0.4, 1.0)
+        };
+        let border_width = if selected { 2.0 } else { 1.0 };
         cx.scene.push_border_rounded_rect(
             rect,
             border_color,
-            1.0,
-            RoundedCorners::uniform(6.0),
+            border_width,
+            corners,
             LAYER_CONTENT + 1,
             None,
         );
 
-        // Read name from data source
+        // Focus ring (outside the card border)
+        if focused {
+            let focus_rect = RectF::new(
+                rect.x - 2.0,
+                rect.y - 2.0,
+                rect.width + 4.0,
+                rect.height + 4.0,
+            );
+            cx.scene.push_border_rounded_rect(
+                focus_rect,
+                cx.theme.colors.borders.focus,
+                2.0,
+                RoundedCorners::uniform(radius + 2.0),
+                LAYER_CONTENT + 5,
+                None,
+            );
+        }
+
+        // Text label
         let name = match data.read_cell(row_id, self.name_col) {
             ValueState::Ready(CellValue::String(s)) => s,
             _ => "Item".to_string(),
         };
-
-        // Paint name label
         let run = cx.text_engine.shape(&name, 13.0);
         cx.text_engine.draw(
             &run,
@@ -125,14 +152,13 @@ impl CardPainter for MockPainter {
             cx.scene,
         );
 
-        // Paint a colored rect as placeholder content
+        // Colored placeholder content
         let color_rect = RectF::new(
             rect.x + 8.0,
             rect.y + 28.0,
             rect.width - 16.0,
             rect.height - 36.0,
         );
-        // Color based on row_id for variety
         let hue = (row_id.raw() % 7) as f32 / 7.0;
         let color = Color::from_srgb(hue, 0.4, 0.6, 0.3);
         cx.scene.push_rounded_rect(
@@ -150,6 +176,7 @@ impl CardPainter for MockPainter {
 struct NavigatorScreen {
     needs_rebuild: bool,
     placeholder: Label,
+    view_mode: NavigatorViewMode,
 }
 
 impl NavigatorScreen {
@@ -157,6 +184,7 @@ impl NavigatorScreen {
         Self {
             needs_rebuild: true,
             placeholder: Label::new(""),
+            view_mode: NavigatorViewMode::Icon,
         }
     }
 }
@@ -170,13 +198,7 @@ impl Screen for NavigatorScreen {
         };
         let painter: Rc<dyn CardPainter> = Rc::new(MockPainter { name_col });
 
-        let config = NavigatorConfig {
-            item_width: 180.0,
-            item_height: 120.0,
-            gap_x: 12.0,
-            gap_y: 12.0,
-            alignment: GridAlignment::Center,
-        };
+        let config = NavigatorConfig::for_mode(self.view_mode);
 
         let navigator = Navigator::new(source, painter)
             .with_config(config)
@@ -203,7 +225,26 @@ impl Screen for NavigatorScreen {
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        // View mode switching via number keys (1-6)
+        if let FusedInputEvent::TextInput { text, .. } = event {
+            let new_mode = match text.as_str() {
+                "1" => Some(NavigatorViewMode::SmallIcon),
+                "2" => Some(NavigatorViewMode::Icon),
+                "3" => Some(NavigatorViewMode::LargeIcon),
+                "4" => Some(NavigatorViewMode::ExtraLargeIcon),
+                "5" => Some(NavigatorViewMode::Tile),
+                "6" => Some(NavigatorViewMode::Content),
+                _ => None,
+            };
+            if let Some(mode) = new_mode {
+                if mode != self.view_mode {
+                    self.view_mode = mode;
+                    self.needs_rebuild = true;
+                    return true;
+                }
+            }
+        }
         false
     }
 

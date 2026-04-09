@@ -318,50 +318,21 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
             };
             let card_rect = RectF::new(card_x, card_y, snap.item_width, snap.item_height);
 
-            // Hover highlight
             let is_hovered = snap.hovered_index == Some(item_idx);
-            if is_hovered {
-                cx.scene.push_rect(
-                    card_rect,
-                    cx.theme.colors.list.row_hover,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-            }
-
-            // Selection highlight
             let row_id = snap.row_ids[item_idx];
             let is_selected = snap.selected_keys.contains(&row_id);
-            if is_selected {
-                cx.scene.push_rect(
-                    card_rect,
-                    cx.theme.colors.accents.primary.with_alpha(0.15),
-                    LAYER_CONTENT + 2,
-                    None,
-                );
-                cx.scene.push_border_rect(
-                    card_rect,
-                    cx.theme.colors.accents.primary,
-                    2.0,
-                    LAYER_CONTENT + 3,
-                    None,
-                );
-            }
-
-            // Focus ring
-            if snap.focused && snap.focus_key == Some(row_id) {
-                cx.scene.push_border_rect(
-                    card_rect,
-                    cx.theme.colors.borders.focus,
-                    2.0,
-                    LAYER_CONTENT + 4,
-                    None,
-                );
-            }
+            let is_focused = snap.focused && snap.focus_key == Some(row_id);
 
             // CardPainter — full item rect, painter owns all visuals
-            snap.painter
-                .paint_card(cx, card_rect, row_id, is_selected, is_hovered, &*source);
+            snap.painter.paint_card(
+                cx,
+                card_rect,
+                row_id,
+                is_selected,
+                is_hovered,
+                is_focused,
+                &*source,
+            );
         }
 
         cx.scene.end_scroll();
@@ -421,7 +392,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
 
             // CardPainter for ghost — full rect
             snap.painter
-                .paint_card(cx, ghost_rect, primary_rid, true, false, &*source);
+                .paint_card(cx, ghost_rect, primary_rid, true, false, false, &*source);
 
             // Count badge for multi-item drag
             if drag_count > 1 {
