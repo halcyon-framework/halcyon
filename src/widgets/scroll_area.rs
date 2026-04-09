@@ -1677,44 +1677,11 @@ impl Widget for ScrollArea {
                         // - Only for primary button
                         // - Only if pointer X is within a separator hit band
                         PointerEventKind::Down => {
-                            // Check all INV-RESIZE-ARM-FORWARDING conditions.
-                            let is_primary =
-                                pe.button == Some(crate::core::event::PointerButton::Primary);
-                            let no_capture = !cx.has_pointer_capture();
-
-                            // Compute local X for hit band test.
-                            // pe.local_pos is relative to this widget (ScrollArea).
-                            let local_x = pe.local_pos.0;
-                            let in_hit_band = self.is_in_separator_hit_band(local_x);
-
-                            #[cfg(debug_assertions)]
-                            {
-                                let content_x =
-                                    local_x - self.content_offset + self.horizontal_scroll_offset();
-                                eprintln!(
-                                    "[SCROLLAREA Bubble PointerDown] local_x={:.1} \
-                                     content_offset={:.1} scroll_x={:.1} content_x={:.1} \
-                                     in_hit_band={} is_primary={} no_capture={} \
-                                     bands={:?}",
-                                    local_x,
-                                    self.content_offset,
-                                    self.horizontal_scroll_offset(),
-                                    content_x,
-                                    in_hit_band,
-                                    is_primary,
-                                    no_capture,
-                                    &self.cached_separator_bands,
-                                );
-                            }
-
-                            if is_primary && no_capture && in_hit_band {
-                                // All conditions met: allow bubble for resize arming.
-                                return false;
-                            } else {
-                                // Conditions not met: consume to prevent authority leak.
-                                // This blocks PointerDown from reaching parent for non-separator clicks.
-                                return true;
-                            }
+                            // Allow PointerDown to bubble to parent (ListView) for
+                            // separator resize arming. Body already consumed the event
+                            // if it was a row selection click; only separator-zone
+                            // clicks reach here.
+                            return false;
                         }
                         // Other events in Bubble phase: allow bubble (default behavior).
                         _ => {

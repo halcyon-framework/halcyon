@@ -1262,6 +1262,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
         let sf = cx.scene.scale_factor();
+        let phys_px = 1.0 / sf;
         let base_x = snap_to_physical(rect.x + root_inset, sf);
 
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
@@ -1370,13 +1371,13 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 }
                 let sep_x = if let Some(offsets) = drag_visual_offsets {
                     let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
-                    snap_to_physical(base_x + visual_x + slot.width - scroll_x, sf) - 1.0
+                    snap_to_physical(base_x + visual_x + slot.width - scroll_x, sf) - phys_px
                 } else {
-                    snap_to_physical(base_x + slot.x + slot.width - scroll_x, sf) - 1.0
+                    snap_to_physical(base_x + slot.x + slot.width - scroll_x, sf) - phys_px
                 };
-                let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
+                let sep_rect = RectF::new(sep_x, rect.y, phys_px, self.header_height);
                 cx.scene
-                    .push_rect(sep_rect, cx.theme.colors.borders.default, 0, None);
+                    .push_rect(sep_rect, cx.theme.colors.borders.default, 1, None);
             }
 
             cx.scene.end_clip(); // End scrollable clip
@@ -1463,9 +1464,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 }
                 let sep_x = if let Some(offsets) = drag_visual_offsets {
                     let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
-                    snap_to_physical(base_x + visual_x + slot.width, sf) - 1.0
+                    snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px
                 } else {
-                    snap_to_physical(base_x + slot.x + slot.width, sf) - 1.0
+                    snap_to_physical(base_x + slot.x + slot.width, sf) - phys_px
                 };
                 let is_boundary = boundary_left_column_id == Some(slot.column_id)
                     || boundary_right_column_id == Some(slot.column_id);
@@ -1474,8 +1475,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 } else {
                     cx.theme.colors.borders.default
                 };
-                let sep_rect = RectF::new(sep_x, rect.y, 1.0, self.header_height);
-                cx.scene.push_rect(sep_rect, sep_color, 0, None);
+                let sep_rect = RectF::new(sep_x, rect.y, phys_px, self.header_height);
+                cx.scene.push_rect(sep_rect, sep_color, 1, None);
             }
         }
 
@@ -1750,6 +1751,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
         let sf = cx.scene.scale_factor();
+        let phys_px = 1.0 / sf;
         let base_x = snap_to_physical(rect.x + root_inset, sf);
 
         // =====================================================================
@@ -1778,17 +1780,17 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     return;
                 }
                 let sep_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
-                    snap_to_physical(base_x + slot.x + slot.width, sf) - 1.0
+                    snap_to_physical(base_x + slot.x + slot.width, sf) - phys_px
                 } else {
-                    snap_to_physical(base_x + slot.x + slot.width - scroll_x, sf) - 1.0
+                    snap_to_physical(base_x + slot.x + slot.width - scroll_x, sf) - phys_px
                 };
                 let (sep_width, sep_color) = if is_active {
-                    (2.0, cx.theme.colors.borders.focus)
+                    (2.0 * phys_px, cx.theme.colors.borders.focus)
                 } else {
-                    (2.0, cx.theme.colors.borders.default)
+                    (2.0 * phys_px, cx.theme.colors.borders.default)
                 };
                 let sep_rect = RectF::new(sep_x, rect.y, sep_width, self.header_height);
-                cx.scene.push_rect(sep_rect, sep_color, 0, None);
+                cx.scene.push_rect(sep_rect, sep_color, 2, None);
             };
 
         // Scrollable overlay separators: clip to scrollable area.
@@ -1893,17 +1895,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 order_snapshot,
                             } => {
                                 let delta = (pe.global_pos.0 - start_global_x).abs();
-                                #[cfg(debug_assertions)]
-                                eprintln!(
-                                    "[DRAG-DBG Move] Armed: delta={:.1} threshold_met={}",
-                                    delta,
-                                    delta >= 4.0
-                                );
                                 if delta >= 4.0 {
-                                    // Threshold met → transition to Active.
-                                    // Pointer already captured at arm time.
-                                    #[cfg(debug_assertions)]
-                                    eprintln!("[DRAG-DBG] Transitioning Armed → Active");
                                     let col_id = *column_id;
                                     self.drag_state = ColumnDragState::Active {
                                         column_id: col_id,
@@ -2157,39 +2149,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             let header_bottom = rect.y + self.header_height;
                             let in_header = global_y >= rect.y && global_y < header_bottom;
 
-                            #[cfg(debug_assertions)]
-                            {
-                                let dbg_local_x = pe.global_pos.0 - rect.x;
-                                let dbg_hit = self.hit_test_column(dbg_local_x);
-                                eprintln!(
-                                    "[DRAG-DBG Down] phase={:?} pos=({:.1},{:.1}) rect_y={:.1} hdr_bot={:.1} in_hdr={} local_x={:.1} hit={:?}",
-                                    phase,
-                                    pe.global_pos.0,
-                                    pe.global_pos.1,
-                                    rect.y,
-                                    header_bottom,
-                                    in_header,
-                                    dbg_local_x,
-                                    dbg_hit
-                                );
-                                if in_header {
-                                    let dbg_core = self.core.borrow();
-                                    let dbg_slots: Vec<_> =
-                                        dbg_core.substrate.geometry_view().header_slots().collect();
-                                    eprintln!(
-                                        "[DRAG-DBG Down] root_inset={:.1} slot_count={}",
-                                        self.root_inset,
-                                        dbg_slots.len()
-                                    );
-                                    for s in &dbg_slots {
-                                        eprintln!(
-                                            "[DRAG-DBG Down]   slot {:?}: x={:.1} w={:.1} domain={:?}",
-                                            s.column_id, s.x, s.width, s.scroll_domain
-                                        );
-                                    }
-                                }
-                            }
-
                             if in_header {
                                 let local_x = pe.global_pos.0 - rect.x;
                                 if let Some(column_id) = self.hit_test_column(local_x) {
@@ -2200,8 +2159,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                             super::actions::ListViewAction::BeginColumnReorder {
                                                 column_id,
                                             } => {
-                                                #[cfg(debug_assertions)]
-                                                eprintln!("[DRAG-DBG] Armed: col={:?} start_x={:.1}", column_id, pe.global_pos.0);
                                                 let order_snapshot: Vec<ColumnId> = self
                                                     .core
                                                     .borrow()
@@ -2284,8 +2241,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         // Check drag-reorder state first
                         if let ColumnDragState::Active { .. } = &self.drag_state {
                             if phase == EventPhase::Capture || phase == EventPhase::Target {
-                                #[cfg(debug_assertions)]
-                                eprintln!("[DRAG-DBG Up] Committing reorder");
                                 cx.release_pointer();
                                 self.commit_drag_reorder(cx);
                                 return true;

@@ -233,6 +233,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
         let sf = cx.scene.scale_factor();
+        let phys_px = 1.0 / sf;
         let base_x = snap_to_physical(rect.x, sf);
 
         // =====================================================================
@@ -465,10 +466,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .as_ref()
                     .and_then(|o| o.get(&slot.column_id).copied())
                     .unwrap_or(slot.x);
-                let sep_x = snap_to_physical(base_x + visual_x + slot.width, sf) - 1.0;
-                let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
+                let sep_x = snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px;
+                let sep_rect = RectF::new(sep_x, rect.y, phys_px, rect.height);
                 cx.scene
-                    .push_rect(sep_rect, cx.theme.colors.borders.subtle, 0, None);
+                    .push_rect(sep_rect, cx.theme.colors.borders.subtle, 1, None);
             }
             for slot in inter_column_slots
                 .iter()
@@ -487,14 +488,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .as_ref()
                     .and_then(|o| o.get(&slot.column_id).copied())
                     .unwrap_or(slot.x);
-                let sep_x = snap_to_physical(base_x + visual_x + slot.width, sf) - 1.0;
+                let sep_x = snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px;
                 let (sep_width, sep_color) = if is_active {
-                    (2.0, cx.theme.colors.borders.focus)
+                    (2.0 * phys_px, cx.theme.colors.borders.focus)
                 } else {
-                    (2.0, cx.theme.colors.borders.default)
+                    (2.0 * phys_px, cx.theme.colors.borders.default)
                 };
                 let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
-                cx.scene.push_rect(sep_rect, sep_color, 0, None);
+                cx.scene.push_rect(sep_rect, sep_color, 2, None);
             }
 
             cx.scene.end_clip(); // End scrollable separator clip
@@ -518,7 +519,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .as_ref()
                 .and_then(|o| o.get(&slot.column_id).copied())
                 .unwrap_or(slot.x);
-            let sep_x = snap_to_physical(base_x + visual_x + slot.width + scroll_x, sf) - 1.0;
+            let sep_x = snap_to_physical(base_x + visual_x + slot.width + scroll_x, sf) - phys_px;
             let is_boundary = boundary_left_column_id == Some(slot.column_id)
                 || boundary_right_column_id == Some(slot.column_id);
             let sep_color = if is_boundary {
@@ -526,8 +527,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             } else {
                 cx.theme.colors.borders.default
             };
-            let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
-            cx.scene.push_rect(sep_rect, sep_color, 0, None);
+            let sep_rect = RectF::new(sep_x, rect.y, phys_px, rect.height);
+            cx.scene.push_rect(sep_rect, sep_color, 1, None);
         }
         for slot in inter_column_slots
             .iter()
@@ -546,14 +547,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .as_ref()
                 .and_then(|o| o.get(&slot.column_id).copied())
                 .unwrap_or(slot.x);
-            let sep_x = snap_to_physical(base_x + visual_x + slot.width + scroll_x, sf) - 1.0;
+            let sep_x = snap_to_physical(base_x + visual_x + slot.width + scroll_x, sf) - phys_px;
             let (sep_width, sep_color) = if is_active {
-                (2.0, cx.theme.colors.borders.focus)
+                (2.0 * phys_px, cx.theme.colors.borders.focus)
             } else {
-                (2.0, cx.theme.colors.borders.default)
+                (2.0 * phys_px, cx.theme.colors.borders.default)
             };
             let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
-            cx.scene.push_rect(sep_rect, sep_color, 0, None);
+            cx.scene.push_rect(sep_rect, sep_color, 2, None);
         }
     }
 
