@@ -669,6 +669,12 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
         let mut state = self.state.borrow_mut();
         let old = state.scroll_y;
+        // Clear committed target when animation converges
+        if let Some(target) = state.scroll_target {
+            if (scroll_y - target).abs() < 1.0 {
+                state.scroll_target = None;
+            }
+        }
         state.scroll_y = scroll_y;
         (old - scroll_y).abs() > 0.5
     }

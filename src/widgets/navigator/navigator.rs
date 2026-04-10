@@ -396,6 +396,10 @@ pub(crate) struct NavigatorState {
     /// Pending scroll-to-Y for auto-reveal. Set by keyboard nav,
     /// consumed by body's take_requested_scroll_y().
     pub pending_scroll_to: Option<f32>,
+    /// Committed scroll target — survives take_requested_scroll_y.
+    /// Used by navigate_to_index for visibility checks during
+    /// rapid keypresses when smooth scroll hasn't converged.
+    pub scroll_target: Option<f32>,
     /// Optional navigation integration (RFC-HAL-310 §8).
     pub navigation: Option<NavigatorNavigation>,
 }
@@ -434,6 +438,7 @@ impl<S: NavigatorDataSource> Navigator<S> {
                 drag_arm: None,
                 shift_offsets: Vec::new(),
                 pending_scroll_to: None,
+                scroll_target: None,
                 navigation: None,
             })),
             source: Rc::new(RefCell::new(source)),
@@ -516,6 +521,27 @@ fn navigate_to_index(state: &mut NavigatorState, new_index: usize, extend: bool)
         return;
     }
 
+    // Auto-reveal: if target card is not fully visible, scroll to show it.
+    let cfg = &state.config;
+    let card_row = new_index / cols;
+    let row_stride = cfg.item_height + cfg.gap_y;
+    let card_top = card_row as f32 * row_stride;
+    let card_bottom = card_top + cfg.item_height;
+    let reveal_margin = cfg.gap_y;
+    let scroll_y = state.scroll_target.unwrap_or(state.scroll_y);
+    let viewport_h = state.viewport_height;
+
+    if card_bottom > scroll_y + viewport_h {
+        let target = (card_bottom + reveal_margin - viewport_h).max(0.0);
+        state.pending_scroll_to = Some(target);
+        state.scroll_target = Some(target);
+    } else if card_top < scroll_y {
+        let target = (card_top - reveal_margin).max(0.0);
+        state.pending_scroll_to = Some(target);
+        state.scroll_target = Some(target);
+    }
+
+    // Selection update.
     let row_id = state.row_ids[new_index];
     let row_ids_snapshot = state.row_ids.clone();
     let oracle = RowIdOracle {
@@ -532,24 +558,6 @@ fn navigate_to_index(state: &mut NavigatorState, new_index: usize, extend: bool)
 
     if result.selection_changed {
         state.pending_events.push(NavigatorEvent::SelectionChanged);
-    }
-
-    // Compute scroll target for auto-reveal with breathing room.
-    // Like ScrollArea::resolve_reveal_rect, add margin so the focused card
-    // doesn't sit flush against the viewport edge.
-    let cfg = &state.config;
-    let card_row = new_index / cols;
-    let row_stride = cfg.item_height + cfg.gap_y;
-    let card_top = card_row as f32 * row_stride;
-    let card_bottom = card_top + cfg.item_height;
-    let scroll_y = state.scroll_y;
-    let viewport_h = state.viewport_height;
-    let reveal_margin = cfg.gap_y;
-
-    if card_top < scroll_y + reveal_margin {
-        state.pending_scroll_to = Some((card_top - reveal_margin).max(0.0));
-    } else if card_bottom > scroll_y + viewport_h - reveal_margin {
-        state.pending_scroll_to = Some(card_bottom - viewport_h + reveal_margin);
     }
 }
 
@@ -727,10 +735,9 @@ impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
                         return true;
                     }
 
-                    // Clear selection if non-empty
+                    // Clear selection if non-empty (keep focus_key for arrow continuity)
                     if !state.selection.selected_keys.is_empty() {
                         state.selection.selected_keys.clear();
-                        state.selection.focus_key = None;
                         state.pending_events.push(NavigatorEvent::SelectionChanged);
                         return true;
                     }
@@ -748,6 +755,7 @@ impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
                         }
                     }
 
+                    // Nothing to do — let framework handle Escape (e.g. clear focus).
                     return false;
                 }
 
@@ -881,6 +889,43 @@ impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
                     return false;
                 }
 
+                // `i` = interact: activate focused item (same as Enter)
+                if te.text == "i" || te.text == "I" {
+                    let current = state
+                        .selection
+                        .focus_key
+                        .and_then(|k| state.row_ids.iter().position(|r| *r == k))
+                        .unwrap_or(0);
+                    let count = state.row_ids.len();
+                    if current < count {
+                        let row_id = state.row_ids[current];
+
+                        if state.policy.navigation_enabled {
+                            if let Some(ref nav) = state.navigation {
+                                let host_rc = nav.host.clone();
+                                let source = self.source.borrow();
+                                if let Some(node_id) = source.navigation_node(row_id) {
+                                    drop(source);
+                                    drop(state);
+                                    host_rc
+                                        .borrow_mut()
+                                        .apply(NavigationIntent::NavigateTo(node_id));
+                                    let mut state = self.state.borrow_mut();
+                                    state
+                                        .pending_events
+                                        .push(NavigatorEvent::Navigated(node_id));
+                                    return true;
+                                }
+                            }
+                        }
+
+                        state
+                            .pending_events
+                            .push(NavigatorEvent::ItemActivated(row_id));
+                    }
+                    return true;
+                }
+
                 let current = state
                     .selection
                     .focus_key
@@ -889,10 +934,10 @@ impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
 
                 // hjkl vim navigation
                 let new_index = match te.text.as_str() {
-                    "h" => current.saturating_sub(1),
-                    "l" => (current + 1).min(count.saturating_sub(1)),
-                    "k" => current.saturating_sub(cols),
-                    "j" => (current + cols).min(count.saturating_sub(1)),
+                    "h" | "H" => current.saturating_sub(1),
+                    "l" | "L" => (current + 1).min(count.saturating_sub(1)),
+                    "k" | "K" => current.saturating_sub(cols),
+                    "j" | "J" => (current + cols).min(count.saturating_sub(1)),
                     _ => return false,
                 };
                 let new_index = new_index.min(count.saturating_sub(1));
