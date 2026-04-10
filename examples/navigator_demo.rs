@@ -87,36 +87,6 @@ impl CardPainter for MockPainter {
         let radius = 6.0;
         let corners = RoundedCorners::uniform(radius);
 
-        // Selection glow (ring mode — behind card)
-        if selected {
-            cx.scene.push_shadow(
-                rect,
-                radius,
-                ShadowMode::Ring,
-                (0.0, 0.0),
-                2.0,
-                8.0,
-                cx.theme.colors.accents.primary.with_alpha(0.9),
-                LAYER_CONTENT - 1,
-                None,
-            );
-        }
-
-        // Focus ring glow (tighter — behind card)
-        if focused {
-            cx.scene.push_shadow(
-                rect,
-                radius,
-                ShadowMode::Ring,
-                (0.0, 0.0),
-                0.0,
-                2.0,
-                cx.theme.colors.borders.focus.with_alpha(0.8),
-                LAYER_CONTENT - 1,
-                None,
-            );
-        }
-
         // Hover — subtle drop shadow lift
         if hovered && !selected {
             cx.scene.push_shadow(
@@ -132,21 +102,34 @@ impl CardPainter for MockPainter {
             );
         }
 
-        // Background — clean, no selection tint (glow carries selection state)
-        let bg = cx.theme.colors.surfaces.level1;
+        // Background — very subtle tint on selection
+        let base_bg = cx.theme.colors.surfaces.level1;
+        let bg = if selected {
+            let accent = cx.theme.colors.accents.primary;
+            Color::from_srgb(
+                base_bg.r * 0.98 + accent.r * 0.02,
+                base_bg.g * 0.98 + accent.g * 0.02,
+                base_bg.b * 0.98 + accent.b * 0.02,
+                base_bg.a,
+            )
+        } else {
+            base_bg
+        };
         cx.scene
             .push_rounded_rect(rect, bg, corners, LAYER_CONTENT, None);
 
-        // Card border — accent when selected, subtle otherwise
-        let border_color = if selected {
-            cx.theme.colors.accents.primary.with_alpha(0.8)
+        // Card border — accent when selected, focus ring, or subtle default
+        let (border_color, border_width) = if selected {
+            (cx.theme.colors.accents.primary, 1.5)
+        } else if focused {
+            (cx.theme.colors.borders.focus, 1.0)
         } else {
-            Color::from_srgb(0.3, 0.3, 0.4, 1.0)
+            (Color::from_srgb(0.3, 0.3, 0.4, 0.5), 1.0)
         };
         cx.scene.push_border_rounded_rect(
             rect,
             border_color,
-            1.0,
+            border_width,
             corners,
             LAYER_CONTENT + 1,
             None,
@@ -188,6 +171,7 @@ impl CardPainter for MockPainter {
 // ─── Screen ─────────────────────────────────────────────────────────────────
 
 struct NavigatorScreen {
+    built: bool,
     needs_rebuild: bool,
     placeholder: Label,
     view_mode: NavigatorViewMode,
@@ -196,6 +180,7 @@ struct NavigatorScreen {
 impl NavigatorScreen {
     fn new() -> Self {
         Self {
+            built: false,
             needs_rebuild: true,
             placeholder: Label::new(""),
             view_mode: NavigatorViewMode::Icon,
@@ -215,8 +200,8 @@ impl Screen for NavigatorScreen {
         let config = NavigatorConfig::for_mode(self.view_mode);
 
         let navigator = Navigator::new(source, painter)
-            .with_config(config)
-            .with_policy(NavigatorPolicy::multi_select());
+            .with_policy(NavigatorPolicy::multi_select())
+            .with_config(config);
         let body = navigator.create_body();
 
         // Wire tree: Navigator -> ScrollArea -> NavigatorBody
@@ -252,6 +237,7 @@ impl Screen for NavigatorScreen {
             if let Some(mode) = new_mode {
                 if mode != self.view_mode {
                     self.view_mode = mode;
+                    self.built = false;
                     self.needs_rebuild = true;
                     return true;
                 }

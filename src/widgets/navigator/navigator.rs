@@ -131,9 +131,13 @@ impl NavigatorPolicy {
         Self {
             allowed_modes: vec![
                 NavigatorViewMode::Details,
+                NavigatorViewMode::List,
+                NavigatorViewMode::SmallIcon,
                 NavigatorViewMode::Icon,
-                NavigatorViewMode::Tile,
                 NavigatorViewMode::LargeIcon,
+                NavigatorViewMode::ExtraLargeIcon,
+                NavigatorViewMode::Tile,
+                NavigatorViewMode::Content,
             ],
             default_mode: NavigatorViewMode::Details,
             selection_mode: SelectionMode::Multi,
