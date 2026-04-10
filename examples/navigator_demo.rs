@@ -94,9 +94,9 @@ impl CardPainter for MockPainter {
                 radius,
                 ShadowMode::Ring,
                 (0.0, 0.0),
-                1.0,
-                4.0,
-                cx.theme.colors.accents.primary.with_alpha(0.6),
+                2.0,
+                8.0,
+                cx.theme.colors.accents.primary.with_alpha(0.9),
                 LAYER_CONTENT - 1,
                 None,
             );
@@ -132,23 +132,17 @@ impl CardPainter for MockPainter {
             );
         }
 
-        // Background — tinted on selection
-        let base_bg = cx.theme.colors.surfaces.level1;
-        let bg = if selected {
-            Color::from_srgb(
-                base_bg.r * 0.85 + cx.theme.colors.accents.primary.r * 0.15,
-                base_bg.g * 0.85 + cx.theme.colors.accents.primary.g * 0.15,
-                base_bg.b * 0.85 + cx.theme.colors.accents.primary.b * 0.15,
-                base_bg.a,
-            )
-        } else {
-            base_bg
-        };
+        // Background — clean, no selection tint (glow carries selection state)
+        let bg = cx.theme.colors.surfaces.level1;
         cx.scene
             .push_rounded_rect(rect, bg, corners, LAYER_CONTENT, None);
 
-        // Default card border — always thin, subtle
-        let border_color = Color::from_srgb(0.3, 0.3, 0.4, 1.0);
+        // Card border — accent when selected, subtle otherwise
+        let border_color = if selected {
+            cx.theme.colors.accents.primary.with_alpha(0.8)
+        } else {
+            Color::from_srgb(0.3, 0.3, 0.4, 1.0)
+        };
         cx.scene.push_border_rounded_rect(
             rect,
             border_color,
