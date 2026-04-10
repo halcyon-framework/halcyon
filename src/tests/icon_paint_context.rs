@@ -182,6 +182,7 @@ impl PaintSink for IconTrackingSink {
         _sweep_angle: f32,
         _origin_fill: f32,
         _mode: u32,
+        _fill_style: u32,
         _zone_count: u32,
         _zones: [(f32, f32, [f32; 4]); 4],
         _z_index: ZIndex,

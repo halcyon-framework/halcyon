@@ -603,6 +603,7 @@ impl Slider {
             0.0,
             0,
             0,
+            0,
             empty_zones,
             2,
             None,

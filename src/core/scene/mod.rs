@@ -894,6 +894,8 @@ pub struct RadialGaugeNode {
     pub origin_fill: f32,
     /// Rendering mode: 0 = fill arc, 1 = needle wedge.
     pub mode: u32,
+    /// Fill style: 0 = solid, 1 = zone-colored, 2 = value-lerp.
+    pub fill_style: u32,
     /// Zone count (0-4).
     pub zone_count: u32,
     /// Zone data: (start_t, end_t, color) per zone.
@@ -2134,6 +2136,7 @@ impl SceneBuilder {
         sweep_angle: f32,
         origin_fill: f32,
         mode: u32,
+        fill_style: u32,
         zone_count: u32,
         zones: [(f32, f32, [f32; 4]); 4],
         z_index: ZIndex,
@@ -2151,6 +2154,7 @@ impl SceneBuilder {
             sweep_angle,
             origin_fill,
             mode,
+            fill_style,
             zone_count,
             zones,
             z_index,
@@ -2459,6 +2463,7 @@ impl PaintSink for SceneBuilder {
         sweep_angle: f32,
         origin_fill: f32,
         mode: u32,
+        fill_style: u32,
         zone_count: u32,
         zones: [(f32, f32, [f32; 4]); 4],
         z_index: paint::ZIndex,
@@ -2474,6 +2479,7 @@ impl PaintSink for SceneBuilder {
             sweep_angle,
             origin_fill,
             mode,
+            fill_style,
             zone_count,
             zones,
             z_index,

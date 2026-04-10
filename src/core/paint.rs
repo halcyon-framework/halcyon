@@ -545,6 +545,7 @@ pub trait PaintSink {
         sweep_angle: f32,
         origin_fill: f32,
         mode: u32,
+        fill_style: u32,
         zone_count: u32,
         zones: [(f32, f32, [f32; 4]); 4],
         z_index: ZIndex,

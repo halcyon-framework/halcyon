@@ -362,7 +362,7 @@ struct RadialGaugeParamsUniform {
     origin_fill: f32,      // 4 bytes
     zone_count: u32,       // 4 bytes
     mode: u32,             // 4 bytes
-    _pad2: u32,            // 4 bytes (align to 16)
+    fill_style: u32,       // 0=solid, 1=zone-colored, 2=value-lerp
     zone0_range: [f32; 4], // xy = start, end; zw = 0 (16 bytes)
     zone0_color: [f32; 4], // 16 bytes
     zone1_range: [f32; 4],
@@ -3327,6 +3327,7 @@ impl WgpuRenderer {
                 mode,
                 zone_count,
                 zones,
+                fill_style,
             } = &prim.data
             {
                 let param_hash = prim.key.texture_id.unwrap_or(0);
@@ -3346,7 +3347,7 @@ impl WgpuRenderer {
                         origin_fill: *origin_fill,
                         zone_count: *zone_count,
                         mode: *mode,
-                        _pad2: 0,
+                        fill_style: *fill_style,
                         zone0_range: [z[0].0, z[0].1, 0.0, 0.0],
                         zone0_color: z[0].2,
                         zone1_range: [z[1].0, z[1].1, 0.0, 0.0],

@@ -34,6 +34,8 @@ pub struct GaugeConfig {
     pub track_color: Option<Color>,
     /// Fill arc color. None = theme accent primary.
     pub fill_color: Option<Color>,
+    /// Fill rendering style. Default: Solid.
+    pub fill_style: GaugeFillStyle,
 }
 
 impl Default for GaugeConfig {
@@ -51,8 +53,24 @@ impl Default for GaugeConfig {
             thickness: 0.15,
             track_color: None,
             fill_color: None,
+            fill_style: GaugeFillStyle::Solid,
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum GaugeFillStyle {
+    /// Solid fill color overlaid on zones.
+    #[default]
+    Solid,
+    /// Filled region shows zones at full brightness,
+    /// unfilled region dimmed to 30%. No fill_color used.
+    ZoneColored,
+    /// Fill interpolates from fill_color toward zone color.
+    ValueLerp,
+    /// Fill ramps from transparent at origin to full
+    /// intensity at the current value.
+    IntensityRamp,
 }
 
 pub struct GaugeZone {
@@ -153,10 +171,12 @@ impl Widget for Gauge {
             cfg.origin
         });
 
-        eprintln!(
-            "GAUGE paint: value={:.2} display={:.2} fill={:.4} origin_fill={:.4} min={} max={} origin={}",
-            self.value, display_val, fill, origin_fill, cfg.min, cfg.max, cfg.origin
-        );
+        if cfg.origin != cfg.min {
+            eprintln!(
+                "BIDIR: value={:.2} fill={:.4} origin_fill={:.4}",
+                display_val, fill, origin_fill
+            );
+        }
 
         // Arc angles: convert degrees to normalized [0, 1]
         let sweep_norm = cfg.arc_degrees / 360.0;
@@ -190,6 +210,13 @@ impl Widget for Gauge {
             GaugeMode::Needle => 1u32,
         };
 
+        let fill_style = match cfg.fill_style {
+            GaugeFillStyle::Solid => 0u32,
+            GaugeFillStyle::ZoneColored => 1u32,
+            GaugeFillStyle::ValueLerp => 2u32,
+            GaugeFillStyle::IntensityRamp => 3u32,
+        };
+
         // Background rect for LCD text AA (INV-BG-TEXT-COHERENCE).
         // RadialGauge pipeline doesn't participate in BG prepass.
         cx.scene.push_rect(
@@ -210,6 +237,7 @@ impl Widget for Gauge {
             sweep_norm,
             origin_fill,
             mode,
+            fill_style,
             zone_count,
             zones,
             LAYER_CONTENT,

@@ -5,7 +5,7 @@ use halcyon::core::event::FusedInputEvent;
 use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
-use halcyon::widgets::gauge::{Gauge, GaugeConfig, GaugeMode, GaugeZone};
+use halcyon::widgets::gauge::{Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeZone};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -111,8 +111,8 @@ impl GaugeScreen {
                 JumpGenerator::new(50.0, 0.0, 100.0, 0xDEAD_BEEF, 37),
                 JumpGenerator::new(50.0, 0.0, 100.0, 0xCAFE_BABE, 62),
                 JumpGenerator::new(50.0, 0.0, 100.0, 0x1337_C0DE, 100),
-                JumpGenerator::new(0.0, -1.0, 1.0, 0xBAAD_F00D, 200),
-                JumpGenerator::new(0.0, -50.0, 50.0, 0xFACE_CAFE, 300),
+                JumpGenerator::new(0.0, -1.0, 1.0, 0xBAAD_F00D, 80),
+                JumpGenerator::new(0.0, -50.0, 50.0, 0xFACE_CAFE, 120),
             ],
             springs: [
                 SpringDamper::new(50.0),
@@ -178,6 +178,7 @@ impl Screen for GaugeScreen {
                 mode: GaugeMode::Fill,
                 label: Some("RPM".to_string()),
                 fill_color: Some(Color::from_hex(0x3498DB)),
+                fill_style: GaugeFillStyle::ZoneColored,
                 formatter: Some(Arc::new(|v: f64| format!("{:.1}", v))),
                 ..Default::default()
             })
@@ -210,6 +211,7 @@ impl Screen for GaugeScreen {
                 thickness: 0.10,
                 label: Some("PROGRESS".to_string()),
                 fill_color: Some(Color::from_hex(0x1ABC9C)),
+                fill_style: GaugeFillStyle::ValueLerp,
                 formatter: Some(Arc::new(|v: f64| format!("{:.1}", v))),
                 ..Default::default()
             })
@@ -247,7 +249,8 @@ impl Screen for GaugeScreen {
                 mode: GaugeMode::Fill,
                 label: Some("DEVIATION".to_string()),
                 thickness: 0.12,
-                fill_color: Some(Color::from_hex(0xF1C40F)),
+                fill_color: Some(Color::from_hex(0xF39C12)),
+                fill_style: GaugeFillStyle::IntensityRamp,
                 formatter: Some(Arc::new(|v: f64| format!("{:.2}", v))),
                 ..Default::default()
             })

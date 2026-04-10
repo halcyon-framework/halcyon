@@ -23,7 +23,7 @@ struct RadialGaugeParams {
     origin_fill:  f32,
     zone_count:   u32,
     mode:         u32,
-    _pad2:        u32,
+    fill_style:   u32,
     zone0_range:  vec4<f32>,  // xy = start/end, zw unused
     zone0_color:  vec4<f32>,
     zone1_range:  vec4<f32>,
@@ -109,13 +109,40 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Fill logic
     var color = base_color;
     if (params.mode == 0u) {
-        // Fill mode: arc from origin to fill value
         let fill_min = min(params.origin_fill, params.fill);
         let fill_max = max(params.origin_fill, params.fill);
         let is_filled = step(fill_min, arc_pos) * (1.0 - step(fill_max, arc_pos));
-        color = mix(base_color, params.fill_color, is_filled);
+
+        if (params.fill_style == 0u) {
+            // Solid: fill uses fill_color, unfilled shows base (zones)
+            color = mix(base_color, params.fill_color, is_filled);
+
+        } else if (params.fill_style == 1u) {
+            // Zone-colored: filled = zones bright, unfilled = zones muted
+            let muted = mix(base_color, params.track_color, 0.7);
+            color = mix(muted, base_color, is_filled);
+
+        } else if (params.fill_style == 2u) {
+            // Value-lerp: fill interpolates from fill_color toward zone color
+            let lerp_color = mix(params.fill_color, base_color, arc_pos);
+            let muted = mix(base_color, params.track_color, 0.6);
+            color = mix(muted, lerp_color, is_filled);
+
+        } else if (params.fill_style == 3u) {
+            // Intensity ramp: fill_color overlaid with alpha
+            // ramping from 0.0 at origin to 1.0 at value.
+            // Zones show through where fill is transparent.
+            // Fill is a SINGLE color (fill_color), not zone-colored.
+            let fill_span = fill_max - fill_min;
+            var intensity = 0.0;
+            if (fill_span > 0.001) {
+                let dist_from_origin = abs(arc_pos - params.origin_fill) / fill_span;
+                intensity = clamp(dist_from_origin, 0.0, 1.0);
+            }
+            color = mix(base_color, params.fill_color, intensity * is_filled);
+        }
     } else if (params.mode == 1u) {
-        // Needle mode: thin wedge at fill position
+        // Needle mode unchanged
         let needle_half = 0.008;
         let needle_dist = abs(arc_pos - params.fill);
         let needle_aa = 1.0 - smoothstep(needle_half - 0.002, needle_half, needle_dist);

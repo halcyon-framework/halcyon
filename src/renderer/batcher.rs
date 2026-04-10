@@ -588,6 +588,7 @@ pub enum PrimitiveData {
         sweep_angle: f32,
         origin_fill: f32,
         mode: u32,
+        fill_style: u32,
         zone_count: u32,
         zones: [(f32, f32, [f32; 4]); 4],
     },
@@ -1689,6 +1690,7 @@ impl Batcher {
         sweep_angle: f32,
         origin_fill: f32,
         mode: u32,
+        fill_style: u32,
         zone_count: u32,
         zones: [(f32, f32, [f32; 4]); 4],
         z_index: ZIndex,
@@ -1724,6 +1726,9 @@ impl Batcher {
             h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(mode as u64);
             h = h
                 .wrapping_mul(0x517cc1b727220a95)
+                .wrapping_add(fill_style as u64);
+            h = h
+                .wrapping_mul(0x517cc1b727220a95)
                 .wrapping_add(zone_count as u64);
             h
         };
@@ -1741,6 +1746,7 @@ impl Batcher {
                 sweep_angle,
                 origin_fill,
                 mode,
+                fill_style,
                 zone_count,
                 zones,
             },
@@ -2109,6 +2115,7 @@ impl Batcher {
                     node.sweep_angle,
                     node.origin_fill,
                     node.mode,
+                    node.fill_style,
                     node.zone_count,
                     node.zones,
                     node.z_index,
