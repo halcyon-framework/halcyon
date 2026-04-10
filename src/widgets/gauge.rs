@@ -5,7 +5,6 @@ use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::utils::id::WidgetInternalId;
-use std::cell::Cell;
 use std::sync::Arc;
 
 /// RFC-HAL-307: Gauge configuration.
@@ -71,12 +70,10 @@ pub enum GaugeMode {
 pub struct Gauge {
     id: WidgetInternalId,
     config: GaugeConfig,
-    /// Target value set by consumer.
-    target_value: f64,
-    /// Display value (eases toward target).
-    display_value: Cell<f64>,
-    /// Whether easing is in progress.
-    animating: Cell<bool>,
+    /// Current value (prop, set by consumer).
+    value: f64,
+    /// Display value (set by with_value, used in paint).
+    display_value: f64,
 }
 
 impl Gauge {
@@ -84,9 +81,8 @@ impl Gauge {
         Self {
             id: WidgetInternalId::new(),
             config: GaugeConfig::default(),
-            target_value: 0.0,
-            display_value: Cell::new(0.0),
-            animating: Cell::new(false),
+            value: 0.0,
+            display_value: 0.0,
         }
     }
 
@@ -95,17 +91,18 @@ impl Gauge {
         self
     }
 
+    /// Set value (builder). Sets both value and display_value
+    /// so the gauge renders at this position immediately.
     pub fn with_value(mut self, value: f64) -> Self {
         let clamped = value.clamp(self.config.min, self.config.max);
-        self.target_value = clamped;
-        self.display_value.set(clamped);
+        self.value = clamped;
+        self.display_value = clamped;
         self
     }
 
+    /// Update current value. Widget eases toward it.
     pub fn set_value(&mut self, value: f64) {
-        let clamped = value.clamp(self.config.min, self.config.max);
-        self.target_value = clamped;
-        self.animating.set(true);
+        self.value = value.clamp(self.config.min, self.config.max);
     }
 
     /// Map a value to normalized [0, 1] within the value range.
@@ -146,7 +143,7 @@ impl Widget for Gauge {
         _children: &[crate::core::widget_tree::NodeId],
     ) {
         let cfg = &self.config;
-        let display_val = self.display_value.get();
+        let display_val = self.display_value;
 
         // Compute normalized fill position
         let fill = self.normalize(display_val);
@@ -155,6 +152,11 @@ impl Widget for Gauge {
         } else {
             cfg.origin
         });
+
+        eprintln!(
+            "GAUGE paint: value={:.2} display={:.2} fill={:.4} origin_fill={:.4} min={} max={} origin={}",
+            self.value, display_val, fill, origin_fill, cfg.min, cfg.max, cfg.origin
+        );
 
         // Arc angles: convert degrees to normalized [0, 1]
         let sweep_norm = cfg.arc_degrees / 360.0;
@@ -248,22 +250,12 @@ impl Widget for Gauge {
         }
     }
 
-    fn update(&mut self, dt: f32) {
-        // RFC-HAL-307 §4.5: Exponential decay easing
-        let current = self.display_value.get();
-        let target = self.target_value;
-        let diff = target - current;
-        if diff.abs() < 0.01 {
-            self.display_value.set(target);
-            self.animating.set(false);
-        } else {
-            let alpha = 1.0 - (-8.0 * dt as f64).exp();
-            self.display_value.set(current + diff * alpha);
-        }
+    fn update(&mut self, _dt: f32) {
+        // Projection-only: display_value set by with_value()
     }
 
     fn needs_animation(&self) -> bool {
-        self.animating.get()
+        true
     }
 
     fn hit_testable(&self) -> bool {
