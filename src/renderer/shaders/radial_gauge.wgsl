@@ -63,7 +63,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Ring mask
     let outer = 1.0;
     let inner = outer - params.thickness * 2.0;
-    let aa = 0.02;
+    let aa = fwidth(dist) * 0.7;
     let ring_aa = smoothstep(inner - aa, inner + aa, dist)
                 * (1.0 - smoothstep(outer - aa, outer + aa, dist));
 
@@ -83,8 +83,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (delta < 0.0) { delta += 1.0; }
     let arc_pos = delta / params.sweep_angle;
 
-    // Outside arc → transparent
-    if (arc_pos < 0.0 || arc_pos > 1.0) {
+    // Outside arc → transparent (with AA at arc boundaries)
+    let arc_aa = fwidth(arc_pos) * 0.7;
+    let arc_mask = smoothstep(-arc_aa, arc_aa, arc_pos)
+                 * (1.0 - smoothstep(1.0 - arc_aa, 1.0 + arc_aa, arc_pos));
+    if (arc_mask < 0.001) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
 
@@ -119,5 +122,5 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         color = mix(base_color, params.fill_color, needle_aa);
     }
 
-    return vec4<f32>(color.rgb, color.a * ring_aa);
+    return vec4<f32>(color.rgb, color.a * ring_aa * arc_mask);
 }
