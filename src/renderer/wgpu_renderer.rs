@@ -4654,9 +4654,11 @@ impl WgpuRenderer {
             // RFC-HAL-081B: Upload this target's globals to its distinct offset
             // This must happen during compile, not render, because all command buffers
             // will be submitted together and must reference different buffer regions.
+            let proj_logical_w = physical_size.0 as f32 / scale_factor;
+            let proj_logical_h = physical_size.1 as f32 / scale_factor;
             let globals = Globals::new(
-                logical_size.0 as f32,
-                logical_size.1 as f32,
+                proj_logical_w,
+                proj_logical_h,
                 physical_size.0 as f32,
                 physical_size.1 as f32,
                 self.gpu_rounded_clips_enabled,
@@ -4674,8 +4676,8 @@ impl WgpuRenderer {
             // RFC-HAL-081B: Upload path globals at same offset (both use Globals struct)
             self.upload_path_globals(
                 globals_offset,
-                logical_size.0 as f32,
-                logical_size.1 as f32,
+                proj_logical_w,
+                proj_logical_h,
                 physical_size.0 as f32,
                 physical_size.1 as f32,
             );
