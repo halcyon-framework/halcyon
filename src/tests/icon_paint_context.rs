@@ -185,6 +185,11 @@ impl PaintSink for IconTrackingSink {
         _fill_style: u32,
         _zone_count: u32,
         _zones: [(f32, f32, [f32; 4]); 4],
+        _major_divisions: u32,
+        _minor_per_major: u32,
+        _tick_length_major: f32,
+        _tick_length_minor: f32,
+        _tick_color: [f32; 4],
         _z_index: ZIndex,
         _key: Option<SceneNodeKey>,
     ) {

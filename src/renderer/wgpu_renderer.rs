@@ -346,7 +346,7 @@ struct ColorPickerSvParamsUniform {
 }
 
 /// RFC-HAL-278: Per-instance uniform for the radial gauge pipeline.
-/// Size: 208 bytes. Aligned slot: 256 bytes.
+/// Size: 240 bytes. Aligned slot: 256 bytes.
 /// Zone ranges are vec4 (xy=range, zw=unused) to match WGSL vec4 alignment.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -371,6 +371,12 @@ struct RadialGaugeParamsUniform {
     zone2_color: [f32; 4],
     zone3_range: [f32; 4],
     zone3_color: [f32; 4],
+    // Tick marks (32 bytes)
+    major_divisions: u32,   // 4 @ 208
+    minor_per_major: u32,   // 4 @ 212
+    tick_length_major: f32, // 4 @ 216
+    tick_length_minor: f32, // 4 @ 220
+    tick_color: [f32; 4],   // 16 @ 224 — total: 240
 }
 
 /// RFC-R-012-v2: Maximum number of unique gradient param sets per frame.
@@ -3328,6 +3334,11 @@ impl WgpuRenderer {
                 zone_count,
                 zones,
                 fill_style,
+                major_divisions,
+                minor_per_major,
+                tick_length_major,
+                tick_length_minor,
+                tick_color,
             } = &prim.data
             {
                 let param_hash = prim.key.texture_id.unwrap_or(0);
@@ -3356,6 +3367,11 @@ impl WgpuRenderer {
                         zone2_color: z[2].2,
                         zone3_range: [z[3].0, z[3].1, 0.0, 0.0],
                         zone3_color: z[3].2,
+                        major_divisions: *major_divisions,
+                        minor_per_major: *minor_per_major,
+                        tick_length_major: *tick_length_major,
+                        tick_length_minor: *tick_length_minor,
+                        tick_color: *tick_color,
                     };
                     (slot, params)
                 });

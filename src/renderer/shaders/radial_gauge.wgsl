@@ -32,6 +32,11 @@ struct RadialGaugeParams {
     zone2_color:  vec4<f32>,
     zone3_range:  vec4<f32>,
     zone3_color:  vec4<f32>,
+    major_divisions: u32,
+    minor_per_major: u32,
+    tick_length_major: f32,
+    tick_length_minor: f32,
+    tick_color: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -137,6 +142,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             }
             let ramped = mix(params.track_color, params.fill_color, intensity);
             color = mix(params.track_color, ramped, is_filled);
+
+        } else if (params.fill_style == 4u) {
+            // Reverse intensity ramp: full at origin, fading toward value
+            let fill_span = fill_max - fill_min;
+            var intensity = 1.0;
+            if (fill_span > 0.001) {
+                let dist_from_origin = abs(arc_pos - params.origin_fill) / fill_span;
+                intensity = 1.0 - clamp(dist_from_origin, 0.0, 1.0);
+            }
+            let ramped = mix(params.track_color, params.fill_color, intensity);
+            color = mix(params.track_color, ramped, is_filled);
         }
 
     } else if (params.mode == 1u) {
@@ -146,6 +162,37 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let needle_dist = abs(arc_pos - params.fill);
         let needle_aa = 1.0 - smoothstep(needle_half - 0.002, needle_half, needle_dist);
         color = mix(base_color, params.fill_color, needle_aa);
+    }
+
+    // Tick marks
+    if (params.major_divisions > 0u) {
+        let major_step = 1.0 / f32(params.major_divisions);
+        let minor_step = major_step / f32(params.minor_per_major + 1u);
+
+        let nearest_minor = round(arc_pos / minor_step) * minor_step;
+        let nearest_major = round(arc_pos / major_step) * major_step;
+
+        let tick_aa = fwidth(arc_pos) * 0.8;
+        let tick_half_width = fwidth(arc_pos) * 1.0;
+
+        let major_dist = abs(arc_pos - nearest_major);
+        let is_major = smoothstep(tick_half_width + tick_aa, tick_half_width - tick_aa, major_dist);
+
+        let minor_dist = abs(arc_pos - nearest_minor);
+        let is_minor = smoothstep(tick_half_width + tick_aa, tick_half_width - tick_aa, minor_dist);
+
+        let tick_outer = 1.0;
+        let major_inner = tick_outer - params.tick_length_major * 2.0;
+        let minor_inner = tick_outer - params.tick_length_minor * 2.0;
+
+        let in_major_radius = step(major_inner, dist) * step(dist, tick_outer);
+        let in_minor_radius = step(minor_inner, dist) * step(dist, tick_outer);
+
+        let tick_alpha = max(is_major * in_major_radius, is_minor * in_minor_radius);
+
+        if (tick_alpha > 0.01) {
+            color = mix(color, params.tick_color, vec4<f32>(tick_alpha));
+        }
     }
 
     return vec4<f32>(color.rgb, color.a * ring_aa * arc_mask);

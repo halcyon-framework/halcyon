@@ -279,6 +279,11 @@ impl ProgressBar {
             0,
             0,
             empty_zones,
+            0,
+            0,
+            0.0,
+            0.0,
+            [0.0; 4],
             2,
             None,
         );

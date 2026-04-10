@@ -901,6 +901,16 @@ pub struct RadialGaugeNode {
     /// Zone data: (start_t, end_t, color) per zone.
     /// Positions are normalized [0, 1] within arc sweep.
     pub zones: [(f32, f32, [f32; 4]); 4],
+    /// Number of major tick intervals (0 = no ticks).
+    pub major_divisions: u32,
+    /// Minor ticks between each major.
+    pub minor_per_major: u32,
+    /// Major tick length as fraction of outer radius.
+    pub tick_length_major: f32,
+    /// Minor tick length as fraction of outer radius.
+    pub tick_length_minor: f32,
+    /// Tick line color [r, g, b, a].
+    pub tick_color: [f32; 4],
     /// Z-index for draw ordering
     pub z_index: ZIndex,
     /// Optional scene node key for diffing
@@ -2139,6 +2149,11 @@ impl SceneBuilder {
         fill_style: u32,
         zone_count: u32,
         zones: [(f32, f32, [f32; 4]); 4],
+        major_divisions: u32,
+        minor_per_major: u32,
+        tick_length_major: f32,
+        tick_length_minor: f32,
+        tick_color: [f32; 4],
         z_index: ZIndex,
         key: Option<SceneNodeKey>,
     ) {
@@ -2157,6 +2172,11 @@ impl SceneBuilder {
             fill_style,
             zone_count,
             zones,
+            major_divisions,
+            minor_per_major,
+            tick_length_major,
+            tick_length_minor,
+            tick_color,
             z_index,
             key,
         }));
@@ -2466,6 +2486,11 @@ impl PaintSink for SceneBuilder {
         fill_style: u32,
         zone_count: u32,
         zones: [(f32, f32, [f32; 4]); 4],
+        major_divisions: u32,
+        minor_per_major: u32,
+        tick_length_major: f32,
+        tick_length_minor: f32,
+        tick_color: [f32; 4],
         z_index: paint::ZIndex,
         key: Option<SceneNodeKey>,
     ) {
@@ -2482,6 +2507,11 @@ impl PaintSink for SceneBuilder {
             fill_style,
             zone_count,
             zones,
+            major_divisions,
+            minor_per_major,
+            tick_length_major,
+            tick_length_minor,
+            tick_color,
             z_index,
             key,
         );

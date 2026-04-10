@@ -36,6 +36,8 @@ pub struct GaugeConfig {
     pub fill_color: Option<Color>,
     /// Fill rendering style. Default: Solid.
     pub fill_style: GaugeFillStyle,
+    /// Tick marks on the arc. Default: none.
+    pub tick_marks: GaugeTickMarks,
 }
 
 impl Default for GaugeConfig {
@@ -54,6 +56,33 @@ impl Default for GaugeConfig {
             track_color: None,
             fill_color: None,
             fill_style: GaugeFillStyle::Solid,
+            tick_marks: GaugeTickMarks::default(),
+        }
+    }
+}
+
+pub struct GaugeTickMarks {
+    /// Number of intervals. 4 = ticks at 0%, 25%, 50%, 75%, 100% (5 ticks).
+    /// 0 = no tick marks.
+    pub major_divisions: u32,
+    /// Minor ticks between each major. 0 = none.
+    pub minor_per_major: u32,
+    /// Show value labels at major tick positions.
+    pub show_labels: bool,
+    /// Major tick length as fraction of radius. Default: 0.08.
+    pub major_length: f32,
+    /// Minor tick length as fraction of radius. Default: 0.04.
+    pub minor_length: f32,
+}
+
+impl Default for GaugeTickMarks {
+    fn default() -> Self {
+        Self {
+            major_divisions: 0,
+            minor_per_major: 0,
+            show_labels: false,
+            major_length: 0.08,
+            minor_length: 0.04,
         }
     }
 }
@@ -68,9 +97,12 @@ pub enum GaugeFillStyle {
     ZoneColored,
     /// Fill interpolates from fill_color toward zone color.
     ValueLerp,
-    /// Fill ramps from transparent at origin to full
-    /// intensity at the current value.
+    /// Transparent at origin, full at value.
+    /// "The further you go, the more color you meet."
     IntensityRamp,
+    /// Full at origin, transparent at value.
+    /// "Color starts at the base and fades outward."
+    IntensityRampReverse,
 }
 
 pub struct GaugeZone {
@@ -215,6 +247,7 @@ impl Widget for Gauge {
             GaugeFillStyle::ZoneColored => 1u32,
             GaugeFillStyle::ValueLerp => 2u32,
             GaugeFillStyle::IntensityRamp => 3u32,
+            GaugeFillStyle::IntensityRampReverse => 4u32,
         };
 
         // Background rect for LCD text AA (INV-BG-TEXT-COHERENCE).
@@ -225,6 +258,9 @@ impl Widget for Gauge {
             LAYER_CONTENT - 1,
             None,
         );
+
+        // Tick mark params
+        let tick_color = [0.6, 0.6, 0.6, 1.0];
 
         // Push the radial gauge primitive
         cx.scene.push_radial_gauge(
@@ -240,9 +276,47 @@ impl Widget for Gauge {
             fill_style,
             zone_count,
             zones,
+            cfg.tick_marks.major_divisions,
+            cfg.tick_marks.minor_per_major,
+            cfg.tick_marks.major_length,
+            cfg.tick_marks.minor_length,
+            tick_color,
             LAYER_CONTENT,
             None,
         );
+
+        // Value labels at major tick positions
+        if cfg.tick_marks.show_labels && cfg.tick_marks.major_divisions > 0 {
+            let font_size = 10.0;
+            let center_x = rect.x + rect.width * 0.5;
+            let center_y = rect.y + rect.height * 0.5;
+            let label_radius = rect.width * 0.5 * 0.78;
+
+            for i in 0..=cfg.tick_marks.major_divisions {
+                let t = i as f64 / cfg.tick_marks.major_divisions as f64;
+                let value = cfg.min + t * (cfg.max - cfg.min);
+
+                let start_rad = start_norm * std::f32::consts::TAU;
+                let angle_rad = start_rad + (t as f32) * sweep_norm * std::f32::consts::TAU;
+
+                let lx = center_x - label_radius * angle_rad.sin();
+                let ly = center_y + label_radius * angle_rad.cos();
+
+                let label_text = if (cfg.max - cfg.min).abs() >= 10.0 {
+                    format!("{:.0}", value)
+                } else {
+                    format!("{:.1}", value)
+                };
+                let run = cx.text_engine.shape(&label_text, font_size);
+                cx.text_engine.draw(
+                    &run,
+                    lx - run.width * 0.5,
+                    ly - run.height * 0.5,
+                    cx.theme.colors.typography.muted,
+                    cx.scene,
+                );
+            }
+        }
 
         // Value text
         if cfg.show_value {

@@ -548,6 +548,11 @@ pub trait PaintSink {
         fill_style: u32,
         zone_count: u32,
         zones: [(f32, f32, [f32; 4]); 4],
+        major_divisions: u32,
+        minor_per_major: u32,
+        tick_length_major: f32,
+        tick_length_minor: f32,
+        tick_color: [f32; 4],
         z_index: ZIndex,
         key: Option<SceneNodeKey>,
     );

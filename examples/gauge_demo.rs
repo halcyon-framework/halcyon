@@ -5,7 +5,9 @@ use halcyon::core::event::FusedInputEvent;
 use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
-use halcyon::widgets::gauge::{Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeZone};
+use halcyon::widgets::gauge::{
+    Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone,
+};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -180,6 +182,12 @@ impl Screen for GaugeScreen {
                 fill_color: Some(Color::from_hex(0x3498DB)),
                 fill_style: GaugeFillStyle::ZoneColored,
                 formatter: Some(Arc::new(|v: f64| format!("{:.1}", v))),
+                tick_marks: GaugeTickMarks {
+                    major_divisions: 5,
+                    minor_per_major: 1,
+                    show_labels: true,
+                    ..Default::default()
+                },
                 ..Default::default()
             })
             .with_value(v1);
@@ -196,6 +204,12 @@ impl Screen for GaugeScreen {
                 thickness: 0.12,
                 fill_color: Some(Color::from_hex(0xE67E22)),
                 formatter: Some(Arc::new(|v: f64| format!("{:.1}", v))),
+                tick_marks: GaugeTickMarks {
+                    major_divisions: 4,
+                    minor_per_major: 0,
+                    show_labels: true,
+                    ..Default::default()
+                },
                 ..Default::default()
             })
             .with_value(v2);
@@ -213,6 +227,12 @@ impl Screen for GaugeScreen {
                 fill_color: Some(Color::from_hex(0x1ABC9C)),
                 fill_style: GaugeFillStyle::ValueLerp,
                 formatter: Some(Arc::new(|v: f64| format!("{:.1}", v))),
+                tick_marks: GaugeTickMarks {
+                    major_divisions: 4,
+                    minor_per_major: 2,
+                    show_labels: true,
+                    ..Default::default()
+                },
                 ..Default::default()
             })
             .with_value(v3);
@@ -252,6 +272,12 @@ impl Screen for GaugeScreen {
                 fill_color: Some(Color::from_hex(0xF39C12)),
                 fill_style: GaugeFillStyle::IntensityRamp,
                 formatter: Some(Arc::new(|v: f64| format!("{:.2}", v))),
+                tick_marks: GaugeTickMarks {
+                    major_divisions: 4,
+                    minor_per_major: 0,
+                    show_labels: true,
+                    ..Default::default()
+                },
                 ..Default::default()
             })
             .with_value(v4);
@@ -282,9 +308,16 @@ impl Screen for GaugeScreen {
                 ],
                 mode: GaugeMode::Fill,
                 fill_color: Some(Color::from_hex(0x3498DB)),
+                fill_style: GaugeFillStyle::IntensityRampReverse,
                 thickness: 0.12,
                 label: Some("BALANCE".to_string()),
                 formatter: Some(Arc::new(|v: f64| format!("{:+.1}", v))),
+                tick_marks: GaugeTickMarks {
+                    major_divisions: 4,
+                    minor_per_major: 1,
+                    show_labels: true,
+                    ..Default::default()
+                },
                 ..Default::default()
             })
             .with_value(v5);
