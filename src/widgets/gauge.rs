@@ -38,6 +38,9 @@ pub struct GaugeConfig {
     pub fill_style: GaugeFillStyle,
     /// Tick marks on the arc. Default: none.
     pub tick_marks: GaugeTickMarks,
+    /// Show a thin pointer line at the current value position.
+    /// Overlaid on top of any fill style. Default: false.
+    pub show_pointer: bool,
 }
 
 impl Default for GaugeConfig {
@@ -57,6 +60,7 @@ impl Default for GaugeConfig {
             fill_color: None,
             fill_style: GaugeFillStyle::Solid,
             tick_marks: GaugeTickMarks::default(),
+            show_pointer: false,
         }
     }
 }
@@ -203,13 +207,6 @@ impl Widget for Gauge {
             cfg.origin
         });
 
-        if cfg.origin != cfg.min {
-            eprintln!(
-                "BIDIR: value={:.2} fill={:.4} origin_fill={:.4}",
-                display_val, fill, origin_fill
-            );
-        }
-
         // Arc angles: convert degrees to normalized [0, 1]
         let sweep_norm = cfg.arc_degrees / 360.0;
         // Arc is centered with gap at bottom.
@@ -237,10 +234,13 @@ impl Widget for Gauge {
             );
         }
 
-        let mode = match cfg.mode {
+        let mut mode = match cfg.mode {
             GaugeMode::Fill => 0u32,
             GaugeMode::Needle => 1u32,
         };
+        if cfg.show_pointer {
+            mode |= 2;
+        }
 
         let fill_style = match cfg.fill_style {
             GaugeFillStyle::Solid => 0u32,
@@ -287,7 +287,7 @@ impl Widget for Gauge {
 
         // Value labels at major tick positions
         if cfg.tick_marks.show_labels && cfg.tick_marks.major_divisions > 0 {
-            let font_size = 10.0;
+            let font_size = 11.0;
             let center_x = rect.x + rect.width * 0.5;
             let center_y = rect.y + rect.height * 0.5;
             let label_radius = rect.width * 0.5 * 0.78;
@@ -299,8 +299,8 @@ impl Widget for Gauge {
                 let start_rad = start_norm * std::f32::consts::TAU;
                 let angle_rad = start_rad + (t as f32) * sweep_norm * std::f32::consts::TAU;
 
-                let lx = center_x - label_radius * angle_rad.sin();
-                let ly = center_y + label_radius * angle_rad.cos();
+                let lx = center_x + label_radius * angle_rad.sin();
+                let ly = center_y - label_radius * angle_rad.cos();
 
                 let label_text = if (cfg.max - cfg.min).abs() >= 10.0 {
                     format!("{:.0}", value)
@@ -312,7 +312,7 @@ impl Widget for Gauge {
                     &run,
                     lx - run.width * 0.5,
                     ly - run.height * 0.5,
-                    cx.theme.colors.typography.muted,
+                    cx.theme.colors.typography.secondary,
                     cx.scene,
                 );
             }

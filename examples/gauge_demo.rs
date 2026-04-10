@@ -181,6 +181,7 @@ impl Screen for GaugeScreen {
                 label: Some("RPM".to_string()),
                 fill_color: Some(Color::from_hex(0x3498DB)),
                 fill_style: GaugeFillStyle::ZoneColored,
+                show_pointer: true,
                 formatter: Some(Arc::new(|v: f64| format!("{:.1}", v))),
                 tick_marks: GaugeTickMarks {
                     major_divisions: 5,
@@ -271,6 +272,7 @@ impl Screen for GaugeScreen {
                 thickness: 0.12,
                 fill_color: Some(Color::from_hex(0xF39C12)),
                 fill_style: GaugeFillStyle::IntensityRamp,
+                show_pointer: true,
                 formatter: Some(Arc::new(|v: f64| format!("{:.2}", v))),
                 tick_marks: GaugeTickMarks {
                     major_divisions: 4,
@@ -308,7 +310,8 @@ impl Screen for GaugeScreen {
                 ],
                 mode: GaugeMode::Fill,
                 fill_color: Some(Color::from_hex(0x3498DB)),
-                fill_style: GaugeFillStyle::IntensityRampReverse,
+                fill_style: GaugeFillStyle::IntensityRamp,
+                show_pointer: true,
                 thickness: 0.12,
                 label: Some("BALANCE".to_string()),
                 formatter: Some(Arc::new(|v: f64| format!("{:+.1}", v))),

@@ -113,7 +113,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Fill logic
     var color = base_color;
-    if (params.mode == 0u) {
+    if ((params.mode & 1u) == 0u) {
         let fill_min = min(params.origin_fill, params.fill);
         let fill_max = max(params.origin_fill, params.fill);
         let is_filled = step(fill_min, arc_pos) * (1.0 - step(fill_max, arc_pos));
@@ -138,7 +138,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             var intensity = 0.0;
             if (fill_span > 0.001) {
                 let dist_from_origin = abs(arc_pos - params.origin_fill) / fill_span;
-                intensity = clamp(dist_from_origin, 0.0, 1.0);
+                intensity = 0.3 + 0.7 * clamp(dist_from_origin, 0.0, 1.0);
             }
             let ramped = mix(params.track_color, params.fill_color, intensity);
             color = mix(params.track_color, ramped, is_filled);
@@ -149,13 +149,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             var intensity = 1.0;
             if (fill_span > 0.001) {
                 let dist_from_origin = abs(arc_pos - params.origin_fill) / fill_span;
-                intensity = 1.0 - clamp(dist_from_origin, 0.0, 1.0);
+                intensity = 0.3 + 0.7 * (1.0 - clamp(dist_from_origin, 0.0, 1.0));
             }
             let ramped = mix(params.track_color, params.fill_color, intensity);
             color = mix(params.track_color, ramped, is_filled);
         }
 
-    } else if (params.mode == 1u) {
+    } else if ((params.mode & 1u) == 1u) {
         // Needle mode: zones ALWAYS visible (they are the scale).
         // Needle is a thin wedge overlaid on zones.
         let needle_half = 0.008;
@@ -192,6 +192,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
         if (tick_alpha > 0.01) {
             color = mix(color, params.tick_color, vec4<f32>(tick_alpha));
+        }
+    }
+
+    // Value pointer: thin radial line at current value
+    if ((params.mode & 2u) != 0u) {
+        let pointer_pos = params.fill;
+        let pointer_half = fwidth(arc_pos) * 1.5;
+        let pointer_dist = abs(arc_pos - pointer_pos);
+        let pointer_aa = 1.0 - smoothstep(pointer_half - fwidth(arc_pos) * 0.5, pointer_half, pointer_dist);
+
+        if (pointer_aa > 0.01) {
+            let pointer_color = params.fill_color;
+            color = mix(color, pointer_color, pointer_aa);
         }
     }
 
