@@ -6,8 +6,8 @@ use halcyon::core::math::RectF;
 use halcyon::core::paint::{Color, LAYER_CONTENT, RoundedCorners, ShadowMode};
 use halcyon::core::widget::{PaintContext, Widget};
 use halcyon::prelude::*;
-use halcyon::widgets::navigator::card_painter::CardPainter;
 use halcyon::widgets::navigator::data_source::NavigatorDataSource;
+use halcyon::widgets::navigator::item_painter::ItemPainter;
 use halcyon::widgets::navigator::navigator::{
     Navigator, NavigatorConfig, NavigatorPolicy, NavigatorViewMode,
 };
@@ -67,14 +67,14 @@ impl DataSource for MockGridSource {
 
 impl NavigatorDataSource for MockGridSource {}
 
-// ─── Mock CardPainter ───────────────────────────────────────────────────────
+// ─── Mock ItemPainter ───────────────────────────────────────────────────────
 
 struct MockPainter {
     name_col: ColumnId,
 }
 
-impl CardPainter for MockPainter {
-    fn paint_card(
+impl ItemPainter for MockPainter {
+    fn paint_item(
         &self,
         cx: &mut PaintContext,
         rect: RectF,
@@ -195,7 +195,7 @@ impl Screen for NavigatorScreen {
             row_ids: (0..1_000_000).map(|_| RowId::new()).collect(),
             name_col,
         };
-        let painter: Rc<dyn CardPainter> = Rc::new(MockPainter { name_col });
+        let painter: Rc<dyn ItemPainter> = Rc::new(MockPainter { name_col });
 
         let config = NavigatorConfig::for_mode(self.view_mode);
 

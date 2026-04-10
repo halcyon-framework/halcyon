@@ -1,4 +1,4 @@
-// RFC-HAL-310: NavigatorBody — Card painter for the grid.
+// RFC-HAL-310: NavigatorBody — Item painter for the grid.
 //
 // Phases 1-6: Static grid, selection, keyboard nav, hover, drag-to-reorder,
 // multi-item drag.
@@ -47,7 +47,7 @@ struct PaintSnapshot {
     drag_pointer: Option<(f32, f32)>,
     drag_grab_offset: Option<(f32, f32)>,
     shift_offsets: Vec<f32>,
-    painter: Rc<dyn super::card_painter::CardPainter>,
+    painter: Rc<dyn super::item_painter::ItemPainter>,
 }
 
 pub struct NavigatorBody<S: NavigatorDataSource> {
@@ -65,8 +65,8 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
         }
     }
 
-    /// Hit test: given a local position, return the card index if hit.
-    fn hit_test_card(&self, px: f32, py: f32, state: &NavigatorState) -> Option<usize> {
+    /// Hit test: given a local position, return the item index if hit.
+    fn hit_test_item(&self, px: f32, py: f32, state: &NavigatorState) -> Option<usize> {
         let cfg = &state.config;
         let cols = state.columns.max(1);
         let col_stride = cfg.item_width + cfg.gap_x;
@@ -85,12 +85,12 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
             return None;
         }
 
-        let card_x = left_pad + col as f32 * col_stride;
-        let card_y = row as f32 * row_stride;
-        if px < card_x || px > card_x + cfg.item_width {
+        let item_x = left_pad + col as f32 * col_stride;
+        let item_y = row as f32 * row_stride;
+        if px < item_x || px > item_x + cfg.item_width {
             return None;
         }
-        if py < card_y || py > card_y + cfg.item_height {
+        if py < item_y || py > item_y + cfg.item_height {
             return None;
         }
 
@@ -102,8 +102,8 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
         }
     }
 
-    /// Compute card rect for an index (in body-local coordinates).
-    fn card_rect_for_index(&self, idx: usize, state: &NavigatorState) -> RectF {
+    /// Compute item rect for an index (in body-local coordinates).
+    fn item_rect_for_index(&self, idx: usize, state: &NavigatorState) -> RectF {
         let cfg = &state.config;
         let cols = state.columns.max(1);
         let col_stride = cfg.item_width + cfg.gap_x;
@@ -272,7 +272,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
         let first_item = first_row * snap.cols;
         let last_item = ((last_row) * snap.cols).min(snap.item_count);
 
-        // Snap the body origin to physical pixel boundary. All card positions derived from this.
+        // Snap the body origin to physical pixel boundary. All item positions derived from this.
         let origin_x = snap_px(rect.x);
         let origin_y = snap_px(rect.y);
 
@@ -291,11 +291,11 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
             let base_x = origin_x + snap.left_pad + col as f32 * snap.col_stride;
             let base_y = origin_y + (row - first_row) as f32 * snap.row_stride;
 
-            // If this is any dragged card's original slot, paint placeholder
+            // If this is any dragged item's original slot, paint placeholder
             if snap.drag_source_indices.contains(&item_idx) {
-                let card_rect = RectF::new(base_x, base_y, snap.item_width, snap.item_height);
+                let item_rect = RectF::new(base_x, base_y, snap.item_width, snap.item_height);
                 cx.scene.push_rect(
-                    card_rect,
+                    item_rect,
                     cx.theme.colors.borders.subtle.with_alpha(0.3),
                     LAYER_CONTENT,
                     None,
@@ -305,7 +305,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
 
             // Apply shift offset for drag animation
             let shift = snap.shift_offsets.get(item_idx).copied().unwrap_or(0.0);
-            let (card_x, card_y) = if shift.abs() > 0.01 {
+            let (item_x, item_y) = if shift.abs() > 0.01 {
                 let shifted_linear = item_idx as f32 + shift;
                 let shifted_col = shifted_linear % snap.cols as f32;
                 let shifted_row = shifted_linear / snap.cols as f32;
@@ -316,17 +316,17 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
             } else {
                 (base_x, base_y)
             };
-            let card_rect = RectF::new(card_x, card_y, snap.item_width, snap.item_height);
+            let item_rect = RectF::new(item_x, item_y, snap.item_width, snap.item_height);
 
             let is_hovered = snap.hovered_index == Some(item_idx);
             let row_id = snap.row_ids[item_idx];
             let is_selected = snap.selected_keys.contains(&row_id);
             let is_focused = snap.focused && snap.focus_key == Some(row_id);
 
-            // CardPainter — full item rect, painter owns all visuals
-            snap.painter.paint_card(
+            // ItemPainter — full item rect, painter owns all visuals
+            snap.painter.paint_item(
                 cx,
-                card_rect,
+                item_rect,
                 row_id,
                 is_selected,
                 is_hovered,
@@ -337,7 +337,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
 
         cx.scene.end_scroll();
 
-        // Paint ghost card(s) during drag (Phase 5/6)
+        // Paint ghost item(s) during drag (Phase 5/6)
         if let (Some(ptr), Some(grab), Some(primary_rid)) = (
             snap.drag_pointer,
             snap.drag_grab_offset,
@@ -390,9 +390,9 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                 None,
             );
 
-            // CardPainter for ghost — full rect
+            // ItemPainter for ghost — full rect
             snap.painter
-                .paint_card(cx, ghost_rect, primary_rid, true, false, false, &*source);
+                .paint_item(cx, ghost_rect, primary_rid, true, false, false, &*source);
 
             // Count badge for multi-item drag
             if drag_count > 1 {
@@ -436,14 +436,14 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                     drop(state);
                     if let PointerEventKind::Move = pe.kind {
                         let state = self.state.borrow();
-                        let new_hover = self.hit_test_card(pe.local_pos.0, pe.local_pos.1, &state);
+                        let new_hover = self.hit_test_item(pe.local_pos.0, pe.local_pos.1, &state);
                         drop(state);
                         let mut state = self.state.borrow_mut();
                         state.hovered_index = new_hover;
                     }
                     return false;
                 }
-                let hit_index = self.hit_test_card(pe.local_pos.0, pe.local_pos.1, &state);
+                let hit_index = self.hit_test_item(pe.local_pos.0, pe.local_pos.1, &state);
                 let is_dragging = state.drag.is_some();
                 let is_reorderable = false; // Reorder deferred (RFC-HAL-310 §14)
                 drop(state);
@@ -475,7 +475,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                                 let dy = pe.local_pos.1 - down_pos.1;
                                 if dx * dx + dy * dy > 25.0 {
                                     let row_id = state_r.row_ids[armed_idx];
-                                    let card_rect = self.card_rect_for_index(armed_idx, &state_r);
+                                    let item_rect = self.item_rect_for_index(armed_idx, &state_r);
                                     let len = state_r.row_ids.len();
 
                                     let dragged_items: Vec<RowId> =
@@ -517,8 +517,8 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                                         pointer: pe.local_pos,
                                         insert_index: armed_idx,
                                         grab_offset: (
-                                            pe.local_pos.0 - card_rect.x,
-                                            pe.local_pos.1 - card_rect.y,
+                                            pe.local_pos.0 - item_rect.x,
+                                            pe.local_pos.1 - item_rect.y,
                                         ),
                                     });
                                     state.drag_arm = None;
@@ -533,7 +533,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
 
                         // Normal hover tracking
                         let state = self.state.borrow();
-                        let new_hover = self.hit_test_card(pe.local_pos.0, pe.local_pos.1, &state);
+                        let new_hover = self.hit_test_item(pe.local_pos.0, pe.local_pos.1, &state);
                         drop(state);
                         let mut state = self.state.borrow_mut();
                         state.hovered_index = new_hover;

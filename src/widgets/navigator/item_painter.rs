@@ -1,4 +1,4 @@
-// RFC-HAL-310 S5: CardPainter delegate for custom card rendering.
+// RFC-HAL-310 S5: ItemPainter delegate for custom item rendering.
 
 use crate::core::math::RectF;
 use crate::core::widget::PaintContext;
@@ -16,8 +16,8 @@ use crate::widgets::tabular_view::row::RowId;
 /// `hovered` is true if the pointer is over this item.
 /// `focused` is true if this item has keyboard focus AND
 ///   the Navigator container has focus.
-pub trait CardPainter {
-    fn paint_card(
+pub trait ItemPainter {
+    fn paint_item(
         &self,
         cx: &mut PaintContext,
         rect: RectF,

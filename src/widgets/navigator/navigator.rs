@@ -1,7 +1,7 @@
-// RFC-HAL-310: Navigator — Virtualized Card Grid
+// RFC-HAL-310: Navigator — Virtualized Item Grid
 //
 // INV-310-0: Uses FROZEN DataSource trait.
-// INV-310-1: Virtualized — only visible card rows painted.
+// INV-310-1: Virtualized — only visible item rows painted.
 // INV-310-6: Does NOT use TabularSubstrate.
 
 use crate::core::event::{Event, EventPhase, KeyCode};
@@ -20,8 +20,8 @@ use crate::widgets::tabular_view::intent_policy::{ActivationMode, RangePolicy};
 use crate::widgets::tabular_view::row::RowId;
 
 use super::body::NavigatorBody;
-use super::card_painter::CardPainter;
 use super::data_source::NavigatorDataSource;
+use super::item_painter::ItemPainter;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -30,7 +30,7 @@ use std::rc::Rc;
 
 /// RFC-HAL-310 §6: Layout configuration for grid-based modes.
 /// Contains ONLY layout geometry. No visual chrome.
-/// Visual item styling is the CardPainter's responsibility.
+/// Visual item styling is the ItemPainter's responsibility.
 pub struct NavigatorConfig {
     /// Item width in logical pixels (grid-based modes).
     pub item_width: f32,
@@ -65,7 +65,7 @@ pub enum NavigatorViewMode {
     LargeIcon,
     /// Extra large icon/preview, name below. Grid flow.
     ExtraLargeIcon,
-    /// Wide card: icon left, name + metadata right. Grid flow.
+    /// Wide item: icon left, name + metadata right. Grid flow.
     Tile,
     /// Full-width row: icon left, metadata stacked right.
     Content,
@@ -342,7 +342,7 @@ pub(crate) struct DragState {
     pub pointer: (f32, f32),
     /// Computed insertion index.
     pub insert_index: usize,
-    /// Pointer offset from card top-left at drag start.
+    /// Pointer offset from item top-left at drag start.
     pub grab_offset: (f32, f32),
 }
 
@@ -378,7 +378,7 @@ pub(crate) struct NavigatorState {
     /// Current scroll Y position (read from ScrollArea in layout).
     pub scroll_y: f32,
     /// Shared painter delegate.
-    pub painter: Rc<dyn CardPainter>,
+    pub painter: Rc<dyn ItemPainter>,
     /// Selection state (RFC-HAL-310 §7).
     pub selection: OrderedSelectionState<RowId>,
     /// Pending events for consumer polling.
@@ -391,7 +391,7 @@ pub(crate) struct NavigatorState {
     pub drag: Option<DragState>,
     /// Armed drag: index + down position (not yet past threshold).
     pub drag_arm: Option<(usize, (f32, f32))>,
-    /// Per-card animated shift offset.
+    /// Per-item animated shift offset.
     pub shift_offsets: Vec<f32>,
     /// Pending scroll-to-Y for auto-reveal. Set by keyboard nav,
     /// consumed by body's take_requested_scroll_y().
@@ -415,7 +415,7 @@ pub struct Navigator<S: NavigatorDataSource> {
 }
 
 impl<S: NavigatorDataSource> Navigator<S> {
-    pub fn new(source: S, painter: Rc<dyn CardPainter>) -> Self {
+    pub fn new(source: S, painter: Rc<dyn ItemPainter>) -> Self {
         let policy = NavigatorPolicy::default();
         Self {
             id: WidgetInternalId::new(),
@@ -521,22 +521,22 @@ fn navigate_to_index(state: &mut NavigatorState, new_index: usize, extend: bool)
         return;
     }
 
-    // Auto-reveal: if target card is not fully visible, scroll to show it.
+    // Auto-reveal: if target item is not fully visible, scroll to show it.
     let cfg = &state.config;
-    let card_row = new_index / cols;
+    let item_row = new_index / cols;
     let row_stride = cfg.item_height + cfg.gap_y;
-    let card_top = card_row as f32 * row_stride;
-    let card_bottom = card_top + cfg.item_height;
+    let item_top = item_row as f32 * row_stride;
+    let item_bottom = item_top + cfg.item_height;
     let reveal_margin = cfg.gap_y;
     let scroll_y = state.scroll_target.unwrap_or(state.scroll_y);
     let viewport_h = state.viewport_height;
 
-    if card_bottom > scroll_y + viewport_h {
-        let target = (card_bottom + reveal_margin - viewport_h).max(0.0);
+    if item_bottom > scroll_y + viewport_h {
+        let target = (item_bottom + reveal_margin - viewport_h).max(0.0);
         state.pending_scroll_to = Some(target);
         state.scroll_target = Some(target);
-    } else if card_top < scroll_y {
-        let target = (card_top - reveal_margin).max(0.0);
+    } else if item_top < scroll_y {
+        let target = (item_top - reveal_margin).max(0.0);
         state.pending_scroll_to = Some(target);
         state.scroll_target = Some(target);
     }
