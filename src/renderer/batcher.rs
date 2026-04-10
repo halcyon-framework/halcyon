@@ -584,6 +584,12 @@ pub enum PrimitiveData {
         thickness: f32,
         track_color: [f32; 4],
         fill_color: [f32; 4],
+        start_angle: f32,
+        sweep_angle: f32,
+        origin_fill: f32,
+        mode: u32,
+        zone_count: u32,
+        zones: [(f32, f32, [f32; 4]); 4],
     },
     /// RFC-R-022: SDF-evaluated rounded rect (fill + optional border).
     /// Shape evaluated analytically in fragment shader — no tessellation.
@@ -1679,6 +1685,12 @@ impl Batcher {
         thickness: f32,
         track_color: [f32; 4],
         fill_color: [f32; 4],
+        start_angle: f32,
+        sweep_angle: f32,
+        origin_fill: f32,
+        mode: u32,
+        zone_count: u32,
+        zones: [(f32, f32, [f32; 4]); 4],
         z_index: ZIndex,
         scene_key: Option<crate::core::scene_identity::SceneNodeKey>,
     ) {
@@ -1700,6 +1712,19 @@ impl Batcher {
                     .wrapping_mul(0x517cc1b727220a95)
                     .wrapping_add(c.to_bits() as u64);
             }
+            h = h
+                .wrapping_mul(0x517cc1b727220a95)
+                .wrapping_add(start_angle.to_bits() as u64);
+            h = h
+                .wrapping_mul(0x517cc1b727220a95)
+                .wrapping_add(sweep_angle.to_bits() as u64);
+            h = h
+                .wrapping_mul(0x517cc1b727220a95)
+                .wrapping_add(origin_fill.to_bits() as u64);
+            h = h.wrapping_mul(0x517cc1b727220a95).wrapping_add(mode as u64);
+            h = h
+                .wrapping_mul(0x517cc1b727220a95)
+                .wrapping_add(zone_count as u64);
             h
         };
         let key = DrawBatchKey::radial_gauge(clip_hash, param_hash, z_index);
@@ -1712,6 +1737,12 @@ impl Batcher {
                 thickness,
                 track_color,
                 fill_color,
+                start_angle,
+                sweep_angle,
+                origin_fill,
+                mode,
+                zone_count,
+                zones,
             },
             clip_state: self.clip_state(),
             order_key,
@@ -2074,6 +2105,12 @@ impl Batcher {
                     node.thickness,
                     node.track_color,
                     node.fill_color,
+                    node.start_angle,
+                    node.sweep_angle,
+                    node.origin_fill,
+                    node.mode,
+                    node.zone_count,
+                    node.zones,
                     node.z_index,
                     node.key,
                 );

@@ -346,17 +346,30 @@ struct ColorPickerSvParamsUniform {
 }
 
 /// RFC-HAL-278: Per-instance uniform for the radial gauge pipeline.
-/// Size: 64 bytes (16 × f32). Aligned slot: 256 bytes.
+/// Size: 176 bytes. Aligned slot: 256 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct RadialGaugeParamsUniform {
-    track_color: [f32; 4],
-    fill_color: [f32; 4],
-    rect_origin: [f32; 2],
-    rect_size: [f32; 2],
-    fill: f32,
-    thickness: f32,
-    _pad: [f32; 2],
+    track_color: [f32; 4], // 16 bytes
+    fill_color: [f32; 4],  // 16 bytes
+    rect_origin: [f32; 2], // 8 bytes
+    rect_size: [f32; 2],   // 8 bytes
+    fill: f32,             // 4 bytes
+    thickness: f32,        // 4 bytes
+    start_angle: f32,      // 4 bytes
+    sweep_angle: f32,      // 4 bytes
+    origin_fill: f32,      // 4 bytes
+    zone_count: u32,       // 4 bytes
+    mode: u32,             // 4 bytes
+    _pad2: u32,            // 4 bytes (align to 16)
+    zone0_range: [f32; 2], // 8 bytes
+    zone0_color: [f32; 4], // 16 bytes
+    zone1_range: [f32; 2],
+    zone1_color: [f32; 4],
+    zone2_range: [f32; 2],
+    zone2_color: [f32; 4],
+    zone3_range: [f32; 2],
+    zone3_color: [f32; 4],
 }
 
 /// RFC-R-012-v2: Maximum number of unique gradient param sets per frame.
@@ -3307,12 +3320,19 @@ impl WgpuRenderer {
                 thickness,
                 track_color,
                 fill_color,
+                start_angle,
+                sweep_angle,
+                origin_fill,
+                mode,
+                zone_count,
+                zones,
             } = &prim.data
             {
                 let param_hash = prim.key.texture_id.unwrap_or(0);
                 params_map.entry(param_hash).or_insert_with(|| {
                     let slot = param_slot;
                     param_slot += 1;
+                    let z = zones;
                     let params = RadialGaugeParamsUniform {
                         track_color: *track_color,
                         fill_color: *fill_color,
@@ -3320,7 +3340,20 @@ impl WgpuRenderer {
                         rect_size: [rect.width, rect.height],
                         fill: *fill,
                         thickness: *thickness,
-                        _pad: [0.0; 2],
+                        start_angle: *start_angle,
+                        sweep_angle: *sweep_angle,
+                        origin_fill: *origin_fill,
+                        zone_count: *zone_count,
+                        mode: *mode,
+                        _pad2: 0,
+                        zone0_range: [z[0].0, z[0].1],
+                        zone0_color: z[0].2,
+                        zone1_range: [z[1].0, z[1].1],
+                        zone1_color: z[1].2,
+                        zone2_range: [z[2].0, z[2].1],
+                        zone2_color: z[2].2,
+                        zone3_range: [z[3].0, z[3].1],
+                        zone3_color: z[3].2,
                     };
                     (slot, params)
                 });
@@ -7129,5 +7162,15 @@ mod tests {
 
         // Globals struct (80 bytes) must fit within one aligned slot
         assert!(std::mem::size_of::<Globals>() <= GLOBALS_UNIFORM_ALIGNMENT as usize);
+    }
+
+    #[test]
+    fn radial_gauge_uniform_fits_slot() {
+        let size = std::mem::size_of::<RadialGaugeParamsUniform>();
+        assert!(
+            size <= 256,
+            "RadialGaugeParamsUniform is {} bytes, exceeds 256-byte slot",
+            size
+        );
     }
 }

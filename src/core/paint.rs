@@ -541,6 +541,12 @@ pub trait PaintSink {
         thickness: f32,
         track_color: Color,
         fill_color: Color,
+        start_angle: f32,
+        sweep_angle: f32,
+        origin_fill: f32,
+        mode: u32,
+        zone_count: u32,
+        zones: [(f32, f32, [f32; 4]); 4],
         z_index: ZIndex,
         key: Option<SceneNodeKey>,
     );

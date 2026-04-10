@@ -1,8 +1,8 @@
 // RFC-HAL-278: Radial gauge shader — circular arc/ring display
 //
-// Draws a circular arc on a single quad. The fill parameter drives arc extent
-// from 0.0 (empty) to 1.0 (full circle). Arc starts at top (12 o'clock),
-// goes clockwise. Anti-aliased ring edges via smoothstep.
+// Draws a circular arc on a single quad. Supports configurable arc sweep,
+// origin-based fill, needle mode, and up to 4 colored zones.
+// Anti-aliased ring edges via smoothstep.
 
 struct Globals {
     view_proj:    mat4x4<f32>,
@@ -18,7 +18,20 @@ struct RadialGaugeParams {
     rect_size:    vec2<f32>,
     fill:         f32,
     thickness:    f32,
-    _pad:         vec2<f32>,
+    start_angle:  f32,
+    sweep_angle:  f32,
+    origin_fill:  f32,
+    zone_count:   u32,
+    mode:         u32,
+    _pad2:        u32,
+    zone0_range:  vec2<f32>,
+    zone0_color:  vec4<f32>,
+    zone1_range:  vec2<f32>,
+    zone1_color:  vec4<f32>,
+    zone2_range:  vec2<f32>,
+    zone2_color:  vec4<f32>,
+    zone3_range:  vec2<f32>,
+    zone3_color:  vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -44,30 +57,67 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    // Center UV at (0.5, 0.5), remap to [-1, 1]
     let centered = (in.uv - vec2<f32>(0.5)) * 2.0;
     let dist = length(centered);
 
-    // Angle: top-center = 0, clockwise
-    let angle = atan2(-centered.x, centered.y);
-    // Normalize angle to [0, 1] (0 = top, 1 = full circle)
-    let norm_angle = (angle + 3.14159265) / (2.0 * 3.14159265);
-
-    // Ring mask: outer radius = 1.0, inner radius = 1.0 - thickness*2
+    // Ring mask
     let outer = 1.0;
     let inner = outer - params.thickness * 2.0;
-
-    // Anti-alias edges
     let aa = 0.02;
-    let ring_aa = smoothstep(inner - aa, inner + aa, dist) * (1.0 - smoothstep(outer - aa, outer + aa, dist));
+    let ring_aa = smoothstep(inner - aa, inner + aa, dist)
+                * (1.0 - smoothstep(outer - aa, outer + aa, dist));
 
     if (ring_aa < 0.001) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
 
-    // Fill arc vs track
-    let is_filled = step(norm_angle, params.fill);
-    let color = mix(params.track_color, params.fill_color, is_filled);
+    // Angle: top-center = 0, clockwise, normalized [0, 1]
+    let angle = atan2(-centered.x, centered.y);
+    let norm_angle = (angle + 3.14159265) / (2.0 * 3.14159265);
+
+    // Compute arc-local position [0, 1] within the arc sweep.
+    // The arc runs from start_angle to start_angle + sweep_angle
+    // (both normalized [0,1] where 1 = full circle).
+    // We need to handle wrap-around when the arc crosses the 0/1 boundary.
+    var delta = norm_angle - params.start_angle;
+    if (delta < 0.0) { delta += 1.0; }
+    let arc_pos = delta / params.sweep_angle;
+
+    // Outside arc → transparent
+    if (arc_pos < 0.0 || arc_pos > 1.0) {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+
+    // Zone color lookup: check each zone
+    var base_color = params.track_color;
+    if (params.zone_count > 0u && arc_pos >= params.zone0_range.x && arc_pos <= params.zone0_range.y) {
+        base_color = params.zone0_color;
+    }
+    if (params.zone_count > 1u && arc_pos >= params.zone1_range.x && arc_pos <= params.zone1_range.y) {
+        base_color = params.zone1_color;
+    }
+    if (params.zone_count > 2u && arc_pos >= params.zone2_range.x && arc_pos <= params.zone2_range.y) {
+        base_color = params.zone2_color;
+    }
+    if (params.zone_count > 3u && arc_pos >= params.zone3_range.x && arc_pos <= params.zone3_range.y) {
+        base_color = params.zone3_color;
+    }
+
+    // Fill logic
+    var color = base_color;
+    if (params.mode == 0u) {
+        // Fill mode: arc from origin to fill value
+        let fill_min = min(params.origin_fill, params.fill);
+        let fill_max = max(params.origin_fill, params.fill);
+        let is_filled = step(fill_min, arc_pos) * (1.0 - step(fill_max, arc_pos));
+        color = mix(base_color, params.fill_color, is_filled);
+    } else if (params.mode == 1u) {
+        // Needle mode: thin wedge at fill position
+        let needle_half = 0.008;
+        let needle_dist = abs(arc_pos - params.fill);
+        let needle_aa = 1.0 - smoothstep(needle_half - 0.002, needle_half, needle_dist);
+        color = mix(base_color, params.fill_color, needle_aa);
+    }
 
     return vec4<f32>(color.rgb, color.a * ring_aa);
 }

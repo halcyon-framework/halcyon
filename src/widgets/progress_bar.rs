@@ -265,12 +265,19 @@ impl ProgressBar {
         };
 
         let gauge_rect = RectF::new(rect.x, rect.y, size, size);
+        let empty_zones = [(0.0, 0.0, [0.0; 4]); 4];
         cx.scene.push_radial_gauge(
             gauge_rect,
             self.value,
             0.15,
             track_color,
             fill_color,
+            0.0,
+            1.0,
+            0.0,
+            0,
+            0,
+            empty_zones,
             2,
             None,
         );

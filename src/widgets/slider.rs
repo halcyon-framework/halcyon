@@ -591,8 +591,22 @@ impl Slider {
 
         let fill = self.thumb_render_t.get();
         let gauge_rect = RectF::new(rect.x, rect.y, size, size);
-        cx.scene
-            .push_radial_gauge(gauge_rect, fill, 0.15, track_color, fill_color, 2, None);
+        let empty_zones = [(0.0, 0.0, [0.0; 4]); 4];
+        cx.scene.push_radial_gauge(
+            gauge_rect,
+            fill,
+            0.15,
+            track_color,
+            fill_color,
+            0.0,
+            1.0,
+            0.0,
+            0,
+            0,
+            empty_zones,
+            2,
+            None,
+        );
 
         self.paint_label(cx, rect, size);
     }

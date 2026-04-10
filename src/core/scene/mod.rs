@@ -885,6 +885,20 @@ pub struct RadialGaugeNode {
     pub track_color: [f32; 4],
     /// Fill color as [r, g, b, a] in linear space
     pub fill_color: [f32; 4],
+    /// Arc start angle in normalized [0, 1] (0 = top, clockwise).
+    pub start_angle: f32,
+    /// Arc sweep in normalized [0, 1] (1 = full circle).
+    pub sweep_angle: f32,
+    /// Origin fill position in normalized [0, 1] within the arc.
+    /// Fill extends FROM origin TOWARD fill value.
+    pub origin_fill: f32,
+    /// Rendering mode: 0 = fill arc, 1 = needle wedge.
+    pub mode: u32,
+    /// Zone count (0-4).
+    pub zone_count: u32,
+    /// Zone data: (start_t, end_t, color) per zone.
+    /// Positions are normalized [0, 1] within arc sweep.
+    pub zones: [(f32, f32, [f32; 4]); 4],
     /// Z-index for draw ordering
     pub z_index: ZIndex,
     /// Optional scene node key for diffing
@@ -2116,6 +2130,12 @@ impl SceneBuilder {
         thickness: f32,
         track_color: Color,
         fill_color: Color,
+        start_angle: f32,
+        sweep_angle: f32,
+        origin_fill: f32,
+        mode: u32,
+        zone_count: u32,
+        zones: [(f32, f32, [f32; 4]); 4],
         z_index: ZIndex,
         key: Option<SceneNodeKey>,
     ) {
@@ -2127,6 +2147,12 @@ impl SceneBuilder {
             thickness,
             track_color: [track_color.r, track_color.g, track_color.b, track_color.a],
             fill_color: [fill_color.r, fill_color.g, fill_color.b, fill_color.a],
+            start_angle,
+            sweep_angle,
+            origin_fill,
+            mode,
+            zone_count,
+            zones,
             z_index,
             key,
         }));
@@ -2429,6 +2455,12 @@ impl PaintSink for SceneBuilder {
         thickness: f32,
         track_color: paint::Color,
         fill_color: paint::Color,
+        start_angle: f32,
+        sweep_angle: f32,
+        origin_fill: f32,
+        mode: u32,
+        zone_count: u32,
+        zones: [(f32, f32, [f32; 4]); 4],
         z_index: paint::ZIndex,
         key: Option<SceneNodeKey>,
     ) {
@@ -2438,6 +2470,12 @@ impl PaintSink for SceneBuilder {
             thickness,
             track_color.into(),
             fill_color.into(),
+            start_angle,
+            sweep_angle,
+            origin_fill,
+            mode,
+            zone_count,
+            zones,
             z_index,
             key,
         );

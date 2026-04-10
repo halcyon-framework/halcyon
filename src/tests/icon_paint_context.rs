@@ -178,6 +178,12 @@ impl PaintSink for IconTrackingSink {
         _thickness: f32,
         _track_color: Color,
         _fill_color: Color,
+        _start_angle: f32,
+        _sweep_angle: f32,
+        _origin_fill: f32,
+        _mode: u32,
+        _zone_count: u32,
+        _zones: [(f32, f32, [f32; 4]); 4],
         _z_index: ZIndex,
         _key: Option<SceneNodeKey>,
     ) {
