@@ -1,0 +1,271 @@
+// RFC-HAL-307: Gauge Widget — Radial Arc Meter
+
+use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
+use crate::core::paint::{Color, LAYER_CONTENT};
+use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::utils::id::WidgetInternalId;
+use std::cell::Cell;
+use std::sync::Arc;
+
+/// RFC-HAL-307: Gauge configuration.
+pub struct GaugeConfig {
+    /// Minimum value. Default: 0.0.
+    pub min: f64,
+    /// Maximum value. Default: 100.0.
+    pub max: f64,
+    /// Fill origin value. Fill arc extends FROM origin
+    /// TOWARD the current value. Default: min.
+    pub origin: f64,
+    /// Arc sweep in degrees. Range: (0, 360]. Default: 270.
+    pub arc_degrees: f32,
+    /// Colored zones on the arc track. Maximum 4.
+    pub zones: Vec<GaugeZone>,
+    /// Display mode. Default: Fill.
+    pub mode: GaugeMode,
+    /// Show numeric value text. Default: true.
+    pub show_value: bool,
+    /// Value formatter. Default: "{:.0}".
+    pub formatter: Option<Arc<dyn Fn(f64) -> String>>,
+    /// Label below the value text. Default: None.
+    pub label: Option<String>,
+    /// Track thickness as fraction of radius. Default: 0.15.
+    pub thickness: f32,
+    /// Track background color. None = theme border subtle.
+    pub track_color: Option<Color>,
+    /// Fill arc color. None = theme accent primary.
+    pub fill_color: Option<Color>,
+}
+
+impl Default for GaugeConfig {
+    fn default() -> Self {
+        Self {
+            min: 0.0,
+            max: 100.0,
+            origin: 0.0,
+            arc_degrees: 270.0,
+            zones: Vec::new(),
+            mode: GaugeMode::Fill,
+            show_value: true,
+            formatter: None,
+            label: None,
+            thickness: 0.15,
+            track_color: None,
+            fill_color: None,
+        }
+    }
+}
+
+pub struct GaugeZone {
+    pub start: f64,
+    pub end: f64,
+    pub color: Color,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum GaugeMode {
+    Fill,
+    Needle,
+}
+
+pub struct Gauge {
+    id: WidgetInternalId,
+    config: GaugeConfig,
+    /// Target value set by consumer.
+    target_value: f64,
+    /// Display value (eases toward target).
+    display_value: Cell<f64>,
+    /// Whether easing is in progress.
+    animating: Cell<bool>,
+}
+
+impl Gauge {
+    pub fn new() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            config: GaugeConfig::default(),
+            target_value: 0.0,
+            display_value: Cell::new(0.0),
+            animating: Cell::new(false),
+        }
+    }
+
+    pub fn with_config(mut self, config: GaugeConfig) -> Self {
+        self.config = config;
+        self
+    }
+
+    pub fn with_value(mut self, value: f64) -> Self {
+        let clamped = value.clamp(self.config.min, self.config.max);
+        self.target_value = clamped;
+        self.display_value.set(clamped);
+        self
+    }
+
+    pub fn set_value(&mut self, value: f64) {
+        let clamped = value.clamp(self.config.min, self.config.max);
+        self.target_value = clamped;
+        self.animating.set(true);
+    }
+
+    /// Map a value to normalized [0, 1] within the value range.
+    fn normalize(&self, value: f64) -> f32 {
+        let range = self.config.max - self.config.min;
+        if range <= 0.0 {
+            return 0.0;
+        }
+        ((value - self.config.min) / range).clamp(0.0, 1.0) as f32
+    }
+}
+
+impl WidgetDowncast for Gauge {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for Gauge {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[crate::core::widget_tree::NodeId],
+    ) -> LayoutResult {
+        // INV-307-4: Square layout. Use min dimension.
+        let size = constraints.max_width.min(constraints.max_height);
+        LayoutResult::fit(Size::new(size, size))
+    }
+
+    fn paint(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        _children: &[crate::core::widget_tree::NodeId],
+    ) {
+        let cfg = &self.config;
+        let display_val = self.display_value.get();
+
+        // Compute normalized fill position
+        let fill = self.normalize(display_val);
+        let origin_fill = self.normalize(if cfg.origin < cfg.min {
+            cfg.min
+        } else {
+            cfg.origin
+        });
+
+        // Arc angles: convert degrees to normalized [0, 1]
+        let sweep_norm = cfg.arc_degrees / 360.0;
+        // Arc is centered with gap at bottom.
+        // For 270°: gap=90° centered at bottom (180°).
+        // Gap spans 135° to 225°. Arc starts at 225° = 225/360 = 0.625.
+        // Formula: (360 - arc) / 2 / 360 + 0.5 then % 1.0
+        let start_norm = if cfg.arc_degrees >= 360.0 {
+            0.0
+        } else {
+            ((360.0 - cfg.arc_degrees) / 2.0 / 360.0 + 0.5) % 1.0
+        };
+
+        // Colors
+        let track_color = cfg.track_color.unwrap_or(cx.theme.colors.borders.subtle);
+        let fill_color = cfg.fill_color.unwrap_or(cx.theme.colors.accents.primary);
+
+        // Build zone array (max 4)
+        let zone_count = cfg.zones.len().min(4) as u32;
+        let mut zones = [(0.0f32, 0.0f32, [0.0f32; 4]); 4];
+        for (i, zone) in cfg.zones.iter().take(4).enumerate() {
+            zones[i] = (
+                self.normalize(zone.start),
+                self.normalize(zone.end),
+                [zone.color.r, zone.color.g, zone.color.b, zone.color.a],
+            );
+        }
+
+        let mode = match cfg.mode {
+            GaugeMode::Fill => 0u32,
+            GaugeMode::Needle => 1u32,
+        };
+
+        // Push the radial gauge primitive
+        cx.scene.push_radial_gauge(
+            rect,
+            fill,
+            cfg.thickness,
+            track_color,
+            fill_color,
+            start_norm,
+            sweep_norm,
+            origin_fill,
+            mode,
+            zone_count,
+            zones,
+            LAYER_CONTENT,
+            None,
+        );
+
+        // Value text
+        if cfg.show_value {
+            let text = if let Some(ref fmt) = cfg.formatter {
+                fmt(display_val)
+            } else {
+                format!("{:.0}", display_val)
+            };
+            let run = cx.text_engine.shape(&text, 18.0);
+            let text_x = rect.x + (rect.width - run.width) * 0.5;
+            let text_y = rect.y + rect.height * 0.5 - run.height * 0.5;
+            cx.text_engine.draw(
+                &run,
+                text_x,
+                text_y,
+                cx.theme.colors.typography.primary,
+                cx.scene,
+            );
+
+            // Label below value
+            if let Some(ref label) = cfg.label {
+                let label_run = cx.text_engine.shape(label, 12.0);
+                let label_x = rect.x + (rect.width - label_run.width) * 0.5;
+                let label_y = text_y + run.height + 4.0;
+                cx.text_engine.draw(
+                    &label_run,
+                    label_x,
+                    label_y,
+                    cx.theme.colors.typography.secondary,
+                    cx.scene,
+                );
+            }
+        }
+    }
+
+    fn update(&mut self, dt: f32) {
+        // RFC-HAL-307 §4.5: Exponential decay easing
+        let current = self.display_value.get();
+        let target = self.target_value;
+        let diff = target - current;
+        if diff.abs() < 0.01 {
+            self.display_value.set(target);
+            self.animating.set(false);
+        } else {
+            let alpha = 1.0 - (-8.0 * dt as f64).exp();
+            self.display_value.set(current + diff * alpha);
+        }
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.animating.get()
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "Gauge"
+    }
+}
