@@ -24,13 +24,13 @@ struct RadialGaugeParams {
     zone_count:   u32,
     mode:         u32,
     _pad2:        u32,
-    zone0_range:  vec2<f32>,
+    zone0_range:  vec4<f32>,  // xy = start/end, zw unused
     zone0_color:  vec4<f32>,
-    zone1_range:  vec2<f32>,
+    zone1_range:  vec4<f32>,
     zone1_color:  vec4<f32>,
-    zone2_range:  vec2<f32>,
+    zone2_range:  vec4<f32>,
     zone2_color:  vec4<f32>,
-    zone3_range:  vec2<f32>,
+    zone3_range:  vec4<f32>,
     zone3_color:  vec4<f32>,
 };
 

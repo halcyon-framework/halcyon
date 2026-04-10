@@ -346,7 +346,8 @@ struct ColorPickerSvParamsUniform {
 }
 
 /// RFC-HAL-278: Per-instance uniform for the radial gauge pipeline.
-/// Size: 176 bytes. Aligned slot: 256 bytes.
+/// Size: 208 bytes. Aligned slot: 256 bytes.
+/// Zone ranges are vec4 (xy=range, zw=unused) to match WGSL vec4 alignment.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct RadialGaugeParamsUniform {
@@ -362,13 +363,13 @@ struct RadialGaugeParamsUniform {
     zone_count: u32,       // 4 bytes
     mode: u32,             // 4 bytes
     _pad2: u32,            // 4 bytes (align to 16)
-    zone0_range: [f32; 2], // 8 bytes
+    zone0_range: [f32; 4], // xy = start, end; zw = 0 (16 bytes)
     zone0_color: [f32; 4], // 16 bytes
-    zone1_range: [f32; 2],
+    zone1_range: [f32; 4],
     zone1_color: [f32; 4],
-    zone2_range: [f32; 2],
+    zone2_range: [f32; 4],
     zone2_color: [f32; 4],
-    zone3_range: [f32; 2],
+    zone3_range: [f32; 4],
     zone3_color: [f32; 4],
 }
 
@@ -3346,13 +3347,13 @@ impl WgpuRenderer {
                         zone_count: *zone_count,
                         mode: *mode,
                         _pad2: 0,
-                        zone0_range: [z[0].0, z[0].1],
+                        zone0_range: [z[0].0, z[0].1, 0.0, 0.0],
                         zone0_color: z[0].2,
-                        zone1_range: [z[1].0, z[1].1],
+                        zone1_range: [z[1].0, z[1].1, 0.0, 0.0],
                         zone1_color: z[1].2,
-                        zone2_range: [z[2].0, z[2].1],
+                        zone2_range: [z[2].0, z[2].1, 0.0, 0.0],
                         zone2_color: z[2].2,
-                        zone3_range: [z[3].0, z[3].1],
+                        zone3_range: [z[3].0, z[3].1, 0.0, 0.0],
                         zone3_color: z[3].2,
                     };
                     (slot, params)

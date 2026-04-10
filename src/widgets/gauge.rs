@@ -188,6 +188,15 @@ impl Widget for Gauge {
             GaugeMode::Needle => 1u32,
         };
 
+        // Background rect for LCD text AA (INV-BG-TEXT-COHERENCE).
+        // RadialGauge pipeline doesn't participate in BG prepass.
+        cx.scene.push_rect(
+            rect,
+            cx.theme.colors.surfaces.level1,
+            LAYER_CONTENT - 1,
+            None,
+        );
+
         // Push the radial gauge primitive
         cx.scene.push_radial_gauge(
             rect,
