@@ -169,6 +169,8 @@ pub struct TreeView {
     text_padding: f32,
     /// Cached body height from last layout (for page size calculation).
     body_height: f32,
+    /// Cached scale factor for geometry resolution.
+    scale_factor: f32,
 }
 
 impl TreeView {
@@ -191,6 +193,7 @@ impl TreeView {
                 focused: false,
                 body_widget_id: None,
                 requested_scroll_y: None,
+                scale_factor: 1.0,
             })),
             header_height: 24.0,
             footer_height: 0.0,
@@ -199,6 +202,7 @@ impl TreeView {
             font_size: 14.0,
             text_padding: 6.0,
             body_height: 0.0,
+            scale_factor: 1.0,
         }
     }
 
@@ -749,7 +753,8 @@ impl Widget for TreeView {
 
         // Resolve column geometry at composite level — before child layout.
         // Body (TreeViewBody) is a pure consumer; resolution happens exactly once here.
-        self.core.borrow_mut().hts.resolve_geometry(w);
+        let sf = self.core.borrow().scale_factor;
+        self.core.borrow_mut().hts.resolve_geometry(w, sf);
 
         // Delegate to ScrollArea child (children[0]), positioned below header.
         if !children.is_empty() {
@@ -780,6 +785,7 @@ impl Widget for TreeView {
     ) {
         let theme = cx.theme;
         let header_h = self.header_height;
+        self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
 
         // --- Header ---
         let header_rect = RectF::new(rect.x, rect.y, rect.width, header_h);
@@ -871,8 +877,10 @@ impl Widget for TreeView {
         cx.scene.end_clip();
 
         // Header bottom border (outside clip, full width — matches ListView).
+        let sf = cx.scene.scale_factor();
+        let border_y = snap_to_physical(rect.y + header_h - 1.0, sf);
         cx.scene.push_rect(
-            RectF::new(rect.x, rect.y + header_h - 1.0, rect.width, 1.0),
+            RectF::new(rect.x, border_y, rect.width, 1.0),
             separator_color,
             LAYER_CONTENT + 1,
             None,

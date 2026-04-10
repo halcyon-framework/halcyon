@@ -24,7 +24,7 @@
 // =============================================================================
 
 use super::row::RowProjection;
-use crate::core::math::RectF;
+use crate::core::math::{RectF, snap_to_physical};
 use crate::core::paint::Color;
 
 /// Trait providing tree metadata for paint and hit-test operations.
@@ -421,6 +421,7 @@ pub fn build_tree_guide_rects(
     indent_step: f32,
     line_width: f32,
     viewport_y: f32,
+    scale_factor: f32,
 ) -> Vec<RectF> {
     let mut rects = Vec::new();
     emit_tree_guide_segments(
@@ -440,7 +441,7 @@ pub fn build_tree_guide_rects(
                     // Phase anchored to content-local Y (subtract viewport_y) for scroll stability.
                     let phase_y = (r.y - viewport_y).floor() as i32;
                     let h = r.height.floor() as i32;
-                    let x = r.x.floor();
+                    let x = snap_to_physical(r.x, scale_factor);
                     for dy in 0..h {
                         if (phase_y + dy).rem_euclid(3) == 0 {
                             rects.push(RectF::new(x, r.y + dy as f32, line_width, 1.0));
@@ -452,7 +453,7 @@ pub fn build_tree_guide_rects(
                     // Phase anchored to segment start X (content-local, scroll-stable).
                     let phase_x = r.x.floor() as i32;
                     let w = r.width.floor() as i32;
-                    let y = r.y.floor();
+                    let y = snap_to_physical(r.y, scale_factor);
                     for dx in 0..w {
                         if (phase_x + dx).rem_euclid(3) == 0 {
                             rects.push(RectF::new(r.x + dx as f32, y, 1.0, line_width));

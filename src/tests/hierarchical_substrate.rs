@@ -375,7 +375,7 @@ fn geometry_resolve_does_not_affect_topology() {
     let rows_before = visible_indices(&hts.visible_rows());
 
     // Resolve geometry (should not trigger topology rebuild).
-    hts.resolve_geometry(800.0);
+    hts.resolve_geometry(800.0, 1.0);
 
     // Visible rows unchanged.
     let rows_after = visible_indices(&hts.visible_rows());
@@ -385,7 +385,7 @@ fn geometry_resolve_does_not_affect_topology() {
 #[test]
 fn topology_change_does_not_force_geometry() {
     let mut hts = make_hts_with_tree(simple_tree());
-    hts.resolve_geometry(800.0);
+    hts.resolve_geometry(800.0, 1.0);
 
     let epoch_before = hts.revision();
 
@@ -394,7 +394,7 @@ fn topology_change_does_not_force_geometry() {
 
     // Geometry is still resolved from before — column_layout should still work.
     // The point: topology mutation does not invalidate geometry.
-    hts.resolve_geometry(800.0);
+    hts.resolve_geometry(800.0, 1.0);
     let _layout = hts.column_layout();
 }
 

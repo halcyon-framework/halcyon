@@ -88,6 +88,8 @@ pub(crate) struct TreeViewCore {
     /// Requested scroll Y for focus reveal after keyboard navigation.
     /// Set by TreeView::handle_keyboard, consumed by TreeViewBody::take_requested_scroll_y.
     pub(super) requested_scroll_y: Option<f32>,
+    /// Cached scale factor for geometry resolution.
+    pub(crate) scale_factor: f32,
 }
 
 // =============================================================================
@@ -408,7 +410,7 @@ impl Widget for TreeViewBody {
         let first_sorted = self.first_sorted;
 
         let sf = cx.scene.scale_factor();
-        let base_x = snap_to_physical(rect.x, sf);
+        let base_x = rect.x;
         let snapped_y = snap_to_physical(rect.y, sf);
 
         // INV-TV-PAINT-CONTENT-COORDS: Canonical Y for every per-row primitive.
@@ -495,6 +497,7 @@ impl Widget for TreeViewBody {
                 TREE_INDENT_STEP,
                 GUIDE_LINE_WIDTH,
                 rect.y,
+                sf,
             );
             // Guide mesh at LAYER_CONTENT - 1: above background, below disclosure
             // toggles and icons (LAYER_CONTENT). Toggles must render above guides.
@@ -608,15 +611,8 @@ impl Widget for TreeViewBody {
         // RFC-PM-007: Separators at LAYER_CONTENT + 1, active/hover at +2.
         // Must be strictly above backgrounds to avoid clip-hash ordering flicker.
         //
-        // Separator Y: Body is inside ScrollArea's ScrollNode which applies
-        // (-scroll_x, -scroll_y). Separators must be authored at rect.y + scroll_y
-        // so after transform they land at rect.y (viewport-fixed).
-        //
-        // Separator X rounding: Header rounds after scroll subtraction:
-        //   round(base + slot.x - scroll_x + width - 1). Body must match this
-        //   rounding order despite ScrollNode subtracting scroll_x after paint.
-        //   Formula: round(base + slot.x - scroll_x + width - 1) + scroll_x
-        //   After ScrollNode: round(base + slot.x - scroll_x + width - 1). Matches header.
+        // Separator X: snap in content space. ScrollNode applies
+        // -scroll_x automatically. Matches header snap order.
         {
             let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
@@ -627,8 +623,7 @@ impl Widget for TreeViewBody {
                 if is_active || is_hovered {
                     continue;
                 }
-                let sep_x =
-                    snap_to_physical(base_x + slot.x - scroll_x + slot.width - 1.0, sf) + scroll_x;
+                let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
                 let sep_rect = RectF::new(sep_x, rect.y + scroll_y, 1.0, rect.height);
                 cx.scene.push_rect(
                     sep_rect,
@@ -645,8 +640,7 @@ impl Widget for TreeViewBody {
                 if !is_active && !is_hovered {
                     continue;
                 }
-                let sep_x =
-                    snap_to_physical(base_x + slot.x - scroll_x + slot.width - 1.0, sf) + scroll_x;
+                let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
                 let (sep_w, sep_color) = if is_active {
                     (2.0, cx.theme.colors.borders.focus)
                 } else {

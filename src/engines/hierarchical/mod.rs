@@ -405,17 +405,17 @@ impl HierarchicalTabularSubstrate {
     ///
     /// INV-HTS-004: Independent of topology. Column resize does not
     /// trigger topology rebuild.
-    pub fn resolve_geometry(&mut self, available_width: f32) {
+    pub fn resolve_geometry(&mut self, available_width: f32, scale_factor: f32) {
         self.evaluation_epoch += 1;
         if self
             .geometry
-            .needs_resolve(&self.column_model, available_width, 1.0)
+            .needs_resolve(&self.column_model, available_width, scale_factor)
         {
             self.geometry.resolve(
                 &self.column_model,
                 available_width,
                 self.evaluation_epoch,
-                1.0,
+                scale_factor,
             );
         } else {
             self.geometry.stamp_epoch(self.evaluation_epoch);
