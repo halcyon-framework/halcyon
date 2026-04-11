@@ -169,7 +169,7 @@ impl Widget for LinearGauge {
         let radius = cfg.corner_radius;
 
         // 1. Track background
-        let track_color = cfg.track_color.unwrap_or(cx.theme.colors.borders.subtle);
+        let track_color = cfg.track_color.unwrap_or(cx.theme.colors.gauge.track);
         cx.scene.push_rounded_rect(
             bar_rect,
             track_color,
@@ -229,9 +229,9 @@ impl Widget for LinearGauge {
                             val_t >= zs && val_t <= ze
                         })
                         .map(|z| z.color)
-                        .unwrap_or(cfg.fill_color.unwrap_or(cx.theme.colors.accents.primary))
+                        .unwrap_or(cfg.fill_color.unwrap_or(cx.theme.colors.gauge.fill))
                 }
-                _ => cfg.fill_color.unwrap_or(cx.theme.colors.accents.primary),
+                _ => cfg.fill_color.unwrap_or(cx.theme.colors.gauge.fill),
             };
 
             cx.scene.push_rounded_rect(
@@ -246,7 +246,7 @@ impl Widget for LinearGauge {
         // 4. Needle mode: thin line at value position
         if cfg.mode == GaugeMode::Needle {
             let nx = bar_rect.x + normalized * bar_rect.width;
-            let needle_color = cfg.fill_color.unwrap_or(cx.theme.colors.accents.primary);
+            let needle_color = cfg.fill_color.unwrap_or(cx.theme.colors.gauge.needle);
             cx.scene.push_rect(
                 RectF::new(nx - 1.0, bar_rect.y, 2.0, bar_rect.height),
                 needle_color,
@@ -269,7 +269,7 @@ impl Widget for LinearGauge {
                 let tick_y = bar_rect.y + bar_rect.height;
                 cx.scene.push_rect(
                     RectF::new(tx - 0.5, tick_y, 1.0, tick_len),
-                    cx.theme.colors.typography.secondary,
+                    cx.theme.colors.gauge.tick,
                     LAYER_CONTENT + 2,
                     None,
                 );
@@ -285,13 +285,8 @@ impl Widget for LinearGauge {
                     let run = cx.text_engine.shape(&label_text, font_size);
                     let lx = tx - run.width * 0.5;
                     let ly = tick_y + tick_len + 2.0;
-                    cx.text_engine.draw(
-                        &run,
-                        lx,
-                        ly,
-                        cx.theme.colors.typography.secondary,
-                        cx.scene,
-                    );
+                    cx.text_engine
+                        .draw(&run, lx, ly, cx.theme.colors.gauge.tick_label, cx.scene);
                 }
 
                 // Minor ticks between majors
@@ -306,7 +301,7 @@ impl Widget for LinearGauge {
                         let mx = bar_rect.x + mt * bar_rect.width;
                         cx.scene.push_rect(
                             RectF::new(mx - 0.5, tick_y, 1.0, minor_len),
-                            cx.theme.colors.typography.muted,
+                            cx.theme.colors.gauge.tick,
                             LAYER_CONTENT + 2,
                             None,
                         );
@@ -318,7 +313,7 @@ impl Widget for LinearGauge {
         // 6. Pointer marker (triangle above bar)
         if cfg.show_pointer {
             let nx = bar_rect.x + normalized * bar_rect.width;
-            let pointer_color = cfg.fill_color.unwrap_or(cx.theme.colors.accents.primary);
+            let pointer_color = cfg.fill_color.unwrap_or(cx.theme.colors.gauge.fill);
             let ptr_h = 8.0;
             let ptr_w = 6.0;
             let tip_y = bar_rect.y - 1.0;

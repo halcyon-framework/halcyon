@@ -50,12 +50,16 @@ impl SwitchDemoScreen {
 impl Screen for SwitchDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let bg_node = cx.mount_child(Box::new(Label::new("")));
-        let root = cx.tree.add_child(bg_node, Box::new(Flex::column().with_spacing(16.0)), None, 0);
+        let root = cx.tree.add_child(
+            bg_node,
+            Box::new(Flex::column().with_spacing(16.0)),
+            None,
+            0,
+        );
         halcyon::replace_widget!(
             cx.tree,
             bg_node,
-            Container::new(root, 0.0)
-                .with_background(cx.app.theme.colors.surfaces.base0)
+            Container::new(root, 0.0).with_background(cx.app.theme.colors.surfaces.base0)
         );
 
         // Top padding

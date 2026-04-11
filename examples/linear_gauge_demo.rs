@@ -2,7 +2,6 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
-use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::widgets::linear_gauge::{
@@ -81,8 +80,8 @@ impl SpringDamper {
             return self.position;
         }
 
-        let stiffness = 120.0;
-        let damping = 8.0;
+        let stiffness = 400.0;
+        let damping = 6.0;
 
         let force = diff * stiffness - self.velocity * damping;
         self.velocity += force * dt;
@@ -164,6 +163,8 @@ impl Screen for LinearGaugeScreen {
             Container::new(col_id, 16.0).with_background(cx.app.theme.colors.surfaces.base0)
         );
 
+        let theme = &cx.app.theme;
+
         // 1. Simple — Solid fill, tick marks + pointer
         let g1 = LinearGauge::new(LinearGaugeConfig {
             min: 0.0,
@@ -194,17 +195,17 @@ impl Screen for LinearGaugeScreen {
                 GaugeZone {
                     start: 0.0,
                     end: 60.0,
-                    color: Color::from_hex(0x1B9E4B),
+                    color: theme.colors.semantic.success,
                 },
                 GaugeZone {
                     start: 60.0,
                     end: 80.0,
-                    color: Color::from_hex(0xCC7A00),
+                    color: theme.colors.semantic.warning,
                 },
                 GaugeZone {
                     start: 80.0,
                     end: 100.0,
-                    color: Color::from_hex(0xC03030),
+                    color: theme.colors.semantic.error,
                 },
             ],
             show_value: true,
@@ -228,7 +229,6 @@ impl Screen for LinearGaugeScreen {
             min: -50.0,
             max: 50.0,
             origin: 0.0,
-            fill_color: Some(Color::from_hex(0x2878B5)),
             show_value: true,
             label: Some("Bidirectional".to_string()),
             formatter: Some(Arc::new(|v: f64| format!("{:+.1}", v))),
@@ -251,7 +251,6 @@ impl Screen for LinearGaugeScreen {
             min: 0.0,
             max: 100.0,
             mode: GaugeMode::Needle,
-            fill_color: Some(Color::from_hex(0xB85C10)),
             show_value: true,
             label: Some("Needle".to_string()),
             formatter: Some(Arc::new(|v: f64| format!("{:.1}", v))),
@@ -272,7 +271,6 @@ impl Screen for LinearGaugeScreen {
         let g5 = LinearGauge::new(LinearGaugeConfig {
             min: 0.0,
             max: 100.0,
-            fill_color: Some(Color::from_hex(0x148F7A)),
             bar_height: 20.0,
             corner_radius: 0.0,
             show_value: true,

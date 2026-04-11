@@ -220,8 +220,8 @@ impl Widget for Gauge {
         };
 
         // Colors
-        let track_color = cfg.track_color.unwrap_or(cx.theme.colors.borders.subtle);
-        let fill_color = cfg.fill_color.unwrap_or(cx.theme.colors.accents.primary);
+        let track_color = cfg.track_color.unwrap_or(cx.theme.colors.gauge.track);
+        let fill_color = cfg.fill_color.unwrap_or(cx.theme.colors.gauge.fill);
 
         // Build zone array (max 4)
         let zone_count = cfg.zones.len().min(4) as u32;
@@ -290,7 +290,7 @@ impl Widget for Gauge {
             let font_size = 11.0;
             let center_x = rect.x + rect.width * 0.5;
             let center_y = rect.y + rect.height * 0.5;
-            let label_radius = rect.width * 0.5 * 0.78;
+            let label_radius = rect.width * 0.5 * 0.56;
 
             for i in 0..=cfg.tick_marks.major_divisions {
                 let t = i as f64 / cfg.tick_marks.major_divisions as f64;

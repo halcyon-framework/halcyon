@@ -979,6 +979,20 @@ pub struct ComboBoxInputColors {
     pub loading: Color,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct GaugeColors {
+    /// Track background (unfilled bar / arc).
+    pub track: Color,
+    /// Default fill color when consumer doesn't specify.
+    pub fill: Color,
+    /// Needle / pointer indicator color.
+    pub needle: Color,
+    /// Tick mark color.
+    pub tick: Color,
+    /// Tick label text color.
+    pub tick_label: Color,
+}
+
 /// RFC-HAL-096 compliant hierarchical color specification.
 ///
 /// Colors are organized by semantic role using plural-named groups:
@@ -1002,6 +1016,7 @@ pub struct ColorSpec {
     pub semantic: SemanticColors,
     pub scrollbars: ScrollbarColors,
     pub combo_box_input: ComboBoxInputColors,
+    pub gauge: GaugeColors,
 }
 
 impl ColorSpec {
@@ -1026,7 +1041,7 @@ impl ColorSpec {
             primary: Color::from_hex(0xDCDCDE),
             secondary: Color::from_hex(0x8E8E94),
             muted: Color::from_hex(0x52525A),
-            accent: Color::from_hex(0x4A90D9),
+            accent: Color::from_hex(0x4888C8),
             folder: Color::from_srgb(0.92, 0.65, 0.22, 1.0), // Deep warm amber
             file: Color::from_srgb(0.82, 0.81, 0.78, 1.0),   // Muted paper
         };
@@ -1034,19 +1049,19 @@ impl ColorSpec {
             subtle: Color::from_hex(0x242428),  // Barely visible dividers
             default: Color::from_hex(0x343438), // Standard borders
             strong: Color::from_hex(0x46464E),  // Emphasized edges
-            focus: Color::from_hex(0x4A90D9),   // Accent blue focus ring
+            focus: Color::from_hex(0x4888C8),   // Accent blue focus ring
         };
         let accents = AccentColors {
-            primary: Color::from_hex(0x4A90D9),    // Clean saturated blue
-            hover: Color::from_hex(0x5BA0E8),      // Brighter on hover
-            muted: Color::from_hex(0x283848),      // Dark blue tint
+            primary: Color::from_hex(0x4888C8),    // Dense professional blue
+            hover: Color::from_hex(0x5898D8),      // Lift on hover
+            muted: Color::from_hex(0x263848),      // Dark blue tint
             background: Color::from_hex(0x182430), // Very dark blue wash
         };
         let semantic = SemanticColors {
-            success: Color::from_hex(0x33A854), // Clear green — unambiguous
-            warning: Color::from_hex(0xE5A012), // Real amber — not pastel
-            error: Color::from_hex(0xE04040),   // Sharp red — reads as danger
-            info: Color::from_hex(0x4A90D9),    // Same as accent
+            success: Color::from_hex(0x3DAA5C), // Clear but not neon green
+            warning: Color::from_hex(0xD9A530), // Warm amber — readable, not glaring
+            error: Color::from_hex(0xD04848),   // Firm red — unmistakable, not screaming
+            info: Color::from_hex(0x4888C8),    // Same as accent
         };
         let scrollbars = ScrollbarColors {
             track: Color::from_hex(0x0C0C0E), // Darker than base0
@@ -1070,7 +1085,7 @@ impl ColorSpec {
             row_selected_inactive: Color::from_hex(0x182840),
             text: Color::from_hex(0xDCDCDE),
             text_selected: Color::from_hex(0xFFFFFF),
-            selection_indicator: Color::from_hex(0x4A90D9),
+            selection_indicator: Color::from_hex(0x4888C8),
             pinned_tint: Color::from_hex(0x404858).with_alpha(0.16),
         };
 
@@ -1079,6 +1094,14 @@ impl ColorSpec {
             custom: Color::from_hex(0x151E16),
             no_match: Color::from_hex(0x221816),
             loading: Color::from_hex(0x1A1A22),
+        };
+
+        let gauge = GaugeColors {
+            track: Color::from_hex(0x28282E),
+            fill: Color::from_hex(0x4080B8),
+            needle: Color::from_hex(0xE8E8EC),
+            tick: Color::from_hex(0x58585E),
+            tick_label: Color::from_hex(0x8A8A90),
         };
 
         Self {
@@ -1092,6 +1115,7 @@ impl ColorSpec {
             semantic,
             scrollbars,
             combo_box_input,
+            gauge,
         }
     }
 
@@ -1173,6 +1197,14 @@ impl ColorSpec {
             loading: Color::from_hex(0xEDEDF2),
         };
 
+        let gauge = GaugeColors {
+            track: Color::from_hex(0xD8D8DC),
+            fill: Color::from_hex(0x3A7BC8),
+            needle: Color::from_hex(0x2A2A2E),
+            tick: Color::from_hex(0x909098),
+            tick_label: Color::from_hex(0x606068),
+        };
+
         Self {
             surfaces,
             typography,
@@ -1184,6 +1216,7 @@ impl ColorSpec {
             semantic,
             scrollbars,
             combo_box_input,
+            gauge,
         }
     }
 }

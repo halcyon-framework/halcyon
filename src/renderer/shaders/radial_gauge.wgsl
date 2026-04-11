@@ -66,9 +66,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let dist = length(centered);
 
     // Ring mask
-    let outer = 1.0;
+    let outer = 0.92;
     let inner = outer - params.thickness * 2.0;
-    let aa = fwidth(dist) * 0.7;
+    // Constant 2px AA band in UV space, independent of angle
+    let aa = 4.0 / max(params.rect_size.x, params.rect_size.y);
     let ring_aa = smoothstep(inner - aa, inner + aa, dist)
                 * (1.0 - smoothstep(outer - aa, outer + aa, dist));
 
@@ -89,7 +90,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let arc_pos = delta / params.sweep_angle;
 
     // Outside arc → transparent (with AA at arc boundaries)
-    let arc_aa = fwidth(arc_pos) * 0.7;
+    let arc_aa = fwidth(arc_pos) * 2.0;
     let arc_mask = smoothstep(-arc_aa, arc_aa, arc_pos)
                  * (1.0 - smoothstep(1.0 - arc_aa, 1.0 + arc_aa, arc_pos));
     if (arc_mask < 0.001) {
@@ -111,25 +112,31 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         base_color = params.zone3_color;
     }
 
+    // Always compute fill position (used by ticks too)
+    let fill_min = min(params.origin_fill, params.fill);
+    let fill_max = max(params.origin_fill, params.fill);
+    let fill_aa = fwidth(arc_pos) * 1.5;
+    let is_filled = smoothstep(fill_min - fill_aa, fill_min + fill_aa, arc_pos)
+                  * (1.0 - smoothstep(fill_max - fill_aa, fill_max + fill_aa, arc_pos));
+
+    // Sharpen to ~2px transition instead of wide gradient
+    let is_filled_sharp = smoothstep(0.3, 0.7, is_filled);
+
     // Fill logic
     var color = base_color;
     if ((params.mode & 1u) == 0u) {
-        let fill_min = min(params.origin_fill, params.fill);
-        let fill_max = max(params.origin_fill, params.fill);
-        let is_filled = step(fill_min, arc_pos) * (1.0 - step(fill_max, arc_pos));
-
         if (params.fill_style == 0u) {
             // Solid: filled = fill_color, unfilled = track
-            color = mix(params.track_color, params.fill_color, is_filled);
+            color = mix(params.track_color, params.fill_color, is_filled_sharp);
 
         } else if (params.fill_style == 1u) {
             // Zone-colored: filled = zone colors, unfilled = track
-            color = mix(params.track_color, base_color, is_filled);
+            color = mix(params.track_color, base_color, is_filled_sharp);
 
         } else if (params.fill_style == 2u) {
             // Value-lerp: filled = gradient from fill_color to zone, unfilled = track
             let lerp_color = mix(params.fill_color, base_color, arc_pos);
-            color = mix(params.track_color, lerp_color, is_filled);
+            color = mix(params.track_color, lerp_color, is_filled_sharp);
 
         } else if (params.fill_style == 3u) {
             // Intensity ramp: fill_color ramps from 0 at origin to full at value
@@ -141,7 +148,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 intensity = 0.3 + 0.7 * clamp(dist_from_origin, 0.0, 1.0);
             }
             let ramped = mix(params.track_color, params.fill_color, intensity);
-            color = mix(params.track_color, ramped, is_filled);
+            color = mix(params.track_color, ramped, is_filled_sharp);
 
         } else if (params.fill_style == 4u) {
             // Reverse intensity ramp: full at origin, fading toward value
@@ -152,7 +159,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 intensity = 0.3 + 0.7 * (1.0 - clamp(dist_from_origin, 0.0, 1.0));
             }
             let ramped = mix(params.track_color, params.fill_color, intensity);
-            color = mix(params.track_color, ramped, is_filled);
+            color = mix(params.track_color, ramped, is_filled_sharp);
         }
 
     } else if ((params.mode & 1u) == 1u) {
@@ -181,7 +188,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let minor_dist = abs(arc_pos - nearest_minor);
         let is_minor = smoothstep(tick_half_width + tick_aa, tick_half_width - tick_aa, minor_dist);
 
-        let tick_outer = 1.0;
+        let tick_outer = outer - aa;
         let major_inner = tick_outer - params.tick_length_major * 2.0;
         let minor_inner = tick_outer - params.tick_length_minor * 2.0;
 
@@ -191,7 +198,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let tick_alpha = max(is_major * in_major_radius, is_minor * in_minor_radius);
 
         if (tick_alpha > 0.01) {
-            color = mix(color, params.tick_color, vec4<f32>(tick_alpha));
+            // Use bright white for ticks over filled regions,
+            // theme tick color over unfilled track
+            let tick_draw_color = mix(
+                params.tick_color,
+                vec4<f32>(1.0, 1.0, 1.0, 1.0),
+                is_filled
+            );
+            color = mix(color, tick_draw_color, vec4<f32>(tick_alpha));
         }
     }
 
