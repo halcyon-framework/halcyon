@@ -89,10 +89,21 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (delta < 0.0) { delta += 1.0; }
     let arc_pos = delta / params.sweep_angle;
 
-    // Outside arc → transparent (with AA at arc boundaries)
-    let arc_aa = fwidth(arc_pos) * 2.0;
-    let arc_mask = smoothstep(-arc_aa, arc_aa, arc_pos)
-                 * (1.0 - smoothstep(1.0 - arc_aa, 1.0 + arc_aa, arc_pos));
+    // Analytical arc_pos derivative — immune to delta wrap discontinuity.
+    // pixel_angular_width = angular span of one pixel at this radius.
+    let radius_px = dist * 0.5 * max(params.rect_size.x, params.rect_size.y);
+    let safe_fwidth = select(
+        1.0 / (radius_px * params.sweep_angle * 2.0 * 3.14159265),
+        0.01,
+        radius_px < 1.0
+    );
+
+    // Outside arc → transparent (with AA at arc boundaries).
+    // Flat top covers [0, 1] exactly — fade happens entirely outside,
+    // so ticks at endpoints get full arc_mask with no clipping.
+    let arc_aa = safe_fwidth * 2.0;
+    let arc_mask = smoothstep(-arc_aa, 0.0, arc_pos)
+                 * (1.0 - smoothstep(1.0, 1.0 + arc_aa, arc_pos));
     if (arc_mask < 0.001) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
@@ -115,7 +126,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Always compute fill position (used by ticks too)
     let fill_min = min(params.origin_fill, params.fill);
     let fill_max = max(params.origin_fill, params.fill);
-    let fill_aa = fwidth(arc_pos) * 1.5;
+    let fill_aa = safe_fwidth * 1.5;
     let is_filled = smoothstep(fill_min - fill_aa, fill_min + fill_aa, arc_pos)
                   * (1.0 - smoothstep(fill_max - fill_aa, fill_max + fill_aa, arc_pos));
 
@@ -165,9 +176,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if ((params.mode & 1u) == 1u) {
         // Needle mode: zones ALWAYS visible (they are the scale).
         // Needle is a thin wedge overlaid on zones.
-        let needle_half = 0.008;
+        let needle_half = safe_fwidth * 1.5;
         let needle_dist = abs(arc_pos - params.fill);
-        let needle_aa = 1.0 - smoothstep(needle_half - 0.002, needle_half, needle_dist);
+        let needle_aa = 1.0 - smoothstep(needle_half - safe_fwidth * 0.5, needle_half, needle_dist);
         color = mix(base_color, params.fill_color, needle_aa);
     }
 
@@ -176,11 +187,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let major_step = 1.0 / f32(params.major_divisions);
         let minor_step = major_step / f32(params.minor_per_major + 1u);
 
-        let nearest_minor = round(arc_pos / minor_step) * minor_step;
-        let nearest_major = round(arc_pos / major_step) * major_step;
+        let tick_aa = safe_fwidth * 0.8;
+        let tick_half_width = safe_fwidth * 1.0;
 
-        let tick_aa = fwidth(arc_pos) * 0.8;
-        let tick_half_width = fwidth(arc_pos) * 1.0;
+        // Clamp endpoint ticks inward so they sit flush at arc boundary.
+        // With flat-top arc_mask [0,1], this keeps the full tick inside the
+        // full-opacity zone — no fade, no gap.
+        let nearest_minor = clamp(round(arc_pos / minor_step) * minor_step, tick_half_width, 1.0 - tick_half_width);
+        let nearest_major = clamp(round(arc_pos / major_step) * major_step, tick_half_width, 1.0 - tick_half_width);
 
         let major_dist = abs(arc_pos - nearest_major);
         let is_major = smoothstep(tick_half_width + tick_aa, tick_half_width - tick_aa, major_dist);
@@ -212,9 +226,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Value pointer: thin radial line at current value
     if ((params.mode & 2u) != 0u) {
         let pointer_pos = params.fill;
-        let pointer_half = fwidth(arc_pos) * 1.5;
+        let pointer_half = safe_fwidth * 1.5;
         let pointer_dist = abs(arc_pos - pointer_pos);
-        let pointer_aa = 1.0 - smoothstep(pointer_half - fwidth(arc_pos) * 0.5, pointer_half, pointer_dist);
+        let pointer_aa = 1.0 - smoothstep(pointer_half - safe_fwidth * 0.5, pointer_half, pointer_dist);
 
         if (pointer_aa > 0.01) {
             let pointer_color = params.fill_color;
