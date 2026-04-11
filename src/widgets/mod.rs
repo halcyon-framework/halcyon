@@ -37,6 +37,7 @@ pub mod flow_grid;
 pub mod gauge;
 pub mod label;
 pub mod legend;
+pub mod linear_gauge;
 pub mod list;
 pub mod list_view;
 pub mod menu_surface;
