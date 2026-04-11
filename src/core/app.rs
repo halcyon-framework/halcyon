@@ -27,7 +27,7 @@ use crate::core::scroll_link::ScrollLinkCoordinator;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::transition::TransitionLayer;
-use crate::core::widget::{LayoutContext, PaintContext};
+use crate::core::widget::{LayoutContext, PaintContext, UpdateContext};
 use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
 use crate::model::notification::{
     NotificationAction, NotificationHandle, NotificationLevel, NotificationManager,
@@ -1131,22 +1131,33 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
 /// INV-UPDATE-1: Runs once per frame, before layout.
 /// INV-UPDATE-2: Widgets receive real dt (seconds since last frame).
 /// INV-UPDATE-3: This is the only place for time-based scroll mutation.
-fn pre_layout_update_widgets(tree: &mut WidgetTree, root: NodeId, dt: f32) {
-    update_widget_recursive(tree, root, dt);
+fn pre_layout_update_widgets(
+    tree: &mut WidgetTree,
+    root: NodeId,
+    dt: f32,
+    transition_layer: &mut TransitionLayer,
+) {
+    let mut cx = UpdateContext::new(Some(transition_layer.animation_context()));
+    update_widget_recursive(tree, root, dt, &mut cx);
 }
 
-fn update_widget_recursive(tree: &mut WidgetTree, node_id: NodeId, dt: f32) {
+fn update_widget_recursive(
+    tree: &mut WidgetTree,
+    node_id: NodeId,
+    dt: f32,
+    cx: &mut UpdateContext,
+) {
     // Collect children first to avoid borrow issues
     let children: Vec<NodeId> = tree.children(node_id);
 
     // Update this widget
     if let Some(node) = tree.node_mut(node_id) {
-        node.widget.update(dt);
+        node.widget.update(dt, cx);
     }
 
     // Recursively update children
     for child_id in children {
-        update_widget_recursive(tree, child_id, dt);
+        update_widget_recursive(tree, child_id, dt, cx);
     }
 }
 
@@ -1496,7 +1507,7 @@ pub fn build_scene(
     // RFC-HAL-146: Update phase is the only legal time for visual state mutations.
     {
         let _update_authority = UpdateAuthorityGuard::enter();
-        pre_layout_update_widgets(widget_tree, root, frame_dt);
+        pre_layout_update_widgets(widget_tree, root, frame_dt, transition_layer);
     }
 
     // RFC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).

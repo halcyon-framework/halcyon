@@ -1451,6 +1451,36 @@ impl<'a> EventContext<'a> {
     }
 }
 
+// ============================================================================
+// UpdateContext (RFC-HAL-146: Update Phase Animation Capability)
+// ============================================================================
+
+/// Context available to widgets during the update phase.
+///
+/// RFC-HAL-146: The update phase is the only legal time
+/// for visual state mutations. This context provides
+/// animation capability so widgets can start transitions
+/// in response to detected state changes.
+pub struct UpdateContext<'a> {
+    /// Animation capability — start/cancel transitions.
+    animation: Option<crate::core::animation::AnimationContext<'a>>,
+}
+
+impl<'a> UpdateContext<'a> {
+    pub fn new(animation: Option<crate::core::animation::AnimationContext<'a>>) -> Self {
+        Self { animation }
+    }
+
+    /// Start an animation. Returns handle for later consumption
+    /// in paint(). Returns None if animation system unavailable.
+    pub fn start_animation<T: crate::core::animation::Interpolatable + Copy + 'static>(
+        &mut self,
+        anim: crate::core::animation::Animation<T>,
+    ) -> Option<crate::core::animation::TransitionHandle> {
+        self.animation.as_mut().map(|ctx| ctx.start(anim))
+    }
+}
+
 /// Core widget trait - all UI components implement this
 ///
 /// Note: Widgets must also implement `WidgetDowncast` (sealed trait) for
@@ -1503,7 +1533,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// - `dt`: Frame delta time in seconds (real time since last frame)
     ///
     /// Default implementation does nothing.
-    fn update(&mut self, _dt: f32) {}
+    fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {}
 
     /// Handle an input event with phase-aware routing
     /// Return true if event was handled and should stop propagation

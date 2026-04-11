@@ -12,7 +12,9 @@ use crate::core::ordered_selection::{
     SelectionMode, reduce_ordered_selection,
 };
 use crate::core::paint::LAYER_CONTENT;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::NodeId;
 use crate::model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId};
 use crate::utils::id::WidgetInternalId;
@@ -619,7 +621,7 @@ impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
             .push_rect(rect, cx.theme.colors.surfaces.content, LAYER_CONTENT, None);
     }
 
-    fn update(&mut self, dt: f32) {
+    fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
         // RFC-HAL-310 §8.5: Detect navigation location changes.
         // Re-query DataSource when NavigationHost's current node changes.
         {

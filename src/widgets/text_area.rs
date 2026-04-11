@@ -86,7 +86,9 @@ use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
 };
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
@@ -1381,7 +1383,7 @@ impl Widget for TextArea {
     ///
     /// Handles auto-scroll during drag-selection and scroll visual animation.
     /// This is the single authority for time-based scroll mutation.
-    fn update(&mut self, dt: f32) {
+    fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
         // Auto-scroll: apply stored velocity if drag-selection is active outside viewport
         let velocity_x = self.auto_scroll_velocity_x.get();
         let velocity_y = self.auto_scroll_velocity_y.get();

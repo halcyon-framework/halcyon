@@ -9,7 +9,9 @@ use crate::core::event::{Event, EventPhase, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::NodeId;
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind, LevelClassification};
 use crate::utils::id::WidgetInternalId;
@@ -485,7 +487,7 @@ impl Widget for OrderBook {
             .push_rect(rect, cx.theme.colors.surfaces.content, LAYER_CONTENT, None);
     }
 
-    fn update(&mut self, dt: f32) {
+    fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
         // Drain update channel
         let updates: Vec<OrderBookUpdate> = self
             .update_rx

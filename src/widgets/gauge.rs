@@ -3,7 +3,7 @@
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast};
 use crate::utils::id::WidgetInternalId;
 use std::sync::Arc;
 
@@ -352,7 +352,7 @@ impl Widget for Gauge {
         }
     }
 
-    fn update(&mut self, _dt: f32) {
+    fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {
         // Projection-only: display_value set by with_value()
     }
 
