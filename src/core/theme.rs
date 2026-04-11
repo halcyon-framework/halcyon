@@ -1007,81 +1007,78 @@ pub struct ColorSpec {
 impl ColorSpec {
     /// Dark theme color spec — Halcyon Dark (RFC-HAL-096 Section 9)
     pub fn dark() -> Self {
-        // Build hierarchical structures
-        // Phase 2 Visual Rollout: Muted slate-blue accent palette for enterprise calm
+        // Pure neutral dark — no blue tint, no grey cast
         let surfaces = SurfaceColors {
-            chrome: Color::from_hex(0x0D0E10),  // Title bar, window frame
-            base0: Color::from_hex(0x141618),   // Main canvas background
-            content: Color::from_hex(0x1E2024), // Text fields, lists, table cells (lifted)
-            level1: Color::from_hex(0x1C1E22),  // Sidebars, panels
-            level2: Color::from_hex(0x24272C),  // Hover states, selected rows
-            level3: Color::from_hex(0x2C3038),  // Dropdowns, popovers, tooltips
+            chrome: Color::from_hex(0x0A0A0B),  // Near-black window frame
+            base0: Color::from_hex(0x111113),   // Main canvas — true dark
+            content: Color::from_hex(0x19191C), // Text fields, table cells
+            level1: Color::from_hex(0x161618),  // Sidebars, panels
+            level2: Color::from_hex(0x202024),  // Hover states, selected
+            level3: Color::from_hex(0x28282E),  // Dropdowns, popovers
         };
         let typography = TextColors {
-            primary: Color::from_hex(0xE8EAED),   // Body text, data, labels
-            secondary: Color::from_hex(0x9DA3AE), // Hints, metadata, descriptions
-            muted: Color::from_hex(0x5C6370),     // Disabled text, placeholders
-            inverse: Color::from_hex(0x141618),   // Text on accent backgrounds
+            primary: Color::from_hex(0xDCDCDE),   // Body text — warm white
+            secondary: Color::from_hex(0x8E8E94), // Hints, metadata
+            muted: Color::from_hex(0x52525A),     // Disabled, placeholders
+            inverse: Color::from_hex(0x111113),   // Text on accent backgrounds
         };
         let icons = IconColors {
-            primary: Color::from_hex(0xE8EAED),
-            secondary: Color::from_hex(0x9DA3AE),
-            muted: Color::from_hex(0x5C6370),
-            accent: Color::from_hex(0x5A7896), // Muted slate blue
-            folder: Color::from_srgb(0.95, 0.68, 0.25, 1.0), // Bright warm orange
-            file: Color::from_srgb(0.88, 0.87, 0.84, 1.0), // Warm off-white/cream paper
+            primary: Color::from_hex(0xDCDCDE),
+            secondary: Color::from_hex(0x8E8E94),
+            muted: Color::from_hex(0x52525A),
+            accent: Color::from_hex(0x4A90D9),
+            folder: Color::from_srgb(0.92, 0.65, 0.22, 1.0), // Deep warm amber
+            file: Color::from_srgb(0.82, 0.81, 0.78, 1.0),   // Muted paper
         };
         let borders = BorderColors {
-            subtle: Color::from_hex(0x2A2D33),
-            default: Color::from_hex(0x3A3F47),
-            strong: Color::from_hex(0x4A5058),
-            focus: Color::from_hex(0x506A7F), // Subdued slate (softer list active border)
+            subtle: Color::from_hex(0x242428),  // Barely visible dividers
+            default: Color::from_hex(0x343438), // Standard borders
+            strong: Color::from_hex(0x46464E),  // Emphasized edges
+            focus: Color::from_hex(0x4A90D9),   // Accent blue focus ring
         };
         let accents = AccentColors {
-            primary: Color::from_hex(0x5A7896), // Muted slate blue (enterprise-calm)
-            hover: Color::from_hex(0x6A88A6),   // Subtle luminance lift (pressed state)
-            muted: Color::from_hex(0x3A4A5A),   // Dark slate
-            background: Color::from_hex(0x1C3533), // Very dark teal (unchanged)
+            primary: Color::from_hex(0x4A90D9),    // Clean saturated blue
+            hover: Color::from_hex(0x5BA0E8),      // Brighter on hover
+            muted: Color::from_hex(0x283848),      // Dark blue tint
+            background: Color::from_hex(0x182430), // Very dark blue wash
         };
         let semantic = SemanticColors {
-            success: Color::from_hex(0x5A9E6F),
-            warning: Color::from_hex(0xC9A035),
-            error: Color::from_hex(0xD45A5A),
-            info: Color::from_hex(0x5A8EC9),
+            success: Color::from_hex(0x33A854), // Clear green — unambiguous
+            warning: Color::from_hex(0xE5A012), // Real amber — not pastel
+            error: Color::from_hex(0xE04040),   // Sharp red — reads as danger
+            info: Color::from_hex(0x4A90D9),    // Same as accent
         };
         let scrollbars = ScrollbarColors {
-            track: Color::from_hex(0x0E1012), // Darker than base0, creates visible gutter
-            thumb: Color::from_hex(0x32383F), // Distinct from button fills (level2/level3)
-            thumb_hover: Color::from_hex(0x424850), // Subtle lift on hover
+            track: Color::from_hex(0x0C0C0E), // Darker than base0
+            thumb: Color::from_hex(0x343438), // Matches border.default
+            thumb_hover: Color::from_hex(0x444448),
         };
-        // Control surfaces: clearly visible against base0/level1, neutral (no accent)
         let controls = ControlColors {
-            background: Color::from_hex(0x48505A), // Lifted ~20pts — reads as raised control
-            background_hover: Color::from_hex(0x525A64), // Subtle lighten on hover
-            background_pressed: Color::from_hex(0x434B54), // Minimal sink on press
-            border: Color::from_hex(0x5A6370),     // Proportional edge definition
-            border_hover: Color::from_hex(0x636B78), // Subtle lighten on hover
-            text: Color::from_hex(0xE8EAED),       // High-contrast (same as typography.primary)
+            background: Color::from_hex(0x38383E),       // Raised, visible
+            background_hover: Color::from_hex(0x424248), // Clear hover lift
+            background_pressed: Color::from_hex(0x323236), // Sink on press
+            border: Color::from_hex(0x505058),           // Defined edge
+            border_hover: Color::from_hex(0x5C5C64),
+            text: Color::from_hex(0xDCDCDE), // Same as typography.primary
         };
-        // List colors: blue-tinted selection for clear distinction from zebra stripes
         let list = ListColors {
-            header_background: Color::from_hex(0x2A2E35), // Distinct from content rows
-            row_background: Color::from_hex(0x1E2024),    // Same as surfaces.content
-            row_background_alt: Color::from_hex(0x1A1C1F), // Zebra stripe (slightly darker)
-            row_hover: Color::from_hex(0x282C32),         // Subtle lift on hover
-            row_selected: Color::from_hex(0x264F78), // Blue-tinted selection (clearly distinct)
-            row_selected_inactive: Color::from_hex(0x1E3A50), // Subdued blue when unfocused
-            text: Color::from_hex(0xE8EAED),         // Same as typography.primary
-            text_selected: Color::from_hex(0xFFFFFF), // Bright white on blue selection
-            selection_indicator: Color::from_hex(0x4A9FD4), // Blue indicator stripe
-            pinned_tint: Color::from_hex(0x4A5A6A).with_alpha(0.18), // Steel-blue tint for pinned columns
+            header_background: Color::from_hex(0x1E1E22),
+            row_background: Color::from_hex(0x19191C), // Same as surfaces.content
+            row_background_alt: Color::from_hex(0x151518), // Zebra — slightly darker
+            row_hover: Color::from_hex(0x232328),
+            row_selected: Color::from_hex(0x1C3454), // Blue-tinted selection
+            row_selected_inactive: Color::from_hex(0x182840),
+            text: Color::from_hex(0xDCDCDE),
+            text_selected: Color::from_hex(0xFFFFFF),
+            selection_indicator: Color::from_hex(0x4A90D9),
+            pinned_tint: Color::from_hex(0x404858).with_alpha(0.16),
         };
 
         let combo_box_input = ComboBoxInputColors {
-            browsing: Color::from_hex(0x1E2430),
-            custom: Color::from_hex(0x1E2822),
-            no_match: Color::from_hex(0x2A2220),
-            loading: Color::from_hex(0x24242A),
+            browsing: Color::from_hex(0x151A26),
+            custom: Color::from_hex(0x151E16),
+            no_match: Color::from_hex(0x221816),
+            loading: Color::from_hex(0x1A1A22),
         };
 
         Self {
@@ -1764,6 +1761,6 @@ impl Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::light()
+        Self::dark()
     }
 }
