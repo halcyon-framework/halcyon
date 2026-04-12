@@ -2187,7 +2187,7 @@ pub fn paint_tree(
 
         // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
         // RFC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
-        paint_node(root, &mut cx, false);
+        paint_node(root, &mut cx, tree.any_widget_needs_animation());
 
         // RFC-HAL-241: Paint drag proxy ghost after all widgets
         if let Some(drag) = active_drag {
