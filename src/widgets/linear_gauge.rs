@@ -345,7 +345,7 @@ impl LinearGauge {
         track_color: Color,
         fill_color: Color,
     ) {
-        let bar_w = cfg.bar_height;
+        let bar_w = rect.width;
         let ticks_before = matches!(cfg.tick_side, TickSide::Before);
         let tick_len = if cfg.tick_marks.major_divisions > 0 {
             (cfg.tick_marks.major_length * bar_w).max(6.0)
@@ -529,6 +529,31 @@ impl LinearGauge {
                 .push(crate::renderer::path::PathCommand::Close);
             cx.scene.push_path(path, pc, LAYER_CONTENT + 5, None);
         }
+
+        // 7-8. Value + label (below the bar)
+        if cfg.show_value {
+            let text = match &cfg.formatter {
+                Some(fmt) => fmt(self.value),
+                None => format!("{:.0}", self.value),
+            };
+            let font_size = cx.theme.typography.font_size;
+            let run = cx.text_engine.shape(&text, font_size);
+            let tx = bar_rect.x + (bar_w - run.width) * 0.5;
+            let ty = bar_rect.y + bar_rect.height + 4.0;
+            cx.text_engine
+                .draw(&run, tx, ty, cx.theme.colors.typography.primary, cx.scene);
+        }
+        if let Some(label) = &cfg.label {
+            let font_size = cx.theme.typography.font_size;
+            let run = cx.text_engine.shape(label, font_size);
+            let tx = bar_rect.x + (bar_w - run.width) * 0.5;
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let line_h = metrics.ascent + metrics.descent.abs();
+            let offset = if cfg.show_value { line_h + 4.0 } else { 0.0 };
+            let ty = bar_rect.y + bar_rect.height + 4.0 + offset;
+            cx.text_engine
+                .draw(&run, tx, ty, cx.theme.colors.typography.muted, cx.scene);
+        }
     }
 }
 
@@ -607,10 +632,23 @@ impl Widget for LinearGauge {
                     total_w += 9.0;
                 }
 
+                let mut extra_h = 0.0;
+                if cfg.show_value || cfg.label.is_some() {
+                    let font_size = cx.theme.typography.font_size;
+                    let metrics = cx.text_engine.font_metrics(font_size);
+                    let line_h = metrics.ascent + metrics.descent.abs();
+                    if cfg.show_value {
+                        extra_h += line_h + 4.0;
+                    }
+                    if cfg.label.is_some() {
+                        extra_h += line_h + 2.0;
+                    }
+                }
+
                 let height = if constraints.max_height.is_finite() {
                     constraints.max_height
                 } else {
-                    200.0
+                    200.0 + extra_h
                 };
 
                 LayoutResult::fit(Size::new(total_w, height))

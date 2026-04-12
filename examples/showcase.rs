@@ -311,9 +311,6 @@ struct DataEngine {
     delta: Metric,
     omega: Metric,
 
-    // Fake per-core metrics (32 vertical gauges)
-    cores: Vec<Metric>,
-
     // Fake sparkline-only metrics
     spark_a: Metric,
     spark_b: Metric,
@@ -347,18 +344,6 @@ impl DataEngine {
             gamma: Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
             delta: Metric::new(15.0, 0.0, 100.0, 0xBAAD_F00D, 80, true),
             omega: Metric::new(75.0, 0.0, 100.0, 0xFACE_CAFE, 120, false),
-            cores: (0..32)
-                .map(|i| {
-                    Metric::new(
-                        30.0 + (i as f64 * 2.0),
-                        0.0,
-                        100.0,
-                        0xC001_0000 + i as u64,
-                        40 + (i as u64 * 7 % 60),
-                        false,
-                    )
-                })
-                .collect(),
             spark_a: Metric::new(500.0, 0.0, 1000.0, 0xB001_0001, 33, true),
             spark_b: Metric::new(200.0, 0.0, 500.0, 0xB001_0002, 55, true),
             logs: VecDeque::with_capacity(500),
@@ -380,9 +365,6 @@ impl DataEngine {
         // ALL metrics use fake SpringDamper data
         let dt = now.duration_since(self.last_frame).as_secs_f64().min(0.1);
         self.last_frame = now;
-        for core in &mut self.cores {
-            core.tick(dt);
-        }
         self.alpha.tick(dt);
         self.beta.tick(dt);
         self.gamma.tick(dt);
@@ -479,7 +461,6 @@ struct ShowcaseScreen {
     // Retained widget NodeIds for data updates (avoid rebuild)
     gauge_ids: Vec<NodeId>,
     core_ids: Vec<NodeId>,
-    linear_gauge_ids: Vec<NodeId>,
     sparkline_ids: Vec<NodeId>,
     spark_value_label_ids: Vec<NodeId>,
     progress_ids: Vec<NodeId>,
@@ -506,7 +487,6 @@ impl ShowcaseScreen {
             fmt_int: Arc::new(|v: f64| format!("{:.0}", v)),
             gauge_ids: Vec::new(),
             core_ids: Vec::new(),
-            linear_gauge_ids: Vec::new(),
             sparkline_ids: Vec::new(),
             spark_value_label_ids: Vec::new(),
             progress_ids: Vec::new(),
@@ -520,7 +500,6 @@ impl ShowcaseScreen {
     fn build_dashboard(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         self.gauge_ids.clear();
         self.core_ids.clear();
-        self.linear_gauge_ids.clear();
         self.sparkline_ids.clear();
         self.spark_value_label_ids.clear();
         self.progress_ids.clear();
@@ -665,183 +644,74 @@ impl ShowcaseScreen {
             self.gauge_ids.push(g_id);
         }
         // ─── Combined row: CPU Cores (left) + Metrics History (right) ───
-        let combined_box = cx.tree.add_child(
+        // ─── Section: Metrics ──────────────────────
+        let metrics_box = cx.tree.add_child(
             dashboard_col,
-            Box::new(GroupBox::new(NodeId(0), "CPU Cores / Metrics")),
+            Box::new(GroupBox::new(NodeId(0), "Metrics")),
             None,
             1,
         );
-        let combined_row = cx.tree.add_child(
-            combined_box,
-            Box::new(
-                Flex::row()
-                    .with_wrap()
-                    .with_spacing(8.0)
-                    .with_align_items(halcyon::core::layout::Alignment::Start),
-            ),
-            None,
-            0,
-        );
+        let metrics_grid = FlowGrid::new(180.0).with_spacing(8.0);
+        let metrics_flex = metrics_grid.item_flex_params();
+        let metrics_grid_id = cx
+            .tree
+            .add_child(metrics_box, Box::new(metrics_grid), None, 0);
         halcyon::replace_widget!(
             cx.tree,
-            combined_box,
-            GroupBox::new(combined_row, "CPU Cores / Metrics")
+            metrics_box,
+            GroupBox::new(metrics_grid_id, "Metrics")
                 .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
         );
 
-        // Left: CPU Cores — single row of vertical bars
-        let cores_col = cx.tree.add_child(
-            combined_row,
-            Box::new(Flex::column().with_spacing(4.0)),
-            None,
-            0,
-        );
-        cx.tree.set_flex(
-            cores_col,
-            FlexParams {
-                grow: 1.0,
-                shrink: 1.0,
-                basis: 250.0,
-            },
-        );
-
-        let cores_row =
-            cx.tree
-                .add_child(cores_col, Box::new(Flex::row().with_spacing(1.0)), None, 0);
-
-        let core_palette = [
-            Color::from_hex(0x2ECC71),
-            Color::from_hex(0x3498DB),
-            Color::from_hex(0xF39C12),
-            Color::from_hex(0xE74C3C),
-            Color::from_hex(0x9B59B6),
-            Color::from_hex(0x1ABC9C),
-            Color::from_hex(0xE67E22),
-            Color::from_hex(0x00BCD4),
-        ];
-        for i in 0..self.engine.cores.len() {
-            let color = core_palette[i % core_palette.len()];
-            let lg = LinearGauge::new(LinearGaugeConfig {
-                min: 0.0,
-                max: 100.0,
-                orientation: LinearGaugeOrientation::Vertical,
-                fill_color: Some(color),
-                bar_height: 8.0,
-                live: true,
-                ..Default::default()
-            })
-            .with_value(self.engine.cores[i].value);
-            let lg_id = cx.tree.add_child(cores_row, Box::new(lg), None, i as i16);
-            cx.tree.set_flex(lg_id, FlexParams::flexible(1.0));
-            self.core_ids.push(lg_id);
-        }
-
-        // Middle: Horizontal linear gauges
-        let linear_col = cx.tree.add_child(
-            combined_row,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            1,
-        );
-        cx.tree.set_flex(
-            linear_col,
-            FlexParams {
-                grow: 1.0,
-                shrink: 1.0,
-                basis: 250.0,
-            },
-        );
-
-        let linear_specs: &[(&str, &Metric, Color)] = &[
+        let metric_specs: &[(&str, &Metric, Color)] = &[
             ("Alpha", &self.engine.alpha, Color::from_hex(0x2ECC71)),
             ("Beta", &self.engine.beta, Color::from_hex(0x3498DB)),
             ("Gamma", &self.engine.gamma, Color::from_hex(0x00BCD4)),
             ("Delta", &self.engine.delta, Color::from_hex(0xF39C12)),
             ("Omega", &self.engine.omega, Color::from_hex(0x1ABC9C)),
-        ];
-
-        for (i, (_label, metric, color)) in linear_specs.iter().enumerate() {
-            let lg = LinearGauge::new(LinearGaugeConfig {
-                min: 0.0,
-                max: 100.0,
-                orientation: LinearGaugeOrientation::Horizontal,
-                fill_color: Some(*color),
-                label: None,
-                show_value: true,
-                formatter: Some(self.fmt_val.clone()),
-                bar_height: 18.0,
-                live: true,
-                ..Default::default()
-            })
-            .with_value(metric.value);
-            let lg_id = cx.tree.add_child(linear_col, Box::new(lg), None, i as i16);
-            self.linear_gauge_ids.push(lg_id);
-        }
-
-        // Right: Metrics History
-        let metrics_col = cx.tree.add_child(
-            combined_row,
-            Box::new(Flex::column().with_spacing(4.0)),
-            None,
-            2,
-        );
-        cx.tree.set_flex(
-            metrics_col,
-            FlexParams {
-                grow: 1.0,
-                shrink: 1.0,
-                basis: 250.0,
-            },
-        );
-
-        let spark_grid = FlowGrid::new(130.0).with_spacing(4.0);
-        let spark_flex = spark_grid.item_flex_params();
-        let spark_grid_id = cx
-            .tree
-            .add_child(metrics_col, Box::new(spark_grid), None, 0);
-
-        let sparkline_specs: &[(&str, &Metric, Color)] = &[
-            ("Alpha", &self.engine.alpha, Color::from_hex(0x2ECC71)),
-            ("Beta", &self.engine.beta, Color::from_hex(0x3498DB)),
-            ("Gamma", &self.engine.gamma, Color::from_hex(0x00BCD4)),
-            ("Delta", &self.engine.delta, Color::from_hex(0xF39C12)),
             ("Spark A", &self.engine.spark_a, Color::from_hex(0x9B59B6)),
             ("Spark B", &self.engine.spark_b, Color::from_hex(0xE74C3C)),
         ];
 
-        for (i, (name, metric, color)) in sparkline_specs.iter().enumerate() {
-            let item_col = cx.tree.add_child(
-                spark_grid_id,
+        for (i, (name, metric, color)) in metric_specs.iter().enumerate() {
+            let card = cx.tree.add_child(
+                metrics_grid_id,
                 Box::new(Flex::column().with_spacing(2.0)),
                 None,
                 i as i16,
             );
-            cx.tree.set_flex(item_col, spark_flex);
+            cx.tree.set_flex(card, metrics_flex);
 
-            // Row: name + value on one line
-            let name_val_row =
-                cx.tree
-                    .add_child(item_col, Box::new(Flex::row().with_spacing(4.0)), None, 0);
-            cx.tree.add_child(
-                name_val_row,
-                Box::new(Label::new(*name).with_size(11.0)),
-                None,
-                0,
-            );
-            let spacer = cx
-                .tree
-                .add_child(name_val_row, Box::new(FlexSpacer::new()), None, 1);
-            cx.tree.set_flex(spacer, FlexParams::flexible(1.0));
-            let val_text = format!("{:.1}", metric.value);
+            // Row 1: name + value
+            let header = cx.tree.add_child(card, Box::new(Flex::row()), None, 0);
+            cx.tree
+                .add_child(header, Box::new(Label::new(*name).with_size(11.0)), None, 0);
+            cx.tree
+                .add_child(header, Box::new(FixedSpacer::horizontal(6.0)), None, 1);
             let val_label_id = cx.tree.add_child(
-                name_val_row,
-                Box::new(Label::new(&val_text).with_size(11.0)),
+                header,
+                Box::new(Label::new(&format!("{:.1}", metric.value)).with_size(11.0)),
                 None,
                 2,
             );
             self.spark_value_label_ids.push(val_label_id);
 
-            // Sparkline below
+            // Row 2: horizontal bar
+            let lg = LinearGauge::new(LinearGaugeConfig {
+                min: 0.0,
+                max: 100.0,
+                orientation: LinearGaugeOrientation::Horizontal,
+                fill_color: Some(*color),
+                bar_height: 6.0,
+                corner_radius: 3.0,
+                live: true,
+                ..Default::default()
+            })
+            .with_value(metric.value);
+            let lg_id = cx.tree.add_child(card, Box::new(lg), None, 1);
+            self.core_ids.push(lg_id);
+
+            // Row 3: sparkline
             let data: Vec<f64> = metric
                 .history
                 .as_ref()
@@ -849,14 +719,14 @@ impl ShowcaseScreen {
                 .unwrap_or_default();
             let spark = Sparkline::new()
                 .with_config(SparklineConfig {
-                    width: 80.0,
-                    height: 16.0,
+                    width: 160.0,
+                    height: 20.0,
                     color: Some(*color),
                     fill: true,
                     live: true,
                 })
                 .with_data(data);
-            let spark_id = cx.tree.add_child(item_col, Box::new(spark), None, 1);
+            let spark_id = cx.tree.add_child(card, Box::new(spark), None, 2);
             self.sparkline_ids.push(spark_id);
         }
 
@@ -925,26 +795,16 @@ impl ShowcaseScreen {
         }
 
         // Update core gauges
-        for (i, &node_id) in self.core_ids.iter().enumerate() {
-            if i < self.engine.cores.len() {
-                if let Some(node) = tree.node_mut(node_id) {
-                    if let Some(lg) = node.widget.as_any_mut().downcast_mut::<LinearGauge>() {
-                        lg.set_value(self.engine.cores[i].value);
-                    }
-                    node.dirty_flags = WidgetDirty::PaintOnly;
-                }
-            }
-        }
-
-        // Update horizontal linear gauges
-        let linear_metrics: Vec<&Metric> = vec![
+        let core_bar_metrics = [
             &self.engine.alpha,
             &self.engine.beta,
             &self.engine.gamma,
             &self.engine.delta,
             &self.engine.omega,
+            &self.engine.spark_a,
+            &self.engine.spark_b,
         ];
-        for (&node_id, metric) in self.linear_gauge_ids.iter().zip(linear_metrics.iter()) {
+        for (&node_id, metric) in self.core_ids.iter().zip(core_bar_metrics.iter()) {
             if let Some(node) = tree.node_mut(node_id) {
                 if let Some(lg) = node.widget.as_any_mut().downcast_mut::<LinearGauge>() {
                     lg.set_value(metric.value);
@@ -959,6 +819,7 @@ impl ShowcaseScreen {
             &self.engine.beta,
             &self.engine.gamma,
             &self.engine.delta,
+            &self.engine.omega,
             &self.engine.spark_a,
             &self.engine.spark_b,
         ];
@@ -979,6 +840,7 @@ impl ShowcaseScreen {
             &self.engine.beta,
             &self.engine.gamma,
             &self.engine.delta,
+            &self.engine.omega,
             &self.engine.spark_a,
             &self.engine.spark_b,
         ];
@@ -1046,7 +908,6 @@ impl Screen for ShowcaseScreen {
         // Clear retained IDs — tree is being rebuilt
         self.gauge_ids.clear();
         self.core_ids.clear();
-        self.linear_gauge_ids.clear();
         self.sparkline_ids.clear();
         self.spark_value_label_ids.clear();
         self.progress_ids.clear();
