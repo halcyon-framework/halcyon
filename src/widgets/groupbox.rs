@@ -1,4 +1,4 @@
-// Legend Widget - Fieldset-style group box with inline caption
+// GroupBox Widget - Fieldset-style group box with inline caption
 
 use crate::core::layout::{Constraints, LayoutResult, Padding};
 use crate::core::math::{RectF, Size};
@@ -7,11 +7,11 @@ use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 
-/// Legend widget - fieldset-style container with inline caption
+/// GroupBox widget - fieldset-style container with inline caption
 ///
-/// Legend wraps a single content child and displays a caption text
-/// inline with the top border (like HTML fieldset/legend).
-pub struct Legend {
+/// GroupBox wraps a single content child and displays a caption text
+/// inline with the top border (like HTML fieldset/groupbox).
+pub struct GroupBox {
     id: WidgetInternalId,
     pub content: NodeId,
     pub label: String,
@@ -27,7 +27,7 @@ pub struct Legend {
     pub label_color: Option<Color>,
 }
 
-impl Legend {
+impl GroupBox {
     pub fn new(content: NodeId, label: impl Into<String>) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -82,7 +82,7 @@ impl Legend {
     }
 }
 
-impl WidgetDowncast for Legend {
+impl WidgetDowncast for GroupBox {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -91,7 +91,7 @@ impl WidgetDowncast for Legend {
     }
 }
 
-impl Widget for Legend {
+impl Widget for GroupBox {
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
@@ -121,7 +121,7 @@ impl Widget for Legend {
 
         // 4. Derive inner constraints for content
         // CRITICAL: Always give child INFINITY height so it reports true intrinsic size.
-        // Legend wraps to content - it should never constrain child height.
+        // GroupBox wraps to content - it should never constrain child height.
         // This fixes width-dependent height changes (FlowGrid rewrap during resize).
         let inner_constraints = Constraints::new(
             0.0,
@@ -130,7 +130,7 @@ impl Widget for Legend {
             f32::INFINITY,
         );
 
-        // FIX #4: Legend MUST NOT shrink content width
+        // FIX #4: GroupBox MUST NOT shrink content width
         // Content width = inner_constraints.max_width (full available)
         // Self width = constraints.max_width (parent-assigned)
         let content_max_width = inner_constraints.max_width;
@@ -151,7 +151,7 @@ impl Widget for Legend {
                 cx.tree
                     .restore_widget(self.content, content_widget, content_rect);
 
-                // DEBUG: Stamp layout epoch (Legend bypasses layout_child, must stamp manually)
+                // DEBUG: Stamp layout epoch (GroupBox bypasses layout_child, must stamp manually)
                 #[cfg(debug_assertions)]
                 if let Some(node) = cx.tree.node_mut(self.content) {
                     node.layout_epoch = crate::core::app::current_layout_epoch();
@@ -287,6 +287,6 @@ impl Widget for Legend {
     }
 
     fn debug_type_name(&self) -> &'static str {
-        "Legend"
+        "GroupBox"
     }
 }

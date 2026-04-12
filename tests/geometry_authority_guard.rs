@@ -12,7 +12,7 @@ use std::path::Path;
 const WIDGET_FILES: &[&str] = &[
     "src/widgets/button.rs",
     "src/widgets/panel.rs",
-    "src/widgets/legend.rs",
+    "src/widgets/groupbox.rs",
     "src/widgets/scroll_area.rs",
     "src/widgets/scrollbar.rs",
     "src/widgets/text_area.rs",

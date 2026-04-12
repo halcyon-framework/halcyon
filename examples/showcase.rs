@@ -484,11 +484,11 @@ impl ShowcaseScreen {
         // ScrollArea wrapping all dashboard content
         let dashboard_col =
             cx.tree
-                .add_child(parent, Box::new(Flex::column().with_spacing(16.0)), None, 0);
+                .add_child(parent, Box::new(Flex::column().with_spacing(8.0)), None, 0);
         // Container with 16px padding for horizontal inset
         let padded = cx.tree.add_child(
             parent,
-            Box::new(Container::new(dashboard_col, 16.0)),
+            Box::new(Container::new(dashboard_col, 6.0)),
             None,
             0,
         );
@@ -505,7 +505,7 @@ impl ShowcaseScreen {
             0,
         );
 
-        let gauge_grid = FlowGrid::new(350.0).with_spacing(16.0);
+        let gauge_grid = FlowGrid::new(130.0).with_spacing(8.0);
         let gauge_flex = gauge_grid.item_flex_params();
         let gauge_grid_id = cx
             .tree
@@ -660,22 +660,11 @@ impl ShowcaseScreen {
             2,
         );
 
-        let cores_bg = cx
+        let cores_grid = FlowGrid::new(250.0).with_spacing(8.0);
+        let cores_flex = cores_grid.item_flex_params();
+        let cores_grid_id = cx
             .tree
-            .add_child(dashboard_col, Box::new(Label::new("")), None, 3);
-        let cores_col = cx.tree.add_child(
-            cores_bg,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            cores_bg,
-            Container::new(cores_col, 8.0)
-                .with_background(cx.app.theme.colors.surfaces.base0)
-                .with_radius(4.0)
-        );
+            .add_child(dashboard_col, Box::new(cores_grid), None, 3);
 
         let core_labels = ["Core 0", "Core 1", "Core 2", "Core 3"];
         for (i, &label) in core_labels.iter().enumerate() {
@@ -703,7 +692,7 @@ impl ShowcaseScreen {
                 show_value: true,
                 label: Some(label.to_string()),
                 formatter: Some(self.fmt_pct1.clone()),
-                track_color: Some(Color::from_srgb(0.25, 0.25, 0.28, 1.0)),
+                track_color: Some(Color::from_srgb(0.30, 0.30, 0.33, 1.0)),
                 tick_marks: GaugeTickMarks {
                     major_divisions: 5,
                     minor_per_major: 0,
@@ -713,7 +702,10 @@ impl ShowcaseScreen {
                 ..Default::default()
             })
             .with_value(self.engine.cpu_cores[i].value);
-            cx.tree.add_child(cores_col, Box::new(lg), None, i as i16);
+            let lg_id = cx
+                .tree
+                .add_child(cores_grid_id, Box::new(lg), None, i as i16);
+            cx.tree.set_flex(lg_id, cores_flex);
         }
 
         // ─── Section: Metrics History ────────────────────
@@ -724,7 +716,7 @@ impl ShowcaseScreen {
             4,
         );
 
-        let spark_grid = FlowGrid::new(140.0).with_spacing(12.0);
+        let spark_grid = FlowGrid::new(120.0).with_spacing(6.0);
         let spark_flex = spark_grid.item_flex_params();
         let spark_grid_id = cx
             .tree
@@ -769,8 +761,8 @@ impl ShowcaseScreen {
                 .unwrap_or_default();
             let spark = Sparkline::new()
                 .with_config(SparklineConfig {
-                    width: 120.0,
-                    height: 24.0,
+                    width: 100.0,
+                    height: 18.0,
                     color: Some(*color),
                     fill: true,
                 })
@@ -810,12 +802,8 @@ impl ShowcaseScreen {
         cx.tree.set_flex(pb2_id, FlexParams::flexible(1.0));
 
         // Bottom padding
-        cx.tree.add_child(
-            dashboard_col,
-            Box::new(FixedSpacer::vertical(16.0)),
-            None,
-            8,
-        );
+        cx.tree
+            .add_child(dashboard_col, Box::new(FixedSpacer::vertical(4.0)), None, 8);
     }
 }
 
@@ -832,7 +820,7 @@ impl Screen for ShowcaseScreen {
 
         // slot 0: top padding
         cx.tree
-            .add_child(outer, Box::new(FixedSpacer::vertical(8.0)), None, 0);
+            .add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 0);
 
         // slot 1: breadcrumbs
         let mut breadcrumbs = Breadcrumbs::new(self.breadcrumb_sink.clone());
@@ -849,7 +837,7 @@ impl Screen for ShowcaseScreen {
 
         // slot 2: spacer
         cx.tree
-            .add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 2);
+            .add_child(outer, Box::new(FixedSpacer::vertical(2.0)), None, 2);
 
         // slot 3: tab bar
         let mut tab_bar = TabBar::new(self.tab_sink.clone());
@@ -867,7 +855,7 @@ impl Screen for ShowcaseScreen {
 
         // slot 5: spacer
         cx.tree
-            .add_child(outer, Box::new(FixedSpacer::vertical(8.0)), None, 5);
+            .add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 5);
 
         // slot 6: content area — always fills available space
         let content_node = cx.tree.add_child(outer, Box::new(Flex::column()), None, 6);

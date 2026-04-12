@@ -134,7 +134,7 @@ impl Widget for FlowGrid {
         }
 
         // FlowGrid reports actual content height for both size and content_size.
-        // Parent containers (Legend, Flex) need the true height to position siblings correctly.
+        // Parent containers (GroupBox, Flex) need the true height to position siblings correctly.
         // ScrollArea will clip and scroll if content exceeds viewport.
         LayoutResult::new(
             crate::core::math::Size::new(result.size.width, max_child_bottom),

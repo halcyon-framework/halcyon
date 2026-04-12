@@ -201,7 +201,7 @@ impl Widget for SurfaceOrderDemoWidget {
             cx.scene_key,
         );
 
-        // Legend
+        // GroupBox
         cx.scene.push_text_probe(
             (550.0, 100.0),
             "Z-Order:",

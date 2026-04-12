@@ -162,7 +162,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if ((params.mode & 1u) == 1u) {
         // Needle mode: zones ALWAYS visible (they are the scale).
         // Needle is a thin wedge overlaid on zones.
-        let needle_half = 0.008;
+        let needle_half = 0.002;
         let needle_dist = abs(arc_pos - params.fill);
         let needle_aa = 1.0 - smoothstep(needle_half - 0.002, needle_half, needle_dist);
         color = mix(base_color, params.fill_color, needle_aa);

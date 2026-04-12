@@ -1,5 +1,5 @@
-// FlowGrid Legends - Demonstrates fieldset-style Legend widget
-// Tests Legend widgets containing FlowGrids and nested Legends
+// FlowGrid GroupBoxes - Demonstrates fieldset-style GroupBox widget
+// Tests GroupBox widgets containing FlowGrids and nested GroupBoxes
 // RFC-HAL-018: Migrated to App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
@@ -17,26 +17,26 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== FlowGrid Legends ===");
-    println!("Demonstrates fieldset-style Legend widget:");
-    println!("1. Simple Legend with FlowGrid");
-    println!("2. Two Legends side-by-side");
-    println!("3. Nested Legends");
+    println!("=== FlowGrid GroupBoxes ===");
+    println!("Demonstrates fieldset-style GroupBox widget:");
+    println!("1. Simple GroupBox with FlowGrid");
+    println!("2. Two GroupBoxes side-by-side");
+    println!("3. Nested GroupBoxes");
     println!("Resize window to see responsive behavior");
     println!("=========================");
 
     let app = App::new(
-        AppConfig::new("FlowGrid Legends - Fieldset Composability").with_size(1000.0, 800.0),
+        AppConfig::new("FlowGrid GroupBoxes - Fieldset Composability").with_size(1000.0, 800.0),
     );
-    app.run(FlowGridLegendsScreen::new());
+    app.run(FlowGridGroupBoxesScreen::new());
 }
 
-struct FlowGridLegendsScreen {
+struct FlowGridGroupBoxesScreen {
     needs_rebuild: bool,
     placeholder: Label,
 }
 
-impl FlowGridLegendsScreen {
+impl FlowGridGroupBoxesScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
@@ -45,7 +45,7 @@ impl FlowGridLegendsScreen {
     }
 }
 
-impl Screen for FlowGridLegendsScreen {
+impl Screen for FlowGridGroupBoxesScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         // ScrollArea is the root widget (scrollbar at window edge)
         let scroll_area = cx.mount_child(Box::new(ScrollArea::new(NodeId(0))));
@@ -68,17 +68,17 @@ impl Screen for FlowGridLegendsScreen {
         );
 
         // ========================================================================
-        // SECTION 1: Simple Legend with FlowGrid
+        // SECTION 1: Simple GroupBox with FlowGrid
         // ========================================================================
         build_section1(tree, main_column);
 
         // ========================================================================
-        // SECTION 2: Two Legends side-by-side
+        // SECTION 2: Two GroupBoxes side-by-side
         // ========================================================================
         build_section2(tree, main_column);
 
         // ========================================================================
-        // SECTION 3: Nested Legends
+        // SECTION 3: Nested GroupBoxes
         // ========================================================================
         build_section3(tree, main_column);
 
@@ -142,17 +142,17 @@ impl Screen for FlowGridLegendsScreen {
 }
 
 fn build_section1(tree: &mut WidgetTree, parent: NodeId) {
-    // Create Legend placeholder
-    let legend = tree.add_child(
+    // Create GroupBox placeholder
+    let groupbox = tree.add_child(
         parent,
-        Box::new(Legend::new(NodeId(0), "Section 1 - Simple Grid")),
+        Box::new(GroupBox::new(NodeId(0), "Section 1 - Simple Grid")),
         None,
         0,
     );
 
     // Create FlowGrid content
     let flow_grid = tree.add_child(
-        legend,
+        groupbox,
         Box::new(FlowGrid::new(120.0).with_spacing(8.0)),
         None,
         0,
@@ -162,16 +162,16 @@ fn build_section1(tree: &mut WidgetTree, parent: NodeId) {
         add_grid_item(tree, flow_grid, &format!("Item {}", i), i);
     }
 
-    // Update Legend with correct content
+    // Update GroupBox with correct content
     replace_widget!(
         tree,
-        legend,
-        Legend::new(flow_grid, "Section 1 - Simple Grid")
+        groupbox,
+        GroupBox::new(flow_grid, "Section 1 - Simple Grid")
     );
 }
 
 fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
-    // Horizontal row for two legends side by side
+    // Horizontal row for two groupboxes side by side
     let h_row = tree.add_child(
         parent,
         Box::new(
@@ -184,8 +184,8 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
         0,
     );
 
-    // Legend A
-    let legend_a = tree.add_child(h_row, Box::new(Legend::new(NodeId(0), "Grid A")), None, 0);
+    // GroupBox A
+    let legend_a = tree.add_child(h_row, Box::new(GroupBox::new(NodeId(0), "Grid A")), None, 0);
 
     let grid_a = tree.add_child(
         legend_a,
@@ -198,8 +198,8 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
         add_grid_item(tree, grid_a, &format!("A{}", i), 100 + i);
     }
 
-    // Update Legend A
-    replace_widget!(tree, legend_a, Legend::new(grid_a, "Grid A"));
+    // Update GroupBox A
+    replace_widget!(tree, legend_a, GroupBox::new(grid_a, "Grid A"));
 
     tree.set_flex(
         legend_a,
@@ -219,8 +219,8 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
         }
     }
 
-    // Legend B
-    let legend_b = tree.add_child(h_row, Box::new(Legend::new(NodeId(0), "Grid B")), None, 0);
+    // GroupBox B
+    let legend_b = tree.add_child(h_row, Box::new(GroupBox::new(NodeId(0), "Grid B")), None, 0);
 
     let grid_b = tree.add_child(
         legend_b,
@@ -233,8 +233,8 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
         add_grid_item(tree, grid_b, &format!("B{}", i), 100 + i);
     }
 
-    // Update Legend B
-    replace_widget!(tree, legend_b, Legend::new(grid_b, "Grid B"));
+    // Update GroupBox B
+    replace_widget!(tree, legend_b, GroupBox::new(grid_b, "Grid B"));
 
     tree.set_flex(
         legend_b,
@@ -255,15 +255,15 @@ fn build_section2(tree: &mut WidgetTree, parent: NodeId) {
 }
 
 fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
-    // Outer Legend placeholder
+    // Outer GroupBox placeholder
     let outer_legend = tree.add_child(
         parent,
-        Box::new(Legend::new(NodeId(0), "Section 3 - Nested")),
+        Box::new(GroupBox::new(NodeId(0), "Section 3 - Nested")),
         None,
         0,
     );
 
-    // Vertical stack for nested legends
+    // Vertical stack for nested groupboxes
     let v_stack = tree.add_child(
         outer_legend,
         Box::new(Flex::column().with_spacing(16.0)),
@@ -271,10 +271,10 @@ fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
         0,
     );
 
-    // Inner Legend A
+    // Inner GroupBox A
     let inner_legend_a = tree.add_child(
         v_stack,
-        Box::new(Legend::new(NodeId(0), "Inner Legend A")),
+        Box::new(GroupBox::new(NodeId(0), "Inner GroupBox A")),
         None,
         0,
     );
@@ -290,17 +290,17 @@ fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
         add_grid_item(tree, inner_grid_a, &format!("{}", i), 200 + i);
     }
 
-    // Update Inner Legend A
+    // Update Inner GroupBox A
     replace_widget!(
         tree,
         inner_legend_a,
-        Legend::new(inner_grid_a, "Inner Legend A")
+        GroupBox::new(inner_grid_a, "Inner GroupBox A")
     );
 
-    // Inner Legend B
+    // Inner GroupBox B
     let inner_legend_b = tree.add_child(
         v_stack,
-        Box::new(Legend::new(NodeId(0), "Inner Legend B")),
+        Box::new(GroupBox::new(NodeId(0), "Inner GroupBox B")),
         None,
         0,
     );
@@ -316,18 +316,18 @@ fn build_section3(tree: &mut WidgetTree, parent: NodeId) {
         add_grid_item(tree, inner_grid_b, &format!("{}", i), 200 + i);
     }
 
-    // Update Inner Legend B
+    // Update Inner GroupBox B
     replace_widget!(
         tree,
         inner_legend_b,
-        Legend::new(inner_grid_b, "Inner Legend B")
+        GroupBox::new(inner_grid_b, "Inner GroupBox B")
     );
 
-    // Update outer Legend
+    // Update outer GroupBox
     replace_widget!(
         tree,
         outer_legend,
-        Legend::new(v_stack, "Section 3 - Nested")
+        GroupBox::new(v_stack, "Section 3 - Nested")
     );
 
     // HAL_DEBUG_LEGEND_PROBE: Track Section 3's outer_legend for overlap analysis
