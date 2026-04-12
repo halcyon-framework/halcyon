@@ -195,7 +195,7 @@ impl LinearGauge {
             let nx = bar_rect.x + normalized * bar_rect.width;
             let nc = cfg.fill_color.unwrap_or(cx.theme.colors.gauge.needle);
             cx.scene.push_rect(
-                RectF::new(nx - 1.0, bar_rect.y, 2.0, bar_rect.height),
+                RectF::new(nx - 0.5, bar_rect.y, 1.0, bar_rect.height),
                 nc,
                 LAYER_CONTENT + 3,
                 None,
@@ -421,7 +421,7 @@ impl LinearGauge {
             let ny = bar_rect.y + bar_rect.height - normalized * bar_rect.height;
             let nc = cfg.fill_color.unwrap_or(cx.theme.colors.gauge.needle);
             cx.scene.push_rect(
-                RectF::new(bar_rect.x, ny - 1.0, bar_w, 2.0),
+                RectF::new(bar_rect.x, ny - 0.5, bar_w, 1.0),
                 nc,
                 LAYER_CONTENT + 3,
                 None,
