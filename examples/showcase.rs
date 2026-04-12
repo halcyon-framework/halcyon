@@ -313,8 +313,8 @@ struct DataEngine {
     disk_latency: Metric,
     health_score: Metric,
 
-    // Dashboard gauges — per-core CPU
-    cpu_cores: [Metric; 4],
+    // Dashboard gauges — per-core CPU (one per logical CPU)
+    cpu_cores: Vec<Metric>,
 
     // Extra sparkline-only metrics
     packets_per_sec: Metric,
@@ -334,7 +334,11 @@ struct DataEngine {
 
     // Uptime tracking
     start_time: Instant,
-    last_tick: Instant,
+
+    // Timing
+    last_frame: Instant,
+    last_data_tick: Instant,
+    data_interval: Duration,
 }
 
 impl DataEngine {
@@ -347,12 +351,23 @@ impl DataEngine {
             network_io: Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
             disk_latency: Metric::new(15.0, 0.0, 100.0, 0xBAAD_F00D, 80, true),
             health_score: Metric::new(75.0, 0.0, 100.0, 0xFACE_CAFE, 120, false),
-            cpu_cores: [
-                Metric::new(40.0, 0.0, 100.0, 0xA001_0001, 45, false),
-                Metric::new(55.0, 0.0, 100.0, 0xA001_0002, 52, false),
-                Metric::new(30.0, 0.0, 100.0, 0xA001_0003, 38, false),
-                Metric::new(70.0, 0.0, 100.0, 0xA001_0004, 67, false),
-            ],
+            cpu_cores: {
+                let mut sys_init = System::new();
+                sys_init.refresh_cpu_usage();
+                let n = sys_init.cpus().len().max(1);
+                (0..n)
+                    .map(|i| {
+                        Metric::new(
+                            30.0,
+                            0.0,
+                            100.0,
+                            0xA001_0000 + i as u64,
+                            45 + (i as u64 % 30),
+                            false,
+                        )
+                    })
+                    .collect()
+            },
             packets_per_sec: Metric::new(500.0, 0.0, 1000.0, 0xB001_0001, 33, true),
             disk_iops: Metric::new(200.0, 0.0, 500.0, 0xB001_0002, 55, true),
             logs: VecDeque::with_capacity(500),
@@ -364,43 +379,49 @@ impl DataEngine {
             alert_interval: Duration::from_secs(3),
             last_alert: now,
             start_time: now,
-            last_tick: now,
+            last_frame: now,
+            last_data_tick: now - Duration::from_secs(2), // trigger immediate first update
+            data_interval: Duration::from_millis(100),
         }
     }
 
     fn tick(&mut self) {
         let now = Instant::now();
-        let dt = now.duration_since(self.last_tick).as_secs_f64().min(0.1);
-        self.last_tick = now;
 
-        // Real CPU/memory via sysinfo
-        self.sys.refresh_cpu_usage();
-        self.sys.refresh_memory();
+        // Sysinfo refresh at 1Hz (needs ~1s between CPU reads for accuracy)
+        if now.duration_since(self.last_data_tick) >= self.data_interval {
+            self.last_data_tick = now;
 
-        let cpus = self.sys.cpus();
-        if !cpus.is_empty() {
-            let cpu_total: f64 =
-                cpus.iter().map(|c| c.cpu_usage() as f64).sum::<f64>() / cpus.len() as f64;
-            self.cpu.push(cpu_total);
-            for (i, cpu) in cpus.iter().enumerate().take(4) {
-                self.cpu_cores[i].push(cpu.cpu_usage() as f64);
+            self.sys.refresh_cpu_usage();
+            self.sys.refresh_memory();
+
+            let cpus = self.sys.cpus();
+            if !cpus.is_empty() {
+                let cpu_total: f64 =
+                    cpus.iter().map(|c| c.cpu_usage() as f64).sum::<f64>() / cpus.len() as f64;
+                self.cpu.push(cpu_total);
+                for (i, cpu) in cpus.iter().enumerate().take(self.cpu_cores.len()) {
+                    self.cpu_cores[i].push(cpu.cpu_usage() as f64);
+                }
+            }
+
+            let total_mem = self.sys.total_memory();
+            if total_mem > 0 {
+                let mem_pct = (self.sys.used_memory() as f64 / total_mem as f64) * 100.0;
+                self.memory.push(mem_pct);
             }
         }
 
-        let total_mem = self.sys.total_memory();
-        if total_mem > 0 {
-            let mem_pct = (self.sys.used_memory() as f64 / total_mem as f64) * 100.0;
-            self.memory.push(mem_pct);
-        }
-
-        // Fake data for metrics without simple sysinfo equivalents
+        // Fake metrics tick every frame with frame-rate dt
+        let dt = now.duration_since(self.last_frame).as_secs_f64().min(0.1);
+        self.last_frame = now;
         self.network_io.tick(dt);
         self.disk_latency.tick(dt);
         self.health_score.tick(dt);
         self.packets_per_sec.tick(dt);
         self.disk_iops.tick(dt);
 
-        // Generate log lines
+        // Generate log lines (on their own timers)
         if now.duration_since(self.last_log) >= self.log_interval {
             self.last_log = now;
             self.log_seed = self
@@ -701,28 +722,32 @@ impl ShowcaseScreen {
             0,
         );
 
-        let cores_grid = FlowGrid::new(80.0).with_spacing(4.0);
+        let cores_grid = FlowGrid::new(100.0).with_spacing(4.0);
         let cores_flex = cores_grid.item_flex_params();
         let cores_grid_id = cx.tree.add_child(cores_col, Box::new(cores_grid), None, 1);
 
-        let core_labels = ["Core 0", "Core 1", "Core 2", "Core 3"];
-        let core_colors = [
+        let core_palette = [
             Color::from_hex(0x2ECC71),
             Color::from_hex(0x3498DB),
             Color::from_hex(0xF39C12),
             Color::from_hex(0xE74C3C),
+            Color::from_hex(0x9B59B6),
+            Color::from_hex(0x1ABC9C),
+            Color::from_hex(0xE67E22),
+            Color::from_hex(0x00BCD4),
         ];
-        for (i, (&label, &color)) in core_labels.iter().zip(core_colors.iter()).enumerate() {
+        for i in 0..self.engine.cpu_cores.len() {
+            let color = core_palette[i % core_palette.len()];
+            let label = format!("C{}", i);
             let g = Gauge::new()
                 .with_config(GaugeConfig {
                     min: 0.0,
                     max: 100.0,
                     fill_color: Some(color),
                     show_value: true,
-                    label: Some(label.to_string()),
+                    label: Some(label),
                     formatter: Some(self.fmt_pct1.clone()),
-                    thickness: 0.22,
-                    tick_marks: GaugeTickMarks::default(),
+                    thickness: 0.20,
                     live: true,
                     ..Default::default()
                 })
@@ -748,7 +773,7 @@ impl ShowcaseScreen {
             0,
         );
 
-        let spark_grid = FlowGrid::new(90.0).with_spacing(4.0);
+        let spark_grid = FlowGrid::new(160.0).with_spacing(4.0);
         let spark_flex = spark_grid.item_flex_params();
         let spark_grid_id = cx
             .tree
