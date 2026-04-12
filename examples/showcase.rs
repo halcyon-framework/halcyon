@@ -17,6 +17,7 @@ use halcyon::widgets::flow_grid::FlowGrid;
 use halcyon::widgets::gauge::{
     Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone,
 };
+use halcyon::widgets::groupbox::GroupBox;
 use halcyon::widgets::panel::Panel;
 use halcyon::widgets::progress_bar::ProgressBar;
 use halcyon::widgets::scroll_area::ScrollArea;
@@ -344,30 +345,32 @@ struct DataEngine {
 impl DataEngine {
     fn new() -> Self {
         let now = Instant::now();
+
+        // Prime sysinfo baseline — needs two reads with a gap for meaningful CPU %
+        let mut sys = System::new_all();
+        sys.refresh_cpu_usage();
+        std::thread::sleep(Duration::from_millis(200));
+        sys.refresh_cpu_usage();
+
         Self {
-            sys: System::new(),
+            sys,
             cpu: Metric::new(45.0, 0.0, 100.0, 0xDEAD_BEEF, 37, true),
             memory: Metric::new(60.0, 0.0, 100.0, 0xCAFE_BABE, 62, true),
             network_io: Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
             disk_latency: Metric::new(15.0, 0.0, 100.0, 0xBAAD_F00D, 80, true),
             health_score: Metric::new(75.0, 0.0, 100.0, 0xFACE_CAFE, 120, false),
-            cpu_cores: {
-                let mut sys_init = System::new();
-                sys_init.refresh_cpu_usage();
-                let n = sys_init.cpus().len().max(1);
-                (0..n)
-                    .map(|i| {
-                        Metric::new(
-                            30.0,
-                            0.0,
-                            100.0,
-                            0xA001_0000 + i as u64,
-                            45 + (i as u64 % 30),
-                            false,
-                        )
-                    })
-                    .collect()
-            },
+            cpu_cores: (0..4)
+                .map(|i| {
+                    Metric::new(
+                        30.0,
+                        0.0,
+                        100.0,
+                        0xA001_0000 + i as u64,
+                        45 + (i as u64 % 30),
+                        false,
+                    )
+                })
+                .collect(),
             packets_per_sec: Metric::new(500.0, 0.0, 1000.0, 0xB001_0001, 33, true),
             disk_iops: Metric::new(200.0, 0.0, 500.0, 0xB001_0002, 55, true),
             logs: VecDeque::with_capacity(500),
@@ -541,18 +544,17 @@ impl ShowcaseScreen {
         halcyon::replace_widget!(cx.tree, scroll, ScrollArea::new(dashboard_col));
 
         // ─── Section: System Gauges ──────────────────────
-        cx.tree.add_child(
-            dashboard_col,
-            Box::new(SectionHeader::new("System Gauges")),
-            None,
-            0,
-        );
-
+        let gauges_box = cx
+            .tree
+            .add_child(dashboard_col, Box::new(Label::new("")), None, 0);
         let gauge_grid = FlowGrid::new(130.0).with_spacing(8.0);
         let gauge_flex = gauge_grid.item_flex_params();
-        let gauge_grid_id = cx
-            .tree
-            .add_child(dashboard_col, Box::new(gauge_grid), None, 1);
+        let gauge_grid_id = cx.tree.add_child(gauges_box, Box::new(gauge_grid), None, 0);
+        halcyon::replace_widget!(
+            cx.tree,
+            gauges_box,
+            GroupBox::new(gauge_grid_id, "System Gauges")
+        );
 
         // 1. CPU (270°, ZoneColored)
         let g1 = Gauge::new()
@@ -701,11 +703,19 @@ impl ShowcaseScreen {
         cx.tree.set_flex(g5_id, gauge_flex);
 
         // ─── Combined row: CPU Cores (left) + Metrics History (right) ───
+        let combined_box = cx
+            .tree
+            .add_child(dashboard_col, Box::new(Label::new("")), None, 1);
         let combined_row = cx.tree.add_child(
-            dashboard_col,
+            combined_box,
             Box::new(Flex::row().with_spacing(16.0)),
             None,
-            2,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            combined_box,
+            GroupBox::new(combined_row, "CPU Cores / Metrics")
         );
 
         // Left: CPU Cores
@@ -715,12 +725,8 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        cx.tree.add_child(
-            cores_col,
-            Box::new(SectionHeader::new("CPU Cores")),
-            None,
-            0,
-        );
+        cx.tree
+            .add_child(cores_col, Box::new(SectionHeader::new("Cores")), None, 0);
 
         let cores_grid = FlowGrid::new(100.0).with_spacing(4.0);
         let cores_flex = cores_grid.item_flex_params();
@@ -833,18 +839,19 @@ impl ShowcaseScreen {
         }
 
         // ─── Section: System Status ──────────────────────
-        cx.tree.add_child(
-            dashboard_col,
-            Box::new(SectionHeader::new("System Status")),
-            None,
-            3,
-        );
-
+        let status_box = cx
+            .tree
+            .add_child(dashboard_col, Box::new(Label::new("")), None, 2);
         let status_row = cx.tree.add_child(
-            dashboard_col,
+            status_box,
             Box::new(Flex::row().with_spacing(16.0)),
             None,
-            4,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            status_box,
+            GroupBox::new(status_row, "System Status")
         );
 
         let pb1 = ProgressBar::new()
@@ -861,7 +868,7 @@ impl ShowcaseScreen {
 
         // Bottom padding
         cx.tree
-            .add_child(dashboard_col, Box::new(FixedSpacer::vertical(4.0)), None, 5);
+            .add_child(dashboard_col, Box::new(FixedSpacer::vertical(4.0)), None, 3);
     }
 }
 
