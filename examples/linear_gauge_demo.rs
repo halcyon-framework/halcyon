@@ -1,11 +1,13 @@
-// Linear Gauge Demo — Five horizontal bar gauges with spring-damped tracking
+// Linear Gauge Demo — Horizontal + Vertical bar gauges with spring-damped tracking
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
+use halcyon::core::layout::FlexParams;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::widgets::linear_gauge::{
     GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone, LinearGauge, LinearGaugeConfig,
+    LinearGaugeOrientation,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -97,14 +99,14 @@ fn main() {
     println!("Display-only — no keybinds");
     println!("=========================\n");
 
-    let app = App::new(AppConfig::new("Linear Gauge Demo").with_size(600.0, 500.0));
+    let app = App::new(AppConfig::new("Linear Gauge Demo").with_size(900.0, 600.0));
     app.run(LinearGaugeScreen::new());
 }
 
 struct LinearGaugeScreen {
     placeholder: Label,
-    generators: [JumpGenerator; 5],
-    springs: [SpringDamper; 5],
+    generators: [JumpGenerator; 9],
+    springs: [SpringDamper; 9],
     last_time: Instant,
 }
 
@@ -113,11 +115,17 @@ impl LinearGaugeScreen {
         Self {
             placeholder: Label::new(""),
             generators: [
+                // 0-4: horizontal gauges
                 JumpGenerator::new(50.0, 0.0, 100.0, 0xDEAD_BEEF, 800),
                 JumpGenerator::new(50.0, 0.0, 100.0, 0xCAFE_BABE, 1200),
                 JumpGenerator::new(0.0, -50.0, 50.0, 0x1337_C0DE, 600),
                 JumpGenerator::new(50.0, 0.0, 100.0, 0xBAAD_F00D, 1000),
                 JumpGenerator::new(50.0, 0.0, 100.0, 0xFACE_CAFE, 900),
+                // 5-8: vertical gauges
+                JumpGenerator::new(60.0, 0.0, 100.0, 0xA0A0_B0B0, 700),
+                JumpGenerator::new(40.0, 0.0, 100.0, 0xC0C0_D0D0, 950),
+                JumpGenerator::new(0.0, -50.0, 50.0, 0xE0E0_F0F0, 550),
+                JumpGenerator::new(70.0, 0.0, 100.0, 0x1010_2020, 850),
             ],
             springs: [
                 SpringDamper::new(50.0),
@@ -125,6 +133,10 @@ impl LinearGaugeScreen {
                 SpringDamper::new(0.0),
                 SpringDamper::new(50.0),
                 SpringDamper::new(50.0),
+                SpringDamper::new(60.0),
+                SpringDamper::new(40.0),
+                SpringDamper::new(0.0),
+                SpringDamper::new(70.0),
             ],
             last_time: Instant::now(),
         }
@@ -137,33 +149,35 @@ impl Screen for LinearGaugeScreen {
         let dt = now.duration_since(self.last_time).as_secs_f64().min(0.1);
         self.last_time = now;
 
-        for i in 0..5 {
+        for i in 0..9 {
             if let Some(new_val) = self.generators[i].poll() {
                 self.springs[i].set_target(new_val);
             }
         }
 
-        let v1 = self.springs[0].step(dt);
-        let v2 = self.springs[1].step(dt);
-        let v3 = self.springs[2].step(dt);
-        let v4 = self.springs[3].step(dt);
-        let v5 = self.springs[4].step(dt);
+        let vals: Vec<f64> = (0..9).map(|i| self.springs[i].step(dt)).collect();
 
-        // BG prepass: Container with zero-radius background
+        // Root: row with horizontal (left, flex=1) + vertical (right)
         let bg_node = cx.mount_child(Box::new(Label::new("")));
-        let col_id = cx.tree.add_child(
+        let root_row =
+            cx.tree
+                .add_child(bg_node, Box::new(Flex::row().with_spacing(16.0)), None, 0);
+        halcyon::replace_widget!(
+            cx.tree,
             bg_node,
+            Container::new(root_row, 16.0).with_background(cx.app.theme.colors.surfaces.base0)
+        );
+
+        let theme = &cx.app.theme;
+
+        // ─── Left: horizontal gauges in a column ─────────
+        let col_id = cx.tree.add_child(
+            root_row,
             Box::new(Flex::column().with_spacing(24.0)),
             None,
             0,
         );
-        halcyon::replace_widget!(
-            cx.tree,
-            bg_node,
-            Container::new(col_id, 16.0).with_background(cx.app.theme.colors.surfaces.base0)
-        );
-
-        let theme = &cx.app.theme;
+        cx.tree.set_flex(col_id, FlexParams::flexible(1.0));
 
         // 1. Simple — Solid fill, tick marks + pointer
         let g1 = LinearGauge::new(LinearGaugeConfig {
@@ -184,7 +198,7 @@ impl Screen for LinearGaugeScreen {
             corner_radius: 0.0,
             ..Default::default()
         })
-        .with_value(v1);
+        .with_value(vals[0]);
         cx.tree.add_child(col_id, Box::new(g1), None, 0);
 
         // 2. Zones — ZoneColored
@@ -223,8 +237,8 @@ impl Screen for LinearGaugeScreen {
             corner_radius: 0.0,
             ..Default::default()
         })
-        .with_value(v2);
-        cx.tree.add_child(col_id, Box::new(g2), None, 0);
+        .with_value(vals[1]);
+        cx.tree.add_child(col_id, Box::new(g2), None, 1);
 
         // 3. Bidirectional — origin=0, range -50..50
         let g3 = LinearGauge::new(LinearGaugeConfig {
@@ -246,8 +260,8 @@ impl Screen for LinearGaugeScreen {
             corner_radius: 0.0,
             ..Default::default()
         })
-        .with_value(v3);
-        cx.tree.add_child(col_id, Box::new(g3), None, 0);
+        .with_value(vals[2]);
+        cx.tree.add_child(col_id, Box::new(g3), None, 2);
 
         // 4. Needle — thin marker
         let g4 = LinearGauge::new(LinearGaugeConfig {
@@ -268,10 +282,10 @@ impl Screen for LinearGaugeScreen {
             corner_radius: 0.0,
             ..Default::default()
         })
-        .with_value(v4);
-        cx.tree.add_child(col_id, Box::new(g4), None, 0);
+        .with_value(vals[3]);
+        cx.tree.add_child(col_id, Box::new(g4), None, 3);
 
-        // 5. Labeled — show_value + label
+        // 5. Progress — compact
         let g5 = LinearGauge::new(LinearGaugeConfig {
             min: 0.0,
             max: 100.0,
@@ -283,8 +297,100 @@ impl Screen for LinearGaugeScreen {
             formatter: Some(Arc::new(|v: f64| format!("{:.0}%", v))),
             ..Default::default()
         })
-        .with_value(v5);
-        cx.tree.add_child(col_id, Box::new(g5), None, 0);
+        .with_value(vals[4]);
+        cx.tree.add_child(col_id, Box::new(g5), None, 4);
+
+        // ─── Right: vertical gauges in a row ─────────────
+        let vert_row =
+            cx.tree
+                .add_child(root_row, Box::new(Flex::row().with_spacing(8.0)), None, 1);
+
+        // V1. Simple vertical — solid fill + ticks
+        let vg1 = LinearGauge::new(LinearGaugeConfig {
+            min: 0.0,
+            max: 100.0,
+            orientation: LinearGaugeOrientation::Vertical,
+            show_value: false,
+            live: true,
+            tick_marks: GaugeTickMarks {
+                major_divisions: 5,
+                minor_per_major: 1,
+                show_labels: true,
+                major_length: 0.4,
+                minor_length: 0.2,
+            },
+            corner_radius: 0.0,
+            ..Default::default()
+        })
+        .with_value(vals[5]);
+        cx.tree.add_child(vert_row, Box::new(vg1), None, 0);
+
+        // V2. Zone-colored vertical
+        let vg2 = LinearGauge::new(LinearGaugeConfig {
+            min: 0.0,
+            max: 100.0,
+            orientation: LinearGaugeOrientation::Vertical,
+            fill_style: GaugeFillStyle::ZoneColored,
+            zones: vec![
+                GaugeZone {
+                    start: 0.0,
+                    end: 60.0,
+                    color: theme.colors.semantic.success,
+                },
+                GaugeZone {
+                    start: 60.0,
+                    end: 80.0,
+                    color: theme.colors.semantic.warning,
+                },
+                GaugeZone {
+                    start: 80.0,
+                    end: 100.0,
+                    color: theme.colors.semantic.error,
+                },
+            ],
+            show_value: false,
+            live: true,
+            corner_radius: 0.0,
+            ..Default::default()
+        })
+        .with_value(vals[6]);
+        cx.tree.add_child(vert_row, Box::new(vg2), None, 1);
+
+        // V3. Bidirectional vertical
+        let vg3 = LinearGauge::new(LinearGaugeConfig {
+            min: -50.0,
+            max: 50.0,
+            origin: 0.0,
+            orientation: LinearGaugeOrientation::Vertical,
+            show_value: false,
+            live: true,
+            show_pointer: true,
+            corner_radius: 0.0,
+            ..Default::default()
+        })
+        .with_value(vals[7]);
+        cx.tree.add_child(vert_row, Box::new(vg3), None, 2);
+
+        // V4. Needle vertical
+        let vg4 = LinearGauge::new(LinearGaugeConfig {
+            min: 0.0,
+            max: 100.0,
+            orientation: LinearGaugeOrientation::Vertical,
+            mode: GaugeMode::Needle,
+            show_value: false,
+            live: true,
+            tick_marks: GaugeTickMarks {
+                major_divisions: 5,
+                minor_per_major: 0,
+                show_labels: true,
+                major_length: 0.4,
+                minor_length: 0.2,
+            },
+            corner_radius: 0.0,
+            ..Default::default()
+        })
+        .with_value(vals[8]);
+        cx.tree.add_child(vert_row, Box::new(vg4), None, 3);
 
         &mut self.placeholder
     }
