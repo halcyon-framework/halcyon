@@ -255,7 +255,7 @@ impl Widget for Gauge {
         cx.scene.push_rect(
             rect,
             cx.theme.colors.surfaces.level1,
-            LAYER_CONTENT - 1,
+            LAYER_CONTENT,
             None,
         );
 
@@ -281,7 +281,7 @@ impl Widget for Gauge {
             cfg.tick_marks.major_length,
             cfg.tick_marks.minor_length,
             tick_color,
-            LAYER_CONTENT,
+            LAYER_CONTENT + 1,
             None,
         );
 

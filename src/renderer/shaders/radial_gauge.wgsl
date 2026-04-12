@@ -66,10 +66,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let dist = length(centered);
 
     // Ring mask
-    let outer = 0.92;
+    let outer = 1.0;
     let inner = outer - params.thickness * 2.0;
-    // Constant 2px AA band in UV space, independent of angle
-    let aa = 4.0 / max(params.rect_size.x, params.rect_size.y);
+    let aa = fwidth(dist) * 0.7;
     let ring_aa = smoothstep(inner - aa, inner + aa, dist)
                 * (1.0 - smoothstep(outer - aa, outer + aa, dist));
 
@@ -89,9 +88,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (delta < 0.0) { delta += 1.0; }
     let arc_pos = delta / params.sweep_angle;
 
-    // Clamped fwidth: use GPU's natural derivative (which correctly renders
-    // fills, ticks, pointers) but cap the maximum to prevent ghost artifacts
-    // at the arc wrap boundary where fwidth() explodes.
+    // Clamped fwidth: prevents ghost artifacts at arc wrap boundary
+    // where fwidth() explodes due to delta discontinuity.
     let safe_fwidth = clamp(fwidth(arc_pos), 0.0005, 0.015);
 
     // Outside arc → transparent (with AA at arc boundaries)
@@ -117,31 +115,25 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         base_color = params.zone3_color;
     }
 
-    // Always compute fill position (used by ticks too)
-    let fill_min = min(params.origin_fill, params.fill);
-    let fill_max = max(params.origin_fill, params.fill);
-    let fill_aa = safe_fwidth * 1.5;
-    let is_filled = smoothstep(fill_min - fill_aa, fill_min + fill_aa, arc_pos)
-                  * (1.0 - smoothstep(fill_max - fill_aa, fill_max + fill_aa, arc_pos));
-
-    // Sharpen to ~2px transition instead of wide gradient
-    let is_filled_sharp = smoothstep(0.3, 0.7, is_filled);
-
     // Fill logic
     var color = base_color;
     if ((params.mode & 1u) == 0u) {
+        let fill_min = min(params.origin_fill, params.fill);
+        let fill_max = max(params.origin_fill, params.fill);
+        let is_filled = step(fill_min, arc_pos) * (1.0 - step(fill_max, arc_pos));
+
         if (params.fill_style == 0u) {
             // Solid: filled = fill_color, unfilled = track
-            color = mix(params.track_color, params.fill_color, is_filled_sharp);
+            color = mix(params.track_color, params.fill_color, is_filled);
 
         } else if (params.fill_style == 1u) {
             // Zone-colored: filled = zone colors, unfilled = track
-            color = mix(params.track_color, base_color, is_filled_sharp);
+            color = mix(params.track_color, base_color, is_filled);
 
         } else if (params.fill_style == 2u) {
             // Value-lerp: filled = gradient from fill_color to zone, unfilled = track
             let lerp_color = mix(params.fill_color, base_color, arc_pos);
-            color = mix(params.track_color, lerp_color, is_filled_sharp);
+            color = mix(params.track_color, lerp_color, is_filled);
 
         } else if (params.fill_style == 3u) {
             // Intensity ramp: fill_color ramps from 0 at origin to full at value
@@ -153,7 +145,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 intensity = 0.3 + 0.7 * clamp(dist_from_origin, 0.0, 1.0);
             }
             let ramped = mix(params.track_color, params.fill_color, intensity);
-            color = mix(params.track_color, ramped, is_filled_sharp);
+            color = mix(params.track_color, ramped, is_filled);
 
         } else if (params.fill_style == 4u) {
             // Reverse intensity ramp: full at origin, fading toward value
@@ -164,15 +156,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 intensity = 0.3 + 0.7 * (1.0 - clamp(dist_from_origin, 0.0, 1.0));
             }
             let ramped = mix(params.track_color, params.fill_color, intensity);
-            color = mix(params.track_color, ramped, is_filled_sharp);
+            color = mix(params.track_color, ramped, is_filled);
         }
 
     } else if ((params.mode & 1u) == 1u) {
         // Needle mode: zones ALWAYS visible (they are the scale).
         // Needle is a thin wedge overlaid on zones.
-        let needle_half = safe_fwidth * 1.5;
+        let needle_half = 0.008;
         let needle_dist = abs(arc_pos - params.fill);
-        let needle_aa = 1.0 - smoothstep(needle_half - safe_fwidth * 0.5, needle_half, needle_dist);
+        let needle_aa = 1.0 - smoothstep(needle_half - 0.002, needle_half, needle_dist);
         color = mix(base_color, params.fill_color, needle_aa);
     }
 
@@ -181,11 +173,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let major_step = 1.0 / f32(params.major_divisions);
         let minor_step = major_step / f32(params.minor_per_major + 1u);
 
-        let tick_aa = safe_fwidth * 0.8;
-        let tick_half_width = safe_fwidth * 1.0;
-
         let nearest_minor = round(arc_pos / minor_step) * minor_step;
         let nearest_major = round(arc_pos / major_step) * major_step;
+
+        let tick_aa = safe_fwidth * 0.8;
+        let tick_half_width = safe_fwidth * 1.0;
 
         let major_dist = abs(arc_pos - nearest_major);
         let is_major = smoothstep(tick_half_width + tick_aa, tick_half_width - tick_aa, major_dist);
@@ -193,7 +185,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let minor_dist = abs(arc_pos - nearest_minor);
         let is_minor = smoothstep(tick_half_width + tick_aa, tick_half_width - tick_aa, minor_dist);
 
-        let tick_outer = outer - aa;
+        let tick_outer = 1.0;
         let major_inner = tick_outer - params.tick_length_major * 2.0;
         let minor_inner = tick_outer - params.tick_length_minor * 2.0;
 
@@ -203,14 +195,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let tick_alpha = max(is_major * in_major_radius, is_minor * in_minor_radius);
 
         if (tick_alpha > 0.01) {
-            // Use bright white for ticks over filled regions,
-            // theme tick color over unfilled track
-            let tick_draw_color = mix(
-                params.tick_color,
-                vec4<f32>(1.0, 1.0, 1.0, 1.0),
-                is_filled
-            );
-            color = mix(color, tick_draw_color, vec4<f32>(tick_alpha));
+            color = mix(color, params.tick_color, vec4<f32>(tick_alpha));
         }
     }
 
