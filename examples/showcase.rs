@@ -22,7 +22,6 @@ use halcyon::widgets::linear_gauge::{LinearGauge, LinearGaugeConfig, LinearGauge
 use halcyon::widgets::panel::Panel;
 use halcyon::widgets::progress_bar::ProgressBar;
 use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::section_header::SectionHeader;
 use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
 use halcyon::widgets::tab_bar::{TabBar, TabId};
 use std::collections::VecDeque;
@@ -512,9 +511,12 @@ impl ShowcaseScreen {
         halcyon::replace_widget!(cx.tree, scroll, ScrollArea::new(dashboard_col));
 
         // ─── Section: System Gauges ──────────────────────
-        let gauges_box = cx
-            .tree
-            .add_child(dashboard_col, Box::new(Label::new("")), None, 0);
+        let gauges_box = cx.tree.add_child(
+            dashboard_col,
+            Box::new(GroupBox::new(NodeId(0), "System Gauges")),
+            None,
+            0,
+        );
         let gauge_grid = FlowGrid::new(130.0).with_spacing(8.0);
         let gauge_flex = gauge_grid.item_flex_params();
         let gauge_grid_id = cx.tree.add_child(gauges_box, Box::new(gauge_grid), None, 0);
@@ -636,9 +638,12 @@ impl ShowcaseScreen {
             cx.tree.set_flex(g_id, gauge_flex);
         }
         // ─── Combined row: CPU Cores (left) + Metrics History (right) ───
-        let combined_box = cx
-            .tree
-            .add_child(dashboard_col, Box::new(Label::new("")), None, 1);
+        let combined_box = cx.tree.add_child(
+            dashboard_col,
+            Box::new(GroupBox::new(NodeId(0), "CPU Cores / Metrics")),
+            None,
+            1,
+        );
         let combined_row = cx.tree.add_child(
             combined_box,
             Box::new(Flex::row().with_spacing(16.0)),
@@ -658,12 +663,10 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        cx.tree
-            .add_child(cores_col, Box::new(SectionHeader::new("Cores")), None, 0);
 
         let cores_grid = FlowGrid::new(16.0).with_spacing(2.0);
         let cores_flex = cores_grid.item_flex_params();
-        let cores_grid_id = cx.tree.add_child(cores_col, Box::new(cores_grid), None, 1);
+        let cores_grid_id = cx.tree.add_child(cores_col, Box::new(cores_grid), None, 0);
 
         let core_palette = [
             Color::from_hex(0x2ECC71),
@@ -701,18 +704,12 @@ impl ShowcaseScreen {
             1,
         );
         cx.tree.set_flex(metrics_col, FlexParams::flexible(1.0));
-        cx.tree.add_child(
-            metrics_col,
-            Box::new(SectionHeader::new("Metrics History")),
-            None,
-            0,
-        );
 
         let spark_grid = FlowGrid::new(160.0).with_spacing(4.0);
         let spark_flex = spark_grid.item_flex_params();
         let spark_grid_id = cx
             .tree
-            .add_child(metrics_col, Box::new(spark_grid), None, 1);
+            .add_child(metrics_col, Box::new(spark_grid), None, 0);
 
         let sparkline_specs: &[(&str, &Metric, Color)] = &[
             ("Alpha", &self.engine.alpha, Color::from_hex(0x2ECC71)),
@@ -756,9 +753,12 @@ impl ShowcaseScreen {
         }
 
         // ─── Section: System Status ──────────────────────
-        let status_box = cx
-            .tree
-            .add_child(dashboard_col, Box::new(Label::new("")), None, 2);
+        let status_box = cx.tree.add_child(
+            dashboard_col,
+            Box::new(GroupBox::new(NodeId(0), "System Status")),
+            None,
+            2,
+        );
         let status_row = cx.tree.add_child(
             status_box,
             Box::new(Flex::row().with_spacing(16.0)),
