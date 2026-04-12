@@ -469,12 +469,20 @@ struct ShowcaseScreen {
     frame_count: u64,
     last_fps_update: Instant,
     fps: f64,
+    needs_rebuild: bool,
     // Pre-allocated formatter closures (avoid per-frame Arc allocation)
     fmt_pct: Arc<dyn Fn(f64) -> String>,
     fmt_pct1: Arc<dyn Fn(f64) -> String>,
     fmt_val: Arc<dyn Fn(f64) -> String>,
     fmt_ms: Arc<dyn Fn(f64) -> String>,
     fmt_int: Arc<dyn Fn(f64) -> String>,
+    // Retained widget NodeIds for data updates (avoid rebuild)
+    gauge_ids: Vec<NodeId>,
+    core_ids: Vec<NodeId>,
+    sparkline_ids: Vec<NodeId>,
+    progress_ids: Vec<NodeId>,
+    fps_label_id: Option<NodeId>,
+    uptime_label_id: Option<NodeId>,
 }
 
 impl ShowcaseScreen {
@@ -488,17 +496,28 @@ impl ShowcaseScreen {
             frame_count: 0,
             last_fps_update: Instant::now(),
             fps: 0.0,
+            needs_rebuild: true,
             fmt_pct: Arc::new(|v: f64| format!("{:.1}%", v)),
             fmt_pct1: Arc::new(|v: f64| format!("{:.0}%", v)),
             fmt_val: Arc::new(|v: f64| format!("{:.1}", v)),
             fmt_ms: Arc::new(|v: f64| format!("{:.0}ms", v)),
             fmt_int: Arc::new(|v: f64| format!("{:.0}", v)),
+            gauge_ids: Vec::new(),
+            core_ids: Vec::new(),
+            sparkline_ids: Vec::new(),
+            progress_ids: Vec::new(),
+            fps_label_id: None,
+            uptime_label_id: None,
         }
     }
 }
 
 impl ShowcaseScreen {
-    fn build_dashboard(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+    fn build_dashboard(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+        self.gauge_ids.clear();
+        self.core_ids.clear();
+        self.sparkline_ids.clear();
+        self.progress_ids.clear();
         // ScrollArea → Flex::column (content is direct child of scroll)
         let scroll = cx
             .tree
@@ -636,6 +655,7 @@ impl ShowcaseScreen {
                 .tree
                 .add_child(gauge_grid_id, Box::new(g), None, i as i16);
             cx.tree.set_flex(g_id, gauge_flex);
+            self.gauge_ids.push(g_id);
         }
         // ─── Combined row: CPU Cores (left) + Metrics History (right) ───
         let combined_box = cx.tree.add_child(
@@ -694,6 +714,7 @@ impl ShowcaseScreen {
                 .tree
                 .add_child(cores_grid_id, Box::new(lg), None, i as i16);
             cx.tree.set_flex(lg_id, cores_flex);
+            self.core_ids.push(lg_id);
         }
 
         // Right: Metrics History (flex=1 fills remaining space)
@@ -745,7 +766,8 @@ impl ShowcaseScreen {
                     live: true,
                 })
                 .with_data(data);
-            cx.tree.add_child(item_col, Box::new(spark), None, 1);
+            let spark_id = cx.tree.add_child(item_col, Box::new(spark), None, 1);
+            self.sparkline_ids.push(spark_id);
 
             let val_text = format!("{:.1}", metric.value);
             cx.tree
@@ -776,22 +798,122 @@ impl ShowcaseScreen {
             .with_label("Log Disk");
         let pb1_id = cx.tree.add_child(status_row, Box::new(pb1), None, 0);
         cx.tree.set_flex(pb1_id, FlexParams::flexible(1.0));
+        self.progress_ids.push(pb1_id);
 
         let pb2 = ProgressBar::new()
             .with_value((self.engine.omega.value / 100.0) as f32)
             .with_label("Cache Hit");
         let pb2_id = cx.tree.add_child(status_row, Box::new(pb2), None, 1);
         cx.tree.set_flex(pb2_id, FlexParams::flexible(1.0));
+        self.progress_ids.push(pb2_id);
 
         // Bottom padding
         cx.tree
             .add_child(dashboard_col, Box::new(FixedSpacer::vertical(4.0)), None, 3);
+    }
+
+    fn update_values(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
+        use halcyon::widgets::gauge::Gauge;
+        use halcyon::widgets::linear_gauge::LinearGauge;
+        use halcyon::widgets::sparkline::Sparkline;
+
+        // Update main gauges
+        let gauge_metrics = [
+            &self.engine.alpha,
+            &self.engine.beta,
+            &self.engine.gamma,
+            &self.engine.delta,
+            &self.engine.omega,
+        ];
+        for (&node_id, metric) in self.gauge_ids.iter().zip(gauge_metrics.iter()) {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(gauge) = node.widget.as_any_mut().downcast_mut::<Gauge>() {
+                    gauge.set_value(metric.value);
+                }
+            }
+        }
+
+        // Update core gauges
+        for (i, &node_id) in self.core_ids.iter().enumerate() {
+            if i < self.engine.cores.len() {
+                if let Some(node) = tree.node_mut(node_id) {
+                    if let Some(lg) = node.widget.as_any_mut().downcast_mut::<LinearGauge>() {
+                        lg.set_value(self.engine.cores[i].value);
+                    }
+                }
+            }
+        }
+
+        // Update sparklines
+        let spark_metrics: Vec<&Metric> = vec![
+            &self.engine.alpha,
+            &self.engine.beta,
+            &self.engine.gamma,
+            &self.engine.delta,
+            &self.engine.spark_a,
+            &self.engine.spark_b,
+        ];
+        for (&node_id, metric) in self.sparkline_ids.iter().zip(spark_metrics.iter()) {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(spark) = node.widget.as_any_mut().downcast_mut::<Sparkline>() {
+                    if let Some(hist) = &metric.history {
+                        spark.set_data(hist.iter().copied().collect());
+                    }
+                }
+            }
+        }
+
+        // Update progress bars
+        let pb_values = [
+            (self.engine.beta.value / 100.0) as f32,
+            (self.engine.omega.value / 100.0) as f32,
+        ];
+        for (&node_id, &val) in self.progress_ids.iter().zip(pb_values.iter()) {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(pb) = node
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<halcyon::widgets::progress_bar::ProgressBar>()
+                {
+                    pb.set_value(val);
+                }
+            }
+        }
+
+        // Update FPS label
+        if let Some(node_id) = self.fps_label_id {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
+                    label.set_text(format!("{:.0} fps", self.fps));
+                }
+            }
+        }
+
+        // Update uptime label
+        if let Some(node_id) = self.uptime_label_id {
+            let uptime = self.engine.uptime();
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
+                    label.set_text(format!(
+                        "uptime: {:02}:{:02}:{:02}",
+                        uptime.as_secs() / 3600,
+                        (uptime.as_secs() % 3600) / 60,
+                        uptime.as_secs() % 60,
+                    ));
+                }
+            }
+        }
     }
 }
 
 impl Screen for ShowcaseScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         self.engine.tick();
+
+        // Data-only update: push values to retained widgets, no tree rebuild
+        if !self.gauge_ids.is_empty() {
+            self.update_values(&mut cx.tree);
+        }
 
         // BG prepass: Panel as root (bare Flex causes INV-BG-PREPASS crash)
         let panel_node = cx.mount_child(Box::new(Label::new("")));
@@ -878,12 +1000,16 @@ impl Screen for ShowcaseScreen {
             .tree
             .add_child(status_row, Box::new(FlexSpacer::new()), None, 0);
         cx.tree.set_flex(status_spacer, FlexParams::flexible(1.0));
-        cx.tree
+        let fps_id = cx
+            .tree
             .add_child(status_row, Box::new(Label::new(&fps_str)), None, 1);
+        self.fps_label_id = Some(fps_id);
         cx.tree
             .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 2);
-        cx.tree
+        let uptime_id = cx
+            .tree
             .add_child(status_row, Box::new(Label::new(&uptime_str)), None, 3);
+        self.uptime_label_id = Some(uptime_id);
         cx.tree
             .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 4);
         cx.tree
@@ -901,6 +1027,7 @@ impl Screen for ShowcaseScreen {
         if let Some(id) = self.tab_sink.take() {
             if let Some(section) = Section::from_tab_id(id) {
                 self.current_section = section;
+                self.needs_rebuild = true;
             }
         }
 
@@ -908,6 +1035,7 @@ impl Screen for ShowcaseScreen {
         if let Some(crumb_id) = self.breadcrumb_sink.take() {
             if crumb_id == CrumbId(0) {
                 self.current_section = Section::Dashboard;
+                self.needs_rebuild = true;
             }
         }
 
@@ -916,8 +1044,6 @@ impl Screen for ShowcaseScreen {
     }
 
     fn take_rebuild_flag(&mut self) -> bool {
-        // Continuous rendering — always rebuild
-        // Update FPS counter
         self.frame_count += 1;
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_fps_update).as_secs_f64();
@@ -926,7 +1052,7 @@ impl Screen for ShowcaseScreen {
             self.frame_count = 0;
             self.last_fps_update = now;
         }
-        true
+        std::mem::replace(&mut self.needs_rebuild, false)
     }
 
     fn mark_rebuild(&mut self) {
