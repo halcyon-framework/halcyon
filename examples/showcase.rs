@@ -480,6 +480,7 @@ struct ShowcaseScreen {
     gauge_ids: Vec<NodeId>,
     core_ids: Vec<NodeId>,
     sparkline_ids: Vec<NodeId>,
+    spark_value_label_ids: Vec<NodeId>,
     progress_ids: Vec<NodeId>,
     fps_label_id: Option<NodeId>,
     uptime_label_id: Option<NodeId>,
@@ -505,6 +506,7 @@ impl ShowcaseScreen {
             gauge_ids: Vec::new(),
             core_ids: Vec::new(),
             sparkline_ids: Vec::new(),
+            spark_value_label_ids: Vec::new(),
             progress_ids: Vec::new(),
             fps_label_id: None,
             uptime_label_id: None,
@@ -517,6 +519,7 @@ impl ShowcaseScreen {
         self.gauge_ids.clear();
         self.core_ids.clear();
         self.sparkline_ids.clear();
+        self.spark_value_label_ids.clear();
         self.progress_ids.clear();
         // ScrollArea → Flex::column (content is direct child of scroll)
         let scroll = cx
@@ -526,7 +529,7 @@ impl ShowcaseScreen {
 
         let dashboard_col =
             cx.tree
-                .add_child(scroll, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+                .add_child(scroll, Box::new(Flex::column().with_spacing(4.0)), None, 0);
         halcyon::replace_widget!(cx.tree, scroll, ScrollArea::new(dashboard_col));
 
         // ─── Section: System Gauges ──────────────────────
@@ -536,7 +539,7 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        let gauge_grid = FlowGrid::new(130.0).with_spacing(8.0);
+        let gauge_grid = FlowGrid::new(110.0).with_spacing(8.0);
         let gauge_flex = gauge_grid.item_flex_params();
         let gauge_grid_id = cx.tree.add_child(gauges_box, Box::new(gauge_grid), None, 0);
         halcyon::replace_widget!(
@@ -666,7 +669,12 @@ impl ShowcaseScreen {
         );
         let combined_row = cx.tree.add_child(
             combined_box,
-            Box::new(Flex::row().with_wrap().with_spacing(16.0)),
+            Box::new(
+                Flex::row()
+                    .with_wrap()
+                    .with_spacing(8.0)
+                    .with_align_items(halcyon::core::layout::Alignment::Start),
+            ),
             None,
             0,
         );
@@ -688,7 +696,7 @@ impl ShowcaseScreen {
             FlexParams {
                 grow: 1.0,
                 shrink: 1.0,
-                basis: 300.0,
+                basis: 250.0,
             },
         );
 
@@ -783,8 +791,10 @@ impl ShowcaseScreen {
             self.sparkline_ids.push(spark_id);
 
             let val_text = format!("{:.1}", metric.value);
-            cx.tree
-                .add_child(item_col, Box::new(Label::new(&val_text)), None, 2);
+            let val_label_id =
+                cx.tree
+                    .add_child(item_col, Box::new(Label::new(&val_text)), None, 2);
+            self.spark_value_label_ids.push(val_label_id);
         }
 
         // ─── Section: System Status ──────────────────────
@@ -796,7 +806,7 @@ impl ShowcaseScreen {
         );
         let status_row = cx.tree.add_child(
             status_box,
-            Box::new(Flex::row().with_spacing(16.0)),
+            Box::new(Flex::row().with_wrap().with_spacing(16.0)),
             None,
             0,
         );
@@ -808,14 +818,16 @@ impl ShowcaseScreen {
 
         let pb1 = ProgressBar::new()
             .with_value((self.engine.beta.value / 100.0) as f32)
-            .with_label("Log Disk");
+            .with_label("Log Disk")
+            .with_display_style(halcyon::core::paint::TrackDisplayStyle::Pill);
         let pb1_id = cx.tree.add_child(status_row, Box::new(pb1), None, 0);
         cx.tree.set_flex(pb1_id, FlexParams::flexible(1.0));
         self.progress_ids.push(pb1_id);
 
         let pb2 = ProgressBar::new()
             .with_value((self.engine.omega.value / 100.0) as f32)
-            .with_label("Cache Hit");
+            .with_label("Cache Hit")
+            .with_display_style(halcyon::core::paint::TrackDisplayStyle::Pill);
         let pb2_id = cx.tree.add_child(status_row, Box::new(pb2), None, 1);
         cx.tree.set_flex(pb2_id, FlexParams::flexible(1.0));
         self.progress_ids.push(pb2_id);
@@ -880,6 +892,28 @@ impl ShowcaseScreen {
             }
         }
 
+        // Update sparkline value labels
+        let spark_label_metrics: Vec<&Metric> = vec![
+            &self.engine.alpha,
+            &self.engine.beta,
+            &self.engine.gamma,
+            &self.engine.delta,
+            &self.engine.spark_a,
+            &self.engine.spark_b,
+        ];
+        for (&node_id, metric) in self
+            .spark_value_label_ids
+            .iter()
+            .zip(spark_label_metrics.iter())
+        {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
+                    label.set_text(format!("{:.1}", metric.value));
+                }
+                node.dirty_flags = WidgetDirty::PaintOnly;
+            }
+        }
+
         // Update progress bars
         let pb_values = [
             (self.engine.beta.value / 100.0) as f32,
@@ -932,6 +966,7 @@ impl Screen for ShowcaseScreen {
         self.gauge_ids.clear();
         self.core_ids.clear();
         self.sparkline_ids.clear();
+        self.spark_value_label_ids.clear();
         self.progress_ids.clear();
         self.fps_label_id = None;
         self.uptime_label_id = None;
