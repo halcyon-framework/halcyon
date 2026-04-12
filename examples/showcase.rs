@@ -666,7 +666,7 @@ impl ShowcaseScreen {
         );
         let combined_row = cx.tree.add_child(
             combined_box,
-            Box::new(Flex::row().with_spacing(16.0)),
+            Box::new(Flex::row().with_wrap().with_spacing(16.0)),
             None,
             0,
         );
@@ -686,8 +686,8 @@ impl ShowcaseScreen {
         cx.tree.set_flex(
             cores_col,
             FlexParams {
-                grow: 0.0,
-                shrink: 0.0,
+                grow: 1.0,
+                shrink: 1.0,
                 basis: 300.0,
             },
         );
@@ -730,7 +730,14 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        cx.tree.set_flex(metrics_col, FlexParams::flexible(1.0));
+        cx.tree.set_flex(
+            metrics_col,
+            FlexParams {
+                grow: 1.0,
+                shrink: 1.0,
+                basis: 300.0,
+            },
+        );
 
         let spark_grid = FlowGrid::new(160.0).with_spacing(4.0);
         let spark_flex = spark_grid.item_flex_params();

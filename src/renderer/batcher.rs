@@ -1193,8 +1193,8 @@ impl Batcher {
 
         if radius <= 0.0 {
             // No radius: use rect pipeline (fast path)
-            let scrolled_rect = self.apply_scroll_to_rect(rect);
-            self.add_rect(scrolled_rect, color, z_index);
+            // Do NOT apply scroll here — add_rect applies it internally.
+            self.add_rect(rect, color, z_index);
             return;
         }
 
