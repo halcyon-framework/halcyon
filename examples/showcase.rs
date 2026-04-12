@@ -384,7 +384,7 @@ impl DataEngine {
             start_time: now,
             last_frame: now,
             last_data_tick: now - Duration::from_secs(2), // trigger immediate first update
-            data_interval: Duration::from_millis(100),
+            data_interval: Duration::from_millis(200),
         }
     }
 
@@ -556,152 +556,117 @@ impl ShowcaseScreen {
             GroupBox::new(gauge_grid_id, "System Gauges")
         );
 
-        // 1. CPU (270°, ZoneColored)
-        let g1 = Gauge::new()
-            .with_config(GaugeConfig {
-                min: 0.0,
-                max: 100.0,
-                origin: 0.0,
-                arc_degrees: 270.0,
-                zones: vec![
-                    GaugeZone {
-                        start: 0.0,
-                        end: 60.0,
-                        color: Color::from_hex(0x2ECC71),
+        // Demo gauges — all fake data, various styles
+        let gauge_specs: &[(&str, &Metric, Color, GaugeFillStyle, GaugeMode, f32, f64)] = &[
+            (
+                "ALPHA",
+                &self.engine.cpu,
+                Color::from_hex(0x3498DB),
+                GaugeFillStyle::ZoneColored,
+                GaugeMode::Fill,
+                270.0,
+                0.0,
+            ),
+            (
+                "BETA",
+                &self.engine.memory,
+                Color::from_hex(0x3498DB),
+                GaugeFillStyle::IntensityRamp,
+                GaugeMode::Fill,
+                270.0,
+                0.0,
+            ),
+            (
+                "GAMMA",
+                &self.engine.network_io,
+                Color::from_hex(0xE67E22),
+                GaugeFillStyle::Solid,
+                GaugeMode::Needle,
+                180.0,
+                0.0,
+            ),
+            (
+                "DELTA",
+                &self.engine.disk_latency,
+                Color::from_hex(0xE74C3C),
+                GaugeFillStyle::Solid,
+                GaugeMode::Fill,
+                270.0,
+                0.0,
+            ),
+            (
+                "OMEGA",
+                &self.engine.health_score,
+                Color::from_hex(0x1ABC9C),
+                GaugeFillStyle::IntensityRamp,
+                GaugeMode::Fill,
+                270.0,
+                50.0,
+            ),
+        ];
+
+        let zones = vec![
+            GaugeZone {
+                start: 0.0,
+                end: 60.0,
+                color: Color::from_hex(0x2ECC71),
+            },
+            GaugeZone {
+                start: 60.0,
+                end: 85.0,
+                color: Color::from_hex(0xF39C12),
+            },
+            GaugeZone {
+                start: 85.0,
+                end: 100.0,
+                color: Color::from_hex(0xE74C3C),
+            },
+        ];
+
+        for (i, &(label, metric, color, fill_style, mode, arc_deg, origin)) in
+            gauge_specs.iter().enumerate()
+        {
+            let g = Gauge::new()
+                .with_config(GaugeConfig {
+                    min: 0.0,
+                    max: 100.0,
+                    origin,
+                    arc_degrees: arc_deg,
+                    zones: if matches!(fill_style, GaugeFillStyle::ZoneColored) {
+                        zones.clone()
+                    } else {
+                        Vec::new()
                     },
-                    GaugeZone {
-                        start: 60.0,
-                        end: 85.0,
-                        color: Color::from_hex(0xF39C12),
+                    mode,
+                    label: Some(label.to_string()),
+                    fill_color: Some(color),
+                    fill_style,
+                    show_pointer: matches!(mode, GaugeMode::Fill),
+                    thickness: if matches!(mode, GaugeMode::Needle) {
+                        0.12
+                    } else {
+                        0.15
                     },
-                    GaugeZone {
-                        start: 85.0,
-                        end: 100.0,
-                        color: Color::from_hex(0xE74C3C),
+                    formatter: Some(self.fmt_val.clone()),
+                    tick_marks: GaugeTickMarks {
+                        major_divisions: 5,
+                        minor_per_major: if matches!(mode, GaugeMode::Needle) {
+                            0
+                        } else {
+                            1
+                        },
+                        show_labels: true,
+                        ..Default::default()
                     },
-                ],
-                mode: GaugeMode::Fill,
-                label: Some("CPU".to_string()),
-                fill_color: Some(Color::from_hex(0x3498DB)),
-                fill_style: GaugeFillStyle::ZoneColored,
-                show_pointer: true,
-                formatter: Some(self.fmt_pct.clone()),
-                tick_marks: GaugeTickMarks {
-                    major_divisions: 5,
-                    minor_per_major: 1,
-                    show_labels: true,
+                    live: true,
                     ..Default::default()
-                },
-                live: true,
-                ..Default::default()
-            })
-            .with_value(self.engine.cpu.value);
-        let g1_id = cx.tree.add_child(gauge_grid_id, Box::new(g1), None, 0);
-        cx.tree.set_flex(g1_id, gauge_flex);
-
-        // 2. Memory (270°, IntensityRamp)
-        let g2 = Gauge::new()
-            .with_config(GaugeConfig {
-                min: 0.0,
-                max: 100.0,
-                origin: 0.0,
-                arc_degrees: 270.0,
-                mode: GaugeMode::Fill,
-                label: Some("MEMORY".to_string()),
-                fill_color: Some(Color::from_hex(0x3498DB)),
-                fill_style: GaugeFillStyle::IntensityRamp,
-                show_pointer: true,
-                formatter: Some(self.fmt_pct.clone()),
-                tick_marks: GaugeTickMarks {
-                    major_divisions: 5,
-                    minor_per_major: 1,
-                    show_labels: true,
-                    ..Default::default()
-                },
-                live: true,
-                ..Default::default()
-            })
-            .with_value(self.engine.memory.value);
-        let g2_id = cx.tree.add_child(gauge_grid_id, Box::new(g2), None, 1);
-        cx.tree.set_flex(g2_id, gauge_flex);
-
-        // 3. Network I/O (180°, Needle)
-        let g3 = Gauge::new()
-            .with_config(GaugeConfig {
-                min: 0.0,
-                max: 100.0,
-                origin: 0.0,
-                arc_degrees: 180.0,
-                mode: GaugeMode::Needle,
-                thickness: 0.12,
-                label: Some("NETWORK".to_string()),
-                fill_color: Some(Color::from_hex(0xE67E22)),
-                formatter: Some(self.fmt_val.clone()),
-                tick_marks: GaugeTickMarks {
-                    major_divisions: 5,
-                    minor_per_major: 0,
-                    show_labels: true,
-                    ..Default::default()
-                },
-                live: true,
-                ..Default::default()
-            })
-            .with_value(self.engine.network_io.value);
-        let g3_id = cx.tree.add_child(gauge_grid_id, Box::new(g3), None, 2);
-        cx.tree.set_flex(g3_id, gauge_flex);
-
-        // 4. Disk Latency (270°, Solid + Pointer)
-        let g4 = Gauge::new()
-            .with_config(GaugeConfig {
-                min: 0.0,
-                max: 100.0,
-                origin: 0.0,
-                arc_degrees: 270.0,
-                mode: GaugeMode::Fill,
-                label: Some("DISK".to_string()),
-                fill_color: Some(Color::from_hex(0xE74C3C)),
-                fill_style: GaugeFillStyle::Solid,
-                show_pointer: true,
-                formatter: Some(self.fmt_ms.clone()),
-                tick_marks: GaugeTickMarks {
-                    major_divisions: 5,
-                    minor_per_major: 1,
-                    show_labels: true,
-                    ..Default::default()
-                },
-                live: true,
-                ..Default::default()
-            })
-            .with_value(self.engine.disk_latency.value);
-        let g4_id = cx.tree.add_child(gauge_grid_id, Box::new(g4), None, 3);
-        cx.tree.set_flex(g4_id, gauge_flex);
-
-        // 5. Health Score (270°, bidirectional origin=50)
-        let g5 = Gauge::new()
-            .with_config(GaugeConfig {
-                min: 0.0,
-                max: 100.0,
-                origin: 50.0,
-                arc_degrees: 270.0,
-                mode: GaugeMode::Fill,
-                label: Some("HEALTH".to_string()),
-                fill_color: Some(Color::from_hex(0x1ABC9C)),
-                fill_style: GaugeFillStyle::IntensityRamp,
-                show_pointer: true,
-                formatter: Some(self.fmt_int.clone()),
-                tick_marks: GaugeTickMarks {
-                    major_divisions: 5,
-                    minor_per_major: 1,
-                    show_labels: true,
-                    ..Default::default()
-                },
-                live: true,
-                ..Default::default()
-            })
-            .with_value(self.engine.health_score.value);
-        let g5_id = cx.tree.add_child(gauge_grid_id, Box::new(g5), None, 4);
-        cx.tree.set_flex(g5_id, gauge_flex);
-
+                })
+                .with_value(metric.value);
+            let g_id = cx
+                .tree
+                .add_child(gauge_grid_id, Box::new(g), None, i as i16);
+            cx.tree.set_flex(g_id, gauge_flex);
+        }
         // ─── Combined row: CPU Cores (left) + Metrics History (right) ───
         let combined_box = cx
             .tree

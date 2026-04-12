@@ -42,6 +42,10 @@ impl Label {
         self.color = Some(color);
         self
     }
+
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+    }
 }
 
 impl WidgetDowncast for Label {

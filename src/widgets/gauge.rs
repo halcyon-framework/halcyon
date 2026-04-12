@@ -113,6 +113,7 @@ pub enum GaugeFillStyle {
     IntensityRampReverse,
 }
 
+#[derive(Clone)]
 pub struct GaugeZone {
     pub start: f64,
     pub end: f64,
@@ -160,7 +161,9 @@ impl Gauge {
 
     /// Update current value. Widget eases toward it.
     pub fn set_value(&mut self, value: f64) {
-        self.value = value.clamp(self.config.min, self.config.max);
+        let clamped = value.clamp(self.config.min, self.config.max);
+        self.value = clamped;
+        self.display_value = clamped;
     }
 
     /// Map a value to normalized [0, 1] within the value range.
