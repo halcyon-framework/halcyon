@@ -2346,6 +2346,12 @@ impl WgpuRenderer {
         // RFC-HAL-040 Stage 3: Run metadata GC after advancing epoch.
         // Removes metadata entries whose destruction epoch has matured.
         self.gpu_arena.collect_garbage(self.frame_epoch);
+
+        // RFC-HAL-264: Evict stale mesh cache entries.
+        // Paths with changing data (sparklines, animated shapes) generate new
+        // cache keys every frame. Without eviction, the cache grows unboundedly.
+        self.frame_counter += 1;
+        self.mesh_cache.evict_stale(self.frame_counter, 120, 64);
     }
 
     /// RFC-HAL-264: Access the mesh cache for passing to DrawPlanBuilder::build_multi().

@@ -5,16 +5,28 @@
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::FlexParams;
+use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
+use halcyon::core::widget_tree::NodeId;
 use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
 use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
 use halcyon::widgets::busy_indicator::BusyIndicator;
 use halcyon::widgets::divider::Divider;
+use halcyon::widgets::flow_grid::FlowGrid;
+use halcyon::widgets::gauge::{
+    Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone,
+};
+use halcyon::widgets::linear_gauge::{LinearGauge, LinearGaugeConfig};
 use halcyon::widgets::panel::Panel;
+use halcyon::widgets::progress_bar::ProgressBar;
+use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::widgets::section_header::SectionHeader;
+use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
 use halcyon::widgets::tab_bar::{TabBar, TabId};
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 // ─── Section enum ────────────────────────────────────────
@@ -132,19 +144,27 @@ impl SpringDamper {
 
     fn step(&mut self, dt: f64) -> f64 {
         let diff = self.target - self.position;
-
         if diff.abs() < 0.01 && self.velocity.abs() < 0.01 {
             self.position = self.target;
             self.velocity = 0.0;
             return self.position;
         }
 
+        // Substep for numerical stability at low frame rates.
+        // Explicit Euler diverges with stiffness=400 when dt > ~0.01.
+        let max_sub_dt = 0.004;
+        let substeps = ((dt / max_sub_dt).ceil() as usize).max(1);
+        let sub_dt = dt / substeps as f64;
+
         let stiffness = 400.0;
         let damping = 40.0;
 
-        let force = diff * stiffness - self.velocity * damping;
-        self.velocity += force * dt;
-        self.position += self.velocity * dt;
+        for _ in 0..substeps {
+            let diff = self.target - self.position;
+            let force = diff * stiffness - self.velocity * damping;
+            self.velocity += force * sub_dt;
+            self.position += self.velocity * sub_dt;
+        }
         self.position
     }
 }
@@ -159,12 +179,23 @@ struct Metric {
 }
 
 impl Metric {
-    fn new(initial: f64, min: f64, max: f64, seed: u64, interval_ms: u64, keep_history: bool) -> Self {
+    fn new(
+        initial: f64,
+        min: f64,
+        max: f64,
+        seed: u64,
+        interval_ms: u64,
+        keep_history: bool,
+    ) -> Self {
         Self {
             jump: JumpGenerator::new(initial, min, max, seed, interval_ms),
             spring: SpringDamper::new(initial),
             value: initial,
-            history: if keep_history { Some(VecDeque::with_capacity(360)) } else { None },
+            history: if keep_history {
+                Some(VecDeque::with_capacity(360))
+            } else {
+                None
+            },
         }
     }
 
@@ -221,16 +252,34 @@ const LOG_MESSAGES: &[(&str, LogLevel)] = &[
     ("Cache hit ratio dropped below 80%", LogLevel::Warning),
     ("Disk usage on /var/log exceeds 85%", LogLevel::Warning),
     ("Request latency spike: p99 > 500ms", LogLevel::Warning),
-    ("Failed to reach upstream service: timeout after 30s", LogLevel::Error),
-    ("Out of memory on worker-03: OOM killer invoked", LogLevel::Error),
+    (
+        "Failed to reach upstream service: timeout after 30s",
+        LogLevel::Error,
+    ),
+    (
+        "Out of memory on worker-03: OOM killer invoked",
+        LogLevel::Error,
+    ),
     ("TLS certificate expires in 7 days", LogLevel::Warning),
     ("Backup completed: 2.3 GB compressed", LogLevel::Info),
-    ("Slow query detected: 4.2s on SELECT inventory", LogLevel::Warning),
+    (
+        "Slow query detected: 4.2s on SELECT inventory",
+        LogLevel::Warning,
+    ),
     ("Authentication failure from 192.168.1.99", LogLevel::Error),
     ("Scheduled maintenance window begins in 2h", LogLevel::Info),
-    ("Replica lag exceeds threshold: 12s behind primary", LogLevel::Error),
-    ("Config reload successful: 3 services updated", LogLevel::Info),
-    ("Rate limit triggered: 429 responses to client batch-07", LogLevel::Warning),
+    (
+        "Replica lag exceeds threshold: 12s behind primary",
+        LogLevel::Error,
+    ),
+    (
+        "Config reload successful: 3 services updated",
+        LogLevel::Info,
+    ),
+    (
+        "Rate limit triggered: 429 responses to client batch-07",
+        LogLevel::Warning,
+    ),
 ];
 
 const ALERT_MESSAGES: &[(&str, LogLevel)] = &[
@@ -239,7 +288,10 @@ const ALERT_MESSAGES: &[(&str, LogLevel)] = &[
     ("Node node-03 unreachable", LogLevel::Error),
     ("Disk IOPS saturated", LogLevel::Warning),
     ("Service mesh route flap detected", LogLevel::Warning),
-    ("Automated failover triggered for db-primary", LogLevel::Error),
+    (
+        "Automated failover triggered for db-primary",
+        LogLevel::Error,
+    ),
 ];
 
 struct DataEngine {
@@ -278,11 +330,11 @@ impl DataEngine {
     fn new() -> Self {
         let now = Instant::now();
         Self {
-            cpu:          Metric::new(45.0,  0.0, 100.0, 0xDEAD_BEEF, 37,  true),
-            memory:       Metric::new(60.0,  0.0, 100.0, 0xCAFE_BABE, 62,  true),
-            network_io:   Metric::new(30.0,  0.0, 100.0, 0x1337_C0DE, 100, true),
-            disk_latency: Metric::new(15.0,  0.0, 100.0, 0xBAAD_F00D, 80,  true),
-            health_score: Metric::new(75.0,  0.0, 100.0, 0xFACE_CAFE, 120, false),
+            cpu: Metric::new(45.0, 0.0, 100.0, 0xDEAD_BEEF, 37, true),
+            memory: Metric::new(60.0, 0.0, 100.0, 0xCAFE_BABE, 62, true),
+            network_io: Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
+            disk_latency: Metric::new(15.0, 0.0, 100.0, 0xBAAD_F00D, 80, true),
+            health_score: Metric::new(75.0, 0.0, 100.0, 0xFACE_CAFE, 120, false),
             cpu_cores: [
                 Metric::new(40.0, 0.0, 100.0, 0xA001_0001, 45, false),
                 Metric::new(55.0, 0.0, 100.0, 0xA001_0002, 52, false),
@@ -290,7 +342,7 @@ impl DataEngine {
                 Metric::new(70.0, 0.0, 100.0, 0xA001_0004, 67, false),
             ],
             packets_per_sec: Metric::new(500.0, 0.0, 1000.0, 0xB001_0001, 33, true),
-            disk_iops:       Metric::new(200.0, 0.0, 500.0,  0xB001_0002, 55, true),
+            disk_iops: Metric::new(200.0, 0.0, 500.0, 0xB001_0002, 55, true),
             logs: VecDeque::with_capacity(500),
             log_seed: 0xF00D_FACE,
             log_interval: Duration::from_millis(300),
@@ -324,7 +376,8 @@ impl DataEngine {
         // Generate log lines
         if now.duration_since(self.last_log) >= self.log_interval {
             self.last_log = now;
-            self.log_seed = self.log_seed
+            self.log_seed = self
+                .log_seed
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
             let entry = self.generate_log();
@@ -340,7 +393,8 @@ impl DataEngine {
         // Generate alerts
         if now.duration_since(self.last_alert) >= self.alert_interval {
             self.last_alert = now;
-            self.alert_seed = self.alert_seed
+            self.alert_seed = self
+                .alert_seed
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
             let alert = self.generate_alert();
@@ -365,7 +419,12 @@ impl DataEngine {
         let uptime = self.start_time.elapsed();
         let secs = uptime.as_secs();
         LogEntry {
-            timestamp: format!("{:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60),
+            timestamp: format!(
+                "{:02}:{:02}:{:02}",
+                secs / 3600,
+                (secs % 3600) / 60,
+                secs % 60
+            ),
             level,
             message: msg.to_string(),
         }
@@ -392,6 +451,12 @@ struct ShowcaseScreen {
     frame_count: u64,
     last_fps_update: Instant,
     fps: f64,
+    // Pre-allocated formatter closures (avoid per-frame Arc allocation)
+    fmt_pct: Arc<dyn Fn(f64) -> String>,
+    fmt_pct1: Arc<dyn Fn(f64) -> String>,
+    fmt_val: Arc<dyn Fn(f64) -> String>,
+    fmt_ms: Arc<dyn Fn(f64) -> String>,
+    fmt_int: Arc<dyn Fn(f64) -> String>,
 }
 
 impl ShowcaseScreen {
@@ -405,7 +470,352 @@ impl ShowcaseScreen {
             frame_count: 0,
             last_fps_update: Instant::now(),
             fps: 0.0,
+            fmt_pct: Arc::new(|v: f64| format!("{:.1}%", v)),
+            fmt_pct1: Arc::new(|v: f64| format!("{:.0}%", v)),
+            fmt_val: Arc::new(|v: f64| format!("{:.1}", v)),
+            fmt_ms: Arc::new(|v: f64| format!("{:.0}ms", v)),
+            fmt_int: Arc::new(|v: f64| format!("{:.0}", v)),
         }
+    }
+}
+
+impl ShowcaseScreen {
+    fn build_dashboard(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+        // ScrollArea wrapping all dashboard content
+        let dashboard_col =
+            cx.tree
+                .add_child(parent, Box::new(Flex::column().with_spacing(16.0)), None, 0);
+        // Container with 16px padding for horizontal inset
+        let padded = cx.tree.add_child(
+            parent,
+            Box::new(Container::new(dashboard_col, 16.0)),
+            None,
+            0,
+        );
+        let scroll = cx
+            .tree
+            .add_child(parent, Box::new(ScrollArea::new(padded)), None, 0);
+        cx.tree.set_flex(scroll, FlexParams::flexible(1.0));
+
+        // ─── Section: System Gauges ──────────────────────
+        cx.tree.add_child(
+            dashboard_col,
+            Box::new(SectionHeader::new("System Gauges")),
+            None,
+            0,
+        );
+
+        let gauge_grid = FlowGrid::new(350.0).with_spacing(16.0);
+        let gauge_flex = gauge_grid.item_flex_params();
+        let gauge_grid_id = cx
+            .tree
+            .add_child(dashboard_col, Box::new(gauge_grid), None, 1);
+
+        // 1. CPU (270°, ZoneColored)
+        let g1 = Gauge::new()
+            .with_config(GaugeConfig {
+                min: 0.0,
+                max: 100.0,
+                origin: 0.0,
+                arc_degrees: 270.0,
+                zones: vec![
+                    GaugeZone {
+                        start: 0.0,
+                        end: 60.0,
+                        color: Color::from_hex(0x2ECC71),
+                    },
+                    GaugeZone {
+                        start: 60.0,
+                        end: 85.0,
+                        color: Color::from_hex(0xF39C12),
+                    },
+                    GaugeZone {
+                        start: 85.0,
+                        end: 100.0,
+                        color: Color::from_hex(0xE74C3C),
+                    },
+                ],
+                mode: GaugeMode::Fill,
+                label: Some("CPU".to_string()),
+                fill_color: Some(Color::from_hex(0x3498DB)),
+                fill_style: GaugeFillStyle::ZoneColored,
+                show_pointer: true,
+                formatter: Some(self.fmt_pct.clone()),
+                tick_marks: GaugeTickMarks {
+                    major_divisions: 5,
+                    minor_per_major: 1,
+                    show_labels: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .with_value(self.engine.cpu.value);
+        let g1_id = cx.tree.add_child(gauge_grid_id, Box::new(g1), None, 0);
+        cx.tree.set_flex(g1_id, gauge_flex);
+
+        // 2. Memory (270°, IntensityRamp)
+        let g2 = Gauge::new()
+            .with_config(GaugeConfig {
+                min: 0.0,
+                max: 100.0,
+                origin: 0.0,
+                arc_degrees: 270.0,
+                mode: GaugeMode::Fill,
+                label: Some("MEMORY".to_string()),
+                fill_color: Some(Color::from_hex(0x3498DB)),
+                fill_style: GaugeFillStyle::IntensityRamp,
+                show_pointer: true,
+                formatter: Some(self.fmt_pct.clone()),
+                tick_marks: GaugeTickMarks {
+                    major_divisions: 5,
+                    minor_per_major: 1,
+                    show_labels: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .with_value(self.engine.memory.value);
+        let g2_id = cx.tree.add_child(gauge_grid_id, Box::new(g2), None, 1);
+        cx.tree.set_flex(g2_id, gauge_flex);
+
+        // 3. Network I/O (180°, Needle)
+        let g3 = Gauge::new()
+            .with_config(GaugeConfig {
+                min: 0.0,
+                max: 100.0,
+                origin: 0.0,
+                arc_degrees: 180.0,
+                mode: GaugeMode::Needle,
+                thickness: 0.12,
+                label: Some("NETWORK".to_string()),
+                fill_color: Some(Color::from_hex(0xE67E22)),
+                formatter: Some(self.fmt_val.clone()),
+                tick_marks: GaugeTickMarks {
+                    major_divisions: 5,
+                    minor_per_major: 0,
+                    show_labels: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .with_value(self.engine.network_io.value);
+        let g3_id = cx.tree.add_child(gauge_grid_id, Box::new(g3), None, 2);
+        cx.tree.set_flex(g3_id, gauge_flex);
+
+        // 4. Disk Latency (270°, Solid + Pointer)
+        let g4 = Gauge::new()
+            .with_config(GaugeConfig {
+                min: 0.0,
+                max: 100.0,
+                origin: 0.0,
+                arc_degrees: 270.0,
+                mode: GaugeMode::Fill,
+                label: Some("DISK".to_string()),
+                fill_color: Some(Color::from_hex(0xE74C3C)),
+                fill_style: GaugeFillStyle::Solid,
+                show_pointer: true,
+                formatter: Some(self.fmt_ms.clone()),
+                tick_marks: GaugeTickMarks {
+                    major_divisions: 5,
+                    minor_per_major: 1,
+                    show_labels: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .with_value(self.engine.disk_latency.value);
+        let g4_id = cx.tree.add_child(gauge_grid_id, Box::new(g4), None, 3);
+        cx.tree.set_flex(g4_id, gauge_flex);
+
+        // 5. Health Score (270°, bidirectional origin=50)
+        let g5 = Gauge::new()
+            .with_config(GaugeConfig {
+                min: 0.0,
+                max: 100.0,
+                origin: 50.0,
+                arc_degrees: 270.0,
+                mode: GaugeMode::Fill,
+                label: Some("HEALTH".to_string()),
+                fill_color: Some(Color::from_hex(0x1ABC9C)),
+                fill_style: GaugeFillStyle::IntensityRamp,
+                show_pointer: true,
+                formatter: Some(self.fmt_int.clone()),
+                tick_marks: GaugeTickMarks {
+                    major_divisions: 5,
+                    minor_per_major: 1,
+                    show_labels: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .with_value(self.engine.health_score.value);
+        let g5_id = cx.tree.add_child(gauge_grid_id, Box::new(g5), None, 4);
+        cx.tree.set_flex(g5_id, gauge_flex);
+
+        // ─── Section: CPU Cores ──────────────────────────
+        cx.tree.add_child(
+            dashboard_col,
+            Box::new(SectionHeader::new("CPU Cores")),
+            None,
+            2,
+        );
+
+        let cores_bg = cx
+            .tree
+            .add_child(dashboard_col, Box::new(Label::new("")), None, 3);
+        let cores_col = cx.tree.add_child(
+            cores_bg,
+            Box::new(Flex::column().with_spacing(8.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            cores_bg,
+            Container::new(cores_col, 8.0)
+                .with_background(cx.app.theme.colors.surfaces.base0)
+                .with_radius(4.0)
+        );
+
+        let core_labels = ["Core 0", "Core 1", "Core 2", "Core 3"];
+        for (i, &label) in core_labels.iter().enumerate() {
+            let lg = LinearGauge::new(LinearGaugeConfig {
+                min: 0.0,
+                max: 100.0,
+                fill_style: GaugeFillStyle::ZoneColored,
+                zones: vec![
+                    GaugeZone {
+                        start: 0.0,
+                        end: 60.0,
+                        color: Color::from_hex(0x2ECC71),
+                    },
+                    GaugeZone {
+                        start: 60.0,
+                        end: 80.0,
+                        color: Color::from_hex(0xF39C12),
+                    },
+                    GaugeZone {
+                        start: 80.0,
+                        end: 100.0,
+                        color: Color::from_hex(0xE74C3C),
+                    },
+                ],
+                show_value: true,
+                label: Some(label.to_string()),
+                formatter: Some(self.fmt_pct1.clone()),
+                track_color: Some(Color::from_srgb(0.25, 0.25, 0.28, 1.0)),
+                tick_marks: GaugeTickMarks {
+                    major_divisions: 5,
+                    minor_per_major: 0,
+                    show_labels: false,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .with_value(self.engine.cpu_cores[i].value);
+            cx.tree.add_child(cores_col, Box::new(lg), None, i as i16);
+        }
+
+        // ─── Section: Metrics History ────────────────────
+        cx.tree.add_child(
+            dashboard_col,
+            Box::new(SectionHeader::new("Metrics History")),
+            None,
+            4,
+        );
+
+        let spark_grid = FlowGrid::new(140.0).with_spacing(12.0);
+        let spark_flex = spark_grid.item_flex_params();
+        let spark_grid_id = cx
+            .tree
+            .add_child(dashboard_col, Box::new(spark_grid), None, 5);
+
+        let sparkline_specs: &[(&str, &Metric, Color)] = &[
+            ("CPU", &self.engine.cpu, Color::from_hex(0x2ECC71)),
+            ("Memory", &self.engine.memory, Color::from_hex(0x3498DB)),
+            (
+                "Network",
+                &self.engine.network_io,
+                Color::from_hex(0x00BCD4),
+            ),
+            (
+                "Disk Lat",
+                &self.engine.disk_latency,
+                Color::from_hex(0xF39C12),
+            ),
+            (
+                "Packets/s",
+                &self.engine.packets_per_sec,
+                Color::from_hex(0x9B59B6),
+            ),
+            ("IOPS", &self.engine.disk_iops, Color::from_hex(0xE74C3C)),
+        ];
+
+        for (i, (name, metric, color)) in sparkline_specs.iter().enumerate() {
+            let item_col = cx.tree.add_child(
+                spark_grid_id,
+                Box::new(Flex::column().with_spacing(2.0)),
+                None,
+                i as i16,
+            );
+            cx.tree.set_flex(item_col, spark_flex);
+            cx.tree
+                .add_child(item_col, Box::new(Label::new(*name)), None, 0);
+
+            let data: Vec<f64> = metric
+                .history
+                .as_ref()
+                .map(|h| h.iter().copied().collect())
+                .unwrap_or_default();
+            let spark = Sparkline::new()
+                .with_config(SparklineConfig {
+                    width: 120.0,
+                    height: 24.0,
+                    color: Some(*color),
+                    fill: true,
+                })
+                .with_data(data);
+            cx.tree.add_child(item_col, Box::new(spark), None, 1);
+
+            let val_text = format!("{:.1}", metric.value);
+            cx.tree
+                .add_child(item_col, Box::new(Label::new(&val_text)), None, 2);
+        }
+
+        // ─── Section: System Status ──────────────────────
+        cx.tree.add_child(
+            dashboard_col,
+            Box::new(SectionHeader::new("System Status")),
+            None,
+            6,
+        );
+
+        let status_row = cx.tree.add_child(
+            dashboard_col,
+            Box::new(Flex::row().with_spacing(16.0)),
+            None,
+            7,
+        );
+
+        let pb1 = ProgressBar::new()
+            .with_value((self.engine.memory.value / 100.0) as f32)
+            .with_label("Log Disk");
+        let pb1_id = cx.tree.add_child(status_row, Box::new(pb1), None, 0);
+        cx.tree.set_flex(pb1_id, FlexParams::flexible(1.0));
+
+        let pb2 = ProgressBar::new()
+            .with_value((self.engine.health_score.value / 100.0) as f32)
+            .with_label("Cache Hit");
+        let pb2_id = cx.tree.add_child(status_row, Box::new(pb2), None, 1);
+        cx.tree.set_flex(pb2_id, FlexParams::flexible(1.0));
+
+        // Bottom padding
+        cx.tree.add_child(
+            dashboard_col,
+            Box::new(FixedSpacer::vertical(16.0)),
+            None,
+            8,
+        );
     }
 }
 
@@ -415,17 +825,10 @@ impl Screen for ShowcaseScreen {
 
         // BG prepass: Panel as root (bare Flex causes INV-BG-PREPASS crash)
         let panel_node = cx.mount_child(Box::new(Label::new("")));
-        let outer = cx.tree.add_child(
-            panel_node,
-            Box::new(Flex::column()),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            panel_node,
-            Panel::new(outer).with_padding(0.0)
-        );
+        let outer = cx
+            .tree
+            .add_child(panel_node, Box::new(Flex::column()), None, 0);
+        halcyon::replace_widget!(cx.tree, panel_node, Panel::new(outer).with_padding(0.0));
 
         // slot 0: top padding
         cx.tree
@@ -466,27 +869,29 @@ impl Screen for ShowcaseScreen {
         cx.tree
             .add_child(outer, Box::new(FixedSpacer::vertical(8.0)), None, 5);
 
-        // slot 6: content placeholder
-        let content_text = format!(
-            "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
-            self.current_section.label(),
-            self.engine.cpu.value,
-            self.engine.memory.value,
-        );
+        // slot 6: content area — always fills available space
+        let content_node = cx.tree.add_child(outer, Box::new(Flex::column()), None, 6);
+        cx.tree.set_flex(content_node, FlexParams::flexible(1.0));
+
+        match self.current_section {
+            Section::Dashboard => self.build_dashboard(cx, content_node),
+            _ => {
+                let content_text = format!(
+                    "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
+                    self.current_section.label(),
+                    self.engine.cpu.value,
+                    self.engine.memory.value,
+                );
+                cx.tree
+                    .add_child(content_node, Box::new(Label::new(&content_text)), None, 0);
+            }
+        }
+
+        // slot 7: divider
         cx.tree
-            .add_child(outer, Box::new(Label::new(&content_text)), None, 6);
+            .add_child(outer, Box::new(Divider::horizontal()), None, 7);
 
-        // slot 7: flex spacer (pushes status bar to bottom)
-        let spacer_node = cx
-            .tree
-            .add_child(outer, Box::new(FlexSpacer::new()), None, 7);
-        cx.tree.set_flex(spacer_node, FlexParams::flexible(1.0));
-
-        // slot 8: divider
-        cx.tree
-            .add_child(outer, Box::new(Divider::horizontal()), None, 8);
-
-        // slot 9: status bar row
+        // slot 8: status bar row
         let uptime = self.engine.uptime();
         let uptime_str = format!(
             "uptime: {:02}:{:02}:{:02}",
@@ -496,12 +901,9 @@ impl Screen for ShowcaseScreen {
         );
         let fps_str = format!("{:.0} fps", self.fps);
 
-        let status_row = cx.tree.add_child(
-            outer,
-            Box::new(Flex::row().with_spacing(16.0)),
-            None,
-            9,
-        );
+        let status_row =
+            cx.tree
+                .add_child(outer, Box::new(Flex::row().with_spacing(16.0)), None, 8);
         cx.tree
             .add_child(status_row, Box::new(BusyIndicator::new()), None, 0);
         cx.tree.add_child(
@@ -513,18 +915,21 @@ impl Screen for ShowcaseScreen {
         let status_spacer = cx
             .tree
             .add_child(status_row, Box::new(FlexSpacer::new()), None, 2);
-        cx.tree
-            .set_flex(status_spacer, FlexParams::flexible(1.0));
+        cx.tree.set_flex(status_spacer, FlexParams::flexible(1.0));
         cx.tree
             .add_child(status_row, Box::new(Label::new(&fps_str)), None, 3);
         cx.tree
             .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 4);
         cx.tree
             .add_child(status_row, Box::new(Label::new(&uptime_str)), None, 5);
-
-        // slot 10: bottom padding
         cx.tree
-            .add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 10);
+            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 6);
+        cx.tree
+            .add_child(status_row, Box::new(Label::new("GPU: active")), None, 7);
+
+        // slot 9: bottom padding
+        cx.tree
+            .add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 9);
 
         &mut self.placeholder
     }

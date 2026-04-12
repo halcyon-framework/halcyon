@@ -89,21 +89,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (delta < 0.0) { delta += 1.0; }
     let arc_pos = delta / params.sweep_angle;
 
-    // Analytical arc_pos derivative — immune to delta wrap discontinuity.
-    // pixel_angular_width = angular span of one pixel at this radius.
-    let radius_px = dist * 0.5 * max(params.rect_size.x, params.rect_size.y);
-    let safe_fwidth = select(
-        1.0 / (radius_px * params.sweep_angle * 2.0 * 3.14159265),
-        0.01,
-        radius_px < 1.0
-    );
+    // Clamped fwidth: use GPU's natural derivative (which correctly renders
+    // fills, ticks, pointers) but cap the maximum to prevent ghost artifacts
+    // at the arc wrap boundary where fwidth() explodes.
+    let safe_fwidth = clamp(fwidth(arc_pos), 0.0005, 0.015);
 
-    // Outside arc → transparent (with AA at arc boundaries).
-    // Flat top covers [0, 1] exactly — fade happens entirely outside,
-    // so ticks at endpoints get full arc_mask with no clipping.
+    // Outside arc → transparent (with AA at arc boundaries)
     let arc_aa = safe_fwidth * 2.0;
-    let arc_mask = smoothstep(-arc_aa, 0.0, arc_pos)
-                 * (1.0 - smoothstep(1.0, 1.0 + arc_aa, arc_pos));
+    let arc_mask = smoothstep(-arc_aa, arc_aa, arc_pos)
+                 * (1.0 - smoothstep(1.0 - arc_aa, 1.0 + arc_aa, arc_pos));
     if (arc_mask < 0.001) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
@@ -190,11 +184,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let tick_aa = safe_fwidth * 0.8;
         let tick_half_width = safe_fwidth * 1.0;
 
-        // Clamp endpoint ticks inward so they sit flush at arc boundary.
-        // With flat-top arc_mask [0,1], this keeps the full tick inside the
-        // full-opacity zone — no fade, no gap.
-        let nearest_minor = clamp(round(arc_pos / minor_step) * minor_step, tick_half_width, 1.0 - tick_half_width);
-        let nearest_major = clamp(round(arc_pos / major_step) * major_step, tick_half_width, 1.0 - tick_half_width);
+        let nearest_minor = round(arc_pos / minor_step) * minor_step;
+        let nearest_major = round(arc_pos / major_step) * major_step;
 
         let major_dist = abs(arc_pos - nearest_major);
         let is_major = smoothstep(tick_half_width + tick_aa, tick_half_width - tick_aa, major_dist);

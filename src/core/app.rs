@@ -1546,6 +1546,13 @@ pub fn build_scene(
     // Only layout phase may mutate rects via set_rect.
     drop(_layout_authority);
 
+    // RFC-HAL-021: Mark layout phase ended (debug invariant ANIM-INV-4).
+    // Timeline can now be mutated again — transition binding may start animations.
+    // Moved here from after paint: layout is done when LayoutAuthority drops.
+    // Transition binding (below) legally starts animations post-layout.
+    #[cfg(debug_assertions)]
+    crate::core::animation::debug_mark_layout_ended();
+
     // =========================================================================
     // RFC-HAL-078 FIX: Candidate Collection/Binding (AFTER layout)
     // =========================================================================
@@ -1648,11 +1655,6 @@ pub fn build_scene(
             tooltip_render,
         )
     };
-
-    // RFC-HAL-021: Mark layout phase ended (debug invariant ANIM-INV-4).
-    // Timeline can now be mutated again in the next frame.
-    #[cfg(debug_assertions)]
-    crate::core::animation::debug_mark_layout_ended();
 
     // RFC-HAL-086 Stage 8: Set overlay hit regions from paint-collected data
     widget_tree.set_overlay_hit_regions(overlay_hit_regions);
@@ -5096,7 +5098,16 @@ impl App {
                 // Default to Wait, but resize burst on Linux uses WaitUntil
                 #[cfg(not(target_os = "linux"))]
                 {
-                    elwt.set_control_flow(ControlFlow::Wait);
+                    if animation_needed {
+                        // Pace animation frames at ~120Hz to avoid burning CPU at 100%.
+                        // Without this, request_redraw() spins unbounded (288fps+),
+                        // causing thermal throttling and FPS decay over minutes.
+                        let target = std::time::Instant::now()
+                            + std::time::Duration::from_micros(8333);
+                        elwt.set_control_flow(ControlFlow::WaitUntil(target));
+                    } else {
+                        elwt.set_control_flow(ControlFlow::Wait);
+                    }
                 }
                 #[cfg(target_os = "linux")]
                 {
@@ -5694,6 +5705,13 @@ impl App {
                                 let frame_dt = frame_time.dt.as_secs_f32();
                                 // Take pending focus reveal for post-layout scroll adjustment
                                 let pending_focus_reveal = event_router.take_pending_focus_reveal();
+                                // RFC-HAL-078 Stage 0: Swap layout transition geometry buffers.
+                                // begin_layout_transition_frame() clears the current-frame geometry
+                                // map and moves it to previous. Without this, the map grows unboundedly
+                                // (~69 entries per frame) and collect_rect_change_candidates() becomes
+                                // O(total_frames × widgets), causing linear FPS decay.
+                                widget_tree.begin_layout_transition_frame();
+
                                 let build_scene_start = Instant::now();
                                 let active_drag = interaction_domains.primary_state().drag_drop.session();
 
