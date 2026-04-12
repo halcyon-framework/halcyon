@@ -670,30 +670,11 @@ impl Widget for Button {
         }
     }
 
-    fn on_hover_leave(&mut self, cx: &mut EventContext) {
-        // Only leave hover if not currently pressed (pressed state takes priority)
-        // Per spec: "Move out while pressed → stay Pressed"
+    fn on_hover_leave(&mut self, _cx: &mut EventContext) {
         if self.state != ButtonState::Pressed {
-            tracing::debug!("Button {:?}: hover leave", self.id.0);
             self.state = ButtonState::Normal;
-
-            // RFC-HAL-021 Stage 2.5: Start hover fade-out animation
-            // start_animation returns Option - may be None if animation unavailable
-            let anim = Animation {
-                from: self.hover_t.get(),
-                to: 0.0,
-                duration: 0.12,
-                easing: Easing::EaseIn,
-            };
-            // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
-            // Without this, hover_t would stay at non-zero forever (ghost button).
-            if let Some(handle) = cx.start_animation(anim) {
-                self.hover_anim.set(Some(handle));
-            } else {
-                // No animation capability - snap to target immediately
-                self.hover_t.set(0.0);
-                self.hover_anim.set(None);
-            }
+            self.hover_t.set(0.0);
+            self.hover_anim.set(None);
         }
     }
 

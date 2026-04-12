@@ -307,19 +307,19 @@ const ALERT_MESSAGES: &[(&str, LogLevel)] = &[
 struct DataEngine {
     sys: System,
 
-    // Dashboard gauges (radial)
-    cpu: Metric,
-    memory: Metric,
-    network_io: Metric,
-    disk_latency: Metric,
-    health_score: Metric,
+    // Fake demo metrics for radial gauges
+    alpha: Metric,
+    beta: Metric,
+    gamma: Metric,
+    delta: Metric,
+    omega: Metric,
 
-    // Dashboard gauges — per-core CPU (one per logical CPU)
+    // Real per-core CPU via sysinfo
     cpu_cores: Vec<Metric>,
 
-    // Extra sparkline-only metrics
-    packets_per_sec: Metric,
-    disk_iops: Metric,
+    // Fake sparkline-only metrics
+    spark_a: Metric,
+    spark_b: Metric,
 
     // Log generator
     logs: VecDeque<LogEntry>,
@@ -354,11 +354,11 @@ impl DataEngine {
 
         Self {
             sys,
-            cpu: Metric::new(45.0, 0.0, 100.0, 0xDEAD_BEEF, 37, true),
-            memory: Metric::new(60.0, 0.0, 100.0, 0xCAFE_BABE, 62, true),
-            network_io: Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
-            disk_latency: Metric::new(15.0, 0.0, 100.0, 0xBAAD_F00D, 80, true),
-            health_score: Metric::new(75.0, 0.0, 100.0, 0xFACE_CAFE, 120, false),
+            alpha: Metric::new(45.0, 0.0, 100.0, 0xDEAD_BEEF, 37, true),
+            beta: Metric::new(60.0, 0.0, 100.0, 0xCAFE_BABE, 62, true),
+            gamma: Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
+            delta: Metric::new(15.0, 0.0, 100.0, 0xBAAD_F00D, 80, true),
+            omega: Metric::new(75.0, 0.0, 100.0, 0xFACE_CAFE, 120, false),
             cpu_cores: (0..4)
                 .map(|i| {
                     Metric::new(
@@ -371,8 +371,8 @@ impl DataEngine {
                     )
                 })
                 .collect(),
-            packets_per_sec: Metric::new(500.0, 0.0, 1000.0, 0xB001_0001, 33, true),
-            disk_iops: Metric::new(200.0, 0.0, 500.0, 0xB001_0002, 55, true),
+            spark_a: Metric::new(500.0, 0.0, 1000.0, 0xB001_0001, 33, true),
+            spark_b: Metric::new(200.0, 0.0, 500.0, 0xB001_0002, 55, true),
             logs: VecDeque::with_capacity(500),
             log_seed: 0xF00D_FACE,
             log_interval: Duration::from_millis(300),
@@ -391,38 +391,28 @@ impl DataEngine {
     fn tick(&mut self) {
         let now = Instant::now();
 
-        // Sysinfo refresh at 1Hz (needs ~1s between CPU reads for accuracy)
+        // Sysinfo refresh — ONLY for cpu_cores (real per-core data)
         if now.duration_since(self.last_data_tick) >= self.data_interval {
             self.last_data_tick = now;
 
             self.sys.refresh_cpu_usage();
-            self.sys.refresh_memory();
 
             let cpus = self.sys.cpus();
-            if !cpus.is_empty() {
-                let cpu_total: f64 =
-                    cpus.iter().map(|c| c.cpu_usage() as f64).sum::<f64>() / cpus.len() as f64;
-                self.cpu.push(cpu_total);
-                for (i, cpu) in cpus.iter().enumerate().take(self.cpu_cores.len()) {
-                    self.cpu_cores[i].push(cpu.cpu_usage() as f64);
-                }
-            }
-
-            let total_mem = self.sys.total_memory();
-            if total_mem > 0 {
-                let mem_pct = (self.sys.used_memory() as f64 / total_mem as f64) * 100.0;
-                self.memory.push(mem_pct);
+            for (i, cpu) in cpus.iter().enumerate().take(self.cpu_cores.len()) {
+                self.cpu_cores[i].push(cpu.cpu_usage() as f64);
             }
         }
 
-        // Fake metrics tick every frame with frame-rate dt
+        // ALL dashboard metrics use fake SpringDamper data
         let dt = now.duration_since(self.last_frame).as_secs_f64().min(0.1);
         self.last_frame = now;
-        self.network_io.tick(dt);
-        self.disk_latency.tick(dt);
-        self.health_score.tick(dt);
-        self.packets_per_sec.tick(dt);
-        self.disk_iops.tick(dt);
+        self.alpha.tick(dt);
+        self.beta.tick(dt);
+        self.gamma.tick(dt);
+        self.delta.tick(dt);
+        self.omega.tick(dt);
+        self.spark_a.tick(dt);
+        self.spark_b.tick(dt);
 
         // Generate log lines (on their own timers)
         if now.duration_since(self.last_log) >= self.log_interval {
@@ -560,7 +550,7 @@ impl ShowcaseScreen {
         let gauge_specs: &[(&str, &Metric, Color, GaugeFillStyle, GaugeMode, f32, f64)] = &[
             (
                 "ALPHA",
-                &self.engine.cpu,
+                &self.engine.alpha,
                 Color::from_hex(0x3498DB),
                 GaugeFillStyle::ZoneColored,
                 GaugeMode::Fill,
@@ -569,7 +559,7 @@ impl ShowcaseScreen {
             ),
             (
                 "BETA",
-                &self.engine.memory,
+                &self.engine.beta,
                 Color::from_hex(0x3498DB),
                 GaugeFillStyle::IntensityRamp,
                 GaugeMode::Fill,
@@ -578,7 +568,7 @@ impl ShowcaseScreen {
             ),
             (
                 "GAMMA",
-                &self.engine.network_io,
+                &self.engine.gamma,
                 Color::from_hex(0xE67E22),
                 GaugeFillStyle::Solid,
                 GaugeMode::Needle,
@@ -587,7 +577,7 @@ impl ShowcaseScreen {
             ),
             (
                 "DELTA",
-                &self.engine.disk_latency,
+                &self.engine.delta,
                 Color::from_hex(0xE74C3C),
                 GaugeFillStyle::Solid,
                 GaugeMode::Fill,
@@ -596,7 +586,7 @@ impl ShowcaseScreen {
             ),
             (
                 "OMEGA",
-                &self.engine.health_score,
+                &self.engine.omega,
                 Color::from_hex(0x1ABC9C),
                 GaugeFillStyle::IntensityRamp,
                 GaugeMode::Fill,
@@ -751,24 +741,12 @@ impl ShowcaseScreen {
             .add_child(metrics_col, Box::new(spark_grid), None, 1);
 
         let sparkline_specs: &[(&str, &Metric, Color)] = &[
-            ("CPU", &self.engine.cpu, Color::from_hex(0x2ECC71)),
-            ("Memory", &self.engine.memory, Color::from_hex(0x3498DB)),
-            (
-                "Network",
-                &self.engine.network_io,
-                Color::from_hex(0x00BCD4),
-            ),
-            (
-                "Disk Lat",
-                &self.engine.disk_latency,
-                Color::from_hex(0xF39C12),
-            ),
-            (
-                "Packets/s",
-                &self.engine.packets_per_sec,
-                Color::from_hex(0x9B59B6),
-            ),
-            ("IOPS", &self.engine.disk_iops, Color::from_hex(0xE74C3C)),
+            ("Alpha", &self.engine.alpha, Color::from_hex(0x2ECC71)),
+            ("Beta", &self.engine.beta, Color::from_hex(0x3498DB)),
+            ("Gamma", &self.engine.gamma, Color::from_hex(0x00BCD4)),
+            ("Delta", &self.engine.delta, Color::from_hex(0xF39C12)),
+            ("Spark A", &self.engine.spark_a, Color::from_hex(0x9B59B6)),
+            ("Spark B", &self.engine.spark_b, Color::from_hex(0xE74C3C)),
         ];
 
         for (i, (name, metric, color)) in sparkline_specs.iter().enumerate() {
@@ -820,13 +798,13 @@ impl ShowcaseScreen {
         );
 
         let pb1 = ProgressBar::new()
-            .with_value((self.engine.memory.value / 100.0) as f32)
+            .with_value((self.engine.beta.value / 100.0) as f32)
             .with_label("Log Disk");
         let pb1_id = cx.tree.add_child(status_row, Box::new(pb1), None, 0);
         cx.tree.set_flex(pb1_id, FlexParams::flexible(1.0));
 
         let pb2 = ProgressBar::new()
-            .with_value((self.engine.health_score.value / 100.0) as f32)
+            .with_value((self.engine.omega.value / 100.0) as f32)
             .with_label("Cache Hit");
         let pb2_id = cx.tree.add_child(status_row, Box::new(pb2), None, 1);
         cx.tree.set_flex(pb2_id, FlexParams::flexible(1.0));
@@ -897,8 +875,8 @@ impl Screen for ShowcaseScreen {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
                     self.current_section.label(),
-                    self.engine.cpu.value,
-                    self.engine.memory.value,
+                    self.engine.alpha.value,
+                    self.engine.beta.value,
                 );
                 cx.tree
                     .add_child(content_node, Box::new(Label::new(&content_text)), None, 0);

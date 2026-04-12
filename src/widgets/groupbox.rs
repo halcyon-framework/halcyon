@@ -231,7 +231,7 @@ impl Widget for GroupBox {
             cx.scene.push_rect(
                 RectF::new(rect.x, border_y, gap_start - rect.x, bt),
                 border_color,
-                2,
+                4,
                 cx.scene_key,
             );
         }
@@ -241,7 +241,7 @@ impl Widget for GroupBox {
             cx.scene.push_rect(
                 RectF::new(gap_end, border_y, rect.x + rect.width - gap_end, bt),
                 border_color,
-                2,
+                4,
                 cx.scene_key,
             );
         }
