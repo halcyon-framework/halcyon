@@ -343,7 +343,7 @@ impl DataEngine {
             beta: Metric::new(60.0, 0.0, 100.0, 0xCAFE_BABE, 62, true),
             gamma: Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
             delta: Metric::new(15.0, 0.0, 100.0, 0xBAAD_F00D, 80, true),
-            omega: Metric::new(75.0, 0.0, 100.0, 0xFACE_CAFE, 120, false),
+            omega: Metric::new(75.0, 0.0, 100.0, 0xFACE_CAFE, 120, true),
             spark_a: Metric::new(500.0, 0.0, 1000.0, 0xB001_0001, 33, true),
             spark_b: Metric::new(200.0, 0.0, 500.0, 0xB001_0002, 55, true),
             logs: VecDeque::with_capacity(500),
@@ -699,11 +699,16 @@ impl ShowcaseScreen {
             // Row 2: horizontal bar
             let lg = LinearGauge::new(LinearGaugeConfig {
                 min: 0.0,
-                max: 100.0,
+                max: match *name {
+                    "Spark A" => 1000.0,
+                    "Spark B" => 500.0,
+                    _ => 100.0,
+                },
                 orientation: LinearGaugeOrientation::Horizontal,
                 fill_color: Some(*color),
                 bar_height: 6.0,
                 corner_radius: 3.0,
+                show_value: false,
                 live: true,
                 ..Default::default()
             })
