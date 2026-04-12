@@ -819,6 +819,7 @@ impl ShowcaseScreen {
     }
 
     fn update_values(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
+        use halcyon::core::widget_tree::WidgetDirty;
         use halcyon::widgets::gauge::Gauge;
         use halcyon::widgets::linear_gauge::LinearGauge;
         use halcyon::widgets::sparkline::Sparkline;
@@ -836,6 +837,7 @@ impl ShowcaseScreen {
                 if let Some(gauge) = node.widget.as_any_mut().downcast_mut::<Gauge>() {
                     gauge.set_value(metric.value);
                 }
+                node.dirty_flags = WidgetDirty::PaintOnly;
             }
         }
 
@@ -846,6 +848,7 @@ impl ShowcaseScreen {
                     if let Some(lg) = node.widget.as_any_mut().downcast_mut::<LinearGauge>() {
                         lg.set_value(self.engine.cores[i].value);
                     }
+                    node.dirty_flags = WidgetDirty::PaintOnly;
                 }
             }
         }
@@ -866,6 +869,7 @@ impl ShowcaseScreen {
                         spark.set_data(hist.iter().copied().collect());
                     }
                 }
+                node.dirty_flags = WidgetDirty::PaintOnly;
             }
         }
 
@@ -883,6 +887,7 @@ impl ShowcaseScreen {
                 {
                     pb.set_value(val);
                 }
+                node.dirty_flags = WidgetDirty::PaintOnly;
             }
         }
 
@@ -892,6 +897,7 @@ impl ShowcaseScreen {
                 if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
                     label.set_text(format!("{:.0} fps", self.fps));
                 }
+                node.dirty_flags = WidgetDirty::PaintOnly;
             }
         }
 
@@ -907,6 +913,7 @@ impl ShowcaseScreen {
                         uptime.as_secs() % 60,
                     ));
                 }
+                node.dirty_flags = WidgetDirty::PaintOnly;
             }
         }
     }

@@ -2251,7 +2251,12 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // RFC-HAL-035: Check dirty flags for skip optimization
     let dirty_flags = node.dirty_flags;
     let this_dirty = dirty_flags != WidgetDirty::Unchanged;
-    let subtree_dirty = ancestor_dirty || this_dirty;
+    let mut subtree_dirty = ancestor_dirty || this_dirty;
+
+    // Force repaint for widgets that need continuous animation frames.
+    // needs_animation() == true means the widget's visual output changes
+    // every frame (live data, ongoing animation).
+    subtree_dirty = subtree_dirty || node.widget.needs_animation();
 
     // RFC-HAL-035: If neither this node nor any ancestor is dirty, skip entirely
     // This is a conservative check - we only skip when we're certain nothing changed
