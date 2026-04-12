@@ -18,6 +18,7 @@ use halcyon::widgets::gauge::{
     Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone,
 };
 use halcyon::widgets::groupbox::GroupBox;
+use halcyon::widgets::linear_gauge::{LinearGauge, LinearGaugeConfig, LinearGaugeOrientation};
 use halcyon::widgets::panel::Panel;
 use halcyon::widgets::progress_bar::ProgressBar;
 use halcyon::widgets::scroll_area::ScrollArea;
@@ -27,7 +28,6 @@ use halcyon::widgets::tab_bar::{TabBar, TabId};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use sysinfo::System;
 
 // ─── Section enum ────────────────────────────────────────
 
@@ -305,8 +305,6 @@ const ALERT_MESSAGES: &[(&str, LogLevel)] = &[
 ];
 
 struct DataEngine {
-    sys: System,
-
     // Fake demo metrics for radial gauges
     alpha: Metric,
     beta: Metric,
@@ -314,8 +312,8 @@ struct DataEngine {
     delta: Metric,
     omega: Metric,
 
-    // Real per-core CPU via sysinfo
-    cpu_cores: Vec<Metric>,
+    // Fake per-core metrics (32 vertical gauges)
+    cores: Vec<Metric>,
 
     // Fake sparkline-only metrics
     spark_a: Metric,
@@ -338,35 +336,26 @@ struct DataEngine {
 
     // Timing
     last_frame: Instant,
-    last_data_tick: Instant,
-    data_interval: Duration,
 }
 
 impl DataEngine {
     fn new() -> Self {
         let now = Instant::now();
 
-        // Prime sysinfo baseline — needs two reads with a gap for meaningful CPU %
-        let mut sys = System::new_all();
-        sys.refresh_cpu_usage();
-        std::thread::sleep(Duration::from_millis(200));
-        sys.refresh_cpu_usage();
-
         Self {
-            sys,
             alpha: Metric::new(45.0, 0.0, 100.0, 0xDEAD_BEEF, 37, true),
             beta: Metric::new(60.0, 0.0, 100.0, 0xCAFE_BABE, 62, true),
             gamma: Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
             delta: Metric::new(15.0, 0.0, 100.0, 0xBAAD_F00D, 80, true),
             omega: Metric::new(75.0, 0.0, 100.0, 0xFACE_CAFE, 120, false),
-            cpu_cores: (0..4)
+            cores: (0..32)
                 .map(|i| {
                     Metric::new(
-                        30.0,
+                        30.0 + (i as f64 * 2.0),
                         0.0,
                         100.0,
-                        0xA001_0000 + i as u64,
-                        45 + (i as u64 % 30),
+                        0xC001_0000 + i as u64,
+                        40 + (i as u64 * 7 % 60),
                         false,
                     )
                 })
@@ -383,29 +372,18 @@ impl DataEngine {
             last_alert: now,
             start_time: now,
             last_frame: now,
-            last_data_tick: now - Duration::from_secs(2), // trigger immediate first update
-            data_interval: Duration::from_millis(200),
         }
     }
 
     fn tick(&mut self) {
         let now = Instant::now();
 
-        // Sysinfo refresh — ONLY for cpu_cores (real per-core data)
-        if now.duration_since(self.last_data_tick) >= self.data_interval {
-            self.last_data_tick = now;
-
-            self.sys.refresh_cpu_usage();
-
-            let cpus = self.sys.cpus();
-            for (i, cpu) in cpus.iter().enumerate().take(self.cpu_cores.len()) {
-                self.cpu_cores[i].push(cpu.cpu_usage() as f64);
-            }
-        }
-
-        // ALL dashboard metrics use fake SpringDamper data
+        // ALL metrics use fake SpringDamper data
         let dt = now.duration_since(self.last_frame).as_secs_f64().min(0.1);
         self.last_frame = now;
+        for core in &mut self.cores {
+            core.tick(dt);
+        }
         self.alpha.tick(dt);
         self.beta.tick(dt);
         self.gamma.tick(dt);
@@ -683,7 +661,7 @@ impl ShowcaseScreen {
         cx.tree
             .add_child(cores_col, Box::new(SectionHeader::new("Cores")), None, 0);
 
-        let cores_grid = FlowGrid::new(100.0).with_spacing(4.0);
+        let cores_grid = FlowGrid::new(16.0).with_spacing(2.0);
         let cores_flex = cores_grid.item_flex_params();
         let cores_grid_id = cx.tree.add_child(cores_col, Box::new(cores_grid), None, 1);
 
@@ -697,26 +675,22 @@ impl ShowcaseScreen {
             Color::from_hex(0xE67E22),
             Color::from_hex(0x00BCD4),
         ];
-        for i in 0..self.engine.cpu_cores.len() {
+        for i in 0..self.engine.cores.len() {
             let color = core_palette[i % core_palette.len()];
-            let label = format!("C{}", i);
-            let g = Gauge::new()
-                .with_config(GaugeConfig {
-                    min: 0.0,
-                    max: 100.0,
-                    fill_color: Some(color),
-                    show_value: true,
-                    label: Some(label),
-                    formatter: Some(self.fmt_pct1.clone()),
-                    thickness: 0.20,
-                    live: true,
-                    ..Default::default()
-                })
-                .with_value(self.engine.cpu_cores[i].value);
-            let g_id = cx
+            let lg = LinearGauge::new(LinearGaugeConfig {
+                min: 0.0,
+                max: 100.0,
+                orientation: LinearGaugeOrientation::Vertical,
+                fill_color: Some(color),
+                bar_height: 12.0,
+                live: true,
+                ..Default::default()
+            })
+            .with_value(self.engine.cores[i].value);
+            let lg_id = cx
                 .tree
-                .add_child(cores_grid_id, Box::new(g), None, i as i16);
-            cx.tree.set_flex(g_id, cores_flex);
+                .add_child(cores_grid_id, Box::new(lg), None, i as i16);
+            cx.tree.set_flex(lg_id, cores_flex);
         }
 
         // Right: Metrics History (flex=1 fills remaining space)
@@ -963,10 +937,6 @@ impl Screen for ShowcaseScreen {
 }
 
 fn main() {
-    let app = App::new(
-        AppConfig::new("Halcyon Ops \u{2014} Showcase")
-            .with_size(1400.0, 900.0)
-            .with_theme(halcyon::core::theme::Theme::light()),
-    );
+    let app = App::new(AppConfig::new("Halcyon Ops \u{2014} Showcase").with_size(1400.0, 900.0));
     app.run(ShowcaseScreen::new());
 }

@@ -20,7 +20,7 @@ fn main() {
         .init();
 
     // Print theme geometry instrumentation for density verification
-    let theme = Theme::dark();
+    let theme = Theme::default();
     println!("=== FlowGrid Stress Test - Density Verification ===");
     println!("Density mode:        {:?}", theme.density);
     println!("Button height token: {:.1}px", theme.geometry.button.height);
