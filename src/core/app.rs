@@ -3679,6 +3679,13 @@ pub trait Screen {
     fn take_rebuild_flag(&mut self) -> bool {
         true
     }
+
+    /// Per-frame update hook with tree access.
+    /// Runs every frame regardless of rebuild flag.
+    /// Use for data-driven value updates on retained widgets.
+    /// Do NOT modify tree structure here — only set_value/set_text on
+    /// existing widgets.
+    fn update(&mut self, _tree: &mut crate::core::widget_tree::WidgetTree) {}
 }
 
 /// RFC-HAL-018 Stage 12: Wrapper for screens/modals with rebuild tracking.
@@ -4411,6 +4418,9 @@ impl AppRoot {
                 #[cfg(debug_assertions)]
                 tracing::debug!("rebuild_active_view: base screen SKIPPED (no rebuild needed)");
             }
+            // Per-frame data update (runs even when tree is not rebuilt)
+            entry.screen.update(tree);
+
             // Put entry back
             self.screens.push_entry(entry);
         }

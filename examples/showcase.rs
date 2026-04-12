@@ -908,12 +908,13 @@ impl ShowcaseScreen {
 
 impl Screen for ShowcaseScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        self.engine.tick();
-
-        // Data-only update: push values to retained widgets, no tree rebuild
-        if !self.gauge_ids.is_empty() {
-            self.update_values(&mut cx.tree);
-        }
+        // Clear retained IDs — tree is being rebuilt
+        self.gauge_ids.clear();
+        self.core_ids.clear();
+        self.sparkline_ids.clear();
+        self.progress_ids.clear();
+        self.fps_label_id = None;
+        self.uptime_label_id = None;
 
         // BG prepass: Panel as root (bare Flex causes INV-BG-PREPASS crash)
         let panel_node = cx.mount_child(Box::new(Label::new("")));
@@ -1044,6 +1045,15 @@ impl Screen for ShowcaseScreen {
     }
 
     fn take_rebuild_flag(&mut self) -> bool {
+        std::mem::replace(&mut self.needs_rebuild, false)
+    }
+
+    fn update(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
+        self.engine.tick();
+        if !self.gauge_ids.is_empty() {
+            self.update_values(tree);
+        }
+
         self.frame_count += 1;
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_fps_update).as_secs_f64();
@@ -1052,12 +1062,9 @@ impl Screen for ShowcaseScreen {
             self.frame_count = 0;
             self.last_fps_update = now;
         }
-        std::mem::replace(&mut self.needs_rebuild, false)
     }
 
-    fn mark_rebuild(&mut self) {
-        // No-op — always rebuilds
-    }
+    fn mark_rebuild(&mut self) {}
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
 }
