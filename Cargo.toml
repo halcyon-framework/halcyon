@@ -44,3 +44,4 @@ freetype-rs = "0.38.0"
 [dev-dependencies]
 halcyon = { path = ".", features = ["test-harness"] }
 rand = "0.8"
+sysinfo = "0.33"

@@ -17,7 +17,6 @@ use halcyon::widgets::flow_grid::FlowGrid;
 use halcyon::widgets::gauge::{
     Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone,
 };
-use halcyon::widgets::linear_gauge::{LinearGauge, LinearGaugeConfig};
 use halcyon::widgets::panel::Panel;
 use halcyon::widgets::progress_bar::ProgressBar;
 use halcyon::widgets::scroll_area::ScrollArea;
@@ -27,6 +26,7 @@ use halcyon::widgets::tab_bar::{TabBar, TabId};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use sysinfo::System;
 
 // ─── Section enum ────────────────────────────────────────
 
@@ -210,6 +210,16 @@ impl Metric {
             }
         }
     }
+
+    fn push(&mut self, val: f64) {
+        self.value = val;
+        if let Some(ref mut hist) = self.history {
+            hist.push_back(val);
+            if hist.len() > 360 {
+                hist.pop_front();
+            }
+        }
+    }
 }
 
 // ─── Log / Alert entries ─────────────────────────────────
@@ -294,6 +304,8 @@ const ALERT_MESSAGES: &[(&str, LogLevel)] = &[
 ];
 
 struct DataEngine {
+    sys: System,
+
     // Dashboard gauges (radial)
     cpu: Metric,
     memory: Metric,
@@ -301,7 +313,7 @@ struct DataEngine {
     disk_latency: Metric,
     health_score: Metric,
 
-    // Dashboard gauges (linear) — per-core CPU
+    // Dashboard gauges — per-core CPU
     cpu_cores: [Metric; 4],
 
     // Extra sparkline-only metrics
@@ -329,6 +341,7 @@ impl DataEngine {
     fn new() -> Self {
         let now = Instant::now();
         Self {
+            sys: System::new(),
             cpu: Metric::new(45.0, 0.0, 100.0, 0xDEAD_BEEF, 37, true),
             memory: Metric::new(60.0, 0.0, 100.0, 0xCAFE_BABE, 62, true),
             network_io: Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
@@ -360,15 +373,30 @@ impl DataEngine {
         let dt = now.duration_since(self.last_tick).as_secs_f64().min(0.1);
         self.last_tick = now;
 
-        // Tick all metrics
-        self.cpu.tick(dt);
-        self.memory.tick(dt);
+        // Real CPU/memory via sysinfo
+        self.sys.refresh_cpu_usage();
+        self.sys.refresh_memory();
+
+        let cpus = self.sys.cpus();
+        if !cpus.is_empty() {
+            let cpu_total: f64 =
+                cpus.iter().map(|c| c.cpu_usage() as f64).sum::<f64>() / cpus.len() as f64;
+            self.cpu.push(cpu_total);
+            for (i, cpu) in cpus.iter().enumerate().take(4) {
+                self.cpu_cores[i].push(cpu.cpu_usage() as f64);
+            }
+        }
+
+        let total_mem = self.sys.total_memory();
+        if total_mem > 0 {
+            let mem_pct = (self.sys.used_memory() as f64 / total_mem as f64) * 100.0;
+            self.memory.push(mem_pct);
+        }
+
+        // Fake data for metrics without simple sysinfo equivalents
         self.network_io.tick(dt);
         self.disk_latency.tick(dt);
         self.health_score.tick(dt);
-        for core in &mut self.cpu_cores {
-            core.tick(dt);
-        }
         self.packets_per_sec.tick(dt);
         self.disk_iops.tick(dt);
 
@@ -651,76 +679,80 @@ impl ShowcaseScreen {
         let g5_id = cx.tree.add_child(gauge_grid_id, Box::new(g5), None, 4);
         cx.tree.set_flex(g5_id, gauge_flex);
 
-        // ─── Section: CPU Cores ──────────────────────────
-        cx.tree.add_child(
+        // ─── Combined row: CPU Cores (left) + Metrics History (right) ───
+        let combined_row = cx.tree.add_child(
             dashboard_col,
-            Box::new(SectionHeader::new("CPU Cores")),
+            Box::new(Flex::row().with_spacing(16.0)),
             None,
             2,
         );
 
-        let cores_grid = FlowGrid::new(250.0).with_spacing(8.0);
-        let cores_flex = cores_grid.item_flex_params();
-        let cores_grid_id = cx
-            .tree
-            .add_child(dashboard_col, Box::new(cores_grid), None, 3);
-
-        let core_labels = ["Core 0", "Core 1", "Core 2", "Core 3"];
-        for (i, &label) in core_labels.iter().enumerate() {
-            let lg = LinearGauge::new(LinearGaugeConfig {
-                min: 0.0,
-                max: 100.0,
-                fill_style: GaugeFillStyle::ZoneColored,
-                zones: vec![
-                    GaugeZone {
-                        start: 0.0,
-                        end: 60.0,
-                        color: Color::from_hex(0x2ECC71),
-                    },
-                    GaugeZone {
-                        start: 60.0,
-                        end: 80.0,
-                        color: Color::from_hex(0xF39C12),
-                    },
-                    GaugeZone {
-                        start: 80.0,
-                        end: 100.0,
-                        color: Color::from_hex(0xE74C3C),
-                    },
-                ],
-                show_value: true,
-                label: Some(label.to_string()),
-                formatter: Some(self.fmt_pct1.clone()),
-                track_color: Some(Color::from_srgb(0.30, 0.30, 0.33, 1.0)),
-                tick_marks: GaugeTickMarks {
-                    major_divisions: 5,
-                    minor_per_major: 0,
-                    show_labels: false,
-                    ..Default::default()
-                },
-                live: true,
-                ..Default::default()
-            })
-            .with_value(self.engine.cpu_cores[i].value);
-            let lg_id = cx
-                .tree
-                .add_child(cores_grid_id, Box::new(lg), None, i as i16);
-            cx.tree.set_flex(lg_id, cores_flex);
-        }
-
-        // ─── Section: Metrics History ────────────────────
-        cx.tree.add_child(
-            dashboard_col,
-            Box::new(SectionHeader::new("Metrics History")),
+        // Left: CPU Cores
+        let cores_col = cx.tree.add_child(
+            combined_row,
+            Box::new(Flex::column().with_spacing(4.0)),
             None,
-            4,
+            0,
+        );
+        cx.tree.add_child(
+            cores_col,
+            Box::new(SectionHeader::new("CPU Cores")),
+            None,
+            0,
         );
 
-        let spark_grid = FlowGrid::new(120.0).with_spacing(6.0);
+        let cores_grid = FlowGrid::new(80.0).with_spacing(4.0);
+        let cores_flex = cores_grid.item_flex_params();
+        let cores_grid_id = cx.tree.add_child(cores_col, Box::new(cores_grid), None, 1);
+
+        let core_labels = ["Core 0", "Core 1", "Core 2", "Core 3"];
+        let core_colors = [
+            Color::from_hex(0x2ECC71),
+            Color::from_hex(0x3498DB),
+            Color::from_hex(0xF39C12),
+            Color::from_hex(0xE74C3C),
+        ];
+        for (i, (&label, &color)) in core_labels.iter().zip(core_colors.iter()).enumerate() {
+            let g = Gauge::new()
+                .with_config(GaugeConfig {
+                    min: 0.0,
+                    max: 100.0,
+                    fill_color: Some(color),
+                    show_value: true,
+                    label: Some(label.to_string()),
+                    formatter: Some(self.fmt_pct1.clone()),
+                    thickness: 0.22,
+                    tick_marks: GaugeTickMarks::default(),
+                    live: true,
+                    ..Default::default()
+                })
+                .with_value(self.engine.cpu_cores[i].value);
+            let g_id = cx
+                .tree
+                .add_child(cores_grid_id, Box::new(g), None, i as i16);
+            cx.tree.set_flex(g_id, cores_flex);
+        }
+
+        // Right: Metrics History (flex=1 fills remaining space)
+        let metrics_col = cx.tree.add_child(
+            combined_row,
+            Box::new(Flex::column().with_spacing(4.0)),
+            None,
+            1,
+        );
+        cx.tree.set_flex(metrics_col, FlexParams::flexible(1.0));
+        cx.tree.add_child(
+            metrics_col,
+            Box::new(SectionHeader::new("Metrics History")),
+            None,
+            0,
+        );
+
+        let spark_grid = FlowGrid::new(90.0).with_spacing(4.0);
         let spark_flex = spark_grid.item_flex_params();
         let spark_grid_id = cx
             .tree
-            .add_child(dashboard_col, Box::new(spark_grid), None, 5);
+            .add_child(metrics_col, Box::new(spark_grid), None, 1);
 
         let sparkline_specs: &[(&str, &Metric, Color)] = &[
             ("CPU", &self.engine.cpu, Color::from_hex(0x2ECC71)),
@@ -761,8 +793,8 @@ impl ShowcaseScreen {
                 .unwrap_or_default();
             let spark = Sparkline::new()
                 .with_config(SparklineConfig {
-                    width: 100.0,
-                    height: 18.0,
+                    width: 80.0,
+                    height: 16.0,
                     color: Some(*color),
                     fill: true,
                     live: true,
@@ -780,14 +812,14 @@ impl ShowcaseScreen {
             dashboard_col,
             Box::new(SectionHeader::new("System Status")),
             None,
-            6,
+            3,
         );
 
         let status_row = cx.tree.add_child(
             dashboard_col,
             Box::new(Flex::row().with_spacing(16.0)),
             None,
-            7,
+            4,
         );
 
         let pb1 = ProgressBar::new()
@@ -804,7 +836,7 @@ impl ShowcaseScreen {
 
         // Bottom padding
         cx.tree
-            .add_child(dashboard_col, Box::new(FixedSpacer::vertical(4.0)), None, 8);
+            .add_child(dashboard_col, Box::new(FixedSpacer::vertical(4.0)), None, 5);
     }
 }
 
@@ -893,26 +925,20 @@ impl Screen for ShowcaseScreen {
         let status_row =
             cx.tree
                 .add_child(outer, Box::new(Flex::row().with_spacing(16.0)), None, 8);
-        cx.tree.add_child(
-            status_row,
-            Box::new(Label::new("Halcyon Showcase")),
-            None,
-            0,
-        );
         let status_spacer = cx
             .tree
-            .add_child(status_row, Box::new(FlexSpacer::new()), None, 1);
+            .add_child(status_row, Box::new(FlexSpacer::new()), None, 0);
         cx.tree.set_flex(status_spacer, FlexParams::flexible(1.0));
         cx.tree
-            .add_child(status_row, Box::new(Label::new(&fps_str)), None, 2);
+            .add_child(status_row, Box::new(Label::new(&fps_str)), None, 1);
         cx.tree
-            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 3);
+            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 2);
         cx.tree
-            .add_child(status_row, Box::new(Label::new(&uptime_str)), None, 4);
+            .add_child(status_row, Box::new(Label::new(&uptime_str)), None, 3);
         cx.tree
-            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 5);
+            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 4);
         cx.tree
-            .add_child(status_row, Box::new(Label::new("GPU: active")), None, 6);
+            .add_child(status_row, Box::new(Label::new("GPU: active")), None, 5);
 
         // slot 9: bottom padding
         cx.tree
