@@ -5631,152 +5631,22 @@ impl WgpuRenderer {
             );
             bg_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
 
-            // Render rect batches for this target
-            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
-                bg_pass.set_pipeline(&self.rect_pipeline);
-                bg_pass.set_vertex_buffer(0, vb.slice(..));
-                bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                for batch in frame_batches.batches.iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline == crate::renderer::batcher::PipelineId::Text {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Rect {
-                        continue;
-                    }
-
-                    let clip_offset = rounded_clip_offsets
-                        .get(&batch.clip_state.hash)
-                        .copied()
-                        .unwrap_or(0);
-                    bg_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[clip_offset]);
-
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    #[cfg(debug_assertions)]
-                    {
-                        let end_x = sx as u64 + sw as u64;
-                        let end_y = sy as u64 + sh as u64;
-                        debug_assert!(
-                            end_x <= bg_attach_w as u64 && end_y <= bg_attach_h as u64,
-                            "INV-SCISSOR-ATTACHMENT (bg rect): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
-                            sx,
-                            sy,
-                            sw,
-                            sh,
-                            end_x,
-                            end_y,
-                            bg_attach_w,
-                            bg_attach_h
-                        );
-                    }
-                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    bg_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-R-013-v2: Render shadow batches in bg prepass
-            if let (Some(vb), Some(ib)) = (&self.shadow_vertex_buffer, &self.shadow_index_buffer) {
-                bg_pass.set_pipeline(&self.shadow_pipeline);
-                bg_pass.set_vertex_buffer(0, vb.slice(..));
-                bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                for batch in frame_batches.batches.iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Shadow {
-                        continue;
-                    }
-
-                    let params_hash = batch.key.texture_id.unwrap_or(0);
-                    let params_offset = shadow_params_offsets
-                        .get(&params_hash)
-                        .copied()
-                        .unwrap_or(0);
-                    bg_pass.set_bind_group(1, &self.shadow_params_bind_group, &[params_offset]);
-
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    #[cfg(debug_assertions)]
-                    {
-                        let end_x = sx as u64 + sw as u64;
-                        let end_y = sy as u64 + sh as u64;
-                        debug_assert!(
-                            end_x <= bg_attach_w as u64 && end_y <= bg_attach_h as u64,
-                            "INV-SCISSOR-ATTACHMENT (bg shadow): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
-                            sx,
-                            sy,
-                            sw,
-                            sh,
-                            end_x,
-                            end_y,
-                            bg_attach_w,
-                            bg_attach_h
-                        );
-                    }
-                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    bg_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-R-012-v2: Render gradient batches in bg prepass
-            if let (Some(vb), Some(ib)) =
-                (&self.gradient_vertex_buffer, &self.gradient_index_buffer)
+            // Unified z-ordered dispatch loop for bg prepass batches.
+            // All pipeline types are dispatched in a single pass over the batch list,
+            // preserving z-order across pipeline boundaries.
             {
-                bg_pass.set_pipeline(&self.gradient_pipeline);
-                bg_pass.set_vertex_buffer(0, vb.slice(..));
-                bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+                use crate::renderer::batcher::PipelineId;
+                let mut current_pipeline: Option<PipelineId> = None;
 
                 for batch in frame_batches.batches.iter() {
                     if batch.scene_key.get() != target_scene_key {
                         continue;
                     }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Gradient {
+                    if batch.key.pipeline == PipelineId::Text {
                         continue;
                     }
 
-                    let params_hash = batch.key.texture_id.unwrap_or(0);
-                    let params_offset = gradient_params_offsets
-                        .get(&params_hash)
-                        .copied()
-                        .unwrap_or(0);
-                    bg_pass.set_bind_group(1, &self.gradient_params_bind_group, &[params_offset]);
-
+                    // Scissor clipping (common to all pipelines)
                     let clip_ref = if batch.clip_state.is_none() {
                         None
                     } else {
@@ -5790,152 +5660,253 @@ impl WgpuRenderer {
                         physical_size.1,
                         scale_factor,
                     );
-                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
 
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    bg_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
+                    match batch.key.pipeline {
+                        PipelineId::Rect => {
+                            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer)
+                            {
+                                if current_pipeline != Some(PipelineId::Rect) {
+                                    bg_pass.set_pipeline(&self.rect_pipeline);
+                                    bg_pass.set_vertex_buffer(0, vb.slice(..));
+                                    bg_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                                    bg_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::Rect);
+                                }
 
-            // RFC-HAL-272: ColorPicker SV dispatch (bg prepass)
-            if let (Some(vb), Some(ib)) = (
-                &self.color_picker_sv_vertex_buffer,
-                &self.color_picker_sv_index_buffer,
-            ) {
-                bg_pass.set_pipeline(&self.color_picker_sv_pipeline);
-                bg_pass.set_vertex_buffer(0, vb.slice(..));
-                bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+                                let clip_offset = rounded_clip_offsets
+                                    .get(&batch.clip_state.hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                bg_pass.set_bind_group(
+                                    1,
+                                    &self.rounded_clip_bind_group,
+                                    &[clip_offset],
+                                );
 
-                for batch in frame_batches.batches.iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::ColorPickerSv {
-                        continue;
-                    }
+                                #[cfg(debug_assertions)]
+                                {
+                                    let end_x = sx as u64 + sw as u64;
+                                    let end_y = sy as u64 + sh as u64;
+                                    debug_assert!(
+                                        end_x <= bg_attach_w as u64 && end_y <= bg_attach_h as u64,
+                                        "INV-SCISSOR-ATTACHMENT (bg rect): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
+                                        sx,
+                                        sy,
+                                        sw,
+                                        sh,
+                                        end_x,
+                                        end_y,
+                                        bg_attach_w,
+                                        bg_attach_h
+                                    );
+                                }
+                                bg_pass.set_scissor_rect(sx, sy, sw, sh);
 
-                    let hue_bits = batch.key.texture_id.unwrap_or(0);
-                    let params_offset = color_picker_sv_params_offsets
-                        .get(&hue_bits)
-                        .copied()
-                        .unwrap_or(0);
-                    bg_pass.set_bind_group(
-                        1,
-                        &self.color_picker_sv_params_bind_group,
-                        &[params_offset],
-                    );
-
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    bg_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-R-022: Render SDF rect batches in bg prepass
-            if let (Some(vb), Some(ib)) =
-                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
-            {
-                if let Some(pipeline) = &self.sdf_rect_pipeline {
-                    bg_pass.set_pipeline(pipeline);
-                    bg_pass.set_vertex_buffer(0, vb.slice(..));
-                    bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                    bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                    for batch in frame_batches.batches.iter() {
-                        if batch.scene_key.get() != target_scene_key {
-                            continue;
-                        }
-                        if batch.key.pipeline != crate::renderer::batcher::PipelineId::SdfRect {
-                            continue;
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                bg_pass.draw_indexed(start..end, 0, 0..1);
+                            }
                         }
 
-                        let clip_ref = if batch.clip_state.is_none() {
-                            None
-                        } else {
-                            Some(&batch.clip_state.rect)
-                        };
-                        let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                            clip_ref,
-                            logical_size.0,
-                            logical_size.1,
-                            physical_size.0,
-                            physical_size.1,
-                            scale_factor,
-                        );
-                        bg_pass.set_scissor_rect(sx, sy, sw, sh);
+                        PipelineId::Shadow => {
+                            if let (Some(vb), Some(ib)) =
+                                (&self.shadow_vertex_buffer, &self.shadow_index_buffer)
+                            {
+                                if current_pipeline != Some(PipelineId::Shadow) {
+                                    bg_pass.set_pipeline(&self.shadow_pipeline);
+                                    bg_pass.set_vertex_buffer(0, vb.slice(..));
+                                    bg_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                                    bg_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::Shadow);
+                                }
 
-                        let start = batch.index_range.start;
-                        let end = batch.index_range.end();
-                        bg_pass.draw_indexed(start..end, 0, 0..1);
+                                let params_hash = batch.key.texture_id.unwrap_or(0);
+                                let params_offset = shadow_params_offsets
+                                    .get(&params_hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                bg_pass.set_bind_group(
+                                    1,
+                                    &self.shadow_params_bind_group,
+                                    &[params_offset],
+                                );
+
+                                #[cfg(debug_assertions)]
+                                {
+                                    let end_x = sx as u64 + sw as u64;
+                                    let end_y = sy as u64 + sh as u64;
+                                    debug_assert!(
+                                        end_x <= bg_attach_w as u64 && end_y <= bg_attach_h as u64,
+                                        "INV-SCISSOR-ATTACHMENT (bg shadow): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
+                                        sx,
+                                        sy,
+                                        sw,
+                                        sh,
+                                        end_x,
+                                        end_y,
+                                        bg_attach_w,
+                                        bg_attach_h
+                                    );
+                                }
+                                bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                bg_pass.draw_indexed(start..end, 0, 0..1);
+                            }
+                        }
+
+                        PipelineId::Gradient => {
+                            if let (Some(vb), Some(ib)) =
+                                (&self.gradient_vertex_buffer, &self.gradient_index_buffer)
+                            {
+                                if current_pipeline != Some(PipelineId::Gradient) {
+                                    bg_pass.set_pipeline(&self.gradient_pipeline);
+                                    bg_pass.set_vertex_buffer(0, vb.slice(..));
+                                    bg_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                                    bg_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::Gradient);
+                                }
+
+                                let params_hash = batch.key.texture_id.unwrap_or(0);
+                                let params_offset = gradient_params_offsets
+                                    .get(&params_hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                bg_pass.set_bind_group(
+                                    1,
+                                    &self.gradient_params_bind_group,
+                                    &[params_offset],
+                                );
+
+                                bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                bg_pass.draw_indexed(start..end, 0, 0..1);
+                            }
+                        }
+
+                        PipelineId::ColorPickerSv => {
+                            if let (Some(vb), Some(ib)) = (
+                                &self.color_picker_sv_vertex_buffer,
+                                &self.color_picker_sv_index_buffer,
+                            ) {
+                                if current_pipeline != Some(PipelineId::ColorPickerSv) {
+                                    bg_pass.set_pipeline(&self.color_picker_sv_pipeline);
+                                    bg_pass.set_vertex_buffer(0, vb.slice(..));
+                                    bg_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                                    bg_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::ColorPickerSv);
+                                }
+
+                                let hue_bits = batch.key.texture_id.unwrap_or(0);
+                                let params_offset = color_picker_sv_params_offsets
+                                    .get(&hue_bits)
+                                    .copied()
+                                    .unwrap_or(0);
+                                bg_pass.set_bind_group(
+                                    1,
+                                    &self.color_picker_sv_params_bind_group,
+                                    &[params_offset],
+                                );
+
+                                bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                bg_pass.draw_indexed(start..end, 0, 0..1);
+                            }
+                        }
+
+                        PipelineId::SdfRect => {
+                            if let (Some(vb), Some(ib)) =
+                                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
+                            {
+                                if let Some(pipeline) = &self.sdf_rect_pipeline {
+                                    if current_pipeline != Some(PipelineId::SdfRect) {
+                                        bg_pass.set_pipeline(pipeline);
+                                        bg_pass.set_vertex_buffer(0, vb.slice(..));
+                                        bg_pass.set_index_buffer(
+                                            ib.slice(..),
+                                            wgpu::IndexFormat::Uint16,
+                                        );
+                                        bg_pass.set_bind_group(
+                                            0,
+                                            &self.rect_globals_bind_group,
+                                            &[globals_offset],
+                                        );
+                                        current_pipeline = Some(PipelineId::SdfRect);
+                                    }
+
+                                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                    let start = batch.index_range.start;
+                                    let end = batch.index_range.end();
+                                    bg_pass.draw_indexed(start..end, 0, 0..1);
+                                }
+                            }
+                        }
+
+                        PipelineId::RadialGauge => {
+                            if let (Some(vb), Some(ib)) = (
+                                &self.radial_gauge_vertex_buffer,
+                                &self.radial_gauge_index_buffer,
+                            ) {
+                                if current_pipeline != Some(PipelineId::RadialGauge) {
+                                    bg_pass.set_pipeline(&self.radial_gauge_pipeline);
+                                    bg_pass.set_vertex_buffer(0, vb.slice(..));
+                                    bg_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                                    bg_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::RadialGauge);
+                                }
+
+                                let param_hash = batch.key.texture_id.unwrap_or(0);
+                                let params_offset = radial_gauge_params_offsets
+                                    .get(&param_hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                bg_pass.set_bind_group(
+                                    1,
+                                    &self.radial_gauge_params_bind_group,
+                                    &[params_offset],
+                                );
+
+                                bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                bg_pass.draw_indexed(start..end, 0, 0..1);
+                            }
+                        }
+
+                        _ => {}
                     }
-                }
-            }
-
-            // RFC-HAL-278: RadialGauge dispatch (bg prepass)
-            // Drawn AFTER SDF rect so gauge fills render above Panel backgrounds.
-            if let (Some(vb), Some(ib)) = (
-                &self.radial_gauge_vertex_buffer,
-                &self.radial_gauge_index_buffer,
-            ) {
-                bg_pass.set_pipeline(&self.radial_gauge_pipeline);
-                bg_pass.set_vertex_buffer(0, vb.slice(..));
-                bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                for batch in frame_batches.batches.iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::RadialGauge {
-                        continue;
-                    }
-
-                    let param_hash = batch.key.texture_id.unwrap_or(0);
-                    let params_offset = radial_gauge_params_offsets
-                        .get(&param_hash)
-                        .copied()
-                        .unwrap_or(0);
-                    bg_pass.set_bind_group(
-                        1,
-                        &self.radial_gauge_params_bind_group,
-                        &[params_offset],
-                    );
-
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    bg_pass.draw_indexed(start..end, 0, 0..1);
                 }
             }
 
@@ -6067,138 +6038,22 @@ impl WgpuRenderer {
             // Attachment is surface view; scissor = attachment size (trivially valid).
             main_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
 
-            // Render underlay rect batches (z_layer < LAYER_OVERLAY)
-            // Overlay rect batches (z_layer >= LAYER_OVERLAY) are drawn in separate overlay pass.
-            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
-                main_pass.set_pipeline(&self.rect_pipeline);
-                main_pass.set_vertex_buffer(0, vb.slice(..));
-                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                for batch in frame_batches.batches[..overlay_start].iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline == crate::renderer::batcher::PipelineId::Text {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Rect {
-                        continue;
-                    }
-
-                    let clip_offset = rounded_clip_offsets
-                        .get(&batch.clip_state.hash)
-                        .copied()
-                        .unwrap_or(0);
-                    main_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[clip_offset]);
-
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    #[cfg(debug_assertions)]
-                    {
-                        let end_x = sx as u64 + sw as u64;
-                        let end_y = sy as u64 + sh as u64;
-                        debug_assert!(
-                            end_x <= physical_size.0 as u64 && end_y <= physical_size.1 as u64,
-                            "INV-SCISSOR-ATTACHMENT (main rect underlay): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
-                            sx,
-                            sy,
-                            sw,
-                            sh,
-                            end_x,
-                            end_y,
-                            physical_size.0,
-                            physical_size.1
-                        );
-                    }
-                    main_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    main_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-R-013-v2: Render shadow batches (underlay)
-            if let (Some(vb), Some(ib)) = (&self.shadow_vertex_buffer, &self.shadow_index_buffer) {
-                main_pass.set_pipeline(&self.shadow_pipeline);
-                main_pass.set_vertex_buffer(0, vb.slice(..));
-                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                for batch in frame_batches.batches[..overlay_start].iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Shadow {
-                        continue;
-                    }
-
-                    // Set shadow params uniform with dynamic offset
-                    let params_hash = batch.key.texture_id.unwrap_or(0);
-                    let params_offset = shadow_params_offsets
-                        .get(&params_hash)
-                        .copied()
-                        .unwrap_or(0);
-                    main_pass.set_bind_group(1, &self.shadow_params_bind_group, &[params_offset]);
-
-                    // Scissor clipping
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    main_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    main_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-R-012-v2: Render gradient batches (underlay)
-            if let (Some(vb), Some(ib)) =
-                (&self.gradient_vertex_buffer, &self.gradient_index_buffer)
+            // Unified z-ordered dispatch loop for underlay batches.
+            // All pipeline types are dispatched in a single pass over the batch list,
+            // preserving z-order across pipeline boundaries.
             {
-                main_pass.set_pipeline(&self.gradient_pipeline);
-                main_pass.set_vertex_buffer(0, vb.slice(..));
-                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+                use crate::renderer::batcher::PipelineId;
+                let mut current_pipeline: Option<PipelineId> = None;
 
                 for batch in frame_batches.batches[..overlay_start].iter() {
                     if batch.scene_key.get() != target_scene_key {
                         continue;
                     }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Gradient {
+                    if batch.key.pipeline == PipelineId::Text {
                         continue;
                     }
 
-                    let params_hash = batch.key.texture_id.unwrap_or(0);
-                    let params_offset = gradient_params_offsets
-                        .get(&params_hash)
-                        .copied()
-                        .unwrap_or(0);
-                    main_pass.set_bind_group(1, &self.gradient_params_bind_group, &[params_offset]);
-
+                    // Scissor clipping (common to all pipelines)
                     let clip_ref = if batch.clip_state.is_none() {
                         None
                     } else {
@@ -6212,235 +6067,310 @@ impl WgpuRenderer {
                         physical_size.1,
                         scale_factor,
                     );
-                    main_pass.set_scissor_rect(sx, sy, sw, sh);
 
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    main_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
+                    match batch.key.pipeline {
+                        PipelineId::Rect => {
+                            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer)
+                            {
+                                if current_pipeline != Some(PipelineId::Rect) {
+                                    main_pass.set_pipeline(&self.rect_pipeline);
+                                    main_pass.set_vertex_buffer(0, vb.slice(..));
+                                    main_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                                    main_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::Rect);
+                                }
 
-            // RFC-HAL-272: ColorPicker SV dispatch (main pass)
-            if let (Some(vb), Some(ib)) = (
-                &self.color_picker_sv_vertex_buffer,
-                &self.color_picker_sv_index_buffer,
-            ) {
-                main_pass.set_pipeline(&self.color_picker_sv_pipeline);
-                main_pass.set_vertex_buffer(0, vb.slice(..));
-                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+                                let clip_offset = rounded_clip_offsets
+                                    .get(&batch.clip_state.hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                main_pass.set_bind_group(
+                                    1,
+                                    &self.rounded_clip_bind_group,
+                                    &[clip_offset],
+                                );
 
-                for batch in frame_batches.batches[..overlay_start].iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::ColorPickerSv {
-                        continue;
-                    }
+                                #[cfg(debug_assertions)]
+                                {
+                                    let end_x = sx as u64 + sw as u64;
+                                    let end_y = sy as u64 + sh as u64;
+                                    debug_assert!(
+                                        end_x <= physical_size.0 as u64
+                                            && end_y <= physical_size.1 as u64,
+                                        "INV-SCISSOR-ATTACHMENT (main rect underlay): scissor ({},{},{},{}) end=({},{}) > attachment ({}, {})",
+                                        sx,
+                                        sy,
+                                        sw,
+                                        sh,
+                                        end_x,
+                                        end_y,
+                                        physical_size.0,
+                                        physical_size.1
+                                    );
+                                }
+                                main_pass.set_scissor_rect(sx, sy, sw, sh);
 
-                    let hue_bits = batch.key.texture_id.unwrap_or(0);
-                    let params_offset = color_picker_sv_params_offsets
-                        .get(&hue_bits)
-                        .copied()
-                        .unwrap_or(0);
-                    main_pass.set_bind_group(
-                        1,
-                        &self.color_picker_sv_params_bind_group,
-                        &[params_offset],
-                    );
-
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    main_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    main_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-R-022: Render SDF rect batches (main pass underlay)
-            if let (Some(vb), Some(ib)) =
-                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
-            {
-                if let Some(pipeline) = &self.sdf_rect_pipeline {
-                    main_pass.set_pipeline(pipeline);
-                    main_pass.set_vertex_buffer(0, vb.slice(..));
-                    main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                    main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                    for batch in frame_batches.batches[..overlay_start].iter() {
-                        if batch.scene_key.get() != target_scene_key {
-                            continue;
-                        }
-                        if batch.key.pipeline != crate::renderer::batcher::PipelineId::SdfRect {
-                            continue;
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                main_pass.draw_indexed(start..end, 0, 0..1);
+                            }
                         }
 
-                        let clip_ref = if batch.clip_state.is_none() {
-                            None
-                        } else {
-                            Some(&batch.clip_state.rect)
-                        };
-                        let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                            clip_ref,
-                            logical_size.0,
-                            logical_size.1,
-                            physical_size.0,
-                            physical_size.1,
-                            scale_factor,
-                        );
-                        main_pass.set_scissor_rect(sx, sy, sw, sh);
+                        PipelineId::Shadow => {
+                            if let (Some(vb), Some(ib)) =
+                                (&self.shadow_vertex_buffer, &self.shadow_index_buffer)
+                            {
+                                if current_pipeline != Some(PipelineId::Shadow) {
+                                    main_pass.set_pipeline(&self.shadow_pipeline);
+                                    main_pass.set_vertex_buffer(0, vb.slice(..));
+                                    main_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                                    main_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::Shadow);
+                                }
 
-                        let start = batch.index_range.start;
-                        let end = batch.index_range.end();
-                        main_pass.draw_indexed(start..end, 0, 0..1);
-                    }
-                }
-            }
+                                let params_hash = batch.key.texture_id.unwrap_or(0);
+                                let params_offset = shadow_params_offsets
+                                    .get(&params_hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                main_pass.set_bind_group(
+                                    1,
+                                    &self.shadow_params_bind_group,
+                                    &[params_offset],
+                                );
 
-            // RFC-HAL-278: RadialGauge dispatch (main pass)
-            // Drawn AFTER SDF rect so gauge fills render above Panel backgrounds.
-            if let (Some(vb), Some(ib)) = (
-                &self.radial_gauge_vertex_buffer,
-                &self.radial_gauge_index_buffer,
-            ) {
-                main_pass.set_pipeline(&self.radial_gauge_pipeline);
-                main_pass.set_vertex_buffer(0, vb.slice(..));
-                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+                                main_pass.set_scissor_rect(sx, sy, sw, sh);
 
-                for batch in frame_batches.batches[..overlay_start].iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::RadialGauge {
-                        continue;
-                    }
-
-                    let param_hash = batch.key.texture_id.unwrap_or(0);
-                    let params_offset = radial_gauge_params_offsets
-                        .get(&param_hash)
-                        .copied()
-                        .unwrap_or(0);
-                    main_pass.set_bind_group(
-                        1,
-                        &self.radial_gauge_params_bind_group,
-                        &[params_offset],
-                    );
-
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    main_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    main_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-HAL-263: Render image batches (underlay only, before text/paths)
-            // INV-IMG-001 (Execute-Phase Resource Guard): NO resource creation permitted.
-            // Only: set_pipeline, set_bind_group, set_vertex_buffer, set_index_buffer,
-            //       set_scissor_rect, draw_indexed.
-            if let (Some(vb), Some(ib)) = (&self.image_vertex_buffer, &self.image_index_buffer) {
-                main_pass.set_pipeline(&self.image_pipeline);
-                main_pass.set_vertex_buffer(0, vb.slice(..));
-                main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                for batch in frame_batches.batches[..overlay_start].iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Image {
-                        continue;
-                    }
-
-                    // INV-IMG-001: Execute-phase resource guard — assert compile prepared this batch.
-                    #[cfg(debug_assertions)]
-                    {
-                        let end = batch.index_range.end();
-                        debug_assert!(
-                            end <= self.image_index_capacity,
-                            "INV-IMG-001: Image batch index range {}..{} exceeds compiled buffer capacity {}",
-                            batch.index_range.start,
-                            end,
-                            self.image_index_capacity
-                        );
-                    }
-
-                    // INV-IMG-001: Per-texture entry lookup (INV-IMG-005 should have caught missing).
-                    let tex_id = match batch.key.texture_id {
-                        Some(id) => id,
-                        None => continue,
-                    };
-                    let image_entry = match self.image_textures.get(&tex_id) {
-                        Some(entry) => entry,
-                        None => {
-                            #[cfg(debug_assertions)]
-                            panic!(
-                                "INV-IMG-001: Execute phase found no entry for texture_id={} — INV-IMG-005 should have rejected this at compile",
-                                tex_id
-                            );
-                            #[cfg(not(debug_assertions))]
-                            continue;
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                main_pass.draw_indexed(start..end, 0, 0..1);
+                            }
                         }
-                    };
 
-                    // Rounded clip dynamic offset (same model as Rect)
-                    let clip_offset = rounded_clip_offsets
-                        .get(&batch.clip_state.hash)
-                        .copied()
-                        .unwrap_or(0);
-                    #[cfg(debug_assertions)]
-                    debug_assert!(
-                        rounded_clip_offsets.contains_key(&batch.clip_state.hash),
-                        "INV-IMG-001: Image batch clip_state.hash={} not in rounded_clip_offsets",
-                        batch.clip_state.hash
-                    );
-                    main_pass.set_bind_group(1, &image_entry.bind_group, &[clip_offset]);
+                        PipelineId::Gradient => {
+                            if let (Some(vb), Some(ib)) =
+                                (&self.gradient_vertex_buffer, &self.gradient_index_buffer)
+                            {
+                                if current_pipeline != Some(PipelineId::Gradient) {
+                                    main_pass.set_pipeline(&self.gradient_pipeline);
+                                    main_pass.set_vertex_buffer(0, vb.slice(..));
+                                    main_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                                    main_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::Gradient);
+                                }
 
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    main_pass.set_scissor_rect(sx, sy, sw, sh);
+                                let params_hash = batch.key.texture_id.unwrap_or(0);
+                                let params_offset = gradient_params_offsets
+                                    .get(&params_hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                main_pass.set_bind_group(
+                                    1,
+                                    &self.gradient_params_bind_group,
+                                    &[params_offset],
+                                );
 
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    main_pass.draw_indexed(start..end, 0, 0..1);
+                                main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                main_pass.draw_indexed(start..end, 0, 0..1);
+                            }
+                        }
+
+                        PipelineId::ColorPickerSv => {
+                            if let (Some(vb), Some(ib)) = (
+                                &self.color_picker_sv_vertex_buffer,
+                                &self.color_picker_sv_index_buffer,
+                            ) {
+                                if current_pipeline != Some(PipelineId::ColorPickerSv) {
+                                    main_pass.set_pipeline(&self.color_picker_sv_pipeline);
+                                    main_pass.set_vertex_buffer(0, vb.slice(..));
+                                    main_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                                    main_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::ColorPickerSv);
+                                }
+
+                                let hue_bits = batch.key.texture_id.unwrap_or(0);
+                                let params_offset = color_picker_sv_params_offsets
+                                    .get(&hue_bits)
+                                    .copied()
+                                    .unwrap_or(0);
+                                main_pass.set_bind_group(
+                                    1,
+                                    &self.color_picker_sv_params_bind_group,
+                                    &[params_offset],
+                                );
+
+                                main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                main_pass.draw_indexed(start..end, 0, 0..1);
+                            }
+                        }
+
+                        PipelineId::SdfRect => {
+                            if let (Some(vb), Some(ib)) =
+                                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
+                            {
+                                if let Some(pipeline) = &self.sdf_rect_pipeline {
+                                    if current_pipeline != Some(PipelineId::SdfRect) {
+                                        main_pass.set_pipeline(pipeline);
+                                        main_pass.set_vertex_buffer(0, vb.slice(..));
+                                        main_pass.set_index_buffer(
+                                            ib.slice(..),
+                                            wgpu::IndexFormat::Uint16,
+                                        );
+                                        main_pass.set_bind_group(
+                                            0,
+                                            &self.rect_globals_bind_group,
+                                            &[globals_offset],
+                                        );
+                                        current_pipeline = Some(PipelineId::SdfRect);
+                                    }
+
+                                    main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                    let start = batch.index_range.start;
+                                    let end = batch.index_range.end();
+                                    main_pass.draw_indexed(start..end, 0, 0..1);
+                                }
+                            }
+                        }
+
+                        PipelineId::RadialGauge => {
+                            if let (Some(vb), Some(ib)) = (
+                                &self.radial_gauge_vertex_buffer,
+                                &self.radial_gauge_index_buffer,
+                            ) {
+                                if current_pipeline != Some(PipelineId::RadialGauge) {
+                                    main_pass.set_pipeline(&self.radial_gauge_pipeline);
+                                    main_pass.set_vertex_buffer(0, vb.slice(..));
+                                    main_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                                    main_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::RadialGauge);
+                                }
+
+                                let param_hash = batch.key.texture_id.unwrap_or(0);
+                                let params_offset = radial_gauge_params_offsets
+                                    .get(&param_hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                main_pass.set_bind_group(
+                                    1,
+                                    &self.radial_gauge_params_bind_group,
+                                    &[params_offset],
+                                );
+
+                                main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                main_pass.draw_indexed(start..end, 0, 0..1);
+                            }
+                        }
+
+                        PipelineId::Image => {
+                            if let (Some(vb), Some(ib)) =
+                                (&self.image_vertex_buffer, &self.image_index_buffer)
+                            {
+                                if current_pipeline != Some(PipelineId::Image) {
+                                    main_pass.set_pipeline(&self.image_pipeline);
+                                    main_pass.set_vertex_buffer(0, vb.slice(..));
+                                    main_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                                    main_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::Image);
+                                }
+
+                                // INV-IMG-001: Execute-phase resource guard
+                                #[cfg(debug_assertions)]
+                                {
+                                    let end = batch.index_range.end();
+                                    debug_assert!(
+                                        end <= self.image_index_capacity,
+                                        "INV-IMG-001: Image batch index range {}..{} exceeds compiled buffer capacity {}",
+                                        batch.index_range.start,
+                                        end,
+                                        self.image_index_capacity
+                                    );
+                                }
+
+                                // INV-IMG-001: Per-texture entry lookup
+                                let tex_id = match batch.key.texture_id {
+                                    Some(id) => id,
+                                    None => continue,
+                                };
+                                let image_entry = match self.image_textures.get(&tex_id) {
+                                    Some(entry) => entry,
+                                    None => {
+                                        #[cfg(debug_assertions)]
+                                        panic!(
+                                            "INV-IMG-001: Execute phase found no entry for texture_id={} — INV-IMG-005 should have rejected this at compile",
+                                            tex_id
+                                        );
+                                        #[cfg(not(debug_assertions))]
+                                        continue;
+                                    }
+                                };
+
+                                // Rounded clip dynamic offset (same model as Rect)
+                                let clip_offset = rounded_clip_offsets
+                                    .get(&batch.clip_state.hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                #[cfg(debug_assertions)]
+                                debug_assert!(
+                                    rounded_clip_offsets.contains_key(&batch.clip_state.hash),
+                                    "INV-IMG-001: Image batch clip_state.hash={} not in rounded_clip_offsets",
+                                    batch.clip_state.hash
+                                );
+                                main_pass.set_bind_group(
+                                    1,
+                                    &image_entry.bind_group,
+                                    &[clip_offset],
+                                );
+
+                                main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                main_pass.draw_indexed(start..end, 0, 0..1);
+                            }
+                        }
+
+                        _ => {}
+                    }
                 }
             }
 
@@ -6651,81 +6581,22 @@ impl WgpuRenderer {
             // Full-surface scissor once
             overlay_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
 
-            // RFC-R-013-v2: Render overlay shadow batches
-            if let (Some(vb), Some(ib)) = (&self.shadow_vertex_buffer, &self.shadow_index_buffer) {
-                overlay_pass.set_pipeline(&self.shadow_pipeline);
-                overlay_pass.set_vertex_buffer(0, vb.slice(..));
-                overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                overlay_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                for batch in frame_batches.batches[overlay_start..].iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Shadow {
-                        continue;
-                    }
-
-                    let params_hash = batch.key.texture_id.unwrap_or(0);
-                    let params_offset = shadow_params_offsets
-                        .get(&params_hash)
-                        .copied()
-                        .unwrap_or(0);
-                    overlay_pass.set_bind_group(
-                        1,
-                        &self.shadow_params_bind_group,
-                        &[params_offset],
-                    );
-
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    overlay_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    overlay_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-R-012-v2: Render overlay gradient batches
-            if let (Some(vb), Some(ib)) =
-                (&self.gradient_vertex_buffer, &self.gradient_index_buffer)
+            // Unified z-ordered dispatch loop for overlay batches.
+            // All pipeline types are dispatched in a single pass over the batch list,
+            // preserving z-order across pipeline boundaries.
             {
-                overlay_pass.set_pipeline(&self.gradient_pipeline);
-                overlay_pass.set_vertex_buffer(0, vb.slice(..));
-                overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                overlay_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+                use crate::renderer::batcher::PipelineId;
+                let mut current_pipeline: Option<PipelineId> = None;
 
                 for batch in frame_batches.batches[overlay_start..].iter() {
                     if batch.scene_key.get() != target_scene_key {
                         continue;
                     }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Gradient {
+                    if batch.key.pipeline == PipelineId::Text {
                         continue;
                     }
 
-                    let params_hash = batch.key.texture_id.unwrap_or(0);
-                    let params_offset = gradient_params_offsets
-                        .get(&params_hash)
-                        .copied()
-                        .unwrap_or(0);
-                    overlay_pass.set_bind_group(
-                        1,
-                        &self.gradient_params_bind_group,
-                        &[params_offset],
-                    );
-
+                    // Scissor clipping (common to all pipelines)
                     let clip_ref = if batch.clip_state.is_none() {
                         None
                     } else {
@@ -6739,279 +6610,292 @@ impl WgpuRenderer {
                         physical_size.1,
                         scale_factor,
                     );
-                    overlay_pass.set_scissor_rect(sx, sy, sw, sh);
 
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    overlay_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
+                    match batch.key.pipeline {
+                        PipelineId::Rect => {
+                            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer)
+                            {
+                                if current_pipeline != Some(PipelineId::Rect) {
+                                    overlay_pass.set_pipeline(&self.rect_pipeline);
+                                    overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                                    overlay_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                                    overlay_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::Rect);
+                                }
 
-            // RFC-HAL-272: ColorPicker SV dispatch (overlay pass)
-            if let (Some(vb), Some(ib)) = (
-                &self.color_picker_sv_vertex_buffer,
-                &self.color_picker_sv_index_buffer,
-            ) {
-                overlay_pass.set_pipeline(&self.color_picker_sv_pipeline);
-                overlay_pass.set_vertex_buffer(0, vb.slice(..));
-                overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                overlay_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+                                let clip_offset = rounded_clip_offsets
+                                    .get(&batch.clip_state.hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                overlay_pass.set_bind_group(
+                                    1,
+                                    &self.rounded_clip_bind_group,
+                                    &[clip_offset],
+                                );
 
-                for batch in frame_batches.batches[overlay_start..].iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::ColorPickerSv {
-                        continue;
-                    }
+                                overlay_pass.set_scissor_rect(sx, sy, sw, sh);
 
-                    let hue_bits = batch.key.texture_id.unwrap_or(0);
-                    let params_offset = color_picker_sv_params_offsets
-                        .get(&hue_bits)
-                        .copied()
-                        .unwrap_or(0);
-                    overlay_pass.set_bind_group(
-                        1,
-                        &self.color_picker_sv_params_bind_group,
-                        &[params_offset],
-                    );
-
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    overlay_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    overlay_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-R-022: SDF rect dispatch (overlay pass)
-            if let (Some(vb), Some(ib)) =
-                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
-            {
-                if let Some(pipeline) = &self.sdf_rect_pipeline {
-                    overlay_pass.set_pipeline(pipeline);
-                    overlay_pass.set_vertex_buffer(0, vb.slice(..));
-                    overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                    overlay_pass.set_bind_group(
-                        0,
-                        &self.rect_globals_bind_group,
-                        &[globals_offset],
-                    );
-
-                    for batch in frame_batches.batches[overlay_start..].iter() {
-                        if batch.scene_key.get() != target_scene_key {
-                            continue;
-                        }
-                        if batch.key.pipeline != crate::renderer::batcher::PipelineId::SdfRect {
-                            continue;
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                overlay_pass.draw_indexed(start..end, 0, 0..1);
+                            }
                         }
 
-                        let clip_ref = if batch.clip_state.is_none() {
-                            None
-                        } else {
-                            Some(&batch.clip_state.rect)
-                        };
-                        let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                            clip_ref,
-                            logical_size.0,
-                            logical_size.1,
-                            physical_size.0,
-                            physical_size.1,
-                            scale_factor,
-                        );
-                        overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+                        PipelineId::Shadow => {
+                            if let (Some(vb), Some(ib)) =
+                                (&self.shadow_vertex_buffer, &self.shadow_index_buffer)
+                            {
+                                if current_pipeline != Some(PipelineId::Shadow) {
+                                    overlay_pass.set_pipeline(&self.shadow_pipeline);
+                                    overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                                    overlay_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                                    overlay_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::Shadow);
+                                }
 
-                        let start = batch.index_range.start;
-                        let end = batch.index_range.end();
-                        overlay_pass.draw_indexed(start..end, 0, 0..1);
-                    }
-                }
-            }
+                                let params_hash = batch.key.texture_id.unwrap_or(0);
+                                let params_offset = shadow_params_offsets
+                                    .get(&params_hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                overlay_pass.set_bind_group(
+                                    1,
+                                    &self.shadow_params_bind_group,
+                                    &[params_offset],
+                                );
 
-            // RFC-HAL-278: RadialGauge dispatch (overlay pass)
-            // Drawn AFTER SDF rect so gauge fills render above Panel backgrounds.
-            if let (Some(vb), Some(ib)) = (
-                &self.radial_gauge_vertex_buffer,
-                &self.radial_gauge_index_buffer,
-            ) {
-                overlay_pass.set_pipeline(&self.radial_gauge_pipeline);
-                overlay_pass.set_vertex_buffer(0, vb.slice(..));
-                overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                overlay_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+                                overlay_pass.set_scissor_rect(sx, sy, sw, sh);
 
-                for batch in frame_batches.batches[overlay_start..].iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::RadialGauge {
-                        continue;
-                    }
-
-                    let param_hash = batch.key.texture_id.unwrap_or(0);
-                    let params_offset = radial_gauge_params_offsets
-                        .get(&param_hash)
-                        .copied()
-                        .unwrap_or(0);
-                    overlay_pass.set_bind_group(
-                        1,
-                        &self.radial_gauge_params_bind_group,
-                        &[params_offset],
-                    );
-
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    overlay_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    overlay_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // Overlay rect batches — drawn AFTER SV/gradient/shadow so indicators render on top
-            if let (Some(vb), Some(ib)) = (&self.vertex_buffer, &self.index_buffer) {
-                overlay_pass.set_pipeline(&self.rect_pipeline);
-                overlay_pass.set_vertex_buffer(0, vb.slice(..));
-                overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                overlay_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                for batch in frame_batches.batches[overlay_start..].iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Rect {
-                        continue;
-                    }
-
-                    let clip_offset = rounded_clip_offsets
-                        .get(&batch.clip_state.hash)
-                        .copied()
-                        .unwrap_or(0);
-                    overlay_pass.set_bind_group(1, &self.rounded_clip_bind_group, &[clip_offset]);
-
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    overlay_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    overlay_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-HAL-263: Render overlay image batches
-            // INV-IMG-001 (Execute-Phase Resource Guard): NO resource creation permitted.
-            if let (Some(vb), Some(ib)) = (&self.image_vertex_buffer, &self.image_index_buffer) {
-                overlay_pass.set_pipeline(&self.image_pipeline);
-                overlay_pass.set_vertex_buffer(0, vb.slice(..));
-                overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                overlay_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                for batch in frame_batches.batches[overlay_start..].iter() {
-                    if batch.scene_key.get() != target_scene_key {
-                        continue;
-                    }
-                    if batch.key.pipeline != crate::renderer::batcher::PipelineId::Image {
-                        continue;
-                    }
-
-                    // INV-IMG-001: Execute-phase resource guard — assert compile prepared this batch.
-                    #[cfg(debug_assertions)]
-                    {
-                        let end = batch.index_range.end();
-                        debug_assert!(
-                            end <= self.image_index_capacity,
-                            "INV-IMG-001: Image batch index range {}..{} exceeds compiled buffer capacity {}",
-                            batch.index_range.start,
-                            end,
-                            self.image_index_capacity
-                        );
-                    }
-
-                    // INV-IMG-001: Per-texture entry lookup — overlay (INV-IMG-005 should have caught missing).
-                    let tex_id = match batch.key.texture_id {
-                        Some(id) => id,
-                        None => continue,
-                    };
-                    let image_entry = match self.image_textures.get(&tex_id) {
-                        Some(entry) => entry,
-                        None => {
-                            #[cfg(debug_assertions)]
-                            panic!(
-                                "INV-IMG-001: Execute phase found no entry for overlay texture_id={} — INV-IMG-005 should have rejected this at compile",
-                                tex_id
-                            );
-                            #[cfg(not(debug_assertions))]
-                            continue;
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                overlay_pass.draw_indexed(start..end, 0, 0..1);
+                            }
                         }
-                    };
 
-                    // Rounded clip dynamic offset (same model as Rect)
-                    let clip_offset = rounded_clip_offsets
-                        .get(&batch.clip_state.hash)
-                        .copied()
-                        .unwrap_or(0);
-                    #[cfg(debug_assertions)]
-                    debug_assert!(
-                        rounded_clip_offsets.contains_key(&batch.clip_state.hash),
-                        "INV-IMG-001: Overlay image batch clip_state.hash={} not in rounded_clip_offsets",
-                        batch.clip_state.hash
-                    );
-                    overlay_pass.set_bind_group(1, &image_entry.bind_group, &[clip_offset]);
+                        PipelineId::Gradient => {
+                            if let (Some(vb), Some(ib)) =
+                                (&self.gradient_vertex_buffer, &self.gradient_index_buffer)
+                            {
+                                if current_pipeline != Some(PipelineId::Gradient) {
+                                    overlay_pass.set_pipeline(&self.gradient_pipeline);
+                                    overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                                    overlay_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                                    overlay_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::Gradient);
+                                }
 
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                        clip_ref,
-                        logical_size.0,
-                        logical_size.1,
-                        physical_size.0,
-                        physical_size.1,
-                        scale_factor,
-                    );
-                    overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+                                let params_hash = batch.key.texture_id.unwrap_or(0);
+                                let params_offset = gradient_params_offsets
+                                    .get(&params_hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                overlay_pass.set_bind_group(
+                                    1,
+                                    &self.gradient_params_bind_group,
+                                    &[params_offset],
+                                );
 
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    overlay_pass.draw_indexed(start..end, 0, 0..1);
+                                overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                overlay_pass.draw_indexed(start..end, 0, 0..1);
+                            }
+                        }
+
+                        PipelineId::ColorPickerSv => {
+                            if let (Some(vb), Some(ib)) = (
+                                &self.color_picker_sv_vertex_buffer,
+                                &self.color_picker_sv_index_buffer,
+                            ) {
+                                if current_pipeline != Some(PipelineId::ColorPickerSv) {
+                                    overlay_pass.set_pipeline(&self.color_picker_sv_pipeline);
+                                    overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                                    overlay_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                                    overlay_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::ColorPickerSv);
+                                }
+
+                                let hue_bits = batch.key.texture_id.unwrap_or(0);
+                                let params_offset = color_picker_sv_params_offsets
+                                    .get(&hue_bits)
+                                    .copied()
+                                    .unwrap_or(0);
+                                overlay_pass.set_bind_group(
+                                    1,
+                                    &self.color_picker_sv_params_bind_group,
+                                    &[params_offset],
+                                );
+
+                                overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                overlay_pass.draw_indexed(start..end, 0, 0..1);
+                            }
+                        }
+
+                        PipelineId::SdfRect => {
+                            if let (Some(vb), Some(ib)) =
+                                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
+                            {
+                                if let Some(pipeline) = &self.sdf_rect_pipeline {
+                                    if current_pipeline != Some(PipelineId::SdfRect) {
+                                        overlay_pass.set_pipeline(pipeline);
+                                        overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                                        overlay_pass.set_index_buffer(
+                                            ib.slice(..),
+                                            wgpu::IndexFormat::Uint16,
+                                        );
+                                        overlay_pass.set_bind_group(
+                                            0,
+                                            &self.rect_globals_bind_group,
+                                            &[globals_offset],
+                                        );
+                                        current_pipeline = Some(PipelineId::SdfRect);
+                                    }
+
+                                    overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                    let start = batch.index_range.start;
+                                    let end = batch.index_range.end();
+                                    overlay_pass.draw_indexed(start..end, 0, 0..1);
+                                }
+                            }
+                        }
+
+                        PipelineId::RadialGauge => {
+                            if let (Some(vb), Some(ib)) = (
+                                &self.radial_gauge_vertex_buffer,
+                                &self.radial_gauge_index_buffer,
+                            ) {
+                                if current_pipeline != Some(PipelineId::RadialGauge) {
+                                    overlay_pass.set_pipeline(&self.radial_gauge_pipeline);
+                                    overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                                    overlay_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                                    overlay_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::RadialGauge);
+                                }
+
+                                let param_hash = batch.key.texture_id.unwrap_or(0);
+                                let params_offset = radial_gauge_params_offsets
+                                    .get(&param_hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                overlay_pass.set_bind_group(
+                                    1,
+                                    &self.radial_gauge_params_bind_group,
+                                    &[params_offset],
+                                );
+
+                                overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                overlay_pass.draw_indexed(start..end, 0, 0..1);
+                            }
+                        }
+
+                        PipelineId::Image => {
+                            if let (Some(vb), Some(ib)) =
+                                (&self.image_vertex_buffer, &self.image_index_buffer)
+                            {
+                                if current_pipeline != Some(PipelineId::Image) {
+                                    overlay_pass.set_pipeline(&self.image_pipeline);
+                                    overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                                    overlay_pass
+                                        .set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                                    overlay_pass.set_bind_group(
+                                        0,
+                                        &self.rect_globals_bind_group,
+                                        &[globals_offset],
+                                    );
+                                    current_pipeline = Some(PipelineId::Image);
+                                }
+
+                                // INV-IMG-001: Execute-phase resource guard — assert compile prepared this batch.
+                                #[cfg(debug_assertions)]
+                                {
+                                    let end = batch.index_range.end();
+                                    debug_assert!(
+                                        end <= self.image_index_capacity,
+                                        "INV-IMG-001: Image batch index range {}..{} exceeds compiled buffer capacity {}",
+                                        batch.index_range.start,
+                                        end,
+                                        self.image_index_capacity
+                                    );
+                                }
+
+                                // INV-IMG-001: Per-texture entry lookup — overlay (INV-IMG-005 should have caught missing).
+                                let tex_id = match batch.key.texture_id {
+                                    Some(id) => id,
+                                    None => continue,
+                                };
+                                let image_entry = match self.image_textures.get(&tex_id) {
+                                    Some(entry) => entry,
+                                    None => {
+                                        #[cfg(debug_assertions)]
+                                        panic!(
+                                            "INV-IMG-001: Execute phase found no entry for overlay texture_id={} — INV-IMG-005 should have rejected this at compile",
+                                            tex_id
+                                        );
+                                        #[cfg(not(debug_assertions))]
+                                        continue;
+                                    }
+                                };
+
+                                // Rounded clip dynamic offset (same model as Rect)
+                                let clip_offset = rounded_clip_offsets
+                                    .get(&batch.clip_state.hash)
+                                    .copied()
+                                    .unwrap_or(0);
+                                #[cfg(debug_assertions)]
+                                debug_assert!(
+                                    rounded_clip_offsets.contains_key(&batch.clip_state.hash),
+                                    "INV-IMG-001: Overlay image batch clip_state.hash={} not in rounded_clip_offsets",
+                                    batch.clip_state.hash
+                                );
+                                overlay_pass.set_bind_group(
+                                    1,
+                                    &image_entry.bind_group,
+                                    &[clip_offset],
+                                );
+
+                                overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                                let start = batch.index_range.start;
+                                let end = batch.index_range.end();
+                                overlay_pass.draw_indexed(start..end, 0, 0..1);
+                            }
+                        }
+
+                        _ => {}
+                    }
                 }
             }
         }
