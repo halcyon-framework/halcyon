@@ -676,17 +676,25 @@ impl ShowcaseScreen {
             GroupBox::new(combined_row, "CPU Cores / Metrics")
         );
 
-        // Left: CPU Cores
+        // Left: CPU Cores — single row of vertical bars
         let cores_col = cx.tree.add_child(
             combined_row,
             Box::new(Flex::column().with_spacing(4.0)),
             None,
             0,
         );
+        cx.tree.set_flex(
+            cores_col,
+            FlexParams {
+                grow: 0.0,
+                shrink: 0.0,
+                basis: 300.0,
+            },
+        );
 
-        let cores_grid = FlowGrid::new(16.0).with_spacing(2.0);
-        let cores_flex = cores_grid.item_flex_params();
-        let cores_grid_id = cx.tree.add_child(cores_col, Box::new(cores_grid), None, 0);
+        let cores_row =
+            cx.tree
+                .add_child(cores_col, Box::new(Flex::row().with_spacing(1.0)), None, 0);
 
         let core_palette = [
             Color::from_hex(0x2ECC71),
@@ -705,15 +713,13 @@ impl ShowcaseScreen {
                 max: 100.0,
                 orientation: LinearGaugeOrientation::Vertical,
                 fill_color: Some(color),
-                bar_height: 12.0,
+                bar_height: 8.0,
                 live: true,
                 ..Default::default()
             })
             .with_value(self.engine.cores[i].value);
-            let lg_id = cx
-                .tree
-                .add_child(cores_grid_id, Box::new(lg), None, i as i16);
-            cx.tree.set_flex(lg_id, cores_flex);
+            let lg_id = cx.tree.add_child(cores_row, Box::new(lg), None, i as i16);
+            cx.tree.set_flex(lg_id, FlexParams::flexible(1.0));
             self.core_ids.push(lg_id);
         }
 
