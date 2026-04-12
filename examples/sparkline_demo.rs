@@ -59,6 +59,7 @@ impl Screen for SparklineDemoScreen {
                         height: 20.0,
                         color: Some(Color::from_hex(0x2ECC71)),
                         fill: true,
+                        live: false,
                     })
                     .with_data(vec![10.0, 15.0, 12.0, 18.0, 22.0, 19.0, 25.0, 30.0]),
             ),
@@ -81,6 +82,7 @@ impl Screen for SparklineDemoScreen {
                         height: 20.0,
                         color: Some(Color::from_hex(0xE74C3C)),
                         fill: true,
+                        live: false,
                     })
                     .with_data(vec![5.0, 8.0, 3.0, 12.0, 6.0, 4.0, 9.0, 2.0]),
             ),

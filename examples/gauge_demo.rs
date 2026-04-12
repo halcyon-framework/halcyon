@@ -189,6 +189,7 @@ impl Screen for GaugeScreen {
                     show_labels: true,
                     ..Default::default()
                 },
+                live: true,
                 ..Default::default()
             })
             .with_value(v1);
@@ -202,6 +203,7 @@ impl Screen for GaugeScreen {
                 arc_degrees: 180.0,
                 mode: GaugeMode::Needle,
                 label: Some("TEMP".to_string()),
+                live: true,
                 thickness: 0.12,
                 fill_color: Some(Color::from_hex(0xE67E22)),
                 formatter: Some(Arc::new(|v: f64| format!("{:.1}", v))),
@@ -225,6 +227,7 @@ impl Screen for GaugeScreen {
                 mode: GaugeMode::Fill,
                 thickness: 0.10,
                 label: Some("PROGRESS".to_string()),
+                live: true,
                 fill_color: Some(Color::from_hex(0x1ABC9C)),
                 fill_style: GaugeFillStyle::ValueLerp,
                 formatter: Some(Arc::new(|v: f64| format!("{:.1}", v))),
@@ -269,6 +272,7 @@ impl Screen for GaugeScreen {
                 ],
                 mode: GaugeMode::Fill,
                 label: Some("DEVIATION".to_string()),
+                live: true,
                 thickness: 0.12,
                 fill_color: Some(Color::from_hex(0xF39C12)),
                 fill_style: GaugeFillStyle::IntensityRamp,
@@ -314,6 +318,7 @@ impl Screen for GaugeScreen {
                 show_pointer: true,
                 thickness: 0.12,
                 label: Some("BALANCE".to_string()),
+                live: true,
                 formatter: Some(Arc::new(|v: f64| format!("{:+.1}", v))),
                 tick_marks: GaugeTickMarks {
                     major_divisions: 4,

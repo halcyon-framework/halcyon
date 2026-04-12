@@ -171,6 +171,7 @@ impl Screen for LinearGaugeScreen {
             max: 100.0,
             show_value: true,
             label: Some("Simple".to_string()),
+            live: true,
             formatter: Some(Arc::new(|v: f64| format!("{:.1}", v))),
             tick_marks: GaugeTickMarks {
                 major_divisions: 5,
@@ -210,6 +211,7 @@ impl Screen for LinearGaugeScreen {
             ],
             show_value: true,
             label: Some("Zones".to_string()),
+            live: true,
             formatter: Some(Arc::new(|v: f64| format!("{:.1}", v))),
             tick_marks: GaugeTickMarks {
                 major_divisions: 5,
@@ -231,6 +233,7 @@ impl Screen for LinearGaugeScreen {
             origin: 0.0,
             show_value: true,
             label: Some("Bidirectional".to_string()),
+            live: true,
             formatter: Some(Arc::new(|v: f64| format!("{:+.1}", v))),
             tick_marks: GaugeTickMarks {
                 major_divisions: 4,
@@ -253,6 +256,7 @@ impl Screen for LinearGaugeScreen {
             mode: GaugeMode::Needle,
             show_value: true,
             label: Some("Needle".to_string()),
+            live: true,
             formatter: Some(Arc::new(|v: f64| format!("{:.1}", v))),
             tick_marks: GaugeTickMarks {
                 major_divisions: 5,
@@ -275,6 +279,7 @@ impl Screen for LinearGaugeScreen {
             corner_radius: 0.0,
             show_value: true,
             label: Some("Progress".to_string()),
+            live: true,
             formatter: Some(Arc::new(|v: f64| format!("{:.0}%", v))),
             ..Default::default()
         })

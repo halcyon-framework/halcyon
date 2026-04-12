@@ -41,6 +41,9 @@ pub struct GaugeConfig {
     /// Show a thin pointer line at the current value position.
     /// Overlaid on top of any fill style. Default: false.
     pub show_pointer: bool,
+    /// If true, widget signals needs_animation() to drive continuous frames.
+    /// Use for live/real-time data displays. Default: false.
+    pub live: bool,
 }
 
 impl Default for GaugeConfig {
@@ -61,6 +64,7 @@ impl Default for GaugeConfig {
             fill_style: GaugeFillStyle::Solid,
             tick_marks: GaugeTickMarks::default(),
             show_pointer: false,
+            live: false,
         }
     }
 }
@@ -353,7 +357,7 @@ impl Widget for Gauge {
     }
 
     fn needs_animation(&self) -> bool {
-        true
+        self.config.live
     }
 
     fn hit_testable(&self) -> bool {

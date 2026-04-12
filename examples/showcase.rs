@@ -12,7 +12,6 @@ use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
 use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
-use halcyon::widgets::busy_indicator::BusyIndicator;
 use halcyon::widgets::divider::Divider;
 use halcyon::widgets::flow_grid::FlowGrid;
 use halcyon::widgets::gauge::{
@@ -481,21 +480,16 @@ impl ShowcaseScreen {
 
 impl ShowcaseScreen {
     fn build_dashboard(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
-        // ScrollArea wrapping all dashboard content
-        let dashboard_col =
-            cx.tree
-                .add_child(parent, Box::new(Flex::column().with_spacing(8.0)), None, 0);
-        // Container with 16px padding for horizontal inset
-        let padded = cx.tree.add_child(
-            parent,
-            Box::new(Container::new(dashboard_col, 6.0)),
-            None,
-            0,
-        );
+        // ScrollArea → Flex::column (content is direct child of scroll)
         let scroll = cx
             .tree
-            .add_child(parent, Box::new(ScrollArea::new(padded)), None, 0);
+            .add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
         cx.tree.set_flex(scroll, FlexParams::flexible(1.0));
+
+        let dashboard_col =
+            cx.tree
+                .add_child(scroll, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        halcyon::replace_widget!(cx.tree, scroll, ScrollArea::new(dashboard_col));
 
         // ─── Section: System Gauges ──────────────────────
         cx.tree.add_child(
@@ -547,6 +541,7 @@ impl ShowcaseScreen {
                     show_labels: true,
                     ..Default::default()
                 },
+                live: true,
                 ..Default::default()
             })
             .with_value(self.engine.cpu.value);
@@ -572,6 +567,7 @@ impl ShowcaseScreen {
                     show_labels: true,
                     ..Default::default()
                 },
+                live: true,
                 ..Default::default()
             })
             .with_value(self.engine.memory.value);
@@ -596,6 +592,7 @@ impl ShowcaseScreen {
                     show_labels: true,
                     ..Default::default()
                 },
+                live: true,
                 ..Default::default()
             })
             .with_value(self.engine.network_io.value);
@@ -621,6 +618,7 @@ impl ShowcaseScreen {
                     show_labels: true,
                     ..Default::default()
                 },
+                live: true,
                 ..Default::default()
             })
             .with_value(self.engine.disk_latency.value);
@@ -646,6 +644,7 @@ impl ShowcaseScreen {
                     show_labels: true,
                     ..Default::default()
                 },
+                live: true,
                 ..Default::default()
             })
             .with_value(self.engine.health_score.value);
@@ -699,6 +698,7 @@ impl ShowcaseScreen {
                     show_labels: false,
                     ..Default::default()
                 },
+                live: true,
                 ..Default::default()
             })
             .with_value(self.engine.cpu_cores[i].value);
@@ -765,6 +765,7 @@ impl ShowcaseScreen {
                     height: 18.0,
                     color: Some(*color),
                     fill: true,
+                    live: true,
                 })
                 .with_data(data);
             cx.tree.add_child(item_col, Box::new(spark), None, 1);
@@ -892,28 +893,26 @@ impl Screen for ShowcaseScreen {
         let status_row =
             cx.tree
                 .add_child(outer, Box::new(Flex::row().with_spacing(16.0)), None, 8);
-        cx.tree
-            .add_child(status_row, Box::new(BusyIndicator::new()), None, 0);
         cx.tree.add_child(
             status_row,
             Box::new(Label::new("Halcyon Showcase")),
             None,
-            1,
+            0,
         );
         let status_spacer = cx
             .tree
-            .add_child(status_row, Box::new(FlexSpacer::new()), None, 2);
+            .add_child(status_row, Box::new(FlexSpacer::new()), None, 1);
         cx.tree.set_flex(status_spacer, FlexParams::flexible(1.0));
         cx.tree
-            .add_child(status_row, Box::new(Label::new(&fps_str)), None, 3);
+            .add_child(status_row, Box::new(Label::new(&fps_str)), None, 2);
         cx.tree
-            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 4);
+            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 3);
         cx.tree
-            .add_child(status_row, Box::new(Label::new(&uptime_str)), None, 5);
+            .add_child(status_row, Box::new(Label::new(&uptime_str)), None, 4);
         cx.tree
-            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 6);
+            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 5);
         cx.tree
-            .add_child(status_row, Box::new(Label::new("GPU: active")), None, 7);
+            .add_child(status_row, Box::new(Label::new("GPU: active")), None, 6);
 
         // slot 9: bottom padding
         cx.tree
@@ -963,6 +962,10 @@ impl Screen for ShowcaseScreen {
 }
 
 fn main() {
-    let app = App::new(AppConfig::new("Halcyon Ops \u{2014} Showcase").with_size(1400.0, 900.0));
+    let app = App::new(
+        AppConfig::new("Halcyon Ops \u{2014} Showcase")
+            .with_size(1400.0, 900.0)
+            .with_theme(halcyon::core::theme::Theme::light()),
+    );
     app.run(ShowcaseScreen::new());
 }

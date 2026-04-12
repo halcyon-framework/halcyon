@@ -24,6 +24,9 @@ pub struct SparklineConfig {
     /// True = filled area below line. False = line only.
     /// Phase 1: fill mode only. Line mode in Phase 2.
     pub fill: bool,
+    /// If true, widget signals needs_animation() to drive continuous frames.
+    /// Use for live/real-time data displays. Default: false.
+    pub live: bool,
 }
 
 impl Default for SparklineConfig {
@@ -33,6 +36,7 @@ impl Default for SparklineConfig {
             height: 16.0,
             color: None,
             fill: true,
+            live: false,
         }
     }
 }
@@ -139,6 +143,10 @@ impl Widget for Sparkline {
 
     fn hit_testable(&self) -> bool {
         false // INV-308-0
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.config.live
     }
 
     fn debug_type_name(&self) -> &'static str {

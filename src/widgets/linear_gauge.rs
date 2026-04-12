@@ -44,6 +44,9 @@ pub struct LinearGaugeConfig {
     pub tick_marks: GaugeTickMarks,
     /// Show triangle pointer above bar at value position.
     pub show_pointer: bool,
+    /// If true, widget signals needs_animation() to drive continuous frames.
+    /// Use for live/real-time data displays. Default: false.
+    pub live: bool,
 }
 
 impl Default for LinearGaugeConfig {
@@ -65,6 +68,7 @@ impl Default for LinearGaugeConfig {
             corner_radius: 0.0,
             tick_marks: GaugeTickMarks::default(),
             show_pointer: false,
+            live: false,
         }
     }
 }
@@ -382,7 +386,7 @@ impl Widget for LinearGauge {
     fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {}
 
     fn needs_animation(&self) -> bool {
-        true
+        self.config.live
     }
 
     fn id(&self) -> WidgetInternalId {
