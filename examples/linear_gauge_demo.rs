@@ -7,7 +7,7 @@ use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::widgets::linear_gauge::{
     GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone, LinearGauge, LinearGaugeConfig,
-    LinearGaugeOrientation,
+    LinearGaugeOrientation, TickSide,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -330,6 +330,7 @@ impl Screen for LinearGaugeScreen {
             min: 0.0,
             max: 100.0,
             orientation: LinearGaugeOrientation::Vertical,
+            tick_side: TickSide::Before,
             fill_style: GaugeFillStyle::ZoneColored,
             zones: vec![
                 GaugeZone {
@@ -362,6 +363,7 @@ impl Screen for LinearGaugeScreen {
             max: 50.0,
             origin: 0.0,
             orientation: LinearGaugeOrientation::Vertical,
+            tick_side: TickSide::Before,
             show_value: false,
             live: true,
             show_pointer: true,
