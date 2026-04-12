@@ -5848,7 +5848,48 @@ impl WgpuRenderer {
                 }
             }
 
+            // RFC-R-022: Render SDF rect batches in bg prepass
+            if let (Some(vb), Some(ib)) =
+                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
+            {
+                if let Some(pipeline) = &self.sdf_rect_pipeline {
+                    bg_pass.set_pipeline(pipeline);
+                    bg_pass.set_vertex_buffer(0, vb.slice(..));
+                    bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                    bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                    for batch in frame_batches.batches.iter() {
+                        if batch.scene_key.get() != target_scene_key {
+                            continue;
+                        }
+                        if batch.key.pipeline != crate::renderer::batcher::PipelineId::SdfRect {
+                            continue;
+                        }
+
+                        let clip_ref = if batch.clip_state.is_none() {
+                            None
+                        } else {
+                            Some(&batch.clip_state.rect)
+                        };
+                        let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                            clip_ref,
+                            logical_size.0,
+                            logical_size.1,
+                            physical_size.0,
+                            physical_size.1,
+                            scale_factor,
+                        );
+                        bg_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                        let start = batch.index_range.start;
+                        let end = batch.index_range.end();
+                        bg_pass.draw_indexed(start..end, 0, 0..1);
+                    }
+                }
+            }
+
             // RFC-HAL-278: RadialGauge dispatch (bg prepass)
+            // Drawn AFTER SDF rect so gauge fills render above Panel backgrounds.
             if let (Some(vb), Some(ib)) = (
                 &self.radial_gauge_vertex_buffer,
                 &self.radial_gauge_index_buffer,
@@ -5895,46 +5936,6 @@ impl WgpuRenderer {
                     let start = batch.index_range.start;
                     let end = batch.index_range.end();
                     bg_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-R-022: Render SDF rect batches in bg prepass
-            if let (Some(vb), Some(ib)) =
-                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
-            {
-                if let Some(pipeline) = &self.sdf_rect_pipeline {
-                    bg_pass.set_pipeline(pipeline);
-                    bg_pass.set_vertex_buffer(0, vb.slice(..));
-                    bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                    bg_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                    for batch in frame_batches.batches.iter() {
-                        if batch.scene_key.get() != target_scene_key {
-                            continue;
-                        }
-                        if batch.key.pipeline != crate::renderer::batcher::PipelineId::SdfRect {
-                            continue;
-                        }
-
-                        let clip_ref = if batch.clip_state.is_none() {
-                            None
-                        } else {
-                            Some(&batch.clip_state.rect)
-                        };
-                        let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                            clip_ref,
-                            logical_size.0,
-                            logical_size.1,
-                            physical_size.0,
-                            physical_size.1,
-                            scale_factor,
-                        );
-                        bg_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                        let start = batch.index_range.start;
-                        let end = batch.index_range.end();
-                        bg_pass.draw_indexed(start..end, 0, 0..1);
-                    }
                 }
             }
 
@@ -6269,7 +6270,48 @@ impl WgpuRenderer {
                 }
             }
 
+            // RFC-R-022: Render SDF rect batches (main pass underlay)
+            if let (Some(vb), Some(ib)) =
+                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
+            {
+                if let Some(pipeline) = &self.sdf_rect_pipeline {
+                    main_pass.set_pipeline(pipeline);
+                    main_pass.set_vertex_buffer(0, vb.slice(..));
+                    main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                    main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
+
+                    for batch in frame_batches.batches[..overlay_start].iter() {
+                        if batch.scene_key.get() != target_scene_key {
+                            continue;
+                        }
+                        if batch.key.pipeline != crate::renderer::batcher::PipelineId::SdfRect {
+                            continue;
+                        }
+
+                        let clip_ref = if batch.clip_state.is_none() {
+                            None
+                        } else {
+                            Some(&batch.clip_state.rect)
+                        };
+                        let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                            clip_ref,
+                            logical_size.0,
+                            logical_size.1,
+                            physical_size.0,
+                            physical_size.1,
+                            scale_factor,
+                        );
+                        main_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                        let start = batch.index_range.start;
+                        let end = batch.index_range.end();
+                        main_pass.draw_indexed(start..end, 0, 0..1);
+                    }
+                }
+            }
+
             // RFC-HAL-278: RadialGauge dispatch (main pass)
+            // Drawn AFTER SDF rect so gauge fills render above Panel backgrounds.
             if let (Some(vb), Some(ib)) = (
                 &self.radial_gauge_vertex_buffer,
                 &self.radial_gauge_index_buffer,
@@ -6316,46 +6358,6 @@ impl WgpuRenderer {
                     let start = batch.index_range.start;
                     let end = batch.index_range.end();
                     main_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-R-022: Render SDF rect batches (main pass underlay)
-            if let (Some(vb), Some(ib)) =
-                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
-            {
-                if let Some(pipeline) = &self.sdf_rect_pipeline {
-                    main_pass.set_pipeline(pipeline);
-                    main_pass.set_vertex_buffer(0, vb.slice(..));
-                    main_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                    main_pass.set_bind_group(0, &self.rect_globals_bind_group, &[globals_offset]);
-
-                    for batch in frame_batches.batches[..overlay_start].iter() {
-                        if batch.scene_key.get() != target_scene_key {
-                            continue;
-                        }
-                        if batch.key.pipeline != crate::renderer::batcher::PipelineId::SdfRect {
-                            continue;
-                        }
-
-                        let clip_ref = if batch.clip_state.is_none() {
-                            None
-                        } else {
-                            Some(&batch.clip_state.rect)
-                        };
-                        let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                            clip_ref,
-                            logical_size.0,
-                            logical_size.1,
-                            physical_size.0,
-                            physical_size.1,
-                            scale_factor,
-                        );
-                        main_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                        let start = batch.index_range.start;
-                        let end = batch.index_range.end();
-                        main_pass.draw_indexed(start..end, 0, 0..1);
-                    }
                 }
             }
 
@@ -6795,7 +6797,52 @@ impl WgpuRenderer {
                 }
             }
 
+            // RFC-R-022: SDF rect dispatch (overlay pass)
+            if let (Some(vb), Some(ib)) =
+                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
+            {
+                if let Some(pipeline) = &self.sdf_rect_pipeline {
+                    overlay_pass.set_pipeline(pipeline);
+                    overlay_pass.set_vertex_buffer(0, vb.slice(..));
+                    overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                    overlay_pass.set_bind_group(
+                        0,
+                        &self.rect_globals_bind_group,
+                        &[globals_offset],
+                    );
+
+                    for batch in frame_batches.batches[overlay_start..].iter() {
+                        if batch.scene_key.get() != target_scene_key {
+                            continue;
+                        }
+                        if batch.key.pipeline != crate::renderer::batcher::PipelineId::SdfRect {
+                            continue;
+                        }
+
+                        let clip_ref = if batch.clip_state.is_none() {
+                            None
+                        } else {
+                            Some(&batch.clip_state.rect)
+                        };
+                        let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
+                            clip_ref,
+                            logical_size.0,
+                            logical_size.1,
+                            physical_size.0,
+                            physical_size.1,
+                            scale_factor,
+                        );
+                        overlay_pass.set_scissor_rect(sx, sy, sw, sh);
+
+                        let start = batch.index_range.start;
+                        let end = batch.index_range.end();
+                        overlay_pass.draw_indexed(start..end, 0, 0..1);
+                    }
+                }
+            }
+
             // RFC-HAL-278: RadialGauge dispatch (overlay pass)
+            // Drawn AFTER SDF rect so gauge fills render above Panel backgrounds.
             if let (Some(vb), Some(ib)) = (
                 &self.radial_gauge_vertex_buffer,
                 &self.radial_gauge_index_buffer,
@@ -6842,50 +6889,6 @@ impl WgpuRenderer {
                     let start = batch.index_range.start;
                     let end = batch.index_range.end();
                     overlay_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
-
-            // RFC-R-022: SDF rect dispatch (overlay pass)
-            if let (Some(vb), Some(ib)) =
-                (&self.sdf_rect_vertex_buffer, &self.sdf_rect_index_buffer)
-            {
-                if let Some(pipeline) = &self.sdf_rect_pipeline {
-                    overlay_pass.set_pipeline(pipeline);
-                    overlay_pass.set_vertex_buffer(0, vb.slice(..));
-                    overlay_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                    overlay_pass.set_bind_group(
-                        0,
-                        &self.rect_globals_bind_group,
-                        &[globals_offset],
-                    );
-
-                    for batch in frame_batches.batches[overlay_start..].iter() {
-                        if batch.scene_key.get() != target_scene_key {
-                            continue;
-                        }
-                        if batch.key.pipeline != crate::renderer::batcher::PipelineId::SdfRect {
-                            continue;
-                        }
-
-                        let clip_ref = if batch.clip_state.is_none() {
-                            None
-                        } else {
-                            Some(&batch.clip_state.rect)
-                        };
-                        let (sx, sy, sw, sh) = Self::clip_rect_to_scissor_for_target(
-                            clip_ref,
-                            logical_size.0,
-                            logical_size.1,
-                            physical_size.0,
-                            physical_size.1,
-                            scale_factor,
-                        );
-                        overlay_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                        let start = batch.index_range.start;
-                        let end = batch.index_range.end();
-                        overlay_pass.draw_indexed(start..end, 0, 0..1);
-                    }
                 }
             }
 

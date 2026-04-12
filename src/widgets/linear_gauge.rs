@@ -174,7 +174,7 @@ impl Widget for LinearGauge {
             bar_rect,
             track_color,
             RoundedCorners::uniform(radius),
-            LAYER_CONTENT + 1,
+            LAYER_CONTENT + 2,
             None,
         );
 
@@ -198,7 +198,7 @@ impl Widget for LinearGauge {
                         RectF::new(zx, bar_rect.y, zw, bar_rect.height),
                         zone_color,
                         RoundedCorners::uniform(radius),
-                        LAYER_CONTENT + 1,
+                        LAYER_CONTENT + 2,
                         None,
                     );
                 }
@@ -238,7 +238,7 @@ impl Widget for LinearGauge {
                 RectF::new(fill_x, bar_rect.y, fill_w, bar_rect.height),
                 fill_color,
                 RoundedCorners::uniform(radius),
-                LAYER_CONTENT + 2,
+                LAYER_CONTENT + 3,
                 None,
             );
         }
@@ -270,7 +270,7 @@ impl Widget for LinearGauge {
                 cx.scene.push_rect(
                     RectF::new(tx - 0.5, tick_y, 1.0, tick_len),
                     cx.theme.colors.gauge.tick,
-                    LAYER_CONTENT + 3,
+                    LAYER_CONTENT + 4,
                     None,
                 );
 
@@ -302,7 +302,7 @@ impl Widget for LinearGauge {
                         cx.scene.push_rect(
                             RectF::new(mx - 0.5, tick_y, 1.0, minor_len),
                             cx.theme.colors.gauge.tick,
-                            LAYER_CONTENT + 3,
+                            LAYER_CONTENT + 4,
                             None,
                         );
                     }
@@ -326,7 +326,7 @@ impl Widget for LinearGauge {
             path.commands
                 .push(crate::renderer::path::PathCommand::Close);
             cx.scene
-                .push_path(path, pointer_color, LAYER_CONTENT + 4, None);
+                .push_path(path, pointer_color, LAYER_CONTENT + 5, None);
         }
 
         // Compute Y offset below bar for ticks

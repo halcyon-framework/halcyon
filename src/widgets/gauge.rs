@@ -252,12 +252,8 @@ impl Widget for Gauge {
 
         // Background rect for LCD text AA (INV-BG-TEXT-COHERENCE).
         // RadialGauge pipeline doesn't participate in BG prepass.
-        cx.scene.push_rect(
-            rect,
-            cx.theme.colors.surfaces.level1,
-            LAYER_CONTENT,
-            None,
-        );
+        cx.scene
+            .push_rect(rect, cx.theme.colors.surfaces.level1, LAYER_CONTENT, None);
 
         // Tick mark params
         let tick_color = [0.6, 0.6, 0.6, 1.0];
@@ -281,7 +277,7 @@ impl Widget for Gauge {
             cfg.tick_marks.major_length,
             cfg.tick_marks.minor_length,
             tick_color,
-            LAYER_CONTENT + 1,
+            LAYER_CONTENT + 2,
             None,
         );
 
