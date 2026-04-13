@@ -1899,8 +1899,11 @@ impl ScrollArea {
         let thickness = self.scrollbar_v.config.thickness;
         let corner_radius = self.scrollbar_v.config.corner_radius;
 
-        let scroll_x = self.state.logical_offset.x;
-        let scroll_y = self.state.logical_offset.y;
+        // PM-002: Scrollbar position MUST match content position.
+        // Content renders at visual_offset (smooth lerp). Scrollbar must too.
+        let visual = self.smooth.visual_offset();
+        let scroll_x = visual.0;
+        let scroll_y = visual.1;
         let viewport = self.state.viewport_extent;
         let content = self.state.content_extent;
 
@@ -2054,8 +2057,11 @@ impl ScrollArea {
         let (global_x, global_y) = pe.global_pos;
         let viewport = self.state.viewport_extent; // For scroll math only (INV-VIEWPORT-CONTENT-ONLY)
         let content = self.state.content_extent;
-        let scroll_x = self.state.logical_offset.x;
-        let scroll_y = self.state.logical_offset.y;
+        // PM-002: Hit-test geometry MUST match painted geometry.
+        // Scrollbar painted at visual_offset → hit-test at visual_offset.
+        let visual = self.smooth.visual_offset();
+        let scroll_x = visual.0;
+        let scroll_y = visual.1;
         let max_scroll = self.state.max_scroll();
         let max_x = max_scroll.x;
         let max_y = max_scroll.y;
@@ -2309,8 +2315,10 @@ impl ScrollArea {
         let (local_x, local_y) = pe.local_pos;
         let viewport = self.state.viewport_extent; // For scroll math only (INV-VIEWPORT-CONTENT-ONLY)
         let content = self.state.content_extent;
-        let scroll_x = self.state.logical_offset.x;
-        let scroll_y = self.state.logical_offset.y;
+        // PM-002: Hover detection MUST match painted position.
+        let visual = self.smooth.visual_offset();
+        let scroll_x = visual.0;
+        let scroll_y = visual.1;
 
         // local_pos is in container space (0,0 = container top-left).
         // INV-SCROLLBAR-CONTAINER-SPACE: Scrollbar layout uses container dimensions.
