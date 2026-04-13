@@ -301,6 +301,15 @@ impl Widget for Console {
         let w = constraints.max_width;
         let h = constraints.max_height;
 
+        // Store viewport height for ConsoleBody's visible range computation.
+        // ConsoleBody receives unbounded max_height from ScrollArea — that is
+        // the content constraint, NOT the viewport. The viewport is Console's
+        // own height.
+        {
+            let mut state = self.state.borrow_mut();
+            state.viewport_h = h;
+        }
+
         // Layout ScrollArea child.
         if !children.is_empty() {
             let body_constraints = Constraints::new(w, w, h, h);
@@ -308,7 +317,7 @@ impl Widget for Console {
             _cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
         }
 
-        // Read scroll state from ScrollArea.
+        // Manual scroll detection (local, not written to shared state).
         let mut scroll_y = 0.0;
         if let Some(sa_id) = self.scroll_area_id {
             if let Some(node) = _cx.tree.node(sa_id) {
@@ -318,36 +327,25 @@ impl Widget for Console {
             }
         }
 
-        // Store viewport info on shared state.
         {
-            let mut state = self.state.borrow_mut();
-            state.scroll_y = scroll_y;
-            state.viewport_h = h;
-
-            // INV-305-2: Detect manual scroll.
-            // "At bottom" = within one row height of max scroll.
+            let state = self.state.borrow();
             let content_h = state.lines.len() as f32 * state.config.row_height;
             let max_scroll = (content_h - h).max(0.0);
             let at_bottom = (scroll_y - max_scroll).abs() < state.config.row_height;
-
             if !at_bottom && content_h > h {
                 self.manual_scroll = true;
             }
-
-            // Compute visible range for this frame.
-            state.compute_visible_range();
         }
 
-        // Auto-scroll to bottom (only if not manually scrolled away).
+        // Auto-scroll to bottom (one-shot — INV-305-12).
         if self.pending_scroll_to_bottom && !self.manual_scroll {
-            self.pending_scroll_to_bottom = false;
+            self.pending_scroll_to_bottom = false; // Consume immediately.
             if let Some(sa_id) = self.scroll_area_id {
-                let state = self.state.borrow();
-                let content_h = state.lines.len() as f32 * state.config.row_height;
-                let target = (content_h - h).max(0.0);
-                drop(state);
                 if let Some(node) = _cx.tree.node_mut(sa_id) {
                     if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                        let state = self.state.borrow();
+                        let content_h = state.lines.len() as f32 * state.config.row_height;
+                        let target = (content_h - h).max(0.0);
                         sa.scroll_to_y(target);
                     }
                 }
@@ -471,9 +469,14 @@ impl Widget for ConsoleBody {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        let state = self.state.borrow();
+        let mut state = self.state.borrow_mut();
         let content_h = state.lines.len() as f32 * state.config.row_height;
         let width = constraints.max_width;
+
+        // viewport_h is written by Console::layout (container).
+        // Do NOT use constraints.max_height — ScrollArea passes unbounded.
+        state.compute_visible_range();
+
         LayoutResult::new(
             Size::new(width, content_h),
             Size::new(width, content_h),
@@ -567,6 +570,17 @@ impl Widget for ConsoleBody {
                 }
             }
         }
+    }
+
+    fn sync_scroll(&mut self, scroll_y: f32) -> bool {
+        let mut state = self.state.borrow_mut();
+        let prev = state.scroll_y;
+        if (prev - scroll_y).abs() < 0.001 {
+            return false;
+        }
+        state.scroll_y = scroll_y;
+        state.compute_visible_range();
+        true
     }
 
     fn id(&self) -> WidgetInternalId {

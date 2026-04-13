@@ -243,7 +243,7 @@ impl Screen for ConsoleDemoScreen {
                         level: Some(level),
                     });
                 }
-                node.dirty_flags = halcyon::core::widget_tree::WidgetDirty::PaintOnly;
+                node.dirty_flags = halcyon::core::widget_tree::WidgetDirty::LayoutOnly;
             }
         }
     }
