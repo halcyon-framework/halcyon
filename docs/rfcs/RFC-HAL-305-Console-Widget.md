@@ -22,6 +22,11 @@ Substrate). RFC-160 defines aspirational substrate architecture.
 If RFC-160 materializes later, the Console can adopt its storage
 layer without changing its public API.
 
+**Scope boundary:** Console is a **text projection surface**.
+The atom of interaction is text — characters, spans, lines.
+For structured entry-level interaction (row selection, expandable
+detail, metadata actions), see RFC-HAL-312 (EventLog Widget).
+
 ---
 
 # 2. Architecture
@@ -167,7 +172,36 @@ pub trait ConsoleDataSource {
     /// Incremented on any data change (push, evict, clear, filter).
     /// Widget compares against cached value to detect updates.
     fn generation(&self) -> u64;
+
+    /// Request a snapshot of a range for Review mode.
+    /// Returns a frozen view of entries [start..end) plus available
+    /// buffer above and below. The snapshot is owned by the data
+    /// source and remains valid until released.
+    ///
+    /// Default: returns None (Review mode falls back to live data).
+    fn request_snapshot(&mut self, _start: usize, _end: usize) -> Option<SnapshotHandle> {
+        None
+    }
+
+    /// Release a previously requested snapshot.
+    /// Called when the user returns to Live mode.
+    fn release_snapshot(&mut self, _handle: SnapshotHandle) {}
+
+    /// Read from a snapshot. Returns the entry at the given index
+    /// within the snapshot's range, or None if out of bounds.
+    fn snapshot_entry(&self, _handle: &SnapshotHandle, _index: usize) -> Option<&ConsoleEntry> {
+        None
+    }
+
+    /// Entry count within a snapshot.
+    fn snapshot_entry_count(&self, _handle: &SnapshotHandle) -> usize {
+        0
+    }
 }
+
+/// Opaque handle to a snapshot held by the data source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SnapshotHandle(pub u64);
 ```
 
 ## 4.2 DefaultConsoleSource
@@ -178,6 +212,16 @@ For simple use cases, a SlidingWindow-backed default:
 pub struct DefaultConsoleSource {
     entries: SlidingWindow<ConsoleEntry>,
     generation: u64,
+    /// Active snapshot (if any). Stores a Vec of cloned entries
+    /// from the moment the snapshot was requested.
+    snapshot: Option<SnapshotData>,
+}
+
+struct SnapshotData {
+    handle: SnapshotHandle,
+    entries: Vec<ConsoleEntry>,
+    /// Index range in the original data that this snapshot covers.
+    original_start: usize,
 }
 
 impl DefaultConsoleSource {
@@ -188,6 +232,11 @@ impl DefaultConsoleSource {
 
 impl ConsoleDataSource for DefaultConsoleSource { ... }
 ```
+
+When `request_snapshot` is called, `DefaultConsoleSource` clones
+the requested range (plus buffer) into `snapshot.entries`. The
+rolling window continues independently. Even if the original
+entries are evicted, the snapshot remains valid.
 
 The consumer creates a `DefaultConsoleSource`, wraps it in
 `Rc<RefCell<...>>`, passes a clone to Console, and pushes
@@ -281,7 +330,7 @@ parsing function converts raw ANSI strings to spans:
 
 ```rust
 /// Parse ANSI escape sequences into ConsoleSpan sequences.
-/// Stateless per call — no cross-entry state.
+/// Stateless per call — no cross-entry SGR state.
 pub fn parse_ansi(input: &str) -> Vec<ConsoleSpan> { ... }
 ```
 
@@ -553,6 +602,112 @@ triggers RowHeights resync. If entries were removed from the
 front, scroll offset adjusts by the evicted height to keep
 current view stable.
 
+## 11.5 Dual-Mode Viewing Model
+
+Console operates in one of two viewing modes:
+
+```rust
+enum ConsoleViewMode {
+    /// Auto-follow tail. DataSource provides live window.
+    /// This is the default.
+    Live,
+    /// Frozen snapshot. User scrolls freely within buffered range.
+    /// Entered when user scrolls away from the tail.
+    Review {
+        snapshot: Option<SnapshotHandle>,
+    },
+}
+```
+
+**Live mode:** Console reads entries from the data source via
+`entry(index)`. Auto-scroll follows the tail. The rolling window
+pushes and evicts normally. This is the default and most common
+state.
+
+**Review mode:** Entered when the user scrolls up (manual_scroll
+becomes true). Console requests a snapshot from the data source
+via `request_snapshot(start, end)`. The data source creates
+a frozen copy of the requested range plus a buffer above and
+below (implementation-defined, recommended 2× viewport height
+each direction). The rolling window continues independently —
+new entries arrive, old entries evict, none of that affects the
+snapshot.
+
+The Console reads entries from the snapshot via
+`snapshot_entry(handle, index)` instead of `entry(index)`.
+The user can scroll freely within the snapshot range.
+
+**Snapshot extent:** If the user scrolls to the edge of the
+snapshot buffer and the data source still has adjacent entries
+in its live window, the snapshot can be extended. If the live
+window has evicted those entries, the user simply cannot scroll
+further. There is no abrupt content disappearance — the snapshot
+contents remain valid for as long as the handle is held.
+
+**Returning to Live:** Space, End, or a "Jump to latest"
+affordance returns Console to Live mode. The snapshot handle
+is released via `release_snapshot(handle)`. The data source
+drops the cloned data. Auto-scroll re-engages.
+
+**INV-305-10:** The snapshot is the data source's concern, not
+the widget's. Console asks for entries; the data source decides
+whether to serve from the live window or the snapshot.
+
+**INV-305-11:** Snapshot creation does not block or stall the
+rolling window. The live window and the snapshot are independent
+memory regions.
+
+## 11.6 DefaultConsoleSource Snapshot Implementation
+
+`DefaultConsoleSource` implements snapshots by cloning the
+requested range into a `Vec<ConsoleEntry>`:
+
+```
+request_snapshot(start=500, end=540):
+  buffer_above = min(start, 2 * viewport_entry_count)
+  buffer_below = min(entry_count - end, 2 * viewport_entry_count)
+  snapshot_start = start - buffer_above
+  snapshot_end = end + buffer_below
+  snapshot.entries = entries[snapshot_start..snapshot_end].to_vec()
+  snapshot.original_start = snapshot_start
+  return SnapshotHandle(next_id)
+```
+
+The snapshot survives evictions from the SlidingWindow because
+it is an independent `Vec`. When released, the `Vec` is dropped.
+
+Only one snapshot is active at a time in `DefaultConsoleSource`.
+If a second is requested, the first is implicitly released.
+
+## 11.7 Smooth Auto-Scroll
+
+Auto-scroll to the tail must be visually smooth, not choppy.
+
+**Problem:** If `scroll_to_y(target)` is called every frame with
+an ever-increasing target (as new entries arrive), the visual
+position permanently "catches up" — creating a jerky effect where
+the scroll lerp never settles.
+
+**Solution:** Set the scroll target only when new content arrives
+(generation changed), not on every frame. ScrollArea's internal
+smooth scroll interpolation handles the visual animation. Between
+content updates, the scroll position settles at its target. When
+the next batch of entries arrives, a new target is set and the
+smooth animation begins again.
+
+```rust
+// In Console::layout, auto-scroll section:
+if self.pending_scroll_to_bottom && !self.manual_scroll {
+    self.pending_scroll_to_bottom = false; // consume the flag — one shot
+    let target = (content_h - viewport_h).max(0.0);
+    sa.scroll_to_y(target);
+}
+```
+
+`pending_scroll_to_bottom` is set to `true` only when new
+content is detected (in update() or layout()). It is consumed
+immediately. It is NOT re-set every frame.
+
 ---
 
 # 12. Policy
@@ -575,15 +730,72 @@ ships.
 
 # 13. Interaction (Phase-Gated)
 
-**OutputOnly:** Scroll. Space/End resume tail follow.
+## 13.1 OutputOnly Mode
+
+Scroll. Space/End resume tail follow.
 Collapse/expand toggle (future).
 
-**Selectable:** OutputOnly + text selection via click+drag.
-Selection uses entry index + character offset (not references —
-INV-305-3). Ctrl+C copies selection.
+## 13.2 Selectable Mode — Text Selection Model
 
-**Interactive (future):** Selectable + Ctrl+F search bar.
-Match highlighting. Level/source filter.
+Console uses **free-form character-level text selection** that
+spans across entry boundaries. This is distinct from row/item
+selection (which is the domain of EventLog, RFC-HAL-312).
+
+### Selection Representation
+
+```rust
+struct ConsoleTextSelection {
+    /// Anchor: where the drag started.
+    anchor: ConsoleTextPosition,
+    /// Head: where the drag currently is (or ended).
+    head: ConsoleTextPosition,
+}
+
+struct ConsoleTextPosition {
+    /// Entry index within the data source (or snapshot).
+    entry_index: usize,
+    /// Byte offset within the entry's concatenated span text.
+    byte_offset: usize,
+}
+```
+
+Selection uses indices (entry index + byte offset), not
+references — conforming to RFC-HAL-002 §3.9 (INV-305-3).
+
+### Interaction
+
+- **Click:** Place caret (selection anchor = head).
+- **Click + Drag:** Select text from anchor to current position.
+  Selection spans across entry boundaries — dragging from one
+  entry into the next selects all text between the two positions.
+- **Shift + Click:** Extend selection from anchor to click point.
+- **Ctrl+A:** Select all visible text.
+- **Ctrl+C:** Copy selected text to clipboard as plain text.
+  Spans resolved to their text content. Entry boundaries
+  inserted as newlines. Style information (colors, bold) is
+  NOT preserved in copy — plain text only.
+- **Escape:** Clear selection.
+
+### Selection Rendering
+
+Selected text is rendered with a highlight background
+(`cx.theme.colors.accents.selection` or similar). The
+highlight spans across entries, painting a continuous selection
+rect behind the text.
+
+### Selection Lifetime
+
+- Selection persists in Review mode.
+- Selection is **cleared** on return to Live mode (since the
+  underlying data may have changed).
+- Selection is cleared on content update in Live mode (entries
+  may have shifted, invalidating indices).
+- Selection is purely visual — it does not affect entries.
+
+## 13.3 Interactive Mode (Future)
+
+Selectable + Ctrl+F search bar. Match highlighting.
+Level/source filter. Keyboard entry navigation. Context menu.
 
 ---
 
@@ -634,6 +846,24 @@ never owns entry storage. DefaultConsoleSource is a convenience.
 **INV-305-9:** Dirty marking is consumer responsibility. Consumer
 pushes data, increments generation, marks widget dirty.
 
+**INV-305-10:** Snapshot is data source's concern, not the
+widget's. Console reads entries; the data source decides whether
+to serve from live window or snapshot. The widget does not
+manage snapshot storage.
+
+**INV-305-11:** Snapshot creation does not block the rolling
+window. Live window and snapshot are independent memory regions.
+New entries continue to arrive while a snapshot is held.
+
+**INV-305-12:** Auto-scroll target is set once per content update
+(when generation changes), not every frame. ScrollArea's smooth
+interpolation handles the visual animation.
+
+**INV-305-13:** Text selection is character-level, cross-entry.
+Selection indices are invalidated on content change in Live mode
+(entries may shift). Selection persists in Review mode (snapshot
+data is stable).
+
 ---
 
 # 16. Forbidden Behaviors
@@ -660,6 +890,13 @@ DefaultConsoleSource uses SlidingWindow.
 time or in update(). No text engine available. Lazy measurement
 in paint only.
 
+**FORBID-305-7:** Console must NOT implement row-level selection
+or item-level interaction (expand, mark, action buttons). That
+is EventLog territory (RFC-HAL-312).
+
+**FORBID-305-8:** Console must NOT re-set auto-scroll target on
+every frame. Target is set once when new content is detected.
+
 ---
 
 # 17. Acceptance Criteria
@@ -673,16 +910,19 @@ in paint only.
 7. Styled spans with correct fg/bg colors
 8. Bold, italic, dim, underline render correctly
 9. Level-default colors theme-aware (dark mode correct)
-10. Auto-scroll to bottom on new entries
+10. Auto-scroll to bottom on new entries (smooth animation)
 11. Manual scroll pauses auto-scroll
 12. Space/End resumes auto-scroll
 13. Scroll stability on eviction
 14. Channel-based updates from background thread
 15. Timestamp column when formatter present
 16. `parse_ansi` correctly handles 16/256/24-bit color codes
-17. Text selection works in Selectable mode
-18. Ctrl+C copies selection
+17. Text selection works in Selectable mode (cross-entry)
+18. Ctrl+C copies selection as plain text
 19. Demo proves 10k+ entries with O(visible) paint
+20. Review mode: scroll up creates snapshot, scroll freely
+21. Return to Live releases snapshot, resumes tail follow
+22. Snapshot survives rolling window eviction
 
 ---
 
@@ -701,10 +941,15 @@ Severity indicator bar. Collapse/expand.
 **Phase 3:** ANSI utility (`parse_ansi`). Convenience
 `push_ansi` on DefaultConsoleSource.
 
-**Phase 4:** Selectable mode. Text selection + Ctrl+C.
-Default policy changes to Selectable.
+**Phase 4:** Selectable mode. Text selection (character-level,
+cross-entry) + Ctrl+C copy. Default policy changes to
+Selectable.
 
-**Phase 5 (future):** Interactive mode. Search. Level/source
+**Phase 5:** Dual-mode viewing. Review mode with snapshot
+pocket. DefaultConsoleSource snapshot implementation.
+Smooth auto-scroll.
+
+**Phase 6 (future):** Interactive mode. Search. Level/source
 filter. Keyboard entry navigation. Context menu.
 Horizontal scroll for wide lines.
 
