@@ -122,7 +122,26 @@ impl Default for ConsoleOverflowMode {
     }
 }
 
+/// RFC-HAL-305 §12: Interaction policy governing Console behavior.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsolePolicy {
+    /// Scroll only. No text selection, no search.
+    OutputOnly,
+    /// OutputOnly + text selection via click+drag. Ctrl+C copies selection.
+    Selectable,
+    /// Selectable + Ctrl+F search bar. Level/source filter.
+    Interactive,
+}
+
+impl Default for ConsolePolicy {
+    fn default() -> Self {
+        ConsolePolicy::OutputOnly
+    }
+}
+
 pub struct ConsoleConfig {
+    /// RFC-HAL-305 §12: Interaction policy. Default: OutputOnly.
+    pub policy: ConsolePolicy,
     /// Maximum lines in ring buffer. Default: 10_000.
     /// INV-305-0: Bounded memory (enforced by SlidingWindow).
     pub capacity: usize,
@@ -142,6 +161,7 @@ pub struct ConsoleConfig {
 impl Default for ConsoleConfig {
     fn default() -> Self {
         Self {
+            policy: ConsolePolicy::default(),
             capacity: 10_000,
             row_height: 16.0,
             font_size: 12.0,
