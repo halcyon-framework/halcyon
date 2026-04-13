@@ -89,23 +89,23 @@ interaction policy, then adds the log-specific behaviors
 
 ```rust
 pub struct EventLogEntry {
-    /// Unique entry identifier (monotonic).
-    pub id: EventLogEntryId,
-    /// Severity level.
-    pub level: EventLogLevel,
-    /// Timestamp (epoch millis, consumer-provided).
-    pub timestamp: i64,
-    /// Source module/component.
-    pub source: String,
-    /// Primary message (single line, displayed in list).
-    pub message: String,
-    /// Detail text (multi-line, shown on expand).
-    /// None = entry is not expandable.
-    pub detail: Option<String>,
-    /// Consumer-defined category for filtering.
-    pub category: Option<String>,
-    /// Whether this entry has been acknowledged/read.
-    pub acknowledged: bool,
+  /// Unique entry identifier (monotonic).
+  pub id: EventLogEntryId,
+  /// Severity level.
+  pub level: EventLogLevel,
+  /// Timestamp (epoch millis, consumer-provided).
+  pub timestamp: i64,
+  /// Source module/component.
+  pub source: String,
+  /// Primary message (single line, displayed in list).
+  pub message: String,
+  /// Detail text (multi-line, shown on expand).
+  /// None = entry is not expandable.
+  pub detail: Option<String>,
+  /// Consumer-defined category for filtering.
+  pub category: Option<String>,
+  /// Whether this entry has been acknowledged/read.
+  pub acknowledged: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -113,12 +113,12 @@ pub struct EventLogEntryId(pub u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EventLogLevel {
-    Trace,
-    Debug,
-    Info,
-    Warning,
-    Error,
-    Critical,
+  Trace,
+  Debug,
+  Info,
+  Warning,
+  Error,
+  Critical,
 }
 ```
 
@@ -199,16 +199,16 @@ Filtering is first-class, not a future phase:
 
 ```rust
 pub struct EventLogFilter {
-    /// Minimum severity level to show.
-    pub min_level: Option<EventLogLevel>,
-    /// Source substring match (case-insensitive).
-    pub source_filter: Option<String>,
-    /// Message text search (case-insensitive substring).
-    pub text_search: Option<String>,
-    /// Category filter.
-    pub category_filter: Option<String>,
-    /// Show only unacknowledged entries.
-    pub unacknowledged_only: bool,
+  /// Minimum severity level to show.
+  pub min_level: Option<EventLogLevel>,
+  /// Source substring match (case-insensitive).
+  pub source_filter: Option<String>,
+  /// Message text search (case-insensitive substring).
+  pub text_search: Option<String>,
+  /// Category filter.
+  pub category_filter: Option<String>,
+  /// Show only unacknowledged entries.
+  pub unacknowledged_only: bool,
 }
 ```
 
@@ -250,10 +250,54 @@ Default: `HH:MM:SS.mmm` (24-hour with milliseconds).
 
 ---
 
-# 9. Configuration
+# 9. Policy
+
+```rust
+/// Interaction policy governing EventLog behavior.
+pub enum EventLogPolicy {
+    /// View-only. Entries visible, scrollable. No selection,
+    /// no keyboard navigation, no actions.
+    DisplayOnly,
+    /// Row selection via click/shift-click/ctrl-click.
+    /// Ctrl+C structured copy. Keyboard row navigation
+    /// (↑↓, Home, End, PgUp/PgDn).
+    Selectable,
+    /// Full interactive: selection + expand/collapse +
+    /// filter bar + context actions + acknowledge.
+    Interactive,
+}
+```
+
+Default: `Selectable`. The policy is the first field on
+`EventLogConfig` and is checked in `handle_event` before
+allowing any interaction.
+
+| Capability | DisplayOnly | Selectable | Interactive |
+|------------|:-----------:|:----------:|:-----------:|
+| Scroll | ✓ | ✓ | ✓ |
+| Row selection | | ✓ | ✓ |
+| Keyboard navigation | | ✓ | ✓ |
+| Ctrl+C copy | | ✓ | ✓ |
+| Expand/collapse | | | ✓ |
+| Filter bar | | | ✓ |
+| Context actions | | | ✓ |
+| Acknowledge | | | ✓ |
+
+**INV-312-7:** Policy is checked before any interaction in
+`handle_event`. DisplayOnly returns false for all input
+except scroll.
+
+**FORBID-312-5:** EventLog must NOT allow selection or
+keyboard navigation in DisplayOnly mode.
+
+---
+
+# 10. Configuration
 
 ```rust
 pub struct EventLogConfig {
+    /// Interaction policy. Default: Selectable.
+    pub policy: EventLogPolicy,
     /// Row height for unexpanded entries. Default: 24.0.
     pub row_height: f32,
     /// Font size. Default: 13.0.
@@ -282,7 +326,7 @@ pub enum ExpansionPolicy {
 
 ---
 
-# 10. Events
+# 11. Events
 
 ```rust
 pub enum EventLogEvent {
@@ -301,7 +345,7 @@ pub enum EventLogEvent {
 
 ---
 
-# 11. Invariants
+# 12. Invariants
 
 **INV-312-1:** EventLog is a ListView composition, not a
 parallel implementation. It configures ListView with log-entry
@@ -325,7 +369,7 @@ EventLog does not own unbounded storage.
 
 ---
 
-# 12. Forbidden Behaviors
+# 13. Forbidden Behaviors
 
 **FORBID-312-1:** EventLog must NOT implement character-level
 text selection. That is Console territory.
@@ -341,7 +385,7 @@ provides a DataSource implementation.
 
 ---
 
-# 13. Implementation Phases
+# 14. Implementation Phases
 
 **Phase 1:** Basic EventLog over ListView. Fixed columns
 (severity, timestamp, source, message). Row selection.
@@ -358,7 +402,7 @@ Export selected entries.
 
 ---
 
-# 14. Consistency Matrix (RFC-HAL-002A)
+# 15. Consistency Matrix (RFC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|
