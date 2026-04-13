@@ -214,6 +214,8 @@ pub struct Console {
     manual_scroll: bool,
     /// Channel receiver for cross-thread updates.
     update_rx: Option<Receiver<ConsoleUpdate>>,
+    /// Track line count to detect new content in layout.
+    last_line_count: usize,
 }
 
 impl Console {
@@ -229,6 +231,7 @@ impl Console {
             pending_scroll_to_bottom: true,
             manual_scroll: false,
             update_rx: None,
+            last_line_count: 0,
         }
     }
 
@@ -317,29 +320,32 @@ impl Widget for Console {
             _cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
         }
 
-        // Manual scroll detection (local, not written to shared state).
-        let mut scroll_y = 0.0;
-        if let Some(sa_id) = self.scroll_area_id {
-            if let Some(node) = _cx.tree.node(sa_id) {
-                if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
-                    scroll_y = sa.visual_scroll_y();
+        // ── Auto-scroll logic ──────────────────────────────
+        //
+        // Order matters:
+        // 1. Detect new content → set pending_scroll_to_bottom if auto-following
+        // 2. Execute pending scroll (sets ScrollArea TARGET to max_scroll)
+        // 3. Detect manual scroll using TARGET position (not visual)
+        //
+        // Using target_scroll_y (not visual_scroll_y) avoids false positives
+        // during smooth scroll animation.
+
+        // Step 1: Detect new content.
+        {
+            let state = self.state.borrow();
+            let line_count = state.lines.len();
+            if line_count != self.last_line_count {
+                self.last_line_count = line_count;
+                // New content arrived. If we're auto-following, scroll to bottom.
+                if !self.manual_scroll {
+                    self.pending_scroll_to_bottom = true;
                 }
             }
         }
 
-        {
-            let state = self.state.borrow();
-            let content_h = state.lines.len() as f32 * state.config.row_height;
-            let max_scroll = (content_h - h).max(0.0);
-            let at_bottom = (scroll_y - max_scroll).abs() < state.config.row_height;
-            if !at_bottom && content_h > h {
-                self.manual_scroll = true;
-            }
-        }
-
-        // Auto-scroll to bottom (one-shot — INV-305-12).
-        if self.pending_scroll_to_bottom && !self.manual_scroll {
-            self.pending_scroll_to_bottom = false; // Consume immediately.
+        // Step 2: Execute pending scroll-to-bottom.
+        if self.pending_scroll_to_bottom {
+            self.pending_scroll_to_bottom = false;
             if let Some(sa_id) = self.scroll_area_id {
                 if let Some(node) = _cx.tree.node_mut(sa_id) {
                     if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
@@ -347,6 +353,27 @@ impl Widget for Console {
                         let content_h = state.lines.len() as f32 * state.config.row_height;
                         let target = (content_h - h).max(0.0);
                         sa.scroll_to_y(target);
+                    }
+                }
+            }
+        }
+
+        // Step 3: Detect manual scroll using TARGET position.
+        // If the user scrolled away from the bottom (via mousewheel, scrollbar
+        // drag, etc.), ScrollArea's target will be less than max_scroll.
+        // Using target (not visual) avoids false positives during smooth
+        // scroll animation.
+        if let Some(sa_id) = self.scroll_area_id {
+            if let Some(node) = _cx.tree.node(sa_id) {
+                if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
+                    let target_y = sa.target_scroll_y();
+                    let state = self.state.borrow();
+                    let content_h = state.lines.len() as f32 * state.config.row_height;
+                    let max_scroll = (content_h - h).max(0.0);
+                    let at_bottom = max_scroll < 1.0
+                        || (max_scroll - target_y).abs() < state.config.row_height;
+                    if !at_bottom {
+                        self.manual_scroll = true;
                     }
                 }
             }
