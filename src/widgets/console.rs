@@ -28,13 +28,30 @@ use crossbeam_channel::Receiver;
 
 // ─── Text Model (RFC-HAL-305 §3) ────────────────────────
 
+/// Visual style for a console span.
+/// RFC-HAL-305 §3: Resolved at paint time (INV-305-4).
+#[derive(Clone, Debug, Default)]
+pub struct ConsoleStyle {
+    /// Foreground color. None = level default or theme primary.
+    pub fg: Option<Color>,
+    /// Background color. None = transparent.
+    pub bg: Option<Color>,
+    /// Bold — renders as lightened color (20%).
+    /// Real bold font variant requires font switching (future).
+    pub bold: bool,
+    /// Dimmed — alpha multiplied by 0.5.
+    pub dim: bool,
+    /// Underline — 1px line below text.
+    pub underline: bool,
+}
+
 /// A single styled text span within a console line.
 #[derive(Clone, Debug)]
 pub struct ConsoleSpan {
     /// Text content.
     pub text: String,
-    /// Foreground color. None = use level default or theme primary.
-    pub fg: Option<Color>,
+    /// Visual style.
+    pub style: ConsoleStyle,
 }
 
 /// A single line of console output.
@@ -251,7 +268,7 @@ impl Console {
         self.push_line(ConsoleLine {
             spans: vec![ConsoleSpan {
                 text: text.to_string(),
-                fg: None,
+                style: ConsoleStyle::default(),
             }],
             level,
         });
@@ -497,8 +514,33 @@ impl Widget for ConsoleBody {
                 let mut x = rect.x + pad_left;
 
                 for span in &line.spans {
-                    let color = span.fg.unwrap_or(level_color);
+                    // Resolve foreground color.
+                    let mut color = span.style.fg.unwrap_or(level_color);
+
+                    // RFC-HAL-305 §9.1: Bold = lighten color 20%.
+                    if span.style.bold {
+                        color = color.lighten(0.2);
+                    }
+
+                    // RFC-HAL-305 §9.1: Dim = alpha × 0.5.
+                    if span.style.dim {
+                        color = color.with_alpha(color.a * 0.5);
+                    }
+
                     let run = cx.text_engine.shape(&span.text, font_size);
+                    let span_width = run.width;
+
+                    // Background rect (behind text).
+                    if let Some(bg) = span.style.bg {
+                        cx.scene.push_rect(
+                            RectF::new(x, y, span_width, row_h),
+                            bg,
+                            LAYER_CONTENT,
+                            None,
+                        );
+                    }
+
+                    // Draw text.
                     cx.text_engine.draw(
                         &run,
                         x,
@@ -506,7 +548,19 @@ impl Widget for ConsoleBody {
                         color,
                         cx.scene,
                     );
-                    x += run.width;
+
+                    // Underline (1px line below text baseline).
+                    if span.style.underline {
+                        let underline_y = y + text_y_offset + font_metrics.ascent + 1.0;
+                        cx.scene.push_rect(
+                            RectF::new(x, underline_y, span_width, 1.0),
+                            color,
+                            LAYER_CONTENT,
+                            None,
+                        );
+                    }
+
+                    x += span_width;
                 }
             }
         }

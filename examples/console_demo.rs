@@ -5,7 +5,7 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
-use halcyon::widgets::console::{Console, ConsoleLevel, ConsoleLine, ConsoleSpan};
+use halcyon::widgets::console::{Console, ConsoleLevel, ConsoleLine, ConsoleSpan, ConsoleStyle};
 use halcyon::widgets::scroll_area::ScrollArea;
 use std::time::Instant;
 
@@ -137,23 +137,31 @@ impl Screen for ConsoleDemoScreen {
                         spans: vec![
                             ConsoleSpan {
                                 text: format!("[{}] ", ts),
-                                fg: Some(halcyon::core::paint::Color::from_hex(0x888888)),
+                                style: ConsoleStyle {
+                                    fg: Some(halcyon::core::paint::Color::from_hex(0x888888)),
+                                    dim: true,
+                                    ..Default::default()
+                                },
                             },
                             ConsoleSpan {
                                 text: format!("{:5} ", level.tag()),
-                                fg: match level {
-                                    ConsoleLevel::Warn => {
-                                        Some(halcyon::core::paint::Color::from_hex(0xF39C12))
-                                    }
-                                    ConsoleLevel::Error => {
-                                        Some(halcyon::core::paint::Color::from_hex(0xE74C3C))
-                                    }
-                                    _ => None,
+                                style: ConsoleStyle {
+                                    fg: match level {
+                                        ConsoleLevel::Warn => {
+                                            Some(halcyon::core::paint::Color::from_hex(0xF39C12))
+                                        }
+                                        ConsoleLevel::Error => {
+                                            Some(halcyon::core::paint::Color::from_hex(0xE74C3C))
+                                        }
+                                        _ => None,
+                                    },
+                                    bold: matches!(level, ConsoleLevel::Warn | ConsoleLevel::Error),
+                                    ..Default::default()
                                 },
                             },
                             ConsoleSpan {
                                 text: msg.to_string(),
-                                fg: None,
+                                style: ConsoleStyle::default(),
                             },
                         ],
                         level: Some(level),
