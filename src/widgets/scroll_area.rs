@@ -42,10 +42,12 @@ use crate::core::scroll_link::ScrollAxis;
 use crate::core::scroll_state::{
     AnchorId, AnchorResolver, ScrollAnchor, ScrollGroupId, ScrollState,
 };
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::scrollbar::{ScrollbarH, ScrollbarV};
+use crate::widgets::scrollbar::{ScrollbarH, ScrollbarState, ScrollbarV};
 
 /// Separator hit zone half-width for PointerDown forwarding geometry filter.
 /// Duplicated from ListView to avoid coupling.
@@ -174,6 +176,12 @@ pub struct ScrollArea {
     horizontal_freeze: Option<Rc<Cell<bool>>>,
     /// RFC-HAL-268: Proximity scroll state
     proximity: ProximityScrollState,
+    /// Scrollbar auto-hide: countdown timer (seconds). Resets on activity.
+    scrollbar_hide_timer: f32,
+    /// Scrollbar auto-hide: current opacity (0.0–1.0).
+    scrollbar_fade_alpha: f32,
+    /// Scrollbar auto-hide: true when scroll activity occurred this frame.
+    scrollbar_activity: bool,
 }
 
 impl ScrollArea {
@@ -213,6 +221,9 @@ impl ScrollArea {
             cached_separator_bands: Vec::new(),
             horizontal_freeze: None,
             proximity: ProximityScrollState::default(),
+            scrollbar_hide_timer: 1.5,
+            scrollbar_fade_alpha: 1.0,
+            scrollbar_activity: false,
         }
     }
 
@@ -491,6 +502,7 @@ impl ScrollArea {
         // Sync target for frame-driven convergence
         let offset = self.state.logical_offset;
         self.smooth.set_target_offset((offset.x, offset.y));
+        self.scrollbar_activity = true;
     }
 
     /// Get the current target scroll Y offset.
@@ -1677,6 +1689,7 @@ impl Widget for ScrollArea {
                         // Sync target to smooth container for frame-driven convergence
                         let offset = self.state.logical_offset;
                         self.smooth.set_target_offset((offset.x, offset.y));
+                        self.scrollbar_activity = true;
                         true
                     }
                     PointerEventKind::Move => {
@@ -1718,6 +1731,46 @@ impl Widget for ScrollArea {
 
     fn hit_testable(&self) -> bool {
         true
+    }
+
+    fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
+        const HIDE_DELAY: f32 = 1.5;
+        const FADE_DURATION: f32 = 0.3;
+
+        // Reset timer on activity.
+        if self.scrollbar_activity {
+            self.scrollbar_activity = false;
+            self.scrollbar_hide_timer = HIDE_DELAY;
+            self.scrollbar_fade_alpha = 1.0;
+            return;
+        }
+
+        // Scrollbar hovered or dragged — stay fully visible, reset timer.
+        if self.scrollbar_v.state != ScrollbarState::Normal
+            || self.scrollbar_h.state != ScrollbarState::Normal
+            || self.scrollbar_v.dragging
+            || self.scrollbar_h.dragging
+        {
+            self.scrollbar_hide_timer = HIDE_DELAY;
+            self.scrollbar_fade_alpha = 1.0;
+            return;
+        }
+
+        // Count down.
+        if self.scrollbar_hide_timer > 0.0 {
+            self.scrollbar_hide_timer -= dt;
+            return;
+        }
+
+        // Fade out.
+        if self.scrollbar_fade_alpha > 0.0 {
+            self.scrollbar_fade_alpha = (self.scrollbar_fade_alpha - dt / FADE_DURATION).max(0.0);
+        }
+    }
+
+    fn needs_animation(&self) -> bool {
+        // Need continuous frames while timer is running or fade is in progress.
+        self.scrollbar_hide_timer > 0.0 || self.scrollbar_fade_alpha > 0.001
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -1899,11 +1952,13 @@ impl ScrollArea {
                 layout.hit_rect.height,
             );
             // Register overlay hit region directly (no scene backflow)
-            cx.register_overlay_hit_region(OverlayHitRegion {
-                abs_rect: abs_hit,
-                owner_abs_rect: rect,
-                widget_id: tree_widget_id,
-            });
+            if self.scrollbar_fade_alpha > 0.01 {
+                cx.register_overlay_hit_region(OverlayHitRegion {
+                    abs_rect: abs_hit,
+                    owner_abs_rect: rect,
+                    widget_id: tree_widget_id,
+                });
+            }
 
             // Convert thumb to absolute coords for rendering - offset by v_inset
             let abs_thumb = RectF::new(
@@ -1912,7 +1967,8 @@ impl ScrollArea {
                 layout.thumb.width,
                 layout.thumb.height,
             );
-            let thumb_color = self.scrollbar_v.thumb_color(&cx.theme.colors);
+            let thumb_color = self.scrollbar_v.thumb_color(&cx.theme.colors)
+                .with_alpha(self.scrollbar_fade_alpha);
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
             cx.scene.push_rounded_rect(
                 abs_thumb,
@@ -1949,11 +2005,13 @@ impl ScrollArea {
                 layout.hit_rect.height,
             );
             // Register overlay hit region directly (no scene backflow)
-            cx.register_overlay_hit_region(OverlayHitRegion {
-                abs_rect: abs_hit,
-                owner_abs_rect: rect,
-                widget_id: tree_widget_id,
-            });
+            if self.scrollbar_fade_alpha > 0.01 {
+                cx.register_overlay_hit_region(OverlayHitRegion {
+                    abs_rect: abs_hit,
+                    owner_abs_rect: rect,
+                    widget_id: tree_widget_id,
+                });
+            }
 
             // Convert thumb to absolute coords for rendering - offset by inset (X) and v_inset (Y)
             let abs_thumb = RectF::new(
@@ -1962,7 +2020,8 @@ impl ScrollArea {
                 layout.thumb.width,
                 layout.thumb.height,
             );
-            let thumb_color = self.scrollbar_h.thumb_color(&cx.theme.colors);
+            let thumb_color = self.scrollbar_h.thumb_color(&cx.theme.colors)
+                .with_alpha(self.scrollbar_fade_alpha);
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
             cx.scene.push_rounded_rect(
                 abs_thumb,
@@ -2095,6 +2154,7 @@ impl ScrollArea {
                     max_y,
                 );
                 self.smooth.begin_drag(); // Snappier lerp for thumb tracking
+                self.scrollbar_activity = true;
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                     #[cfg(debug_assertions)]
@@ -2114,6 +2174,7 @@ impl ScrollArea {
                 // Sync target for jump
                 let offset = self.state.logical_offset;
                 self.smooth.set_target_offset((offset.x, offset.y));
+                self.scrollbar_activity = true;
 
                 // Begin drag session with the NEW scroll position
                 self.scrollbar_v.begin_drag(
@@ -2170,6 +2231,7 @@ impl ScrollArea {
                     max_x,
                 );
                 self.smooth.begin_drag(); // Snappier lerp for thumb tracking
+                self.scrollbar_activity = true;
                 if let Some(button) = pe.button {
                     cx.capture_pointer(button);
                 }
@@ -2183,6 +2245,7 @@ impl ScrollArea {
                 // Sync target for jump
                 let offset = self.state.logical_offset;
                 self.smooth.set_target_offset((offset.x, offset.y));
+                self.scrollbar_activity = true;
 
                 // Begin drag session with the NEW scroll position
                 self.scrollbar_h.begin_drag(
@@ -2217,6 +2280,7 @@ impl ScrollArea {
             // Sync target for frame-driven convergence (drag mode uses snappier lerp)
             let offset = self.state.logical_offset;
             self.smooth.set_target_offset((offset.x, offset.y));
+            self.scrollbar_activity = true;
             return true;
         }
 
@@ -2226,6 +2290,7 @@ impl ScrollArea {
             // Sync target for frame-driven convergence
             let offset = self.state.logical_offset;
             self.smooth.set_target_offset((offset.x, offset.y));
+            self.scrollbar_activity = true;
             return true;
         }
 

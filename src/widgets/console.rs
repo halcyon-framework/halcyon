@@ -383,7 +383,7 @@ impl Widget for Console {
                     let content_h = state.lines.len() as f32 * state.config.row_height;
                     let max_scroll = (content_h - h).max(0.0);
                     let at_bottom = max_scroll < 1.0
-                        || (max_scroll - target_y).abs() < state.config.row_height;
+                        || (max_scroll - target_y) < state.config.row_height * 1.5;
                     if !at_bottom {
                         self.manual_scroll = true;
                     } else if self.manual_scroll {
