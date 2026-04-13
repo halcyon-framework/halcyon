@@ -259,6 +259,8 @@ pub struct Console {
     update_rx: Option<Receiver<ConsoleUpdate>>,
     /// Track line count to detect new content in layout.
     last_line_count: usize,
+    /// True when update() drained content this frame. Cleared next frame.
+    has_pending_activity: bool,
 }
 
 impl Console {
@@ -275,6 +277,7 @@ impl Console {
             manual_scroll: false,
             update_rx: None,
             last_line_count: 0,
+            has_pending_activity: true,
         }
     }
 
@@ -416,7 +419,7 @@ impl Widget for Console {
                         let state = self.state.borrow();
                         let content_h = state.lines.len() as f32 * state.config.row_height;
                         let target = (content_h - h).max(0.0);
-                        sa.scroll_to_y(target);
+                        sa.jump_to_y(target);
                     }
                 }
             }
@@ -435,12 +438,18 @@ impl Widget for Console {
     }
 
     fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {
+        self.has_pending_activity = false;
+
         // Drain update channel.
         let updates: Vec<ConsoleUpdate> = self
             .update_rx
             .as_ref()
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
+
+        if !updates.is_empty() {
+            self.has_pending_activity = true;
+        }
 
         let mut new_lines = false;
         for update in updates {
@@ -461,7 +470,13 @@ impl Widget for Console {
     }
 
     fn needs_animation(&self) -> bool {
-        self.state.borrow().config.live || self.update_rx.is_some()
+        // config.live = true: continuous frames (demo, live dashboard).
+        // config.live = false: conditional frames (channel-driven production use).
+        // Channel consumers wake the engine only when messages arrive.
+        self.state.borrow().config.live
+            || self.has_pending_activity
+            || self.pending_scroll_to_bottom
+            || self.update_rx.as_ref().map_or(false, |rx| !rx.is_empty())
     }
 
     fn handle_event(
@@ -673,12 +688,10 @@ impl Widget for ConsoleBody {
 
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
         let mut state = self.state.borrow_mut();
-        let prev = state.scroll_y;
-        if (prev - scroll_y).abs() < 0.001 {
+        if (state.scroll_y - scroll_y).abs() < 0.001 {
             return false;
         }
         state.scroll_y = scroll_y;
-        state.compute_visible_range();
         true
     }
 

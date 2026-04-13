@@ -505,6 +505,15 @@ impl ScrollArea {
         self.scrollbar_activity = true;
     }
 
+    /// Jump scroll to Y instantly — sets BOTH target and visual.
+    /// No smooth animation. Use for auto-follow where entries should
+    /// "pop" into view rather than slide.
+    pub fn jump_to_y(&mut self, y: f32) {
+        self.state.set_offset_y(y);
+        let offset = self.state.logical_offset;
+        self.smooth.jump_to_offset((offset.x, offset.y));
+    }
+
     /// Get the current target scroll Y offset.
     ///
     /// RFC-HAL-114 Stage 8: For integration tests.

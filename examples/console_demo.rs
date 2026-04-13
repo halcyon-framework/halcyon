@@ -7,7 +7,7 @@ use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::widgets::console::{Console, ConsoleLevel, ConsoleLine, ConsoleSpan, ConsoleStyle};
 use halcyon::widgets::scroll_area::ScrollArea;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 fn main() {
     tracing_subscriber::fmt()
@@ -24,9 +24,12 @@ struct ConsoleDemoScreen {
     needs_rebuild: bool,
     placeholder: Label,
     console_id: Option<NodeId>,
-    last_line: Instant,
     start_time: Instant,
     seed: u64,
+    /// Next generation time (variable interval).
+    next_gen: Instant,
+    /// Lines remaining in current burst.
+    burst_remaining: u32,
 }
 
 impl ConsoleDemoScreen {
@@ -36,9 +39,10 @@ impl ConsoleDemoScreen {
             needs_rebuild: true,
             placeholder: Label::new(""),
             console_id: None,
-            last_line: now,
             start_time: now,
             seed: 0xDEAD_BEEF,
+            next_gen: now,
+            burst_remaining: 0,
         }
     }
 
@@ -140,11 +144,50 @@ impl Screen for ConsoleDemoScreen {
 
     fn update(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
         let now = Instant::now();
-        if now.duration_since(self.last_line).as_millis() < 50 {
-            return;
-        }
-        self.last_line = now;
 
+        // Burst mode: if we have remaining lines in a burst, emit them
+        // with very short delays (5-15ms) for rapid-fire effect.
+        if self.burst_remaining > 0 {
+            if now < self.next_gen {
+                return;
+            }
+            self.burst_remaining -= 1;
+            let r = self.next_rand();
+            // Short inter-burst delay: 5-15ms
+            let delay_ms = 5 + (r % 11);
+            self.next_gen = now + Duration::from_millis(delay_ms);
+        } else {
+            // Not in burst: check if it's time for next emission.
+            if now < self.next_gen {
+                return;
+            }
+            let r = self.next_rand();
+            // Variable interval: mix of quick singles and bursts.
+            // 40% chance: single line, 200-800ms gap (calm period)
+            // 30% chance: burst of 3-8 lines with short delays
+            // 20% chance: single line, 50-150ms gap (moderate)
+            // 10% chance: burst of 10-20 lines (flood)
+            let pattern = r % 100;
+            if pattern < 40 {
+                // Calm single
+                let delay_ms = 200 + (self.next_rand() % 600);
+                self.next_gen = now + Duration::from_millis(delay_ms);
+            } else if pattern < 70 {
+                // Small burst
+                self.burst_remaining = 2 + (self.next_rand() % 6) as u32;
+                self.next_gen = now + Duration::from_millis(5);
+            } else if pattern < 90 {
+                // Moderate single
+                let delay_ms = 50 + (self.next_rand() % 100);
+                self.next_gen = now + Duration::from_millis(delay_ms);
+            } else {
+                // Flood burst
+                self.burst_remaining = 9 + (self.next_rand() % 11) as u32;
+                self.next_gen = now + Duration::from_millis(3);
+            }
+        }
+
+        // --- Generate one line ---
         let r = self.next_rand();
         let level = match r % 10 {
             0..=4 => ConsoleLevel::Info,
@@ -265,8 +308,8 @@ impl Screen for ConsoleDemoScreen {
                         level: Some(level),
                     });
                 }
-                node.dirty_flags = halcyon::core::widget_tree::WidgetDirty::LayoutOnly;
             }
+            tree.mark_layout_dirty(console_id);
         }
     }
 
