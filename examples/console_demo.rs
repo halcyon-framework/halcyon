@@ -114,7 +114,9 @@ impl Screen for ConsoleDemoScreen {
         let console_node = cx.mount_child(Box::new(console));
         self.console_id = Some(console_node);
 
-        let scroll_area = ScrollArea::new_unwired().with_scrollbars(true);
+        let scroll_area = ScrollArea::new_unwired()
+            .with_scrollbars(true)
+            .enable_horizontal_scrollbar(true);
         let sa_id = cx.tree.add_child(console_node, Box::new(scroll_area), None, 0);
 
         let body_id = cx.tree.add_child(sa_id, Box::new(body), None, 0);

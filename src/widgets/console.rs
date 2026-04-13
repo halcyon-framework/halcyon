@@ -106,6 +106,22 @@ impl ConsoleLevel {
 
 // ─── Console Config ──────────────────────────────────────
 
+/// How long entries handle overflow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsoleOverflowMode {
+    /// Horizontal scroll for long entries. Fixed row height.
+    HorizontalScroll,
+    /// Wrap entries at viewport edge. Variable row height.
+    /// Requires Phase 6 variable-height virtualization.
+    Wrap,
+}
+
+impl Default for ConsoleOverflowMode {
+    fn default() -> Self {
+        ConsoleOverflowMode::HorizontalScroll
+    }
+}
+
 pub struct ConsoleConfig {
     /// Maximum lines in ring buffer. Default: 10_000.
     /// INV-305-0: Bounded memory (enforced by SlidingWindow).
@@ -118,6 +134,9 @@ pub struct ConsoleConfig {
     pub padding_left: f32,
     /// If true, widget signals needs_animation().
     pub live: bool,
+    /// How long entries handle viewport overflow.
+    /// Default: HorizontalScroll.
+    pub overflow: ConsoleOverflowMode,
 }
 
 impl Default for ConsoleConfig {
@@ -128,6 +147,7 @@ impl Default for ConsoleConfig {
             font_size: 12.0,
             padding_left: 8.0,
             live: true,
+            overflow: ConsoleOverflowMode::default(),
         }
     }
 }
@@ -153,6 +173,8 @@ pub(crate) struct ConsoleState {
     pub topology_stamp: u64,
     /// Cached visible range (first, last_exclusive, y_offset).
     pub visible_range: (usize, usize, f32),
+    /// Maximum content width across all measured entries (for horizontal scroll).
+    pub max_content_width: f32,
 }
 
 impl ConsoleState {
@@ -169,6 +191,7 @@ impl ConsoleState {
             sorted_indices: Vec::new(),
             topology_stamp: 0,
             visible_range: (0, 0, 0.0),
+            max_content_width: 0.0,
         }
     }
 
@@ -498,103 +521,132 @@ impl Widget for ConsoleBody {
     ) -> LayoutResult {
         let mut state = self.state.borrow_mut();
         let content_h = state.lines.len() as f32 * state.config.row_height;
-        let width = constraints.max_width;
+        let viewport_width = constraints.max_width;
 
         // viewport_h is written by Console::layout (container).
         // Do NOT use constraints.max_height — ScrollArea passes unbounded.
         state.compute_visible_range();
 
+        // For HorizontalScroll mode, report full content width.
+        // For Wrap mode, content width = viewport width (wrapping handled in paint).
+        let content_w = match state.config.overflow {
+            ConsoleOverflowMode::HorizontalScroll => {
+                // Use cached max_content_width if available, otherwise viewport.
+                state.max_content_width.max(viewport_width)
+            }
+            ConsoleOverflowMode::Wrap => viewport_width,
+        };
+
         LayoutResult::new(
-            Size::new(width, content_h),
-            Size::new(width, content_h),
+            Size::new(viewport_width, content_h),
+            Size::new(content_w, content_h),
         )
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let state = self.state.borrow();
-        let row_h = state.config.row_height;
-        let font_size = state.config.font_size;
-        let pad_left = state.config.padding_left;
+        let mut tracked_max_w: f32 = 0.0;
 
-        if state.lines.is_empty() {
-            return;
+        // Scope the immutable borrow.
+        {
+            let state = self.state.borrow();
+            let row_h = state.config.row_height;
+            let font_size = state.config.font_size;
+            let pad_left = state.config.padding_left;
+
+            if state.lines.is_empty() {
+                return;
+            }
+
+            let font_metrics = cx.text_engine.font_metrics(font_size);
+            let text_y_offset =
+                (row_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
+
+            // INV-305-5: Paint only visible entries.
+            let (first, last, _y_offset) = state.visible_range;
+            let line_count = state.lines.len();
+            let first = first.min(line_count);
+            let last = last.min(line_count);
+
+            for i in first..last {
+                if let Some(line) = state.lines.get(i) {
+                    // Absolute content-space Y for line i.
+                    let y = rect.y + i as f32 * row_h;
+
+                    let level_color = match line.level {
+                        Some(ConsoleLevel::Trace) => cx.theme.colors.typography.muted,
+                        Some(ConsoleLevel::Debug) => cx.theme.colors.typography.secondary,
+                        Some(ConsoleLevel::Info) => cx.theme.colors.typography.primary,
+                        Some(ConsoleLevel::Warn) => Color::from_hex(0xF39C12),
+                        Some(ConsoleLevel::Error) => Color::from_hex(0xE74C3C),
+                        None => cx.theme.colors.typography.primary,
+                    };
+
+                    let mut x = rect.x + pad_left;
+
+                    for span in &line.spans {
+                        // Resolve foreground color.
+                        let mut color = span.style.fg.unwrap_or(level_color);
+
+                        // RFC-HAL-305 §9.1: Bold = lighten color 20%.
+                        if span.style.bold {
+                            color = color.lighten(0.2);
+                        }
+
+                        // RFC-HAL-305 §9.1: Dim = alpha × 0.5.
+                        if span.style.dim {
+                            color = color.with_alpha(color.a * 0.5);
+                        }
+
+                        let run = cx.text_engine.shape(&span.text, font_size);
+                        let span_width = run.width;
+
+                        // Background rect (behind text).
+                        if let Some(bg) = span.style.bg {
+                            cx.scene.push_rect(
+                                RectF::new(x, y, span_width, row_h),
+                                bg,
+                                LAYER_CONTENT,
+                                None,
+                            );
+                        }
+
+                        // Draw text.
+                        cx.text_engine.draw(
+                            &run,
+                            x,
+                            y + text_y_offset,
+                            color,
+                            cx.scene,
+                        );
+
+                        // Underline (1px line below text baseline).
+                        if span.style.underline {
+                            let underline_y = y + text_y_offset + font_metrics.ascent + 1.0;
+                            cx.scene.push_rect(
+                                RectF::new(x, underline_y, span_width, 1.0),
+                                color,
+                                LAYER_CONTENT,
+                                None,
+                            );
+                        }
+
+                        x += span_width;
+                    }
+
+                    // Track max content width for horizontal scroll extent.
+                    let entry_width = x - rect.x;
+                    if entry_width > tracked_max_w {
+                        tracked_max_w = entry_width;
+                    }
+                }
+            }
         }
 
-        let font_metrics = cx.text_engine.font_metrics(font_size);
-        let text_y_offset =
-            (row_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
-
-        // INV-305-5: Paint only visible entries.
-        let (first, last, _y_offset) = state.visible_range;
-        let line_count = state.lines.len();
-        let first = first.min(line_count);
-        let last = last.min(line_count);
-
-        for i in first..last {
-            if let Some(line) = state.lines.get(i) {
-                // Absolute content-space Y for line i.
-                let y = rect.y + i as f32 * row_h;
-
-                let level_color = match line.level {
-                    Some(ConsoleLevel::Trace) => cx.theme.colors.typography.muted,
-                    Some(ConsoleLevel::Debug) => cx.theme.colors.typography.secondary,
-                    Some(ConsoleLevel::Info) => cx.theme.colors.typography.primary,
-                    Some(ConsoleLevel::Warn) => Color::from_hex(0xF39C12),
-                    Some(ConsoleLevel::Error) => Color::from_hex(0xE74C3C),
-                    None => cx.theme.colors.typography.primary,
-                };
-
-                let mut x = rect.x + pad_left;
-
-                for span in &line.spans {
-                    // Resolve foreground color.
-                    let mut color = span.style.fg.unwrap_or(level_color);
-
-                    // RFC-HAL-305 §9.1: Bold = lighten color 20%.
-                    if span.style.bold {
-                        color = color.lighten(0.2);
-                    }
-
-                    // RFC-HAL-305 §9.1: Dim = alpha × 0.5.
-                    if span.style.dim {
-                        color = color.with_alpha(color.a * 0.5);
-                    }
-
-                    let run = cx.text_engine.shape(&span.text, font_size);
-                    let span_width = run.width;
-
-                    // Background rect (behind text).
-                    if let Some(bg) = span.style.bg {
-                        cx.scene.push_rect(
-                            RectF::new(x, y, span_width, row_h),
-                            bg,
-                            LAYER_CONTENT,
-                            None,
-                        );
-                    }
-
-                    // Draw text.
-                    cx.text_engine.draw(
-                        &run,
-                        x,
-                        y + text_y_offset,
-                        color,
-                        cx.scene,
-                    );
-
-                    // Underline (1px line below text baseline).
-                    if span.style.underline {
-                        let underline_y = y + text_y_offset + font_metrics.ascent + 1.0;
-                        cx.scene.push_rect(
-                            RectF::new(x, underline_y, span_width, 1.0),
-                            color,
-                            LAYER_CONTENT,
-                            None,
-                        );
-                    }
-
-                    x += span_width;
-                }
+        // Update max content width for layout's content_size.
+        {
+            let mut state = self.state.borrow_mut();
+            if tracked_max_w > state.max_content_width {
+                state.max_content_width = tracked_max_w;
             }
         }
     }
