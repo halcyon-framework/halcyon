@@ -1,6 +1,6 @@
 # RFC-HAL-305: **Console Widget**
 
-### *High-Throughput Colored Log Display with Rich Span Styling*
+### *Virtualized Variable-Height Log Display with DataSource Backend*
 
 **Author:** Daedalus
 **Status:** Draft
@@ -11,16 +11,14 @@
 # 1. Purpose
 
 A scrolling log console for real-time styled text output.
-Append-only, ring-buffered, high-throughput. Each line is a
-sequence of colored/styled spans.
+Variable-height entries, virtualized rendering,
+consumer-owned data via DataSource trait.
 
 Used for: application logs, system diagnostics, debug consoles,
 strategy output, any streaming text output.
 
 **This widget does NOT depend on RFC-HAL-160** (Text Log
 Substrate). RFC-160 defines aspirational substrate architecture.
-The Console widget uses a concrete `SlidingWindow<ConsoleLine>`
-ring buffer (`crate::core::sliding_window::SlidingWindow`).
 If RFC-160 materializes later, the Console can adopt its storage
 layer without changing its public API.
 
@@ -28,35 +26,56 @@ layer without changing its public API.
 
 # 2. Architecture
 
-`Console (container) + ScrollArea(ConsoleBody)`. Same pattern
-as OrderBook (RFC-HAL-303). Shared state via
-`Rc<RefCell<ConsoleState>>`.
+`Console (container) → ScrollArea → ConsoleBody`. Same
+composition pattern as OrderBook (RFC-HAL-303).
 
-ConsoleState owns a `SlidingWindow<ConsoleLine>` with fixed
-capacity. SlidingWindow auto-evicts the oldest entry on push
-when full — no manual capacity checks needed.
+Console reads from a consumer-provided `ConsoleDataSource`.
+The widget never owns the data. A `DefaultConsoleSource`
+(backed by `SlidingWindow<ConsoleEntry>`) is provided for
+simple use cases.
 
-Tree structure:
+Variable-height virtualization uses the existing
+`VirtualizationEngine` (`src/engines/virtualization/`) and
+`RowHeights` (`src/model/tabular/row_heights.rs`).
 
 ```
-Console (container, owns state)
-└─ ScrollArea (new_unwired + wire_content)
-   └─ ConsoleBody (inner paint widget, shares state via Rc)
+Consumer
+  ├── owns data source (impl ConsoleDataSource or DefaultConsoleSource)
+  └── marks Console dirty when data changes
+
+Console (container widget)
+  ├── reads data source generation in layout
+  ├── manages scroll state (tail follow, manual scroll)
+  ├── owns RowHeights for height tracking
+  ├── uses VirtualizationEngine for visible range
+  └── ScrollArea
+       └── ConsoleBody (paint widget)
+             ├── measures entry heights on demand (lazy)
+             ├── stores measured heights in RowHeights
+             └── paints only realized entries
 ```
 
 ---
 
-# 3. Text Model
+# 3. Data Model
+
+## 3.1 ConsoleEntry
+
+A console entry is a **logical record**, not a line. One entry
+renders to a variable number of visual lines depending on
+content, viewport width, font size, and collapse state.
 
 ```rust
 #[derive(Clone, Debug)]
-pub struct ConsoleLine {
-    /// Styled text spans.
+pub struct ConsoleEntry {
+    /// Styled content — sequence of spans.
     pub spans: Vec<ConsoleSpan>,
-    /// Optional timestamp (epoch millis). Consumer provides.
-    pub timestamp: Option<i64>,
-    /// Optional log level. Consumer provides.
+    /// Log severity level. Determines default colors.
     pub level: Option<ConsoleLevel>,
+    /// Timestamp (consumer-provided, epoch millis).
+    pub timestamp: Option<i64>,
+    /// Source module/component (optional).
+    pub source: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -69,7 +88,7 @@ pub struct ConsoleSpan {
 
 #[derive(Clone, Debug, Default)]
 pub struct ConsoleStyle {
-    /// Foreground color. None = theme primary text.
+    /// Foreground color. None = level default or theme primary.
     pub fg: Option<Color>,
     /// Background color. None = transparent.
     pub bg: Option<Color>,
@@ -106,55 +125,163 @@ impl ConsoleLevel {
 }
 ```
 
-**Note:** The enum is `ConsoleLevel`, not `LogLevel`. `LogLevel`
-collides with `tracing::Level`, `log::Level`, and consumer-defined
-level enums. `ConsoleLevel` is widget-scoped and unambiguous.
-
 All types derive `Clone + Debug` — required by
 `SlidingWindow<T: Debug + Clone>`.
 
+The enum is `ConsoleLevel`, not `LogLevel` — avoids collision
+with `tracing::Level`, `log::Level`, and consumer enums.
+
+## 3.2 Entry vs Line
+
+The data model operates on entries. An entry contains content
+that may span multiple visual lines. Virtualization operates
+on entries, not lines. Each entry has one measured height
+(which may be many visual lines tall).
+
+| Entry Type | Typical Visual Height |
+|------------|----------------------|
+| Simple info message | 1 line |
+| Warning with context | 2-3 lines |
+| Stack trace | 10-50 lines |
+| JSON / XML dump | variable |
+| Wrapped long message | 2-4 lines |
+| Collapsed multi-line | 1 line |
+
 ---
 
-# 4. Configuration
+# 4. Data Source
+
+## 4.1 ConsoleDataSource Trait
+
+The consumer owns the data. The widget reads from a trait:
 
 ```rust
-pub struct ConsoleConfig {
-    /// Maximum lines in ring buffer. Default: 10_000.
-    /// INV-305-0: Bounded memory (enforced by SlidingWindow).
-    pub capacity: usize,
-    /// Row height in logical pixels. Default: 16.0.
-    pub row_height: f32,
-    /// Font size for console text. Default: 12.0.
-    pub font_size: f32,
-    /// Left padding in logical pixels. Default: 8.0.
-    pub padding_left: f32,
-    /// If true, widget signals needs_animation() for continuous
-    /// frames. Use for live/real-time log displays. Default: true.
-    pub live: bool,
-    /// Timestamp column formatter. When set, lines with
-    /// `timestamp: Some(ms)` render a fixed-width timestamp
-    /// column on the left (dimmed, right-aligned).
-    /// The formatter receives epoch millis, returns a display
-    /// string. The column width is determined by measuring
-    /// the formatter output for the first timestamped line.
-    /// Default: None (no timestamp column).
-    pub timestamp_formatter: Option<Arc<dyn Fn(i64) -> String>>,
-    /// Policy governing interaction level. Default: OutputOnly.
-    pub policy: ConsolePolicy,
+pub trait ConsoleDataSource {
+    /// Total entry count.
+    fn entry_count(&self) -> usize;
+
+    /// Entry by index (0 = oldest visible).
+    fn entry(&self, index: usize) -> &ConsoleEntry;
+
+    /// Monotonic generation counter.
+    /// Incremented on any data change (push, evict, clear, filter).
+    /// Widget compares against cached value to detect updates.
+    fn generation(&self) -> u64;
 }
+```
+
+## 4.2 DefaultConsoleSource
+
+For simple use cases, a SlidingWindow-backed default:
+
+```rust
+pub struct DefaultConsoleSource {
+    entries: SlidingWindow<ConsoleEntry>,
+    generation: u64,
+}
+
+impl DefaultConsoleSource {
+    pub fn new(capacity: usize) -> Self;
+    pub fn push(&mut self, entry: ConsoleEntry);
+    pub fn clear(&mut self);
+}
+
+impl ConsoleDataSource for DefaultConsoleSource { ... }
+```
+
+The consumer creates a `DefaultConsoleSource`, wraps it in
+`Rc<RefCell<...>>`, passes a clone to Console, and pushes
+entries directly. After pushing, the consumer marks the
+Console widget dirty via the tree.
+
+For advanced cases (100k+ entries, database backing, filtered
+views, merged streams), the consumer implements
+`ConsoleDataSource` directly.
+
+## 4.3 Update Flow
+
+```
+Consumer pushes entry to their data source
+  → source.generation increments
+  → consumer marks Console widget dirty (WidgetDirty::Layout)
+
+Next frame:
+  → Console.layout() reads source.generation()
+  → if changed: sync RowHeights count, trigger VirtualizationEngine
+  → ConsoleBody.paint() measures + paints visible entries only
+```
+
+The widget paints at frame rate, not at entry rate. Whether 0
+or 10,000 entries arrived since last frame, one paint of ~40
+visible entries. The per-entry cost is the data source mutation
+(consumer side), not the widget.
+
+---
+
+# 5. Consumer API
+
+```rust
+// ── Construction ──
+
+// Simple: DefaultConsoleSource with SlidingWindow backing
+let source = Rc::new(RefCell::new(DefaultConsoleSource::new(10_000)));
+let console = Console::new(Rc::clone(&source));
+
+// With config
+let console = Console::with_config(Rc::clone(&source), ConsoleConfig {
+    estimated_row_height: 16.0,
+    font_size: 12.0,
+    ..Default::default()
+});
+
+// ── Direct push (same-thread) ──
+
+source.borrow_mut().push(entry);
+source.borrow_mut().push(ConsoleEntry {
+    spans: vec![ConsoleSpan {
+        text: "Hello world".into(),
+        style: ConsoleStyle::default(),
+    }],
+    level: Some(ConsoleLevel::Info),
+    timestamp: Some(1713000000000),
+    source: Some("main".into()),
+});
+source.borrow_mut().clear();
+
+// After push, mark widget dirty:
+tree.mark_layout_dirty(console_node_id);
+
+// ── Convenience helpers on DefaultConsoleSource ──
+
+source.borrow_mut().push_text("message", Some(ConsoleLevel::Info));
+source.borrow_mut().push_ansi(
+    "\x1b[31mERROR\x1b[0m: connection failed",
+    Some(ConsoleLevel::Error),
+); // convenience: parse_ansi + push
+
+// ── Channel-based (for cross-thread) ──
+
+let (source, tx) = DefaultConsoleSource::with_channel(10_000);
+let console = Console::new(Rc::new(RefCell::new(source)));
+
+// From any thread:
+tx.send(ConsoleUpdate::Entry(entry));
+tx.send(ConsoleUpdate::Clear);
+
+// Console.update() drains the channel and marks itself dirty.
 ```
 
 ---
 
-# 5. ANSI Support
+# 6. ANSI Support
 
 ANSI parsing is a **utility function**, not baked into the
-widget. The widget accepts `ConsoleLine` spans. A standalone
+widget. The widget accepts `ConsoleEntry` spans. A standalone
 parsing function converts raw ANSI strings to spans:
 
 ```rust
 /// Parse ANSI escape sequences into ConsoleSpan sequences.
-/// Stateless per call — no cross-line state.
+/// Stateless per call — no cross-entry state.
 pub fn parse_ansi(input: &str) -> Vec<ConsoleSpan> { ... }
 ```
 
@@ -163,17 +290,18 @@ reset). Standard 16-color, 256-color (ESC[38;5;Nm), and
 24-bit (ESC[38;2;R;G;Bm).
 
 The consumer calls `parse_ansi` and feeds the result to the
-console, or constructs spans directly:
+data source, or constructs spans directly:
 
 ```rust
 // Via ANSI utility:
-console.push_line(ConsoleLine {
+source.borrow_mut().push(ConsoleEntry {
     spans: parse_ansi("\x1b[31mERROR\x1b[0m: connection failed"),
+    level: Some(ConsoleLevel::Error),
     ..Default::default()
 });
 
 // Via direct spans:
-console.push_line(ConsoleLine {
+source.borrow_mut().push(ConsoleEntry {
     spans: vec![
         ConsoleSpan {
             text: "ERROR".into(),
@@ -188,52 +316,129 @@ console.push_line(ConsoleLine {
             style: ConsoleStyle::default(),
         },
     ],
+    level: Some(ConsoleLevel::Error),
     ..Default::default()
 });
 ```
 
 ---
 
-# 6. Consumer API
+# 7. Configuration
 
 ```rust
-// Construction
-let console = Console::new()
-    .with_capacity(10_000);
-
-// Direct push (same-thread)
-console.push_line(line);
-console.push_text("message", Some(ConsoleLevel::Info));
-console.push_ansi(raw_string); // convenience: parse_ansi + push_line
-console.clear();
-
-// Channel-based (for cross-thread)
-let (console, tx) = Console::new()
-    .with_capacity(10_000)
-    .with_update_channel();
-
-tx.send(ConsoleUpdate::Line(line));
-tx.send(ConsoleUpdate::Ansi(raw));
-tx.send(ConsoleUpdate::Clear);
+pub struct ConsoleConfig {
+    /// Default row height estimate for unmeasured entries.
+    /// Used by VirtualizationEngine for scroll extent
+    /// approximation. Default: 16.0.
+    pub estimated_row_height: f32,
+    /// Font size for console text. Default: 12.0.
+    pub font_size: f32,
+    /// Left padding in logical pixels. Default: 8.0.
+    pub padding_left: f32,
+    /// If true, widget signals needs_animation() for
+    /// continuous frames. Default: true.
+    pub live: bool,
+    /// Timestamp formatter. When set, entries with
+    /// `timestamp: Some(ms)` render a fixed-width timestamp
+    /// column on the left (dimmed, right-aligned).
+    /// Column width measured from first timestamped entry.
+    /// Default: None (no timestamp column).
+    pub timestamp_formatter: Option<Arc<dyn Fn(i64) -> String>>,
+    /// Policy governing interaction level.
+    /// Default: OutputOnly.
+    pub policy: ConsolePolicy,
+}
 ```
 
 ---
 
-# 7. Rendering
+# 8. Variable-Height Virtualization
 
-## 7.1 ConsoleBody Paint
+## 8.1 Existing Infrastructure
 
-Fixed row height from config. Each row paints its spans
-left-to-right:
+Halcyon already has the complete variable-height virtualization
+stack:
+
+- **VirtualizationEngine** (`src/engines/virtualization/mod.rs`):
+  O(1) fixed-height, O(log N) variable-height via prefix sums.
+  Prefix sums rebuilt O(N) only when height_version changes.
+
+- **RowHeights** (`src/model/tabular/row_heights.rs`):
+  Engine-grade height oracle. Supports fixed and variable modes.
+  Provides `height_at(index)`, `set_height(index, h)`,
+  `push_with_height(h)`. Monotonic `height_version` for
+  staleness detection.
+
+Console uses these directly. No reinvention.
+
+## 8.2 Height Measurement Strategy
+
+**Measurement can only happen in layout() or paint().**
+`UpdateContext` has no text engine (confirmed: only contains
+`animation: Option<AnimationContext>`). The consumer push site
+has no text engine. There is no way to measure at push time.
+
+Strategy: **lazy measurement in paint for visible entries only.**
+
+- New entries get estimated height (`config.estimated_row_height`)
+  pushed to RowHeights.
+- When an entry enters the visible range during paint,
+  ConsoleBody measures its actual rendered height by shaping
+  the text at the current viewport width.
+- The measured height replaces the estimate in RowHeights via
+  `set_height(index, measured)`.
+- This bumps `height_version`, causing VirtualizationEngine
+  to rebuild prefix sums on next frame.
+- ~40 entries measured per frame. Microseconds total.
+
+**Unmeasured entries** (not yet scrolled into view) keep their
+estimated height. Scrollbar position is approximate for
+unmeasured regions. Minor scroll position correction occurs
+when scrolling through regions where estimates were wrong.
+This is standard virtual scroll behavior.
+
+**Resize invalidation:** when viewport width changes, text
+wrapping changes. All cached heights become stale. RowHeights
+is cleared and re-estimated. Visible entries re-measured on
+next paint.
+
+## 8.3 Visible Range Computation
 
 ```
-For each VISIBLE line (see §7.4):
-  x = padding
-  For each span in line.spans:
+Fixed-height (all entries same height):
+  first = floor(scroll_y / row_height)
+  last  = ceil((scroll_y + viewport_height) / row_height)
+  → O(1)
+
+Variable-height (after lazy measurement):
+  prefix_sums = cumulative heights of all entries
+  first = binary_search(prefix_sums, scroll_y)
+  last  = binary_search(prefix_sums, scroll_y + viewport_height)
+  → O(log N), prefix rebuild O(N) only on height_version change
+```
+
+Only entries in [first..last] are measured, styled, and painted.
+
+---
+
+# 9. Rendering
+
+## 9.1 ConsoleBody Paint
+
+For each realized (visible) entry:
+
+```
+x = padding_left
+For each span in entry.spans:
     Resolve style → font_size, color, bold/italic
-    Shape + draw text at (x, y) with resolved color
-    x += text_width
+    Shape + measure text
+    If x + span_width > viewport_width: wrap to next visual line
+    Draw text at (x, y) with resolved color
+    x += span_width
 ```
+
+Entry height = number of wrapped visual lines × line_height.
+If measured height differs from stored height, update RowHeights.
 
 Bold: use the font's bold variant if available, otherwise
 lighten the color by 20%.
@@ -243,17 +448,12 @@ Dim: multiply alpha by 0.5.
 Background spans: push a rect behind the text at the span's
 bg color.
 
-## 7.2 Level Coloring
+## 9.2 Level Coloring
 
-Level-default colors are resolved **at paint time** using the
-current theme. This ensures correct rendering in both light and
-dark modes.
+Resolved **at paint time** from current theme — dark mode safe:
 
-If `line.level` is set and a span has `fg: None`, the span
-inherits the level-default color:
-
-| Level | Default Color |
-|-------|--------------|
+| Level | Color Source |
+|-------|-------------|
 | Trace | `cx.theme.colors.typography.muted` |
 | Debug | `cx.theme.colors.typography.secondary` |
 | Info  | `cx.theme.colors.typography.primary` |
@@ -263,88 +463,61 @@ inherits the level-default color:
 Consumer-set span colors (`style.fg = Some(...)`) override
 level defaults.
 
-There is NO `default_color()` method on ConsoleLevel. The
-widget resolves colors at paint time with theme access. A
-standalone method cannot access the theme and would produce
-wrong colors in dark mode.
+No `default_color()` method on ConsoleLevel. Paint resolves
+from theme.
 
-## 7.3 Timestamp Column
+## 9.3 Timestamp Column
 
-If `ConsoleConfig::timestamp_formatter` is set and a line has
-`timestamp: Some(ms)`, render a fixed-width timestamp column
-on the left, dimmed (`cx.theme.colors.typography.muted`),
-right-aligned within the column.
+If `ConsoleConfig::timestamp_formatter` is set and an entry has
+`timestamp: Some(ms)`, render a fixed-width column on the left,
+dimmed (`cx.theme.colors.typography.muted`), right-aligned.
+Column width measured from first timestamped entry, cached.
 
-Column width: measured once from the formatter output of the
-first timestamped line, then cached. All subsequent timestamps
-use the same column width for alignment.
+## 9.4 Visual Elements
 
-## 7.4 Visible Range Culling
-
-**INV-305-5:** ConsoleBody MUST only paint lines within the
-visible viewport range. With 10,000 lines at 16px each, painting
-all of them is O(n) text shaping per frame — catastrophic.
-
-SlidingWindow provides O(1) indexed access via `get(index)`,
-making range-based iteration trivial:
-
-```
-first_visible = max(0, floor(scroll_offset / row_height))
-last_visible = min(line_count - 1, ceil((scroll_offset + viewport_h) / row_height))
-
-for i in first_visible..=last_visible:
-    let line = state.lines.get(i).unwrap();
-    paint line at y = i * row_height
-```
-
-**Phase 1 simplification:** If determining the visible range
-from paint-time coordinates is complex, paint all lines and
-rely on ScrollArea clip. Add visible range culling in Phase 3
-when performance matters. Mark with TODO comment.
+- Severity indicator: color bar (2-3px) on left edge per entry
+- Monospace font for log content alignment
+- Zebra striping: alternating entry backgrounds
+- Entry separators (subtle, optional)
 
 ---
 
-# 8. Line Overflow Behavior
+# 10. Entry Wrapping and Overflow
 
-Lines do NOT wrap. Console is a fixed-row-height log viewer.
-Each line occupies exactly one row regardless of content width.
+Entries wrap by default. Console is a variable-height viewer.
+Each entry occupies as many visual lines as needed based on
+content and viewport width.
 
-If a line's total span width exceeds the viewport width, the
-excess is clipped by the ScrollArea's horizontal clip boundary.
-Horizontal scrolling is NOT enabled by default — log lines are
-typically short enough to fit.
+Wrapping changes entry heights. When viewport width changes,
+all height measurements are invalidated and re-estimated.
 
-If horizontal scrolling is needed (future), it would be enabled
-via `ScrollArea::enable_horizontal_scrollbar(true)`. ConsoleBody
-would report `content_size.width = max(line_widths)` in layout.
-This is Phase 5+ scope.
+Horizontal scroll (no-wrap mode) is a future option. In that
+mode, entries have fixed height per visual line and excess
+content scrolls horizontally.
 
 ---
 
-# 9. Scroll Behavior
+# 11. Scroll Behavior
 
-Auto-scroll to bottom (newest). Manual scroll pauses auto-follow.
-Space or End re-enables.
+## 11.1 Tail Follow (Auto-Scroll)
 
-## 9.1 Auto-Scroll Mechanism
+When new entries arrive and the viewport is at the bottom,
+the view follows the newest entry. This is the default mode.
 
-Console container owns `pending_scroll_to_bottom: bool`. When
-new lines are pushed (via `push_line` or channel drain), Console
-sets this flag. In layout, if the flag is set, Console reads the
-ScrollArea via its stored `scroll_area_id` and calls
-`scroll_to_y(content_height - viewport_height)`.
+Mechanism: Console checks scroll position vs content extent
+in layout(). If at bottom and new entries detected (generation
+changed), scroll to bottom.
 
-## 9.2 Manual Scroll Detection
+## 11.2 Manual Scroll Detection
 
-**Problem:** ScrollArea owns wheel events. Console doesn't
-receive them. How does Console know the user scrolled away
-from the bottom?
+When the user scrolls up (wheel, keyboard, scrollbar drag),
+auto-scroll pauses. New entries accumulate but the view stays
+put.
 
-**Solution:** Console checks the scroll position in `layout()`
-BEFORE applying auto-scroll. If the ScrollArea's current
-`visual_scroll_y()` is NOT within one `row_height` of the
-maximum scroll extent, the user has manually scrolled away.
-Set `manual_scroll = true`.
+Detection: in layout(), before auto-scroll, Console reads
+`ScrollArea.visual_scroll_y()`. If not within one
+estimated_row_height of max scroll extent, set
+`manual_scroll = true`.
 
 ```rust
 // In Console::layout, before auto-scroll:
@@ -353,9 +526,10 @@ if let Some(sa_id) = self.scroll_area_id {
         if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
             let visual_y = sa.visual_scroll_y();
             let state = self.state.borrow();
-            let content_h = state.lines.len() as f32 * state.config.row_height;
+            let content_h = state.row_heights.total_height();
             let max_scroll = (content_h - h).max(0.0);
-            let at_bottom = (visual_y - max_scroll).abs() < state.config.row_height;
+            let at_bottom = (visual_y - max_scroll).abs()
+                < state.config.estimated_row_height;
             if !at_bottom {
                 self.manual_scroll = true;
             }
@@ -364,19 +538,24 @@ if let Some(sa_id) = self.scroll_area_id {
 }
 ```
 
-When `manual_scroll` is true, `pending_scroll_to_bottom` is
-ignored — new lines append but the view doesn't jump.
+`manual_scroll` lives on Console (container), NOT shared state.
 
-Space or End key resets `manual_scroll = false` and sets
+## 11.3 Resume
+
+Space or End key: `manual_scroll = false`,
 `pending_scroll_to_bottom = true`.
 
-`manual_scroll` lives on the Console struct (container-level
-concern), NOT on ConsoleState (shared state). ConsoleBody does
-not need scroll awareness.
+## 11.4 Scroll Stability on Eviction
+
+When oldest entries evict (ring buffer wraps), the visible
+region should not jump. The data source's generation increment
+triggers RowHeights resync. If entries were removed from the
+front, scroll offset adjusts by the evicted height to keep
+current view stable.
 
 ---
 
-# 10. Policy
+# 12. Policy
 
 ```rust
 pub enum ConsolePolicy {
@@ -389,135 +568,168 @@ pub enum ConsolePolicy {
 }
 ```
 
-Default: `OutputOnly` until Selectable mode is implemented
-(Phase 4). Once Phase 4 ships, default changes to `Selectable`.
-
-Text selection and search are complex subsystems. They are
-gated by policy and implemented in later phases.
+Default: `OutputOnly`. Changes to `Selectable` when Phase 4
+ships.
 
 ---
 
-# 11. Interaction (Phase-Gated)
+# 13. Interaction (Phase-Gated)
 
-**OutputOnly:** No interaction beyond scroll. Space/End for
-auto-scroll re-enable.
+**OutputOnly:** Scroll. Space/End resume tail follow.
+Collapse/expand toggle (future).
 
-**Selectable:** Click + drag selects text ranges. Selection
-uses line index + character offset pairs (not references —
-INV-305-3). Ctrl+C copies selection to clipboard.
+**Selectable:** OutputOnly + text selection via click+drag.
+Selection uses entry index + character offset (not references —
+INV-305-3). Ctrl+C copies selection.
 
-**Interactive (future):** Ctrl+F opens inline search bar.
-Matches highlighted. Up/Down jump between matches. This is
-Phase 5+ work.
+**Interactive (future):** Selectable + Ctrl+F search bar.
+Match highlighting. Level/source filter.
 
 ---
 
-# 12. Invariants
+# 14. Filtering (View Layer)
 
-**INV-305-0:** Bounded memory. SlidingWindow capacity enforced.
-Auto-evicts oldest on push when full.
+Filters create a view over the data source — not data deletion:
 
-**INV-305-1:** ANSI parsing is stateless per line. No cross-line
-SGR state.
+- Level filter (show only Error+Warn)
+- Text search (match against span content)
+- Source filter (show only specific module)
+
+The filtered set is a subset of indices passed to
+VirtualizationEngine (same pattern as TabularSubstrate's
+`sorted_indices`). The data source is unchanged.
+
+---
+
+# 15. Invariants
+
+**INV-305-0:** Bounded memory. Data source capacity enforced.
+DefaultConsoleSource uses SlidingWindow which auto-evicts.
+
+**INV-305-1:** ANSI parsing is stateless per entry. No
+cross-entry SGR state.
 
 **INV-305-2:** Auto-scroll disabled by manual scroll. Re-enabled
 by Space/End.
 
-**INV-305-3:** Text selection uses indices (line index + char
+**INV-305-3:** Text selection uses indices (entry index + char
 offset), not references (RFC-HAL-002 §3.9).
 
-**INV-305-4:** Span styles are resolved at paint time. No
-pre-rendered text stored. Level-default colors resolved from
-theme (dark mode safe).
+**INV-305-4:** Span styles resolved at paint time. Level-default
+colors from theme (dark mode safe).
 
-**INV-305-5:** ConsoleBody MUST only paint lines within the
-visible viewport range (visible range culling). SlidingWindow
-`get(index)` provides O(1) access for range iteration. Phase 1
-may defer this with a TODO comment.
+**INV-305-5:** ConsoleBody paints only realized (visible) entries.
+VirtualizationEngine computes visible range. O(visible) per frame.
 
-**INV-305-6:** Lines do not wrap. One line = one row. Overflow
-is clipped.
+**INV-305-6:** Entry heights measured lazily in paint. Estimated
+heights for unmeasured entries. No eager measurement (no text
+engine at push time or in update()).
 
-**INV-305-7:** `manual_scroll` lives on Console (container),
-not on ConsoleState (shared state).
+**INV-305-7:** `manual_scroll` lives on Console (container), not
+shared state.
+
+**INV-305-8:** Consumer owns data via ConsoleDataSource. Widget
+never owns entry storage. DefaultConsoleSource is a convenience.
+
+**INV-305-9:** Dirty marking is consumer responsibility. Consumer
+pushes data, increments generation, marks widget dirty.
 
 ---
 
-# 13. Forbidden Behaviors
+# 16. Forbidden Behaviors
 
 **FORBID-305-0:** Console must NOT own unbounded storage.
-SlidingWindow ring buffer only.
+Data source capacity is consumer's responsibility.
 
 **FORBID-305-1:** Console must NOT parse ANSI internally. ANSI
-parsing is a utility function. The widget accepts `ConsoleLine`
-spans.
+parsing is a utility function.
 
 **FORBID-305-2:** Console must NOT create offscreen textures or
-GPU pipelines. Renders into the scene graph via text engine.
+GPU pipelines. Text engine rendering only.
 
 **FORBID-305-3:** Console must NOT perform search/filter in
-OutputOnly or Selectable policy modes.
+OutputOnly or Selectable modes.
 
 **FORBID-305-4:** ConsoleLevel must NOT have a `default_color()`
-method. Level colors are resolved from theme at paint time.
-A standalone method cannot access the theme and produces wrong
-colors in dark mode.
+method. Level colors resolved from theme at paint time.
 
-**FORBID-305-5:** Console must NOT use VecDeque for line storage.
-SlidingWindow (`crate::core::sliding_window`) is Halcyon's ring
-buffer. Using VecDeque is reinvention.
+**FORBID-305-5:** Console must NOT use VecDeque for entry storage.
+DefaultConsoleSource uses SlidingWindow.
 
----
-
-# 14. Acceptance Criteria
-
-1. Appends lines to SlidingWindow ring buffer
-2. Auto-evicts oldest lines when capacity reached
-3. Renders styled spans with correct fg/bg colors
-4. Bold, italic, dim, underline render correctly
-5. Level-default colors applied when no explicit span color
-6. Level colors theme-aware (dark mode correct)
-7. Auto-scroll to bottom on new lines
-8. Manual scroll pauses auto-scroll
-9. Space/End re-enables auto-scroll
-10. Channel-based updates from background thread
-11. Timestamp column when timestamps and formatter present
-12. `parse_ansi` correctly handles 16/256/24-bit color codes
-13. Text selection works in Selectable mode
-14. Ctrl+C copies selection
-15. Lines do not wrap (single-row, clipped)
-16. Visible range culling for large line counts
+**FORBID-305-6:** Console must NOT measure entries eagerly at push
+time or in update(). No text engine available. Lazy measurement
+in paint only.
 
 ---
 
-# 15. Implementation Phases
+# 17. Acceptance Criteria
 
-**Phase 1:** OutputOnly mode. Console + ScrollArea + ConsoleBody.
-SlidingWindow ring buffer. Fg color per span (simplified
-ConsoleStyle with fg only). Level-default colors (theme-aware).
-Push line, auto-scroll. Demo with simulated log output.
-
-**Phase 2:** Full ConsoleStyle. Bg color, bold, dim, italic,
-underline. Timestamp column with formatter.
-
-**Phase 3:** Manual scroll detection. Visible range culling.
-ANSI utility (`parse_ansi`). Convenience `push_ansi` method.
-
-**Phase 4:** Selectable mode. Text selection via click+drag.
-Ctrl+C clipboard copy. Default policy changes to Selectable.
-
-**Phase 5 (future):** Interactive mode. Ctrl+F search. Match
-highlighting. Level filter. Horizontal scroll for wide lines.
+1. Consumer-provided ConsoleDataSource drives rendering
+2. DefaultConsoleSource wraps SlidingWindow for simple use
+3. Variable-height entries render correctly (wrapping)
+4. Virtualized: only visible entries measured and painted
+5. VirtualizationEngine computes visible range (O(1) or O(log N))
+6. Lazy height measurement in paint, estimated for unmeasured
+7. Styled spans with correct fg/bg colors
+8. Bold, italic, dim, underline render correctly
+9. Level-default colors theme-aware (dark mode correct)
+10. Auto-scroll to bottom on new entries
+11. Manual scroll pauses auto-scroll
+12. Space/End resumes auto-scroll
+13. Scroll stability on eviction
+14. Channel-based updates from background thread
+15. Timestamp column when formatter present
+16. `parse_ansi` correctly handles 16/256/24-bit color codes
+17. Text selection works in Selectable mode
+18. Ctrl+C copies selection
+19. Demo proves 10k+ entries with O(visible) paint
 
 ---
 
-# 16. Consistency Matrix (RFC-HAL-002A)
+# 18. Implementation Phases
+
+**Phase 1:** OutputOnly. ConsoleDataSource trait +
+DefaultConsoleSource. Variable-height virtualization via
+VirtualizationEngine + RowHeights. Styled spans (fg color).
+Level-default colors (theme-aware). Auto-scroll. Lazy height
+measurement. Demo with 10k+ entries proving O(visible) paint.
+
+**Phase 2:** Full ConsoleStyle (bg, bold, italic, dim,
+underline). Timestamp column. Manual scroll detection.
+Severity indicator bar. Collapse/expand.
+
+**Phase 3:** ANSI utility (`parse_ansi`). Convenience
+`push_ansi` on DefaultConsoleSource.
+
+**Phase 4:** Selectable mode. Text selection + Ctrl+C.
+Default policy changes to Selectable.
+
+**Phase 5 (future):** Interactive mode. Search. Level/source
+filter. Keyboard entry navigation. Context menu.
+Horizontal scroll for wide lines.
+
+---
+
+# 19. Existing Infrastructure Used
+
+| Component | Location | Used For |
+|-----------|----------|----------|
+| VirtualizationEngine | `src/engines/virtualization/` | Visible range O(1)/O(log N) |
+| RowHeights | `src/model/tabular/row_heights.rs` | Height oracle + version tracking |
+| SlidingWindow | `src/core/sliding_window.rs` | DefaultConsoleSource backing |
+| ScrollArea | `src/widgets/scroll_area.rs` | Scroll mechanics + clip |
+| TextEngine | `src/core/widget/mod.rs` | Text shaping + measurement |
+| Theme | `src/theme.rs` | Level-default colors |
+
+---
+
+# 20. Consistency Matrix (RFC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|
 | A — Retained-Mode Ownership | Preserved. Widget in tree. |
-| B — Phase Separation | Preserved. Channel drained in update(), paint is pure. |
+| B — Phase Separation | Preserved. Paint is pure. Dirty marking triggers repaint. |
 | C — ID-based Identity | Preserved. WidgetId. |
-| D — Pure Data | Preserved. ConsoleLine is pure data. |
+| D — Pure Data | Preserved. ConsoleEntry is pure data. Consumer owns source. |
 | E — GPU-First | Preserved. Text engine renders into scene graph. |
 | F — Sovereignty | Preserved. No OS interaction. |
