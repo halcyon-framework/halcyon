@@ -1,0 +1,457 @@
+// RFC-HAL-305: Console Widget — High-Throughput Colored Log Display
+//
+// Architecture: Console (container) → ScrollArea → ConsoleBody
+// Shared state via Rc<RefCell<ConsoleState>>.
+// Same pattern as OrderBook (RFC-HAL-303).
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use crate::core::event::{Event, EventPhase, KeyCode};
+use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size};
+use crate::core::paint::{Color, LAYER_CONTENT};
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
+use crate::core::widget_tree::NodeId;
+use crate::utils::id::WidgetInternalId;
+use crate::widgets::scroll_area::ScrollArea;
+use crossbeam_channel::Receiver;
+
+// ─── Text Model (RFC-HAL-305 §3) ────────────────────────
+
+/// A single styled text span within a console line.
+#[derive(Clone, Debug)]
+pub struct ConsoleSpan {
+    /// Text content.
+    pub text: String,
+    /// Foreground color. None = use level default or theme primary.
+    pub fg: Option<Color>,
+}
+
+/// A single line of console output.
+#[derive(Clone, Debug)]
+pub struct ConsoleLine {
+    /// Styled text spans.
+    pub spans: Vec<ConsoleSpan>,
+    /// Optional log level (determines default color when span.fg is None).
+    pub level: Option<ConsoleLevel>,
+}
+
+impl Default for ConsoleLine {
+    fn default() -> Self {
+        Self {
+            spans: Vec::new(),
+            level: None,
+        }
+    }
+}
+
+/// Log severity level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsoleLevel {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+impl ConsoleLevel {
+    /// Short tag string for display.
+    pub fn tag(self) -> &'static str {
+        match self {
+            ConsoleLevel::Trace => "TRACE",
+            ConsoleLevel::Debug => "DEBUG",
+            ConsoleLevel::Info => "INFO",
+            ConsoleLevel::Warn => "WARN",
+            ConsoleLevel::Error => "ERROR",
+        }
+    }
+}
+
+// NOTE: Level-default colors are resolved at paint time inside
+// ConsoleBody::paint using theme colors for Trace/Debug/Info and
+// hardcoded colors for Warn/Error. There is NO default_color()
+// method — the widget must have theme access to resolve correctly
+// (dark mode, custom themes).
+
+// ─── Console Config ──────────────────────────────────────
+
+pub struct ConsoleConfig {
+    /// Maximum lines in ring buffer. Default: 10_000.
+    /// INV-305-0: Bounded memory.
+    pub capacity: usize,
+    /// Row height in logical pixels. Default: 16.0.
+    pub row_height: f32,
+    /// Font size. Default: 12.0.
+    pub font_size: f32,
+    /// Left padding. Default: 8.0.
+    pub padding_left: f32,
+    /// If true, widget signals needs_animation().
+    pub live: bool,
+}
+
+impl Default for ConsoleConfig {
+    fn default() -> Self {
+        Self {
+            capacity: 10_000,
+            row_height: 16.0,
+            font_size: 12.0,
+            padding_left: 8.0,
+            live: true,
+        }
+    }
+}
+
+// ─── Console State (shared between Console + ConsoleBody) ─
+
+pub(crate) struct ConsoleState {
+    /// INV-305-0: Ring buffer with bounded capacity.
+    pub lines: VecDeque<ConsoleLine>,
+    pub capacity: usize,
+    pub config: ConsoleConfig,
+}
+
+impl ConsoleState {
+    fn new(config: ConsoleConfig) -> Self {
+        let capacity = config.capacity;
+        Self {
+            lines: VecDeque::with_capacity(capacity.min(1024)),
+            capacity,
+            config,
+        }
+    }
+}
+
+// ─── Console Update (channel-based) ──────────────────────
+
+pub enum ConsoleUpdate {
+    Line(ConsoleLine),
+    Clear,
+}
+
+// ─── Console Widget (container) ──────────────────────────
+
+pub struct Console {
+    id: WidgetInternalId,
+    pub(crate) state: Rc<RefCell<ConsoleState>>,
+    /// ScrollArea child NodeId (for programmatic scroll).
+    scroll_area_id: Option<NodeId>,
+    /// Pending scroll-to-bottom request (applied in layout).
+    pending_scroll_to_bottom: bool,
+    /// Channel receiver for cross-thread updates.
+    update_rx: Option<Receiver<ConsoleUpdate>>,
+}
+
+impl Console {
+    pub fn new() -> Self {
+        Self::with_config(ConsoleConfig::default())
+    }
+
+    pub fn with_config(config: ConsoleConfig) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            state: Rc::new(RefCell::new(ConsoleState::new(config))),
+            scroll_area_id: None,
+            pending_scroll_to_bottom: true,
+            update_rx: None,
+        }
+    }
+
+    pub fn with_capacity(self, capacity: usize) -> Self {
+        self.state.borrow_mut().capacity = capacity;
+        self
+    }
+
+    /// Create the inner body widget (shares state via Rc).
+    pub fn create_body(&self) -> ConsoleBody {
+        ConsoleBody::new(Rc::clone(&self.state))
+    }
+
+    /// Create a channel for cross-thread updates.
+    /// Returns (self, sender).
+    pub fn with_update_channel(
+        mut self,
+    ) -> (Self, crossbeam_channel::Sender<ConsoleUpdate>) {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        self.update_rx = Some(rx);
+        (self, tx)
+    }
+
+    /// Set the ScrollArea NodeId (for auto-scroll-to-bottom).
+    pub fn set_scroll_area(&mut self, id: NodeId) {
+        self.scroll_area_id = Some(id);
+    }
+
+    /// Push a line directly (same-thread).
+    pub fn push_line(&self, line: ConsoleLine) {
+        let mut state = self.state.borrow_mut();
+        // INV-305-0: Evict oldest if at capacity.
+        if state.lines.len() >= state.capacity {
+            state.lines.pop_front();
+        }
+        state.lines.push_back(line);
+    }
+
+    /// Convenience: push a plain text line with optional level.
+    pub fn push_text(&self, text: &str, level: Option<ConsoleLevel>) {
+        self.push_line(ConsoleLine {
+            spans: vec![ConsoleSpan {
+                text: text.to_string(),
+                fg: None,
+            }],
+            level,
+        });
+    }
+
+    /// Clear all lines.
+    pub fn clear(&self) {
+        self.state.borrow_mut().lines.clear();
+    }
+}
+
+impl Default for Console {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for Console {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        let w = constraints.max_width;
+        let h = constraints.max_height;
+
+        // ScrollArea gets the full widget area.
+        if !children.is_empty() {
+            let body_constraints = Constraints::new(w, w, h, h);
+            _cx.layout_child(children[0], body_constraints);
+            _cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
+        }
+
+        // Auto-scroll to bottom.
+        // Phase 1: always scroll to bottom on new content.
+        // Phase 3+: manual scroll detection pauses auto-follow.
+        if self.pending_scroll_to_bottom {
+            self.pending_scroll_to_bottom = false;
+            if let Some(sa_id) = self.scroll_area_id {
+                let state = self.state.borrow();
+                let content_h = state.lines.len() as f32 * state.config.row_height;
+                let target = (content_h - h).max(0.0);
+                drop(state);
+                if let Some(node) = _cx.tree.node_mut(sa_id) {
+                    if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                        sa.scroll_to_y(target);
+                    }
+                }
+            }
+        }
+
+        LayoutResult::fit(Size::new(w, h))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // Background
+        cx.scene.push_rect(
+            rect,
+            cx.theme.colors.surfaces.content,
+            LAYER_CONTENT,
+            None,
+        );
+    }
+
+    fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {
+        // Drain update channel.
+        let updates: Vec<ConsoleUpdate> = self
+            .update_rx
+            .as_ref()
+            .map(|rx| rx.try_iter().collect())
+            .unwrap_or_default();
+
+        let mut new_lines = false;
+        for update in updates {
+            match update {
+                ConsoleUpdate::Line(line) => {
+                    self.push_line(line);
+                    new_lines = true;
+                }
+                ConsoleUpdate::Clear => {
+                    self.clear();
+                }
+            }
+        }
+
+        // INV-305-2: Auto-scroll to bottom on new lines.
+        if new_lines {
+            self.pending_scroll_to_bottom = true;
+        }
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.state.borrow().config.live || self.update_rx.is_some()
+    }
+
+    fn handle_event(
+        &mut self,
+        _cx: &mut EventContext,
+        event: &Event,
+        phase: EventPhase,
+    ) -> bool {
+        if phase != EventPhase::Target {
+            return false;
+        }
+        match event {
+            Event::Key(ke) if ke.is_down && !ke.is_repeat => match ke.key_code {
+                // Space or End: scroll to bottom.
+                KeyCode::Space | KeyCode::End => {
+                    self.pending_scroll_to_bottom = true;
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn wants_scroll(&self) -> bool {
+        true
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn hit_testable(&self) -> bool {
+        true
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "Console"
+    }
+}
+
+impl WidgetDowncast for Console {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+// ─── Console Body (inner paint widget) ───────────────────
+
+pub struct ConsoleBody {
+    id: WidgetInternalId,
+    pub(crate) state: Rc<RefCell<ConsoleState>>,
+}
+
+impl ConsoleBody {
+    pub(crate) fn new(state: Rc<RefCell<ConsoleState>>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            state,
+        }
+    }
+}
+
+impl Widget for ConsoleBody {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let state = self.state.borrow();
+        let content_h = state.lines.len() as f32 * state.config.row_height;
+        let width = constraints.max_width;
+        LayoutResult::new(
+            Size::new(width, content_h),
+            Size::new(width, content_h),
+        )
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let state = self.state.borrow();
+        let row_h = state.config.row_height;
+        let font_size = state.config.font_size;
+        let pad_left = state.config.padding_left;
+
+        if state.lines.is_empty() {
+            return;
+        }
+
+        let font_metrics = cx.text_engine.font_metrics(font_size);
+        let text_y_offset =
+            (row_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
+
+        // TODO (Phase 3+): Visible range culling. Currently renders
+        // all lines and relies on ScrollArea clip. Acceptable for
+        // <1000 lines. For 10,000+ lines, compute visible range from
+        // scroll offset and viewport height, skip off-screen lines.
+
+        for (i, line) in state.lines.iter().enumerate() {
+            let y = rect.y + i as f32 * row_h;
+
+            // RFC-HAL-305 §6.2: Level-default color resolution.
+            // Theme-aware: Trace/Debug/Info use theme typography colors.
+            // Warn/Error use hardcoded semantic colors.
+            let level_color = match line.level {
+                Some(ConsoleLevel::Trace) => cx.theme.colors.typography.muted,
+                Some(ConsoleLevel::Debug) => cx.theme.colors.typography.secondary,
+                Some(ConsoleLevel::Info) => cx.theme.colors.typography.primary,
+                Some(ConsoleLevel::Warn) => Color::from_hex(0xF39C12),
+                Some(ConsoleLevel::Error) => Color::from_hex(0xE74C3C),
+                None => cx.theme.colors.typography.primary,
+            };
+
+            let mut x = rect.x + pad_left;
+
+            for span in &line.spans {
+                // Span fg overrides level default.
+                let color = span.fg.unwrap_or(level_color);
+                let run = cx.text_engine.shape(&span.text, font_size);
+                cx.text_engine.draw(
+                    &run,
+                    x,
+                    y + text_y_offset,
+                    color,
+                    cx.scene,
+                );
+                x += run.width;
+            }
+        }
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "ConsoleBody"
+    }
+}
+
+impl WidgetDowncast for ConsoleBody {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
