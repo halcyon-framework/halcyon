@@ -1280,12 +1280,21 @@ impl Widget for ScrollArea {
             // We must compare it to content_size (also includes 2*root_inset),
             // NOT content_size (which excludes root_inset). Comparing like-with-like
             // prevents the delta from root_inset from triggering spurious drag cancellation.
-            let content_changed = (old_content.width - content_size.width).abs() > 0.5
-                || (old_content.height - content_size.height).abs() > 0.5;
+            // RFC-HAL-086 Stage 10: Cancel active drags ONLY when content SHRINKS.
+            // Content growth (Console adding lines, list appending rows) is safe —
+            // the captured drag geometry drifts slightly but the drag remains usable.
+            // Content shrinkage is dangerous — captured max_scroll may exceed new
+            // max_scroll, producing invalid scroll offsets.
+            let content_shrunk_v = content_size.height < old_content.height - 0.5;
+            let content_shrunk_h = content_size.width < old_content.width - 0.5;
 
-            if content_changed && (self.scrollbar_v.dragging || self.scrollbar_h.dragging) {
-                self.scrollbar_v.dragging = false;
-                self.scrollbar_h.dragging = false;
+            if self.scrollbar_v.dragging && content_shrunk_v {
+                self.scrollbar_v.end_drag();
+                self.smooth.end_drag();
+            }
+            if self.scrollbar_h.dragging && content_shrunk_h {
+                self.scrollbar_h.end_drag();
+                self.smooth.end_drag();
             }
         }
 
