@@ -3,15 +3,19 @@
 // Architecture: Console (container) → ScrollArea → ConsoleBody
 // Shared state via Rc<RefCell<ConsoleState>>.
 // Same pattern as OrderBook (RFC-HAL-303).
+//
+// Storage: SlidingWindow<ConsoleLine> — Halcyon's ring buffer
+// (crate::core::sliding_window). Auto-evicts oldest on push.
+// FORBID-305-5: Do NOT use VecDeque.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT};
+use crate::core::sliding_window::SlidingWindow;
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
@@ -76,13 +80,13 @@ impl ConsoleLevel {
 // ConsoleBody::paint using theme colors for Trace/Debug/Info and
 // hardcoded colors for Warn/Error. There is NO default_color()
 // method — the widget must have theme access to resolve correctly
-// (dark mode, custom themes).
+// (dark mode, custom themes). FORBID-305-4.
 
 // ─── Console Config ──────────────────────────────────────
 
 pub struct ConsoleConfig {
     /// Maximum lines in ring buffer. Default: 10_000.
-    /// INV-305-0: Bounded memory.
+    /// INV-305-0: Bounded memory (enforced by SlidingWindow).
     pub capacity: usize,
     /// Row height in logical pixels. Default: 16.0.
     pub row_height: f32,
@@ -109,9 +113,8 @@ impl Default for ConsoleConfig {
 // ─── Console State (shared between Console + ConsoleBody) ─
 
 pub(crate) struct ConsoleState {
-    /// INV-305-0: Ring buffer with bounded capacity.
-    pub lines: VecDeque<ConsoleLine>,
-    pub capacity: usize,
+    /// INV-305-0: Ring buffer. SlidingWindow auto-evicts oldest.
+    pub lines: SlidingWindow<ConsoleLine>,
     pub config: ConsoleConfig,
 }
 
@@ -119,8 +122,7 @@ impl ConsoleState {
     fn new(config: ConsoleConfig) -> Self {
         let capacity = config.capacity;
         Self {
-            lines: VecDeque::with_capacity(capacity.min(1024)),
-            capacity,
+            lines: SlidingWindow::new(capacity),
             config,
         }
     }
@@ -161,8 +163,11 @@ impl Console {
         }
     }
 
-    pub fn with_capacity(self, capacity: usize) -> Self {
-        self.state.borrow_mut().capacity = capacity;
+    pub fn with_capacity(mut self, capacity: usize) -> Self {
+        {
+            let mut state = self.state.borrow_mut();
+            state.lines = SlidingWindow::new(capacity);
+        }
         self
     }
 
@@ -187,13 +192,9 @@ impl Console {
     }
 
     /// Push a line directly (same-thread).
+    /// SlidingWindow auto-evicts oldest when at capacity.
     pub fn push_line(&self, line: ConsoleLine) {
-        let mut state = self.state.borrow_mut();
-        // INV-305-0: Evict oldest if at capacity.
-        if state.lines.len() >= state.capacity {
-            state.lines.pop_front();
-        }
-        state.lines.push_back(line);
+        self.state.borrow_mut().lines.push(line);
     }
 
     /// Convenience: push a plain text line with optional level.
@@ -207,9 +208,11 @@ impl Console {
         });
     }
 
-    /// Clear all lines.
+    /// Clear all lines by replacing with a fresh SlidingWindow.
     pub fn clear(&self) {
-        self.state.borrow_mut().lines.clear();
+        let mut state = self.state.borrow_mut();
+        let capacity = state.config.capacity;
+        state.lines = SlidingWindow::new(capacity);
     }
 }
 
@@ -258,7 +261,6 @@ impl Widget for Console {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Background
         cx.scene.push_rect(
             rect,
             cx.theme.colors.surfaces.content,
@@ -288,7 +290,6 @@ impl Widget for Console {
             }
         }
 
-        // INV-305-2: Auto-scroll to bottom on new lines.
         if new_lines {
             self.pending_scroll_to_bottom = true;
         }
@@ -309,7 +310,6 @@ impl Widget for Console {
         }
         match event {
             Event::Key(ke) if ke.is_down && !ke.is_repeat => match ke.key_code {
-                // Space or End: scroll to bottom.
                 KeyCode::Space | KeyCode::End => {
                     self.pending_scroll_to_bottom = true;
                     true
@@ -396,16 +396,16 @@ impl Widget for ConsoleBody {
         let text_y_offset =
             (row_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
 
-        // TODO (Phase 3+): Visible range culling. Currently renders
-        // all lines and relies on ScrollArea clip. Acceptable for
-        // <1000 lines. For 10,000+ lines, compute visible range from
-        // scroll offset and viewport height, skip off-screen lines.
+        // TODO (Phase 3): Visible range culling (INV-305-5).
+        // Currently renders all lines, relies on ScrollArea clip.
+        // SlidingWindow.get(i) provides O(1) access for range
+        // iteration once scroll offset is available.
 
         for (i, line) in state.lines.iter().enumerate() {
             let y = rect.y + i as f32 * row_h;
 
-            // RFC-HAL-305 §6.2: Level-default color resolution.
-            // Theme-aware: Trace/Debug/Info use theme typography colors.
+            // RFC-HAL-305 §7.2: Level-default color resolution.
+            // Theme-aware: Trace/Debug/Info use theme typography.
             // Warn/Error use hardcoded semantic colors.
             let level_color = match line.level {
                 Some(ConsoleLevel::Trace) => cx.theme.colors.typography.muted,
@@ -419,7 +419,6 @@ impl Widget for ConsoleBody {
             let mut x = rect.x + pad_left;
 
             for span in &line.spans {
-                // Span fg overrides level default.
                 let color = span.fg.unwrap_or(level_color);
                 let run = cx.text_engine.shape(&span.text, font_size);
                 cx.text_engine.draw(
