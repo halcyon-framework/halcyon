@@ -57,11 +57,57 @@ impl Screen for ConsoleDemoScreen {
         let body = console.create_body();
 
         // Push initial lines
-        for i in 0..20 {
-            console.push_text(
-                &format!("System initialized (step {})", i + 1),
-                Some(ConsoleLevel::Info),
-            );
+        for i in 0..200 {
+            let r = self.next_rand();
+            let level = match r % 20 {
+                0..=11 => ConsoleLevel::Info,
+                12..=14 => ConsoleLevel::Debug,
+                15..=17 => ConsoleLevel::Warn,
+                18 => ConsoleLevel::Error,
+                _ => ConsoleLevel::Trace,
+            };
+            let msgs = [
+                "System initialized",
+                "Loading configuration",
+                "Database connection pool created",
+                "Worker thread spawned",
+                "Cache warmed up",
+                "Health check endpoint registered",
+                "TLS certificates loaded",
+                "Metrics exporter started",
+                "Service discovery registered",
+                "Ready to accept connections",
+            ];
+            let msg = msgs[(r >> 16) as usize % msgs.len()];
+            console.push_line(ConsoleLine {
+                spans: vec![
+                    ConsoleSpan {
+                        text: format!("[boot] "),
+                        style: ConsoleStyle {
+                            fg: Some(halcyon::core::paint::Color::from_hex(0x888888)),
+                            ..Default::default()
+                        },
+                    },
+                    ConsoleSpan {
+                        text: format!("{:5} ", level.tag()),
+                        style: ConsoleStyle {
+                            fg: match level {
+                                ConsoleLevel::Warn => Some(halcyon::core::paint::Color::from_hex(0xF39C12)),
+                                ConsoleLevel::Error => Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
+                                ConsoleLevel::Debug => Some(halcyon::core::paint::Color::from_hex(0x3498DB)),
+                                ConsoleLevel::Trace => Some(halcyon::core::paint::Color::from_hex(0x7F8C8D)),
+                                _ => None,
+                            },
+                            ..Default::default()
+                        },
+                    },
+                    ConsoleSpan {
+                        text: format!("{} (step {})", msg, i + 1),
+                        style: ConsoleStyle::default(),
+                    },
+                ],
+                level: Some(level),
+            });
         }
 
         // Wire tree: Console → ScrollArea → ConsoleBody
@@ -91,36 +137,22 @@ impl Screen for ConsoleDemoScreen {
     }
 
     fn update(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
-        // Add a new log line every 200ms
         let now = Instant::now();
-        if now.duration_since(self.last_line).as_millis() < 200 {
+        if now.duration_since(self.last_line).as_millis() < 50 {
             return;
         }
         self.last_line = now;
 
         let r = self.next_rand();
         let level = match r % 10 {
-            0..=5 => ConsoleLevel::Info,
-            6..=7 => ConsoleLevel::Warn,
-            8 => ConsoleLevel::Error,
-            _ => ConsoleLevel::Debug,
+            0..=4 => ConsoleLevel::Info,
+            5..=6 => ConsoleLevel::Warn,
+            7 => ConsoleLevel::Error,
+            8 => ConsoleLevel::Debug,
+            _ => ConsoleLevel::Trace,
         };
 
-        let messages = [
-            "Connection accepted from 10.0.3.42",
-            "Health check passed",
-            "Cache miss on key user:1234",
-            "Slow query: 2.3s on SELECT",
-            "Worker pool resized to 12",
-            "TLS handshake completed",
-            "Request timeout after 30s",
-            "Disk usage: 78%",
-            "Config reload: 3 services updated",
-            "Rate limit hit: client batch-07",
-        ];
-        let msg = messages[(r >> 20) as usize % messages.len()];
-
-        // Timestamp from real elapsed time
+        // Timestamp span (dimmed gray)
         let elapsed = now.duration_since(self.start_time);
         let secs = elapsed.as_secs();
         let ts = format!(
@@ -130,40 +162,84 @@ impl Screen for ConsoleDemoScreen {
             secs % 60
         );
 
+        // Build varied multi-span lines
+        let msg_index = (r >> 20) as usize % 15;
+        let spans = match msg_index {
+            0 => vec![
+                ConsoleSpan { text: format!("[{}] ", ts), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x888888)), ..Default::default() } },
+                ConsoleSpan { text: format!("{:5} ", level.tag()), style: ConsoleStyle { fg: match level {
+                    ConsoleLevel::Warn => Some(halcyon::core::paint::Color::from_hex(0xF39C12)),
+                    ConsoleLevel::Error => Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
+                    ConsoleLevel::Debug => Some(halcyon::core::paint::Color::from_hex(0x3498DB)),
+                    ConsoleLevel::Trace => Some(halcyon::core::paint::Color::from_hex(0x7F8C8D)),
+                    _ => None,
+                }, ..Default::default() } },
+                ConsoleSpan { text: "Connection from ".to_string(), style: ConsoleStyle::default() },
+                ConsoleSpan { text: format!("10.0.{}.{}", (r >> 8) % 255, (r >> 16) % 255), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x2ECC71)), ..Default::default() } },
+                ConsoleSpan { text: format!(":{}", 1024 + (r % 64000)), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x2ECC71)), ..Default::default() } },
+            ],
+            1 => vec![
+                ConsoleSpan { text: format!("[{}] ", ts), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x888888)), ..Default::default() } },
+                ConsoleSpan { text: format!("{:5} ", level.tag()), style: ConsoleStyle { fg: match level {
+                    ConsoleLevel::Warn => Some(halcyon::core::paint::Color::from_hex(0xF39C12)),
+                    ConsoleLevel::Error => Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
+                    _ => None,
+                }, ..Default::default() } },
+                ConsoleSpan { text: "Query took ".to_string(), style: ConsoleStyle::default() },
+                ConsoleSpan { text: format!("{:.1}ms", (r % 5000) as f32 / 10.0), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(
+                    if r % 5000 > 1000 { 0xE74C3C } else if r % 5000 > 500 { 0xF39C12 } else { 0x2ECC71 }
+                )), ..Default::default() } },
+                ConsoleSpan { text: " on SELECT * FROM orders".to_string(), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x9B59B6)), ..Default::default() } },
+            ],
+            2 => vec![
+                ConsoleSpan { text: format!("[{}] ", ts), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x888888)), ..Default::default() } },
+                ConsoleSpan { text: format!("{:5} ", level.tag()), style: ConsoleStyle { fg: match level {
+                    ConsoleLevel::Warn => Some(halcyon::core::paint::Color::from_hex(0xF39C12)),
+                    ConsoleLevel::Error => Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
+                    _ => None,
+                }, ..Default::default() } },
+                ConsoleSpan { text: format!("CPU: {}%", 10 + r % 90), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(
+                    if r % 90 > 80 { 0xE74C3C } else if r % 90 > 60 { 0xF39C12 } else { 0x2ECC71 }
+                )), ..Default::default() } },
+                ConsoleSpan { text: format!("  MEM: {}%", 30 + r % 60), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x3498DB)), ..Default::default() } },
+                ConsoleSpan { text: format!("  DISK: {}%", 40 + r % 50), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x1ABC9C)), ..Default::default() } },
+            ],
+            _ => {
+                // Simple single-message lines with level coloring
+                let simple_msgs = [
+                    "Health check passed",
+                    "Cache miss on key user:1234",
+                    "Worker pool resized to 12",
+                    "TLS handshake completed",
+                    "Request timeout after 30s",
+                    "Disk usage approaching threshold",
+                    "Config reload: 3 services updated",
+                    "Rate limit hit: client batch-07",
+                    "Garbage collection completed in 12ms",
+                    "New deployment detected: v2.4.1",
+                    "Backup snapshot created successfully",
+                    "Certificate expires in 30 days",
+                ];
+                let msg = simple_msgs[msg_index % simple_msgs.len()];
+                vec![
+                    ConsoleSpan { text: format!("[{}] ", ts), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x888888)), ..Default::default() } },
+                    ConsoleSpan { text: format!("{:5} ", level.tag()), style: ConsoleStyle { fg: match level {
+                        ConsoleLevel::Warn => Some(halcyon::core::paint::Color::from_hex(0xF39C12)),
+                        ConsoleLevel::Error => Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
+                        ConsoleLevel::Debug => Some(halcyon::core::paint::Color::from_hex(0x3498DB)),
+                        ConsoleLevel::Trace => Some(halcyon::core::paint::Color::from_hex(0x7F8C8D)),
+                        _ => None,
+                    }, ..Default::default() } },
+                    ConsoleSpan { text: msg.to_string(), style: ConsoleStyle::default() },
+                ]
+            }
+        };
+
         if let Some(console_id) = self.console_id {
             if let Some(node) = tree.node_mut(console_id) {
                 if let Some(console) = node.widget.as_any_mut().downcast_mut::<Console>() {
                     console.push_line(ConsoleLine {
-                        spans: vec![
-                            ConsoleSpan {
-                                text: format!("[{}] ", ts),
-                                style: ConsoleStyle {
-                                    fg: Some(halcyon::core::paint::Color::from_hex(0x888888)),
-                                    dim: true,
-                                    ..Default::default()
-                                },
-                            },
-                            ConsoleSpan {
-                                text: format!("{:5} ", level.tag()),
-                                style: ConsoleStyle {
-                                    fg: match level {
-                                        ConsoleLevel::Warn => {
-                                            Some(halcyon::core::paint::Color::from_hex(0xF39C12))
-                                        }
-                                        ConsoleLevel::Error => {
-                                            Some(halcyon::core::paint::Color::from_hex(0xE74C3C))
-                                        }
-                                        _ => None,
-                                    },
-                                    bold: matches!(level, ConsoleLevel::Warn | ConsoleLevel::Error),
-                                    ..Default::default()
-                                },
-                            },
-                            ConsoleSpan {
-                                text: msg.to_string(),
-                                style: ConsoleStyle::default(),
-                            },
-                        ],
+                        spans,
                         level: Some(level),
                     });
                 }

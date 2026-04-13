@@ -39,6 +39,9 @@ pub struct ConsoleStyle {
     /// Bold — renders as lightened color (20%).
     /// Real bold font variant requires font switching (future).
     pub bold: bool,
+    /// Italic — no-op until font variant switching is available.
+    /// Field exists for API stability (RFC-HAL-305 §3).
+    pub italic: bool,
     /// Dimmed — alpha multiplied by 0.5.
     pub dim: bool,
     /// Underline — 1px line below text.
