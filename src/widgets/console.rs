@@ -20,6 +20,8 @@ use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
 use crate::core::widget_tree::NodeId;
+use crate::engines::virtualization::VirtualizationEngine;
+use crate::model::tabular::row_heights::RowHeights;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::scroll_area::ScrollArea;
 use crossbeam_channel::Receiver;
@@ -116,15 +118,59 @@ pub(crate) struct ConsoleState {
     /// INV-305-0: Ring buffer. SlidingWindow auto-evicts oldest.
     pub lines: SlidingWindow<ConsoleLine>,
     pub config: ConsoleConfig,
+    /// Scroll Y offset from ScrollArea (set by Console in layout).
+    pub scroll_y: f32,
+    /// Viewport height (set by Console in layout).
+    pub viewport_h: f32,
+    /// Visible range engine. Uses RowHeights for O(1) fixed / O(log N) variable.
+    pub virtualization: VirtualizationEngine,
+    /// Height oracle. Fixed-height mode for Phase 1.
+    pub row_heights: RowHeights,
+    /// Identity sorted indices — [0, 1, 2, ..., len-1].
+    /// Resized on line count change. No sorting.
+    pub sorted_indices: Vec<usize>,
+    /// Topology stamp — incremented on push/clear.
+    pub topology_stamp: u64,
+    /// Cached visible range (first, last_exclusive, y_offset).
+    pub visible_range: (usize, usize, f32),
 }
 
 impl ConsoleState {
     fn new(config: ConsoleConfig) -> Self {
         let capacity = config.capacity;
+        let row_height = config.row_height;
         Self {
             lines: SlidingWindow::new(capacity),
             config,
+            scroll_y: 0.0,
+            viewport_h: 0.0,
+            virtualization: VirtualizationEngine::new(),
+            row_heights: RowHeights::with_fixed_height(row_height),
+            sorted_indices: Vec::new(),
+            topology_stamp: 0,
+            visible_range: (0, 0, 0.0),
         }
+    }
+
+    /// Sync sorted_indices to match current line count, then compute visible range.
+    pub fn compute_visible_range(&mut self) {
+        let line_count = self.lines.len();
+
+        // Resize identity indices if line count changed.
+        if self.sorted_indices.len() != line_count {
+            self.sorted_indices.clear();
+            self.sorted_indices.extend(0..line_count);
+            self.topology_stamp += 1;
+        }
+
+        let viewport_bottom = self.scroll_y + self.viewport_h;
+        self.visible_range = self.virtualization.compute_visible_range(
+            self.scroll_y,
+            viewport_bottom,
+            &self.row_heights,
+            &self.sorted_indices,
+            self.topology_stamp,
+        );
     }
 }
 
@@ -144,6 +190,8 @@ pub struct Console {
     scroll_area_id: Option<NodeId>,
     /// Pending scroll-to-bottom request (applied in layout).
     pending_scroll_to_bottom: bool,
+    /// INV-305-7: manual_scroll lives on Console container, not shared state.
+    manual_scroll: bool,
     /// Channel receiver for cross-thread updates.
     update_rx: Option<Receiver<ConsoleUpdate>>,
 }
@@ -159,6 +207,7 @@ impl Console {
             state: Rc::new(RefCell::new(ConsoleState::new(config))),
             scroll_area_id: None,
             pending_scroll_to_bottom: true,
+            manual_scroll: false,
             update_rx: None,
         }
     }
@@ -232,17 +281,45 @@ impl Widget for Console {
         let w = constraints.max_width;
         let h = constraints.max_height;
 
-        // ScrollArea gets the full widget area.
+        // Layout ScrollArea child.
         if !children.is_empty() {
             let body_constraints = Constraints::new(w, w, h, h);
             _cx.layout_child(children[0], body_constraints);
             _cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
         }
 
-        // Auto-scroll to bottom.
-        // Phase 1: always scroll to bottom on new content.
-        // Phase 3+: manual scroll detection pauses auto-follow.
-        if self.pending_scroll_to_bottom {
+        // Read scroll state from ScrollArea.
+        let mut scroll_y = 0.0;
+        if let Some(sa_id) = self.scroll_area_id {
+            if let Some(node) = _cx.tree.node(sa_id) {
+                if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
+                    scroll_y = sa.visual_scroll_y();
+                }
+            }
+        }
+
+        // Store viewport info on shared state.
+        {
+            let mut state = self.state.borrow_mut();
+            state.scroll_y = scroll_y;
+            state.viewport_h = h;
+
+            // INV-305-2: Detect manual scroll.
+            // "At bottom" = within one row height of max scroll.
+            let content_h = state.lines.len() as f32 * state.config.row_height;
+            let max_scroll = (content_h - h).max(0.0);
+            let at_bottom = (scroll_y - max_scroll).abs() < state.config.row_height;
+
+            if !at_bottom && content_h > h {
+                self.manual_scroll = true;
+            }
+
+            // Compute visible range for this frame.
+            state.compute_visible_range();
+        }
+
+        // Auto-scroll to bottom (only if not manually scrolled away).
+        if self.pending_scroll_to_bottom && !self.manual_scroll {
             self.pending_scroll_to_bottom = false;
             if let Some(sa_id) = self.scroll_area_id {
                 let state = self.state.borrow();
@@ -311,6 +388,7 @@ impl Widget for Console {
         match event {
             Event::Key(ke) if ke.is_down && !ke.is_repeat => match ke.key_code {
                 KeyCode::Space | KeyCode::End => {
+                    self.manual_scroll = false;
                     self.pending_scroll_to_bottom = true;
                     true
                 }
@@ -396,39 +474,40 @@ impl Widget for ConsoleBody {
         let text_y_offset =
             (row_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
 
-        // TODO (Phase 3): Visible range culling (INV-305-5).
-        // Currently renders all lines, relies on ScrollArea clip.
-        // SlidingWindow.get(i) provides O(1) access for range
-        // iteration once scroll offset is available.
+        // INV-305-5: Paint only visible entries.
+        let (first, last, _y_offset) = state.visible_range;
+        let line_count = state.lines.len();
+        let first = first.min(line_count);
+        let last = last.min(line_count);
 
-        for (i, line) in state.lines.iter().enumerate() {
-            let y = rect.y + i as f32 * row_h;
+        for i in first..last {
+            if let Some(line) = state.lines.get(i) {
+                // Absolute content-space Y for line i.
+                let y = rect.y + i as f32 * row_h;
 
-            // RFC-HAL-305 §7.2: Level-default color resolution.
-            // Theme-aware: Trace/Debug/Info use theme typography.
-            // Warn/Error use hardcoded semantic colors.
-            let level_color = match line.level {
-                Some(ConsoleLevel::Trace) => cx.theme.colors.typography.muted,
-                Some(ConsoleLevel::Debug) => cx.theme.colors.typography.secondary,
-                Some(ConsoleLevel::Info) => cx.theme.colors.typography.primary,
-                Some(ConsoleLevel::Warn) => Color::from_hex(0xF39C12),
-                Some(ConsoleLevel::Error) => Color::from_hex(0xE74C3C),
-                None => cx.theme.colors.typography.primary,
-            };
+                let level_color = match line.level {
+                    Some(ConsoleLevel::Trace) => cx.theme.colors.typography.muted,
+                    Some(ConsoleLevel::Debug) => cx.theme.colors.typography.secondary,
+                    Some(ConsoleLevel::Info) => cx.theme.colors.typography.primary,
+                    Some(ConsoleLevel::Warn) => Color::from_hex(0xF39C12),
+                    Some(ConsoleLevel::Error) => Color::from_hex(0xE74C3C),
+                    None => cx.theme.colors.typography.primary,
+                };
 
-            let mut x = rect.x + pad_left;
+                let mut x = rect.x + pad_left;
 
-            for span in &line.spans {
-                let color = span.fg.unwrap_or(level_color);
-                let run = cx.text_engine.shape(&span.text, font_size);
-                cx.text_engine.draw(
-                    &run,
-                    x,
-                    y + text_y_offset,
-                    color,
-                    cx.scene,
-                );
-                x += run.width;
+                for span in &line.spans {
+                    let color = span.fg.unwrap_or(level_color);
+                    let run = cx.text_engine.shape(&span.text, font_size);
+                    cx.text_engine.draw(
+                        &run,
+                        x,
+                        y + text_y_offset,
+                        color,
+                        cx.scene,
+                    );
+                    x += run.width;
+                }
             }
         }
     }
