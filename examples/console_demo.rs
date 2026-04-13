@@ -204,6 +204,26 @@ impl Screen for ConsoleDemoScreen {
                 ConsoleSpan { text: format!("  MEM: {}%", 30 + r % 60), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x3498DB)), ..Default::default() } },
                 ConsoleSpan { text: format!("  DISK: {}%", 40 + r % 50), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x1ABC9C)), ..Default::default() } },
             ],
+            13 => vec![
+                ConsoleSpan { text: format!("[{}] ", ts), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x888888)), ..Default::default() } },
+                ConsoleSpan { text: format!("{:5} ", level.tag()), style: ConsoleStyle { fg: match level {
+                    ConsoleLevel::Warn => Some(halcyon::core::paint::Color::from_hex(0xF39C12)),
+                    ConsoleLevel::Error => Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
+                    ConsoleLevel::Debug => Some(halcyon::core::paint::Color::from_hex(0x3498DB)),
+                    ConsoleLevel::Trace => Some(halcyon::core::paint::Color::from_hex(0x7F8C8D)),
+                    _ => None,
+                }, ..Default::default() } },
+                ConsoleSpan { text: format!("Long diagnostic: request_id={} client=10.0.{}.{} method=POST path=/api/v2/instruments/BTCUSDT/orders latency_ms={} status=200 bytes_in=1024 bytes_out={} cache=miss retry=0 trace_id=a1b2c3d4e5f6 span_id=7890abcd",
+                    1000 + (r % 9999), (r >> 8) % 255, (r >> 16) % 255, 1 + (r % 500), 256 + (r % 8192)),
+                    style: ConsoleStyle::default() },
+            ],
+            14 => vec![
+                ConsoleSpan { text: format!("[{}] ", ts), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x888888)), ..Default::default() } },
+                ConsoleSpan { text: "ERROR ".to_string(), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0xE74C3C)), bold: true, ..Default::default() } },
+                ConsoleSpan { text: format!("Stack trace: OrderValidation::validate() -> RiskEngine::check_limits() -> PortfolioManager::available_margin() -> AccountService::get_balance(account_id={}) -> DatabasePool::execute(query=\"SELECT available, reserved FROM balances WHERE account_id = $1\") -> ConnectionError: timeout after 30000ms, retry_count=3, last_error=\"connection reset by peer\"",
+                    10000 + (r % 90000)),
+                    style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0xE74C3C)), ..Default::default() } },
+            ],
             _ => {
                 // Simple single-message lines with level coloring
                 let simple_msgs = [

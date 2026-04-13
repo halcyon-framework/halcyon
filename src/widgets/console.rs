@@ -322,15 +322,36 @@ impl Widget for Console {
 
         // ── Auto-scroll logic ──────────────────────────────
         //
-        // Order matters:
-        // 1. Detect new content → set pending_scroll_to_bottom if auto-following
-        // 2. Execute pending scroll (sets ScrollArea TARGET to max_scroll)
-        // 3. Detect manual scroll using TARGET position (not visual)
+        // CRITICAL ORDER:
+        // 1. Detect manual scroll FIRST (read target BEFORE we touch anything)
+        // 2. Detect new content → set pending only if !manual_scroll
+        // 3. Execute pending scroll
         //
-        // Using target_scroll_y (not visual_scroll_y) avoids false positives
-        // during smooth scroll animation.
+        // If step 1 ran AFTER step 3, auto-scroll would override the user's
+        // drag position before detection. That's the scrollbar drag bug.
 
-        // Step 1: Detect new content.
+        // Step 1: Detect manual scroll using TARGET position.
+        // Also: re-enable auto-follow if user scrolled back to bottom.
+        if let Some(sa_id) = self.scroll_area_id {
+            if let Some(node) = _cx.tree.node(sa_id) {
+                if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
+                    let target_y = sa.target_scroll_y();
+                    let state = self.state.borrow();
+                    let content_h = state.lines.len() as f32 * state.config.row_height;
+                    let max_scroll = (content_h - h).max(0.0);
+                    let at_bottom = max_scroll < 1.0
+                        || (max_scroll - target_y).abs() < state.config.row_height;
+                    if !at_bottom {
+                        self.manual_scroll = true;
+                    } else if self.manual_scroll {
+                        // User scrolled back to bottom — re-enable auto-follow.
+                        self.manual_scroll = false;
+                    }
+                }
+            }
+        }
+
+        // Step 2: Detect new content.
         {
             let state = self.state.borrow();
             let line_count = state.lines.len();
@@ -343,7 +364,7 @@ impl Widget for Console {
             }
         }
 
-        // Step 2: Execute pending scroll-to-bottom.
+        // Step 3: Execute pending scroll-to-bottom (one-shot — INV-305-12).
         if self.pending_scroll_to_bottom {
             self.pending_scroll_to_bottom = false;
             if let Some(sa_id) = self.scroll_area_id {
@@ -353,27 +374,6 @@ impl Widget for Console {
                         let content_h = state.lines.len() as f32 * state.config.row_height;
                         let target = (content_h - h).max(0.0);
                         sa.scroll_to_y(target);
-                    }
-                }
-            }
-        }
-
-        // Step 3: Detect manual scroll using TARGET position.
-        // If the user scrolled away from the bottom (via mousewheel, scrollbar
-        // drag, etc.), ScrollArea's target will be less than max_scroll.
-        // Using target (not visual) avoids false positives during smooth
-        // scroll animation.
-        if let Some(sa_id) = self.scroll_area_id {
-            if let Some(node) = _cx.tree.node(sa_id) {
-                if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
-                    let target_y = sa.target_scroll_y();
-                    let state = self.state.borrow();
-                    let content_h = state.lines.len() as f32 * state.config.row_height;
-                    let max_scroll = (content_h - h).max(0.0);
-                    let at_bottom = max_scroll < 1.0
-                        || (max_scroll - target_y).abs() < state.config.row_height;
-                    if !at_bottom {
-                        self.manual_scroll = true;
                     }
                 }
             }
