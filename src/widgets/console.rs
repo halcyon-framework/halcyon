@@ -8,18 +8,19 @@
 // (crate::core::sliding_window). Auto-evicts oldest on push.
 // FORBID-305-5: Do NOT use VecDeque.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT};
+use crate::core::paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners};
 use crate::core::sliding_window::SlidingWindow;
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
 use crate::core::widget_tree::NodeId;
+use crate::utils::id::TreeWidgetId;
 use crate::engines::virtualization::VirtualizationEngine;
 use crate::model::tabular::row_heights::RowHeights;
 use crate::utils::id::WidgetInternalId;
@@ -139,6 +140,15 @@ impl Default for ConsolePolicy {
     }
 }
 
+/// RFC-HAL-305 §11.5: Console viewing mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsoleViewMode {
+    /// Auto-follow tail. Live data from SlidingWindow.
+    Live,
+    /// Frozen snapshot. User scrolls freely within cloned history.
+    Review,
+}
+
 pub struct ConsoleConfig {
     /// RFC-HAL-305 §12: Interaction policy. Default: OutputOnly.
     pub policy: ConsolePolicy,
@@ -195,6 +205,14 @@ pub(crate) struct ConsoleState {
     pub visible_range: (usize, usize, f32),
     /// Maximum content width across all measured entries (for horizontal scroll).
     pub max_content_width: f32,
+    /// RFC-HAL-305 §11.5: Current viewing mode.
+    pub view_mode: ConsoleViewMode,
+    /// RFC-HAL-305 §11.5: Frozen snapshot of entire window (Review mode only).
+    pub snapshot: Option<Vec<ConsoleLine>>,
+    /// Monotonic push counter. Incremented on every push.
+    pub push_count: u64,
+    /// Push count at the moment the snapshot was taken.
+    pub snapshot_push_count: u64,
 }
 
 impl ConsoleState {
@@ -212,12 +230,24 @@ impl ConsoleState {
             topology_stamp: 0,
             visible_range: (0, 0, 0.0),
             max_content_width: 0.0,
+            view_mode: ConsoleViewMode::Live,
+            snapshot: None,
+            push_count: 0,
+            snapshot_push_count: 0,
+        }
+    }
+
+    /// Line count for the active view (snapshot in Review, live in Live).
+    pub fn effective_line_count(&self) -> usize {
+        match &self.snapshot {
+            Some(snap) => snap.len(),
+            None => self.lines.len(),
         }
     }
 
     /// Sync sorted_indices to match current line count, then compute visible range.
     pub fn compute_visible_range(&mut self) {
-        let line_count = self.lines.len();
+        let line_count = self.effective_line_count();
 
         // Resize identity indices if line count changed.
         if self.sorted_indices.len() != line_count {
@@ -265,6 +295,9 @@ pub struct Console {
     /// Used to detect external (user) scroll: if ScrollArea target
     /// differs from this value, the user scrolled.
     last_set_target: f32,
+    /// Cached pill rect for hit-testing (set in paint_overlay, read in handle_event).
+    /// In LOCAL coordinates (relative to Console's origin).
+    review_pill_rect: Cell<Option<RectF>>,
 }
 
 impl Console {
@@ -283,6 +316,7 @@ impl Console {
             last_line_count: 0,
             has_pending_activity: true,
             last_set_target: 0.0,
+            review_pill_rect: Cell::new(None),
         }
     }
 
@@ -317,7 +351,9 @@ impl Console {
     /// Push a line directly (same-thread).
     /// SlidingWindow auto-evicts oldest when at capacity.
     pub fn push_line(&self, line: ConsoleLine) {
-        self.state.borrow_mut().lines.push(line);
+        let mut state = self.state.borrow_mut();
+        state.lines.push(line);
+        state.push_count += 1;
     }
 
     /// Convenience: push a plain text line with optional level.
@@ -405,6 +441,25 @@ impl Widget for Console {
             }
         }
 
+        // Step 1b: Enter Review mode when manual scroll detected.
+        // INV-305-10: Full-window clone — data source's concern.
+        // INV-305-11: Clone does not block live window.
+        if self.manual_scroll {
+            let view_mode = self.state.borrow().view_mode;
+            if view_mode == ConsoleViewMode::Live {
+                let mut state = self.state.borrow_mut();
+                let entries: Vec<ConsoleLine> = state.lines.iter().cloned().collect();
+                let count = entries.len();
+                state.snapshot_push_count = state.push_count;
+                state.snapshot = Some(entries);
+                state.view_mode = ConsoleViewMode::Review;
+                // Reset virtualization indices for snapshot dimensions.
+                state.sorted_indices.clear();
+                state.sorted_indices.extend(0..count);
+                state.topology_stamp += 1;
+            }
+        }
+
         // Step 2: Detect new content.
         {
             let state = self.state.borrow();
@@ -482,7 +537,7 @@ impl Widget for Console {
             }
         }
 
-        if new_lines {
+        if new_lines && !self.manual_scroll {
             self.pending_scroll_to_bottom = true;
         }
     }
@@ -507,10 +562,39 @@ impl Widget for Console {
             return false;
         }
         match event {
+            Event::Pointer(pe) if pe.kind == crate::core::event::PointerEventKind::Down => {
+                if self.state.borrow().view_mode == ConsoleViewMode::Review {
+                    if let Some(pill_rect) = self.review_pill_rect.get() {
+                        let (lx, ly) = pe.local_pos;
+                        if lx >= pill_rect.x && lx <= pill_rect.x + pill_rect.width
+                            && ly >= pill_rect.y && ly <= pill_rect.y + pill_rect.height
+                        {
+                            // Return to Live mode (same as Space/End).
+                            self.manual_scroll = false;
+                            self.pending_scroll_to_bottom = true;
+                            {
+                                let mut state = self.state.borrow_mut();
+                                state.snapshot = None;
+                                state.view_mode = ConsoleViewMode::Live;
+                                state.topology_stamp += 1;
+                            }
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
             Event::Key(ke) if ke.is_down && !ke.is_repeat => match ke.key_code {
                 KeyCode::Space | KeyCode::End => {
                     self.manual_scroll = false;
                     self.pending_scroll_to_bottom = true;
+                    // Release snapshot, return to Live mode.
+                    {
+                        let mut state = self.state.borrow_mut();
+                        state.snapshot = None;
+                        state.view_mode = ConsoleViewMode::Live;
+                        state.topology_stamp += 1;
+                    }
                     true
                 }
                 _ => false,
@@ -533,6 +617,51 @@ impl Widget for Console {
 
     fn hit_testable(&self) -> bool {
         true
+    }
+
+    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, _tree_widget_id: TreeWidgetId) {
+        let state = self.state.borrow();
+        if state.view_mode != ConsoleViewMode::Review {
+            return;
+        }
+
+        let new_count = state.push_count.saturating_sub(state.snapshot_push_count);
+        let label = format!("\u{2193} {} new", new_count);
+
+        let font_size = 11.0;
+        let run = cx.text_engine.shape(&label, font_size);
+        let text_w = run.width;
+        let pad_h = 12.0;
+        let pad_v = 4.0;
+        let pill_w = text_w + pad_h * 2.0;
+        let pill_h = font_size + pad_v * 2.0;
+        let pill_x = rect.x + (rect.width - pill_w) / 2.0;
+        let pill_y = rect.y + rect.height - pill_h - 10.0;
+
+        // Semi-transparent background pill.
+        let bg = cx.theme.colors.accents.primary.with_alpha(0.85);
+        cx.scene.push_rounded_rect(
+            RectF::new(pill_x, pill_y, pill_w, pill_h),
+            bg,
+            RoundedCorners::uniform(pill_h / 2.0),
+            LAYER_OVERLAY,
+            cx.scene_key,
+        );
+
+        // Text centered in pill.
+        let text_x = pill_x + pad_h;
+        let text_y = pill_y + pad_v;
+        cx.text_engine.draw(
+            &run,
+            text_x,
+            text_y,
+            Color::from_hex(0xFFFFFF),
+            cx.scene,
+        );
+
+        // Cache local-space pill rect for click detection.
+        let local_pill = RectF::new(pill_x - rect.x, pill_y - rect.y, pill_w, pill_h);
+        self.review_pill_rect.set(Some(local_pill));
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -573,7 +702,7 @@ impl Widget for ConsoleBody {
         _children: &[NodeId],
     ) -> LayoutResult {
         let mut state = self.state.borrow_mut();
-        let content_h = state.lines.len() as f32 * state.config.row_height;
+        let content_h = state.effective_line_count() as f32 * state.config.row_height;
         let viewport_width = constraints.max_width;
 
         // viewport_h is written by Console::layout (container).
@@ -606,7 +735,7 @@ impl Widget for ConsoleBody {
             let font_size = state.config.font_size;
             let pad_left = state.config.padding_left;
 
-            if state.lines.is_empty() {
+            if state.effective_line_count() == 0 {
                 return;
             }
 
@@ -616,12 +745,17 @@ impl Widget for ConsoleBody {
 
             // INV-305-5: Paint only visible entries.
             let (first, last, _y_offset) = state.visible_range;
-            let line_count = state.lines.len();
+            let line_count = state.effective_line_count();
             let first = first.min(line_count);
             let last = last.min(line_count);
 
             for i in first..last {
-                if let Some(line) = state.lines.get(i) {
+                // Read from snapshot in Review mode, live window in Live mode.
+                let line = match &state.snapshot {
+                    Some(snap) => snap.get(i),
+                    None => state.lines.get(i),
+                };
+                if let Some(line) = line {
                     // Absolute content-space Y for line i.
                     let y = rect.y + i as f32 * row_h;
 
