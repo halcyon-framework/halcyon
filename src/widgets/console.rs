@@ -14,12 +14,12 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners};
+use crate::core::paint::{Color, PaintSink, RoundedCorners, LAYER_CONTENT, LAYER_OVERLAY};
 use crate::core::sliding_window::SlidingWindow;
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
-use crate::core::widget_tree::NodeId;
+use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::TreeWidgetId;
 use crate::engines::virtualization::VirtualizationEngine;
 use crate::model::tabular::row_heights::RowHeights;
@@ -298,6 +298,14 @@ pub struct Console {
     /// Cached pill rect for hit-testing (set in paint_overlay, read in handle_event).
     /// In LOCAL coordinates (relative to Console's origin).
     review_pill_rect: Cell<Option<RectF>>,
+    /// Review indicator: current opacity (0.0 = hidden, 1.0 = visible).
+    indicator_alpha: f32,
+    /// Review indicator: countdown timer before fade starts (seconds).
+    indicator_timer: f32,
+    /// Review indicator: mouse is hovering directly over the indicator.
+    indicator_hovered: bool,
+    /// One-shot: reset horizontal scroll on next step 3 execution.
+    pending_horizontal_reset: bool,
 }
 
 impl Console {
@@ -317,6 +325,10 @@ impl Console {
             has_pending_activity: true,
             last_set_target: 0.0,
             review_pill_rect: Cell::new(None),
+            indicator_alpha: 0.0,
+            indicator_timer: 0.0,
+            indicator_hovered: false,
+            pending_horizontal_reset: false,
         }
     }
 
@@ -400,6 +412,19 @@ impl Widget for Console {
             state.viewport_h = h;
         }
 
+        // Pre-step: force subtree re-layout when pending scroll.
+        // After return from Review, ConsoleBody's content_extent is stale
+        // (snapshot size). ConsoleBody must re-layout to report live content_h
+        // so ScrollArea computes correct max_scroll for step 3's scroll_to.
+        if self.pending_scroll_to_bottom {
+            if let Some(sa_id) = self.scroll_area_id {
+                _cx.tree.mark_layout_dirty(sa_id);
+                for child_id in _cx.tree.children(sa_id) {
+                    _cx.tree.mark_layout_dirty(child_id);
+                }
+            }
+        }
+
         // Layout ScrollArea child.
         if !children.is_empty() {
             let body_constraints = Constraints::new(w, w, h, h);
@@ -418,24 +443,26 @@ impl Widget for Console {
         // drag position before detection. That's the scrollbar drag bug.
 
         // Step 1: Detect manual scroll.
-        // Compare ScrollArea's current target to what WE last set.
-        // If they differ, the user scrolled (mousewheel, scrollbar drag).
-        // If they match, any gap is from content growth — not user action.
-        if let Some(sa_id) = self.scroll_area_id {
-            if let Some(node) = _cx.tree.node(sa_id) {
-                if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
-                    let target_y = sa.target_scroll_y();
-                    let state = self.state.borrow();
-                    let content_h = state.lines.len() as f32 * state.config.row_height;
-                    let max_scroll = (content_h - h).max(0.0);
-                    let at_bottom = max_scroll < 1.0
-                        || (max_scroll - target_y) < state.config.row_height * 1.5;
-                    let user_scrolled = (target_y - self.last_set_target).abs() > 0.5;
+        // SKIP when pending_scroll_to_bottom is set — the scroll position is stale
+        // and about to be reset by step 3. Detecting manual scroll on stale state
+        // would immediately re-lock after return-to-Live.
+        if !self.pending_scroll_to_bottom {
+            if let Some(sa_id) = self.scroll_area_id {
+                if let Some(node) = _cx.tree.node(sa_id) {
+                    if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
+                        let target_y = sa.target_scroll_y();
+                        let state = self.state.borrow();
+                        let content_h = state.lines.len() as f32 * state.config.row_height;
+                        let max_scroll = (content_h - h).max(0.0);
+                        let at_bottom = max_scroll < 1.0
+                            || (max_scroll - target_y) < state.config.row_height * 1.5;
+                        let user_scrolled = (target_y - self.last_set_target).abs() > 0.5;
 
-                    if user_scrolled && !at_bottom {
-                        self.manual_scroll = true;
-                    } else if at_bottom && self.manual_scroll {
-                        self.manual_scroll = false;
+                        if user_scrolled && !at_bottom {
+                            self.manual_scroll = true;
+                        } else if at_bottom && self.manual_scroll {
+                            self.manual_scroll = false;
+                        }
                     }
                 }
             }
@@ -491,7 +518,16 @@ impl Widget for Console {
                         let state = self.state.borrow();
                         let content_h = state.lines.len() as f32 * state.config.row_height;
                         let target = (content_h - h).max(0.0);
-                        sa.scroll_to_y(target);
+                        if self.pending_horizontal_reset {
+                            // One-shot: instant jump + X reset on return from Review.
+                            self.pending_horizontal_reset = false;
+                            sa.scroll_to(0.0, target);
+                        } else {
+                            // Ongoing auto-follow: smooth Y only.
+                            // Lerp hides the 1-frame lag between content growth
+                            // and scroll correction. No thumb bounce.
+                            sa.scroll_to_y(target);
+                        }
                         self.last_set_target = target;
                     }
                 }
@@ -540,15 +576,36 @@ impl Widget for Console {
         if new_lines && !self.manual_scroll {
             self.pending_scroll_to_bottom = true;
         }
+
+        // Review indicator fade logic.
+        const INDICATOR_SHOW_DELAY: f32 = 2.0;
+        const INDICATOR_FADE_DURATION: f32 = 0.3;
+
+        if self.state.borrow().view_mode == ConsoleViewMode::Review {
+            if self.indicator_hovered {
+                // Mouse over indicator — stay fully visible.
+                self.indicator_alpha = 1.0;
+                self.indicator_timer = INDICATOR_SHOW_DELAY;
+            } else if self.indicator_timer > 0.0 {
+                // Timer counting down — stay visible.
+                self.indicator_timer -= _dt;
+                self.indicator_alpha = 1.0;
+            } else if self.indicator_alpha > 0.0 {
+                // Fading out.
+                self.indicator_alpha = (self.indicator_alpha - _dt / INDICATOR_FADE_DURATION).max(0.0);
+            }
+        } else {
+            self.indicator_alpha = 0.0;
+            self.indicator_timer = 0.0;
+        }
     }
 
     fn needs_animation(&self) -> bool {
-        // config.live = true: continuous frames (demo, live dashboard).
-        // config.live = false: conditional frames (channel-driven production use).
-        // Channel consumers wake the engine only when messages arrive.
         self.state.borrow().config.live
             || self.has_pending_activity
             || self.pending_scroll_to_bottom
+            || self.indicator_alpha > 0.001
+            || self.indicator_timer > 0.0
             || self.update_rx.as_ref().map_or(false, |rx| !rx.is_empty())
     }
 
@@ -558,18 +615,16 @@ impl Widget for Console {
         event: &Event,
         phase: EventPhase,
     ) -> bool {
-        if phase != EventPhase::Target {
-            return false;
-        }
         match event {
-            Event::Pointer(pe) if pe.kind == crate::core::event::PointerEventKind::Down => {
+            Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble)
+                && pe.kind == crate::core::event::PointerEventKind::Down =>
+            {
                 if self.state.borrow().view_mode == ConsoleViewMode::Review {
-                    if let Some(pill_rect) = self.review_pill_rect.get() {
+                    if let Some(indicator_rect) = self.review_pill_rect.get() {
                         let (lx, ly) = pe.local_pos;
-                        if lx >= pill_rect.x && lx <= pill_rect.x + pill_rect.width
-                            && ly >= pill_rect.y && ly <= pill_rect.y + pill_rect.height
+                        if lx >= indicator_rect.x && lx <= indicator_rect.x + indicator_rect.width
+                            && ly >= indicator_rect.y && ly <= indicator_rect.y + indicator_rect.height
                         {
-                            // Return to Live mode (same as Space/End).
                             self.manual_scroll = false;
                             self.pending_scroll_to_bottom = true;
                             {
@@ -577,28 +632,60 @@ impl Widget for Console {
                                 state.snapshot = None;
                                 state.view_mode = ConsoleViewMode::Live;
                                 state.topology_stamp += 1;
+                                state.max_content_width = 0.0;
                             }
+                            self.indicator_alpha = 0.0;
+                            self.indicator_timer = 0.0;
+                            self.indicator_hovered = false;
+                            self.pending_horizontal_reset = true;
                             return true;
                         }
                     }
                 }
                 false
             }
-            Event::Key(ke) if ke.is_down && !ke.is_repeat => match ke.key_code {
-                KeyCode::Space | KeyCode::End => {
-                    self.manual_scroll = false;
-                    self.pending_scroll_to_bottom = true;
-                    // Release snapshot, return to Live mode.
-                    {
-                        let mut state = self.state.borrow_mut();
-                        state.snapshot = None;
-                        state.view_mode = ConsoleViewMode::Live;
-                        state.topology_stamp += 1;
+            Event::Pointer(pe) if phase == EventPhase::Bubble
+                && pe.kind == crate::core::event::PointerEventKind::Move =>
+            {
+                if self.state.borrow().view_mode == ConsoleViewMode::Review {
+                    // Any mouse movement resets the visibility timer.
+                    self.indicator_timer = 2.0;
+                    self.indicator_alpha = 1.0;
+
+                    // Check hover state.
+                    if let Some(indicator_rect) = self.review_pill_rect.get() {
+                        let (lx, ly) = pe.local_pos;
+                        self.indicator_hovered = lx >= indicator_rect.x
+                            && lx <= indicator_rect.x + indicator_rect.width
+                            && ly >= indicator_rect.y
+                            && ly <= indicator_rect.y + indicator_rect.height;
                     }
-                    true
                 }
-                _ => false,
-            },
+                false // Don't consume — let move bubble normally.
+            }
+            Event::Key(ke) if phase == EventPhase::Target
+                && ke.is_down && !ke.is_repeat =>
+            {
+                match ke.key_code {
+                    KeyCode::Space | KeyCode::End => {
+                        self.manual_scroll = false;
+                        self.pending_scroll_to_bottom = true;
+                        {
+                            let mut state = self.state.borrow_mut();
+                            state.snapshot = None;
+                            state.view_mode = ConsoleViewMode::Live;
+                            state.topology_stamp += 1;
+                            state.max_content_width = 0.0;
+                        }
+                        self.indicator_alpha = 0.0;
+                        self.indicator_timer = 0.0;
+                        self.indicator_hovered = false;
+                        self.pending_horizontal_reset = true;
+                        true
+                    }
+                    _ => false,
+                }
+            }
             _ => false,
         }
     }
@@ -619,49 +706,85 @@ impl Widget for Console {
         true
     }
 
-    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, _tree_widget_id: TreeWidgetId) {
+    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
         let state = self.state.borrow();
-        if state.view_mode != ConsoleViewMode::Review {
+        if state.view_mode != ConsoleViewMode::Review || self.indicator_alpha < 0.01 {
+            self.review_pill_rect.set(None);
             return;
         }
 
+        let alpha = self.indicator_alpha;
         let new_count = state.push_count.saturating_sub(state.snapshot_push_count);
-        let label = format!("\u{2193} {} new", new_count);
 
-        let font_size = 11.0;
-        let run = cx.text_engine.shape(&label, font_size);
-        let text_w = run.width;
-        let pad_h = 12.0;
-        let pad_v = 4.0;
-        let pill_w = text_w + pad_h * 2.0;
-        let pill_h = font_size + pad_v * 2.0;
-        let pill_x = rect.x + (rect.width - pill_w) / 2.0;
-        let pill_y = rect.y + rect.height - pill_h - 10.0;
+        let count_label = if new_count == 1 {
+            format!("\u{2193}  {} new entry", new_count)
+        } else {
+            format!("\u{2193}  {} new entries", new_count)
+        };
 
-        // Semi-transparent background pill.
-        let bg = cx.theme.colors.accents.primary.with_alpha(0.85);
+        let font_size = 13.0;
+        let count_run = cx.text_engine.shape(&count_label, font_size);
+        let font_metrics = cx.text_engine.font_metrics(font_size);
+
+        let pad_h = 20.0;
+        let pad_v = 8.0;
+        let indicator_w = count_run.width + pad_h * 2.0;
+        let indicator_h = font_size + pad_v * 2.0;
+
+        // Centered horizontally, 16px above bottom edge (clear of scrollbar).
+        let indicator_x = rect.x + (rect.width - indicator_w) / 2.0;
+        let indicator_y = rect.y + rect.height - indicator_h - 16.0;
+
+        // Background: solid dark, high opacity.
+        let bg = Color::from_hex(0x1E1E2E).with_alpha(0.94 * alpha);
         cx.scene.push_rounded_rect(
-            RectF::new(pill_x, pill_y, pill_w, pill_h),
+            RectF::new(indicator_x, indicator_y, indicator_w, indicator_h),
             bg,
-            RoundedCorners::uniform(pill_h / 2.0),
+            RoundedCorners::uniform(indicator_h / 2.0),
             LAYER_OVERLAY,
             cx.scene_key,
         );
 
-        // Text centered in pill.
-        let text_x = pill_x + pad_h;
-        let text_y = pill_y + pad_v;
-        cx.text_engine.draw(
-            &run,
-            text_x,
-            text_y,
-            Color::from_hex(0xFFFFFF),
-            cx.scene,
+        // 1px accent border at top for visual anchor.
+        let accent = cx.theme.colors.accents.primary;
+        cx.scene.push_rect(
+            RectF::new(indicator_x + 4.0, indicator_y, indicator_w - 8.0, 1.0),
+            accent.with_alpha(0.7 * alpha),
+            LAYER_OVERLAY,
+            cx.scene_key,
         );
 
-        // Cache local-space pill rect for click detection.
-        let local_pill = RectF::new(pill_x - rect.x, pill_y - rect.y, pill_w, pill_h);
-        self.review_pill_rect.set(Some(local_pill));
+        // Text: WHITE for readability on dark background.
+        // Draw text at LAYER_OVERLAY — text_engine.draw() hardcodes z_index=0
+        // (LAYER_CONTENT) which renders BEHIND the LAYER_OVERLAY background.
+        let text_y = indicator_y + (indicator_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
+        let text_color = Color::from_hex(0xE0E0E0).with_alpha(alpha);
+        PaintSink::push_text_with_backgrounds(
+            cx.scene,
+            &count_run,
+            indicator_x + pad_h,
+            text_y,
+            text_color,
+            Vec::new(),
+            LAYER_OVERLAY,
+            cx.scene_key,
+        );
+
+        // Cache LOCAL rect for hit-test + hover.
+        let local_rect = RectF::new(
+            indicator_x - rect.x,
+            indicator_y - rect.y,
+            indicator_w,
+            indicator_h,
+        );
+        self.review_pill_rect.set(Some(local_rect));
+
+        // Overlay hit region for click priority over scrollbar.
+        cx.register_overlay_hit_region(OverlayHitRegion {
+            abs_rect: RectF::new(indicator_x, indicator_y, indicator_w, indicator_h),
+            owner_abs_rect: rect,
+            widget_id: tree_widget_id,
+        });
     }
 
     fn debug_type_name(&self) -> &'static str {

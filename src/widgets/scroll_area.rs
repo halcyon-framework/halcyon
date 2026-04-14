@@ -505,6 +505,16 @@ impl ScrollArea {
         self.scrollbar_activity = true;
     }
 
+    /// Scroll to specific X and Y offsets. Both axes clamped to [0, max_scroll].
+    /// Use when resetting both axes (e.g., return to Live mode).
+    pub fn scroll_to(&mut self, x: f32, y: f32) {
+        self.state.set_offset(Point::new(x, y));
+        let offset = self.state.logical_offset;
+        self.smooth.set_target_offset((offset.x, offset.y));
+        self.smooth.jump_to_offset((offset.x, offset.y));
+        self.scrollbar_activity = true;
+    }
+
     /// Jump scroll to Y instantly — sets BOTH target and visual.
     /// No smooth animation. Use for auto-follow where entries should
     /// "pop" into view rather than slide.
