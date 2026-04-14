@@ -261,8 +261,10 @@ pub struct Console {
     last_line_count: usize,
     /// True when update() drained content this frame. Cleared next frame.
     has_pending_activity: bool,
-    /// Track previous max_scroll to distinguish content growth from user scroll.
-    last_max_scroll: f32,
+    /// Value last passed to scroll_to_y in step 3.
+    /// Used to detect external (user) scroll: if ScrollArea target
+    /// differs from this value, the user scrolled.
+    last_set_target: f32,
 }
 
 impl Console {
@@ -280,7 +282,7 @@ impl Console {
             update_rx: None,
             last_line_count: 0,
             has_pending_activity: true,
-            last_max_scroll: 0.0,
+            last_set_target: 0.0,
         }
     }
 
@@ -380,10 +382,9 @@ impl Widget for Console {
         // drag position before detection. That's the scrollbar drag bug.
 
         // Step 1: Detect manual scroll.
-        // Key insight: position-based detection fails for bursty content.
-        // 10 lines arriving at once → 160px gap → exceeds tolerance → false detection.
-        // Fix: track max_scroll growth. If content grew, the gap is from growth,
-        // not user scroll. Only set manual_scroll when gap exists WITHOUT growth.
+        // Compare ScrollArea's current target to what WE last set.
+        // If they differ, the user scrolled (mousewheel, scrollbar drag).
+        // If they match, any gap is from content growth — not user action.
         if let Some(sa_id) = self.scroll_area_id {
             if let Some(node) = _cx.tree.node(sa_id) {
                 if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
@@ -393,14 +394,11 @@ impl Widget for Console {
                     let max_scroll = (content_h - h).max(0.0);
                     let at_bottom = max_scroll < 1.0
                         || (max_scroll - target_y) < state.config.row_height * 1.5;
-                    let content_grew = max_scroll > self.last_max_scroll + 0.5;
-                    self.last_max_scroll = max_scroll;
+                    let user_scrolled = (target_y - self.last_set_target).abs() > 0.5;
 
-                    if !at_bottom && !content_grew {
-                        // Gap exists and content didn't grow → user scrolled away.
+                    if user_scrolled && !at_bottom {
                         self.manual_scroll = true;
                     } else if at_bottom && self.manual_scroll {
-                        // User scrolled back to bottom → re-enable auto-follow.
                         self.manual_scroll = false;
                     }
                 }
@@ -439,6 +437,7 @@ impl Widget for Console {
                         let content_h = state.lines.len() as f32 * state.config.row_height;
                         let target = (content_h - h).max(0.0);
                         sa.scroll_to_y(target);
+                        self.last_set_target = target;
                     }
                 }
             }

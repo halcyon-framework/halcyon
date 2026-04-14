@@ -73,60 +73,60 @@ content, viewport width, font size, and collapse state.
 ```rust
 #[derive(Clone, Debug)]
 pub struct ConsoleEntry {
-    /// Styled content — sequence of spans.
-    pub spans: Vec<ConsoleSpan>,
-    /// Log severity level. Determines default colors.
-    pub level: Option<ConsoleLevel>,
-    /// Timestamp (consumer-provided, epoch millis).
-    pub timestamp: Option<i64>,
-    /// Source module/component (optional).
-    pub source: Option<String>,
+  /// Styled content — sequence of spans.
+  pub spans: Vec<ConsoleSpan>,
+  /// Log severity level. Determines default colors.
+  pub level: Option<ConsoleLevel>,
+  /// Timestamp (consumer-provided, epoch millis).
+  pub timestamp: Option<i64>,
+  /// Source module/component (optional).
+  pub source: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct ConsoleSpan {
-    /// Text content.
-    pub text: String,
-    /// Visual style.
-    pub style: ConsoleStyle,
+  /// Text content.
+  pub text: String,
+  /// Visual style.
+  pub style: ConsoleStyle,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct ConsoleStyle {
-    /// Foreground color. None = level default or theme primary.
-    pub fg: Option<Color>,
-    /// Background color. None = transparent.
-    pub bg: Option<Color>,
-    /// Bold text.
-    pub bold: bool,
-    /// Italic text.
-    pub italic: bool,
-    /// Dimmed (reduced opacity).
-    pub dim: bool,
-    /// Underline.
-    pub underline: bool,
+  /// Foreground color. None = level default or theme primary.
+  pub fg: Option<Color>,
+  /// Background color. None = transparent.
+  pub bg: Option<Color>,
+  /// Bold text.
+  pub bold: bool,
+  /// Italic text.
+  pub italic: bool,
+  /// Dimmed (reduced opacity).
+  pub dim: bool,
+  /// Underline.
+  pub underline: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsoleLevel {
-    Trace,
-    Debug,
-    Info,
-    Warn,
-    Error,
+  Trace,
+  Debug,
+  Info,
+  Warn,
+  Error,
 }
 
 impl ConsoleLevel {
-    /// Short tag string for display.
-    pub fn tag(self) -> &'static str {
-        match self {
-            ConsoleLevel::Trace => "TRACE",
-            ConsoleLevel::Debug => "DEBUG",
-            ConsoleLevel::Info  => "INFO",
-            ConsoleLevel::Warn  => "WARN",
-            ConsoleLevel::Error => "ERROR",
-        }
+  /// Short tag string for display.
+  pub fn tag(self) -> &'static str {
+    match self {
+      ConsoleLevel::Trace => "TRACE",
+      ConsoleLevel::Debug => "DEBUG",
+      ConsoleLevel::Info  => "INFO",
+      ConsoleLevel::Warn  => "WARN",
+      ConsoleLevel::Error => "ERROR",
     }
+  }
 }
 ```
 
@@ -162,41 +162,57 @@ The consumer owns the data. The widget reads from a trait:
 
 ```rust
 pub trait ConsoleDataSource {
-    /// Total entry count.
-    fn entry_count(&self) -> usize;
+  /// Total entry count.
+  fn entry_count(&self) -> usize;
 
-    /// Entry by index (0 = oldest visible).
-    fn entry(&self, index: usize) -> &ConsoleEntry;
+  /// Entry by index (0 = oldest visible).
+  fn entry(&self, index: usize) -> &ConsoleEntry;
 
-    /// Monotonic generation counter.
-    /// Incremented on any data change (push, evict, clear, filter).
-    /// Widget compares against cached value to detect updates.
-    fn generation(&self) -> u64;
+  /// Monotonic generation counter.
+  /// Incremented on any data change (push, evict, clear, filter).
+  /// Widget compares against cached value to detect updates.
+  fn generation(&self) -> u64;
 
-    /// Request a snapshot of a range for Review mode.
-    /// Returns a frozen view of entries [start..end) plus available
-    /// buffer above and below. The snapshot is owned by the data
-    /// source and remains valid until released.
-    ///
-    /// Default: returns None (Review mode falls back to live data).
-    fn request_snapshot(&mut self, _start: usize, _end: usize) -> Option<SnapshotHandle> {
-        None
-    }
+  /// Request a full snapshot for Review mode.
+  /// Clones the ENTIRE current window into an independent buffer.
+  /// The snapshot remains valid regardless of subsequent evictions
+  /// or mutations in the live window.
+  ///
+  /// The widget calls this once when the user scrolls away from
+  /// the tail. Only one snapshot is active at a time — requesting
+  /// a new snapshot implicitly releases any previous one.
+  ///
+  /// Default: returns None (Review mode unsupported; user sees
+  /// live data with potential eviction-under-feet).
+  fn request_snapshot(&mut self) -> Option<SnapshotHandle> {
+    None
+  }
 
-    /// Release a previously requested snapshot.
-    /// Called when the user returns to Live mode.
-    fn release_snapshot(&mut self, _handle: SnapshotHandle) {}
+  /// Release the active snapshot.
+  /// Called when the user returns to Live mode. The data source
+  /// drops the cloned data.
+  fn release_snapshot(&mut self, _handle: SnapshotHandle) {}
 
-    /// Read from a snapshot. Returns the entry at the given index
-    /// within the snapshot's range, or None if out of bounds.
-    fn snapshot_entry(&self, _handle: &SnapshotHandle, _index: usize) -> Option<&ConsoleEntry> {
-        None
-    }
+  /// Read from a snapshot. Returns the entry at the given index
+  /// within the snapshot, or None if out of bounds.
+  /// Index 0 = oldest entry in the snapshot.
+  fn snapshot_entry(&self, _handle: &SnapshotHandle, _index: usize) -> Option<&ConsoleEntry> {
+    None
+  }
 
-    /// Entry count within a snapshot.
-    fn snapshot_entry_count(&self, _handle: &SnapshotHandle) -> usize {
-        0
-    }
+  /// Entry count within a snapshot.
+  fn snapshot_entry_count(&self, _handle: &SnapshotHandle) -> usize {
+    0
+  }
+
+  /// Number of new entries that arrived in the live window
+  /// since the snapshot was taken. Used by the Review mode
+  /// indicator ("↓ 342 new").
+  ///
+  /// Default: 0 (no tracking).
+  fn entries_since_snapshot(&self, _handle: &SnapshotHandle) -> usize {
+    0
+  }
 }
 
 /// Opaque handle to a snapshot held by the data source.
@@ -212,16 +228,20 @@ For simple use cases, a SlidingWindow-backed default:
 pub struct DefaultConsoleSource {
     entries: SlidingWindow<ConsoleEntry>,
     generation: u64,
-    /// Active snapshot (if any). Stores a Vec of cloned entries
-    /// from the moment the snapshot was requested.
+    /// Active snapshot (if any). Full clone of the entire window
+    /// at the moment the snapshot was requested.
     snapshot: Option<SnapshotData>,
+    /// Next snapshot handle ID.
+    next_snapshot_id: u64,
 }
 
 struct SnapshotData {
     handle: SnapshotHandle,
+    /// Full clone of all entries at snapshot time.
     entries: Vec<ConsoleEntry>,
-    /// Index range in the original data that this snapshot covers.
-    original_start: usize,
+    /// Live generation at snapshot time.
+    /// Used to compute entries_since_snapshot.
+    generation_at_snapshot: u64,
 }
 
 impl DefaultConsoleSource {
@@ -234,14 +254,17 @@ impl ConsoleDataSource for DefaultConsoleSource { ... }
 ```
 
 When `request_snapshot` is called, `DefaultConsoleSource` clones
-the requested range (plus buffer) into `snapshot.entries`. The
-rolling window continues independently. Even if the original
-entries are evicted, the snapshot remains valid.
+the **entire** SlidingWindow contents into `snapshot.entries`.
+The rolling window continues independently. New entries arrive,
+old entries evict — none of that affects the snapshot.
 
-The consumer creates a `DefaultConsoleSource`, wraps it in
-`Rc<RefCell<...>>`, passes a clone to Console, and pushes
-entries directly. After pushing, the consumer marks the
-Console widget dirty via the tree.
+The full clone is cheap: 10,000 entries × ~200 bytes = ~2MB.
+One-time allocation on scroll-up. Dropped on return to live.
+
+Only one snapshot is active at a time. Requesting a new
+snapshot implicitly releases the previous one.
+
+`entries_since_snapshot` returns `self.generation - snapshot.generation_at_snapshot`.
 
 For advanced cases (100k+ entries, database backing, filtered
 views, merged streams), the consumer implements
@@ -611,10 +634,10 @@ enum ConsoleViewMode {
     /// Auto-follow tail. DataSource provides live window.
     /// This is the default.
     Live,
-    /// Frozen snapshot. User scrolls freely within buffered range.
-    /// Entered when user scrolls away from the tail.
+    /// Frozen snapshot. User scrolls freely within the full
+    /// cloned history. Entered when user scrolls away from tail.
     Review {
-        snapshot: Option<SnapshotHandle>,
+        snapshot: SnapshotHandle,
     },
 }
 ```
@@ -625,29 +648,41 @@ pushes and evicts normally. This is the default and most common
 state.
 
 **Review mode:** Entered when the user scrolls up (manual_scroll
-becomes true). Console requests a snapshot from the data source
-via `request_snapshot(start, end)`. The data source creates
-a frozen copy of the requested range plus a buffer above and
-below (implementation-defined, recommended 2× viewport height
-each direction). The rolling window continues independently —
-new entries arrive, old entries evict, none of that affects the
-snapshot.
+becomes true). Console requests a full snapshot from the data
+source via `request_snapshot()`. The data source clones the
+**entire** current window into an independent `Vec`. The rolling
+window continues independently — new entries arrive, old entries
+evict, none of that affects the snapshot.
+
+The full-window clone eliminates:
+- Partial buffer sizing (how much above/below?)
+- Snapshot extension logic (user hits edge, can we grow?)
+- Edge detection (is adjacent data still in live window?)
+- Buffer zone management
+- The entire concept of "soft edge vs hard edge"
+
+The user gets everything that existed when they scrolled up.
+Stable, complete, no anxiety about content disappearing.
+
+**Memory cost:** 10,000 entries × ~200 bytes average = ~2MB.
+At 100,000 entries, ~20MB. One-time allocation, dropped on
+return to live. Negligible on any machine running a GPU UI.
+
+**Clone cost:** SlidingWindow is contiguous. Cloning N entries
+is a memcpy + String clones. ~2-5ms for 10K entries. One-shot,
+user-initiated. Imperceptible.
 
 The Console reads entries from the snapshot via
 `snapshot_entry(handle, index)` instead of `entry(index)`.
-The user can scroll freely within the snapshot range.
+The user can scroll freely within the entire snapshot — no
+edges, no boundaries, no limitations.
 
-**Snapshot extent:** If the user scrolls to the edge of the
-snapshot buffer and the data source still has adjacent entries
-in its live window, the snapshot can be extended. If the live
-window has evicted those entries, the user simply cannot scroll
-further. There is no abrupt content disappearance — the snapshot
-contents remain valid for as long as the handle is held.
+**Returning to Live:** The user returns to live via:
+- Space or End key
+- Clicking the Review mode indicator pill (§11.8)
 
-**Returning to Live:** Space, End, or a "Jump to latest"
-affordance returns Console to Live mode. The snapshot handle
-is released via `release_snapshot(handle)`. The data source
-drops the cloned data. Auto-scroll re-engages.
+The snapshot handle is released via `release_snapshot(handle)`.
+The data source drops the cloned data. Auto-scroll re-engages.
 
 **INV-305-10:** The snapshot is the data source's concern, not
 the widget's. Console asks for entries; the data source decides
@@ -655,29 +690,44 @@ whether to serve from the live window or the snapshot.
 
 **INV-305-11:** Snapshot creation does not block or stall the
 rolling window. The live window and the snapshot are independent
-memory regions.
+memory regions. The full clone is a one-shot copy, not a shared
+view.
 
 ## 11.6 DefaultConsoleSource Snapshot Implementation
 
 `DefaultConsoleSource` implements snapshots by cloning the
-requested range into a `Vec<ConsoleEntry>`:
+entire SlidingWindow:
 
 ```
-request_snapshot(start=500, end=540):
-  buffer_above = min(start, 2 * viewport_entry_count)
-  buffer_below = min(entry_count - end, 2 * viewport_entry_count)
-  snapshot_start = start - buffer_above
-  snapshot_end = end + buffer_below
-  snapshot.entries = entries[snapshot_start..snapshot_end].to_vec()
-  snapshot.original_start = snapshot_start
+request_snapshot():
+  snapshot.entries = entries.iter().cloned().collect::<Vec<_>>()
+  snapshot.generation_at_snapshot = self.generation
   return SnapshotHandle(next_id)
 ```
+
+The snapshot is a plain `Vec<ConsoleEntry>`, indexed 0..N.
+No ring buffer arithmetic, no index translation. Entry 0 in
+snapshot = oldest entry at snapshot time.
 
 The snapshot survives evictions from the SlidingWindow because
 it is an independent `Vec`. When released, the `Vec` is dropped.
 
 Only one snapshot is active at a time in `DefaultConsoleSource`.
 If a second is requested, the first is implicitly released.
+
+`entries_since_snapshot` returns the difference between the
+current generation and the generation at snapshot time,
+providing the count for the Review mode indicator.
+
+The consumer creates a `DefaultConsoleSource`, wraps it in
+`Rc<RefCell<...>>`, passes a clone to Console, and pushes
+entries directly. After pushing, the consumer marks the
+Console widget dirty via the tree.
+
+For advanced cases (database backing, 100K+ entries, external
+storage), the consumer implements `ConsoleDataSource` directly
+and decides their own snapshot strategy — full clone, partial
+cache, or query-on-demand.
 
 ## 11.7 Smooth Auto-Scroll
 
@@ -707,6 +757,41 @@ if self.pending_scroll_to_bottom && !self.manual_scroll {
 `pending_scroll_to_bottom` is set to `true` only when new
 content is detected (in update() or layout()). It is consumed
 immediately. It is NOT re-set every frame.
+
+## 11.8 Review Mode Indicator
+
+When in Review mode, the Console displays a floating pill
+indicator anchored to the bottom edge of the viewport:
+
+```
+┌─────────────────────────────────┐
+│  ...log entries...              │
+│                                 │
+│          ↓ 342 new              │
+└─────────────────────────────────┘
+```
+
+The pill shows:
+- A down arrow (↓) indicating newer content exists below
+- The count of entries that arrived since the snapshot was
+  taken (from `entries_since_snapshot`)
+
+The count updates in real-time — the live window keeps
+pushing, and the data source tracks the delta.
+
+**Interaction:** Clicking the pill returns to Live mode
+(equivalent to Space/End). The snapshot is released, auto-
+scroll re-engages, and the view jumps to the tail.
+
+**Visual style:** Semi-transparent background, rounded
+corners, centered horizontally, 8px above bottom edge.
+Accent color matching the theme. Subtle pulse animation
+when count increases (optional).
+
+**Visibility:** The pill is ONLY visible in Review mode.
+In Live mode it is hidden. This is the user's primary cue
+that they are viewing frozen data while the live stream
+continues.
 
 ---
 
@@ -846,14 +931,17 @@ never owns entry storage. DefaultConsoleSource is a convenience.
 **INV-305-9:** Dirty marking is consumer responsibility. Consumer
 pushes data, increments generation, marks widget dirty.
 
-**INV-305-10:** Snapshot is data source's concern, not the
-widget's. Console reads entries; the data source decides whether
-to serve from live window or snapshot. The widget does not
-manage snapshot storage.
+**INV-305-10:** The snapshot is the data source's concern, not
+the widget's. Console asks for entries; the data source decides
+whether to serve from the live window or the snapshot. The widget
+does not manage snapshot storage. `request_snapshot()` clones
+the full window — no range parameters, no partial views.
 
 **INV-305-11:** Snapshot creation does not block the rolling
 window. Live window and snapshot are independent memory regions.
-New entries continue to arrive while a snapshot is held.
+The full clone is a one-shot copy (~2MB for 10K entries), not
+a shared view. New entries continue to arrive while a snapshot
+is held.
 
 **INV-305-12:** Auto-scroll target is set once per content update
 (when generation changes), not every frame. ScrollArea's smooth
@@ -863,6 +951,12 @@ interpolation handles the visual animation.
 Selection indices are invalidated on content change in Live mode
 (entries may shift). Selection persists in Review mode (snapshot
 data is stable).
+
+**INV-305-14:** Review mode indicator is the sole visual cue
+that the user is viewing frozen data. It must be visible whenever
+a snapshot is active. The entry count reflects real-time delta
+between live window and snapshot (via `entries_since_snapshot`).
+Clicking the indicator is equivalent to Space/End.
 
 ---
 
@@ -920,9 +1014,11 @@ every frame. Target is set once when new content is detected.
 17. Text selection works in Selectable mode (cross-entry)
 18. Ctrl+C copies selection as plain text
 19. Demo proves 10k+ entries with O(visible) paint
-20. Review mode: scroll up creates snapshot, scroll freely
-21. Return to Live releases snapshot, resumes tail follow
-22. Snapshot survives rolling window eviction
+20. Review mode: scroll up clones full window into snapshot
+21. User scrolls freely within entire snapshot — no edges
+22. Return to Live releases snapshot, resumes tail follow
+23. Review mode indicator shows entry count since snapshot
+24. Clicking indicator returns to Live mode
 
 ---
 
@@ -945,9 +1041,10 @@ Severity indicator bar. Collapse/expand.
 cross-entry) + Ctrl+C copy. Default policy changes to
 Selectable.
 
-**Phase 5:** Dual-mode viewing. Review mode with snapshot
-pocket. DefaultConsoleSource snapshot implementation.
-Smooth auto-scroll.
+**Phase 5:** Dual-mode viewing. Review mode with full-window
+snapshot (clone entire SlidingWindow on scroll-up).
+DefaultConsoleSource snapshot implementation. Review mode
+indicator pill (↓ N new, clickable). Smooth auto-scroll.
 
 **Phase 6 (future):** Interactive mode. Search. Level/source
 filter. Keyboard entry navigation. Context menu.
