@@ -59,6 +59,7 @@ impl Screen for ConsoleDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let config = halcyon::widgets::console::ConsoleConfig {
             policy: halcyon::widgets::console::ConsolePolicy::Selectable,
+            overflow: halcyon::widgets::console::ConsoleOverflowMode::Wrap,
             ..Default::default()
         };
         let console = Console::with_config(config).with_capacity(5000);
@@ -124,7 +125,7 @@ impl Screen for ConsoleDemoScreen {
 
         let scroll_area = ScrollArea::new_unwired()
             .with_scrollbars(true)
-            .enable_horizontal_scrollbar(true);
+            .enable_horizontal_scrollbar(false);
         let sa_id = cx.tree.add_child(console_node, Box::new(scroll_area), None, 0);
 
         let body_id = cx.tree.add_child(sa_id, Box::new(body), None, 0);
