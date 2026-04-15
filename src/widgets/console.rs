@@ -505,7 +505,8 @@ pub struct Console {
     /// Channel receiver for cross-thread updates.
     update_rx: Option<Receiver<ConsoleUpdate>>,
     /// Track line count to detect new content in layout.
-    last_line_count: usize,
+    /// Push count at last step 2 detection. Detects new content at capacity.
+    last_push_count: u64,
     /// True when update() drained content this frame. Cleared next frame.
     has_pending_activity: bool,
     /// Value last passed to scroll_to_y in step 3.
@@ -540,7 +541,7 @@ impl Console {
             pending_scroll_to_bottom: true,
             manual_scroll: false,
             update_rx: None,
-            last_line_count: 0,
+            last_push_count: 0,
             has_pending_activity: true,
             last_set_target: 0.0,
             review_pill_rect: Cell::new(None),
@@ -674,32 +675,115 @@ fn x_offset_for_byte(
 fn entry_index_from_y(
     content_y: f32,
     line_count: usize,
-    row_heights: &RowHeights,
-    is_wrap: bool,
+    _row_heights: &RowHeights,
+    _is_wrap: bool,
     fixed_row_height: f32,
 ) -> (usize, f32) {
     if line_count == 0 {
         return (0, 0.0);
     }
+    let ei = (content_y / fixed_row_height).floor().max(0.0) as usize;
+    let ei = ei.min(line_count.saturating_sub(1));
+    (ei, ei as f32 * fixed_row_height)
+}
 
-    if !is_wrap {
-        let ei = (content_y / fixed_row_height).floor().max(0.0) as usize;
-        let ei = ei.min(line_count.saturating_sub(1));
-        return (ei, ei as f32 * fixed_row_height);
-    }
+/// A segment of text within a wrapped visual line.
+pub(crate) struct WrappedSegment {
+    span_index: usize,
+    byte_start: usize,
+    byte_end: usize,
+    x_offset: f32,
+    width: f32,
+}
 
-    let mut cum_y = 0.0_f32;
-    for i in 0..line_count {
-        let h = row_heights.height_at(i);
-        if cum_y + h > content_y {
-            return (i, cum_y);
+/// A single visual line within a wrapped entry.
+pub(crate) struct WrappedLine {
+    segments: Vec<WrappedSegment>,
+}
+
+/// Compute wrapped visual lines for a console entry.
+/// SINGLE SOURCE OF TRUTH for wrap decisions.
+fn compute_wrapped_lines(
+    line: &ConsoleLine,
+    available_width: f32,
+    font_size: f32,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
+) -> Vec<WrappedLine> {
+    let mut lines: Vec<WrappedLine> = Vec::new();
+    let mut current_line = WrappedLine { segments: Vec::new() };
+    let mut x = 0.0_f32;
+
+    for (span_idx, span) in line.spans.iter().enumerate() {
+        let span_text = &span.text;
+        let mut pos = 0_usize;
+
+        while pos < span_text.len() {
+            let remaining = &span_text[pos..];
+            let word_end = remaining.find(char::is_whitespace).unwrap_or(remaining.len());
+
+            if word_end > 0 {
+                let word = &remaining[..word_end];
+                let run = text_engine.shape(word, font_size);
+                let word_width = run.width;
+
+                if x > 0.0 && x + word_width > available_width {
+                    lines.push(std::mem::replace(&mut current_line, WrappedLine { segments: Vec::new() }));
+                    x = 0.0;
+                }
+
+                current_line.segments.push(WrappedSegment {
+                    span_index: span_idx,
+                    byte_start: pos,
+                    byte_end: pos + word_end,
+                    x_offset: x,
+                    width: word_width,
+                });
+                x += word_width;
+                pos += word_end;
+            }
+
+            if pos >= span_text.len() {
+                break;
+            }
+
+            let remaining = &span_text[pos..];
+            let ws_end = remaining.find(|c: char| !c.is_whitespace()).unwrap_or(remaining.len());
+            if ws_end > 0 {
+                let ws = &remaining[..ws_end];
+                let run = text_engine.shape(ws, font_size);
+                let ws_width = run.width;
+
+                current_line.segments.push(WrappedSegment {
+                    span_index: span_idx,
+                    byte_start: pos,
+                    byte_end: pos + ws_end,
+                    x_offset: x,
+                    width: ws_width,
+                });
+                x += ws_width;
+                pos += ws_end;
+            }
         }
-        cum_y += h;
     }
 
-    let last = line_count.saturating_sub(1);
-    let last_top = cum_y - row_heights.height_at(last);
-    (last, last_top)
+    lines.push(current_line);
+    if lines.is_empty() {
+        lines.push(WrappedLine { segments: Vec::new() });
+    }
+
+    lines
+}
+
+/// Measure wrapped height for a single console entry.
+fn measure_wrapped_entry_height(
+    line: &ConsoleLine,
+    available_width: f32,
+    base_line_height: f32,
+    font_size: f32,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
+) -> f32 {
+    let wrapped = compute_wrapped_lines(line, available_width, font_size, text_engine);
+    wrapped.len().max(1) as f32 * base_line_height
 }
 
 /// Hit-test byte offset within a wrapped console entry.
@@ -712,176 +796,37 @@ fn byte_offset_in_wrapped_entry(
     font_size: f32,
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
 ) -> usize {
-    let target_visual_line = (within_entry_y / base_line_height).floor().max(0.0) as usize;
+    let wrapped = compute_wrapped_lines(line, available_width, font_size, text_engine);
+    let target_line = (within_entry_y / base_line_height).floor().max(0.0) as usize;
+    let target_line = target_line.min(wrapped.len().saturating_sub(1));
 
-    let mut current_visual_line = 0_usize;
-    let mut x = 0.0_f32;
-    let mut cumulative_bytes = 0_usize;
-
-    struct Segment {
-        byte_start: usize,
-        x_start: f32,
-        width: f32,
-        len: usize,
-        text: String,
-    }
-
-    let mut target_segments: Vec<Segment> = Vec::new();
-    let mut target_line_x = 0.0_f32;
-    let mut on_target = current_visual_line == target_visual_line;
-
-    for span in &line.spans {
-        let span_text = &span.text;
-        let mut span_offset = 0_usize;
-        let mut remaining = span_text.as_str();
-
-        while !remaining.is_empty() {
-            let word_end = remaining.find(char::is_whitespace).unwrap_or(remaining.len());
-            let (word, _) = remaining.split_at(word_end);
-
-            if !word.is_empty() {
-                let word_width = text_engine.shape(word, font_size).width;
-
-                if x > 0.0 && x + word_width > available_width {
-                    current_visual_line += 1;
-                    x = 0.0;
-                    target_line_x = 0.0;
-                    on_target = current_visual_line == target_visual_line;
-                    if current_visual_line > target_visual_line {
-                        break;
-                    }
-                }
-
-                if on_target {
-                    target_segments.push(Segment {
-                        byte_start: cumulative_bytes + span_offset,
-                        x_start: target_line_x,
-                        width: word_width,
-                        len: word.len(),
-                        text: word.to_string(),
-                    });
-                    target_line_x += word_width;
-                }
-
-                if word_width > available_width && x == 0.0 {
-                    x = word_width % available_width;
-                    if x < 0.01 { x = 0.0; }
-                } else {
-                    x += word_width;
-                }
-
-                span_offset += word.len();
-            }
-
-            if word_end < remaining.len() {
-                let ws_end = remaining[word_end..].find(|c: char| !c.is_whitespace())
-                    .map(|i| word_end + i)
-                    .unwrap_or(remaining.len());
-                let ws = &remaining[word_end..ws_end];
-                if !ws.is_empty() {
-                    let ws_width = text_engine.shape(ws, font_size).width;
-
-                    if on_target {
-                        target_segments.push(Segment {
-                            byte_start: cumulative_bytes + span_offset,
-                            x_start: target_line_x,
-                            width: ws_width,
-                            len: ws.len(),
-                            text: ws.to_string(),
-                        });
-                        target_line_x += ws_width;
-                    }
-
-                    x += ws_width;
-                    span_offset += ws.len();
-                }
-                remaining = &remaining[ws_end..];
-            } else {
-                remaining = "";
-            }
+    let span_byte_starts: Vec<usize> = {
+        let mut offsets = Vec::with_capacity(line.spans.len());
+        let mut cum = 0_usize;
+        for span in &line.spans {
+            offsets.push(cum);
+            cum += span.text.len();
         }
+        offsets
+    };
 
-        cumulative_bytes += span_text.len();
-
-        if current_visual_line > target_visual_line {
-            break;
-        }
-    }
-
-    if target_segments.is_empty() {
+    let wline = &wrapped[target_line];
+    if wline.segments.is_empty() {
         return line.spans.iter().map(|s| s.text.len()).sum();
     }
 
-    for seg in &target_segments {
-        if content_x < seg.x_start + seg.width {
-            let local_x = content_x - seg.x_start;
-            let run = text_engine.shape(&seg.text, font_size);
-            let off = byte_offset_at_x(&seg.text, &run, local_x);
-            return seg.byte_start + off;
+    for seg in &wline.segments {
+        if content_x < seg.x_offset + seg.width {
+            let local_x = content_x - seg.x_offset;
+            let seg_text = &line.spans[seg.span_index].text[seg.byte_start..seg.byte_end];
+            let run = text_engine.shape(seg_text, font_size);
+            let off = byte_offset_at_x(seg_text, &run, local_x);
+            return span_byte_starts[seg.span_index] + seg.byte_start + off;
         }
     }
 
-    let last = target_segments.last().unwrap();
-    last.byte_start + last.len
-}
-
-/// Measure wrapped height for a single console entry.
-fn measure_wrapped_entry_height(
-    line: &ConsoleLine,
-    available_width: f32,
-    base_line_height: f32,
-    font_size: f32,
-    text_engine: &mut dyn crate::core::text_engine::TextEngine,
-) -> f32 {
-    if available_width <= 0.0 {
-        return base_line_height;
-    }
-
-    let mut x = 0.0_f32;
-    let mut visual_lines = 1_u32;
-
-    for span in &line.spans {
-        let mut remaining = span.text.as_str();
-        while !remaining.is_empty() {
-            let word_end = remaining
-                .find(char::is_whitespace)
-                .unwrap_or(remaining.len());
-            let (word, rest) = remaining.split_at(word_end);
-
-            if !word.is_empty() {
-                let word_width = text_engine.shape(word, font_size).width;
-
-                if x > 0.0 && x + word_width > available_width {
-                    visual_lines += 1;
-                    x = 0.0;
-                }
-
-                if word_width > available_width && x == 0.0 {
-                    let extra_lines = ((word_width / available_width).ceil() as u32).saturating_sub(1);
-                    visual_lines += extra_lines;
-                    x = word_width % available_width;
-                    if x < 0.01 { x = 0.0; }
-                } else {
-                    x += word_width;
-                }
-            }
-
-            if word_end < remaining.len() {
-                let ws_start = word_end;
-                let ws_end = rest.find(|c: char| !c.is_whitespace())
-                    .map(|i| ws_start + i)
-                    .unwrap_or(remaining.len());
-                let ws = &remaining[ws_start..ws_end];
-                let ws_width = text_engine.shape(ws, font_size).width;
-                x += ws_width;
-                remaining = &remaining[ws_end..];
-            } else {
-                remaining = "";
-            }
-        }
-    }
-
-    visual_lines.max(1) as f32 * base_line_height
+    let last = wline.segments.last().unwrap();
+    span_byte_starts[last.span_index] + last.byte_end
 }
 
 /// Paint a single console entry with word-wrapping.
@@ -900,114 +845,63 @@ fn paint_wrapped_entry(
     cx: &mut PaintContext,
 ) {
     let text_y_offset = (base_line_height - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
-    let mut x = rect_x + pad_left;
-    let mut y = entry_y;
-    let mut cumulative_bytes = 0_usize;
+    let wrapped = compute_wrapped_lines(line, available_width, font_size, cx.text_engine);
 
-    for span in &line.spans {
-        let mut color = span.style.fg.unwrap_or(level_color);
-        if span.style.bold { color = color.lighten(0.2); }
-        if span.style.dim { color = color.with_alpha(color.a * 0.5); }
-
-        let span_text = &span.text;
-        let mut span_offset = 0_usize;
-
-        let mut remaining = span_text.as_str();
-        while !remaining.is_empty() {
-            let word_end = remaining.find(char::is_whitespace).unwrap_or(remaining.len());
-            let (word, _) = remaining.split_at(word_end);
-
-            if !word.is_empty() {
-                let run = cx.text_engine.shape(word, font_size);
-                let word_width = run.width;
-
-                if x > rect_x + pad_left && (x - rect_x) + word_width > available_width + pad_left {
-                    y += base_line_height;
-                    x = rect_x + pad_left;
-                }
-
-                let word_byte_start = cumulative_bytes + span_offset;
-                let word_byte_end = word_byte_start + word.len();
-                let mut backgrounds = Vec::new();
-
-                if let Some((sel_start, sel_end)) = sel_range {
-                    if sel_end > word_byte_start && sel_start < word_byte_end {
-                        let os = sel_start.max(word_byte_start) - word_byte_start;
-                        let oe = sel_end.min(word_byte_end) - word_byte_start;
-                        let x0 = x_offset_for_byte(word, &run, os);
-                        let x1 = x_offset_for_byte(word, &run, oe);
-                        if (x1 - x0) > 0.01 {
-                            backgrounds.push(TextBackgroundSpan {
-                                x_offset: x0,
-                                y_offset: -(text_y_offset),
-                                width: x1 - x0,
-                                height: base_line_height,
-                                color: sel_color,
-                            });
-                        }
-                    }
-                }
-
-                if backgrounds.is_empty() {
-                    cx.text_engine.draw(&run, x, y + text_y_offset, color, cx.scene);
-                } else {
-                    cx.text_engine.draw_with_backgrounds(
-                        &run, x, y + text_y_offset, color, backgrounds, cx.scene,
-                    );
-                }
-
-                x += word_width;
-                span_offset += word.len();
-            }
-
-            if word_end < remaining.len() {
-                let ws_end = remaining[word_end..].find(|c: char| !c.is_whitespace())
-                    .map(|i| word_end + i)
-                    .unwrap_or(remaining.len());
-                let ws = &remaining[word_end..ws_end];
-                if !ws.is_empty() {
-                    let ws_run = cx.text_engine.shape(ws, font_size);
-
-                    // Selection highlight for whitespace.
-                    let ws_byte_start = cumulative_bytes + span_offset;
-                    let ws_byte_end = ws_byte_start + ws.len();
-                    let mut ws_backgrounds = Vec::new();
-                    if let Some((sel_start, sel_end)) = sel_range {
-                        if sel_end > ws_byte_start && sel_start < ws_byte_end {
-                            let os = sel_start.max(ws_byte_start) - ws_byte_start;
-                            let oe = sel_end.min(ws_byte_end) - ws_byte_start;
-                            let x0 = x_offset_for_byte(ws, &ws_run, os);
-                            let x1 = x_offset_for_byte(ws, &ws_run, oe);
-                            if (x1 - x0) > 0.01 {
-                                ws_backgrounds.push(TextBackgroundSpan {
-                                    x_offset: x0,
-                                    y_offset: -(text_y_offset),
-                                    width: x1 - x0,
-                                    height: base_line_height,
-                                    color: sel_color,
-                                });
-                            }
-                        }
-                    }
-
-                    if ws_backgrounds.is_empty() {
-                        cx.text_engine.draw(&ws_run, x, y + text_y_offset, color, cx.scene);
-                    } else {
-                        cx.text_engine.draw_with_backgrounds(
-                            &ws_run, x, y + text_y_offset, color, ws_backgrounds, cx.scene,
-                        );
-                    }
-
-                    x += ws_run.width;
-                    span_offset += ws.len();
-                }
-                remaining = &remaining[ws_end..];
-            } else {
-                remaining = "";
-            }
+    let span_byte_starts: Vec<usize> = {
+        let mut offsets = Vec::with_capacity(line.spans.len());
+        let mut cum = 0_usize;
+        for span in &line.spans {
+            offsets.push(cum);
+            cum += span.text.len();
         }
+        offsets
+    };
 
-        cumulative_bytes += span_text.len();
+    for (line_idx, wrapped_line) in wrapped.iter().enumerate() {
+        let y = entry_y + line_idx as f32 * base_line_height;
+
+        for seg in &wrapped_line.segments {
+            let span = &line.spans[seg.span_index];
+            let seg_text = &span.text[seg.byte_start..seg.byte_end];
+            let x = rect_x + pad_left + seg.x_offset;
+
+            let mut color = span.style.fg.unwrap_or(level_color);
+            if span.style.bold { color = color.lighten(0.2); }
+            if span.style.dim { color = color.with_alpha(color.a * 0.5); }
+
+            let run = cx.text_engine.shape(seg_text, font_size);
+
+            let global_byte_start = span_byte_starts[seg.span_index] + seg.byte_start;
+            let global_byte_end = span_byte_starts[seg.span_index] + seg.byte_end;
+
+            let mut backgrounds = Vec::new();
+            if let Some((sel_start, sel_end)) = sel_range {
+                if sel_end > global_byte_start && sel_start < global_byte_end {
+                    let os = sel_start.max(global_byte_start) - global_byte_start;
+                    let oe = sel_end.min(global_byte_end) - global_byte_start;
+                    let x0 = x_offset_for_byte(seg_text, &run, os);
+                    let x1 = x_offset_for_byte(seg_text, &run, oe);
+                    if (x1 - x0) > 0.01 {
+                        backgrounds.push(TextBackgroundSpan {
+                            x_offset: x0,
+                            y_offset: -(text_y_offset),
+                            width: x1 - x0,
+                            height: base_line_height,
+                            color: sel_color,
+                        });
+                    }
+                }
+            }
+
+            if backgrounds.is_empty() {
+                cx.text_engine.draw(&run, x, y + text_y_offset, color, cx.scene);
+            } else {
+                cx.text_engine.draw_with_backgrounds(
+                    &run, x, y + text_y_offset, color, backgrounds, cx.scene,
+                );
+            }
+
+        }
     }
 }
 
@@ -1190,9 +1084,9 @@ impl Widget for Console {
         // Step 2: Detect new content.
         {
             let state = self.state.borrow();
-            let line_count = state.lines.len();
-            if line_count != self.last_line_count {
-                self.last_line_count = line_count;
+            let push_count = state.push_count;
+            if push_count != self.last_push_count {
+                self.last_push_count = push_count;
                 if !self.manual_scroll {
                     self.pending_scroll_to_bottom = true;
                     // Force ScrollArea + ConsoleBody to re-layout so
@@ -1253,6 +1147,7 @@ impl Widget for Console {
                 }
                 state.compute_visible_range();
             }
+
         }
 
         LayoutResult::fit(Size::new(w, h))
@@ -1882,7 +1777,7 @@ impl ConsoleBody {
 impl Widget for ConsoleBody {
     fn layout(
         &mut self,
-        cx: &mut LayoutContext,
+        _cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
@@ -1895,35 +1790,24 @@ impl Widget for ConsoleBody {
         // Do NOT use constraints.max_height — ScrollArea passes unbounded.
 
         if is_wrap {
-            let available_width = (viewport_width - state.config.padding_left).max(1.0);
             let base_line_height = state.config.row_height;
-            let font_size = state.config.font_size;
 
-            // Rebuild RowHeights from scratch every frame.
-            // Correct by construction — no incremental tracking to corrupt.
-            state.row_heights = RowHeights::with_variable_heights();
-            for i in 0..line_count {
-                let line_ref = match &state.snapshot {
-                    Some(snap) => snap.get(i),
-                    None => state.lines.get(i),
-                };
-                let height = if let Some(line) = line_ref {
-                    measure_wrapped_entry_height(
-                        line, available_width, base_line_height, font_size,
-                        cx.text_engine,
-                    )
-                } else {
-                    base_line_height
-                };
-                state.row_heights.push_with_height(height);
+            // Fixed RowHeights for content_h estimate and scrollbar.
+            if state.row_heights.fixed_height() != Some(base_line_height) {
+                state.row_heights = RowHeights::with_fixed_height(base_line_height);
             }
-            state.topology_stamp += 1;
+            // Sync row count.
+            while state.row_heights.len() < line_count {
+                state.row_heights.push();
+            }
+            // Handle eviction.
+            while state.row_heights.len() > line_count {
+                state.row_heights.remove(0);
+            }
 
             state.compute_visible_range();
 
-            let content_h: f32 = (0..line_count)
-                .map(|i| state.row_heights.height_at(i))
-                .sum();
+            let content_h = line_count as f32 * base_line_height;
 
             LayoutResult::new(
                 Size::new(viewport_width, content_h),
@@ -1960,29 +1844,30 @@ impl Widget for ConsoleBody {
         let last = last.min(line_count);
 
         if is_wrap {
-            // Collect visible entries + metadata, drop state, then paint.
-            struct WrapEntry {
-                line: ConsoleLine,
-                y: f32,
-                sel_range: Option<(usize, usize)>,
-            }
-
             let sel_color = {
                 let mut c = cx.theme.colors.accents.muted;
                 c.a = cx.theme.typography.selection_alpha;
                 c
             };
+            let font_metrics = cx.text_engine.font_metrics(font_size);
+            let text_y_offset = (row_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
+            let available_width = (rect.width - pad_left).max(1.0);
 
-            let mut entries: Vec<WrapEntry> = Vec::new();
-            let mut entry_y = rect.y + first_y_offset;
+            // Collect visible entries, drop state borrow.
+            struct VisEntry {
+                _index: usize,
+                line: ConsoleLine,
+                sel_range: Option<(usize, usize)>,
+            }
+            let mut vis_entries: Vec<VisEntry> = Vec::new();
+            let first_y_offset_val = first_y_offset;
+
             for i in first..last {
-                let line = match &state.snapshot {
+                let line_ref = match &state.snapshot {
                     Some(snap) => snap.get(i).cloned(),
                     None => state.lines.get(i).cloned(),
                 };
-                if let Some(line) = line {
-                    let y = entry_y;
-
+                if let Some(line) = line_ref {
                     let sel_range = state.text_selection.as_ref().and_then(|sel| {
                         if sel.is_empty() { return None; }
                         let (s, e) = sel.ordered();
@@ -1991,18 +1876,21 @@ impl Widget for ConsoleBody {
                         let eb = if i == e.entry_index { e.byte_offset } else { usize::MAX };
                         Some((sb, eb))
                     });
-
-                    entries.push(WrapEntry { line, y, sel_range });
-                    entry_y += state.row_heights.height_at(i);
+                    vis_entries.push(VisEntry { _index: i, line, sel_range });
                 }
             }
             drop(state);
 
-            let font_metrics = cx.text_engine.font_metrics(font_size);
-            let available_width = (rect.width - pad_left).max(1.0);
+            // Paint with on-the-fly wrapping. Accumulate exact heights.
+            let mut entry_y = rect.y + first_y_offset_val;
 
-            for entry in &entries {
-                let level_color = match entry.line.level {
+            for vis in &vis_entries {
+                let wrapped = compute_wrapped_lines(
+                    &vis.line, available_width, font_size, cx.text_engine,
+                );
+                let exact_height = wrapped.len().max(1) as f32 * row_h;
+
+                let level_color = match vis.line.level {
                     Some(ConsoleLevel::Trace) => cx.theme.colors.typography.muted,
                     Some(ConsoleLevel::Debug) => cx.theme.colors.typography.secondary,
                     Some(ConsoleLevel::Info) => cx.theme.colors.typography.primary,
@@ -2011,11 +1899,64 @@ impl Widget for ConsoleBody {
                     None => cx.theme.colors.typography.primary,
                 };
 
-                paint_wrapped_entry(
-                    &entry.line, entry.y, rect.x, pad_left, available_width,
-                    row_h, font_size, &font_metrics, level_color,
-                    entry.sel_range, sel_color, cx,
-                );
+                // Precompute span byte offsets.
+                let span_byte_starts: Vec<usize> = {
+                    let mut offsets = Vec::new();
+                    let mut cum = 0_usize;
+                    for span in &vis.line.spans {
+                        offsets.push(cum);
+                        cum += span.text.len();
+                    }
+                    offsets
+                };
+
+                for (line_idx, wrapped_line) in wrapped.iter().enumerate() {
+                    let y = entry_y + line_idx as f32 * row_h;
+
+                    for seg in &wrapped_line.segments {
+                        let span = &vis.line.spans[seg.span_index];
+                        let seg_text = &span.text[seg.byte_start..seg.byte_end];
+                        let x = rect.x + pad_left + seg.x_offset;
+
+                        let mut color = span.style.fg.unwrap_or(level_color);
+                        if span.style.bold { color = color.lighten(0.2); }
+                        if span.style.dim { color = color.with_alpha(color.a * 0.5); }
+
+                        let run = cx.text_engine.shape(seg_text, font_size);
+
+                        let global_byte_start = span_byte_starts[seg.span_index] + seg.byte_start;
+                        let global_byte_end = span_byte_starts[seg.span_index] + seg.byte_end;
+                        let mut backgrounds = Vec::new();
+
+                        if let Some((sel_start, sel_end)) = vis.sel_range {
+                            if sel_end > global_byte_start && sel_start < global_byte_end {
+                                let os = sel_start.max(global_byte_start) - global_byte_start;
+                                let oe = sel_end.min(global_byte_end) - global_byte_start;
+                                let x0 = x_offset_for_byte(seg_text, &run, os);
+                                let x1 = x_offset_for_byte(seg_text, &run, oe);
+                                if (x1 - x0) > 0.01 {
+                                    backgrounds.push(TextBackgroundSpan {
+                                        x_offset: x0,
+                                        y_offset: -(text_y_offset),
+                                        width: x1 - x0,
+                                        height: row_h,
+                                        color: sel_color,
+                                    });
+                                }
+                            }
+                        }
+
+                        if backgrounds.is_empty() {
+                            cx.text_engine.draw(&run, x, y + text_y_offset, color, cx.scene);
+                        } else {
+                            cx.text_engine.draw_with_backgrounds(
+                                &run, x, y + text_y_offset, color, backgrounds, cx.scene,
+                            );
+                        }
+                    }
+                }
+
+                entry_y += exact_height;
             }
             return;
         }
@@ -2098,12 +2039,6 @@ impl Widget for ConsoleBody {
                         );
                     }
 
-                    if span.style.underline {
-                        let uy = y + text_y_offset + font_metrics.ascent + 1.0;
-                        cx.scene.push_rect(
-                            RectF::new(x, uy, span_width, 1.0), color, LAYER_CONTENT, None,
-                        );
-                    }
 
                     x += span_width;
                     cumulative_bytes = span_byte_end;

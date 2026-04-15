@@ -217,9 +217,9 @@ impl Screen for ConsoleDemoScreen {
         if use_ansi {
             let ansi_msgs = [
                 "\x1b[1;31mERROR\x1b[0m Connection refused to \x1b[36m10.0.1.42:5432\x1b[0m",
-                "\x1b[33mWARN\x1b[0m  CPU usage at \x1b[1;33m87%\x1b[0m \u{2014} throttling enabled",
+                "\x1b[33mWARN\x1b[0m  CPU usage at \x1b[1;33m87%\x1b[0m -- throttling enabled",
                 "\x1b[32mOK\x1b[0m   Health check \x1b[1;32mpassed\x1b[0m (latency: \x1b[34m2ms\x1b[0m)",
-                "\x1b[1;35mDEPLOY\x1b[0m Rolling update \x1b[4mv2.4.1\x1b[0m \u{2192} \x1b[4mv2.5.0\x1b[0m",
+                "\x1b[1;35mDEPLOY\x1b[0m Rolling update v2.4.1 -> v2.5.0",
                 "\x1b[2;37mTRACE\x1b[0m  \x1b[2mSpan opened: \x1b[36mdb.query\x1b[0m\x1b[2m duration=\x1b[33m142ms\x1b[0m",
             ];
             let ansi_msg = ansi_msgs[(r >> 12) as usize % ansi_msgs.len()];
