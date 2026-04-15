@@ -427,13 +427,6 @@ pub(crate) struct ConsoleState {
     pub text_selection: Option<ConsoleTextSelection>,
     /// Horizontal scroll offset (synced from ScrollArea for hit-testing).
     pub scroll_x: f32,
-    /// Viewport width used for wrap height measurement.
-    /// When this changes, all wrapped heights are stale.
-    pub last_wrap_width: f32,
-    /// Number of entries whose wrapped height has been computed.
-    /// Used to detect when new entries need measurement.
-    /// Push count at last wrap measurement.
-    pub wrap_last_push_count: u64,
 }
 
 impl ConsoleState {
@@ -458,8 +451,6 @@ impl ConsoleState {
             snapshot_push_count: 0,
             text_selection: None,
             scroll_x: 0.0,
-            last_wrap_width: 0.0,
-            wrap_last_push_count: 0,
         }
     }
 
@@ -620,8 +611,6 @@ impl Console {
         let mut state = self.state.borrow_mut();
         state.config.font_size = size;
         state.config.row_height = (size + 4.0).ceil();
-        state.last_wrap_width = 0.0;
-        state.wrap_last_push_count = 0;
         state.topology_stamp += 1;
         state.max_content_width = 0.0;
         let new_row_h = state.config.row_height;
@@ -1372,7 +1361,7 @@ impl Widget for Console {
                                 state.view_mode = ConsoleViewMode::Live;
                                 state.topology_stamp += 1;
                                 state.max_content_width = 0.0;
-                                state.wrap_last_push_count = 0;
+
                                 state.text_selection = None;
                             }
                             self.indicator_alpha = 0.0;
@@ -1670,7 +1659,7 @@ impl Widget for Console {
                             state.view_mode = ConsoleViewMode::Live;
                             state.topology_stamp += 1;
                             state.max_content_width = 0.0;
-                            state.wrap_last_push_count = 0;
+
                             state.text_selection = None;
                         }
                         self.indicator_alpha = 0.0;
@@ -1909,68 +1898,32 @@ impl Widget for ConsoleBody {
             let available_width = (viewport_width - state.config.padding_left).max(1.0);
             let base_line_height = state.config.row_height;
             let font_size = state.config.font_size;
-            let width_changed = (state.last_wrap_width - available_width).abs() > 0.5;
 
-            // Only update heights in Live mode. In Review mode, the snapshot
-            // is frozen — heights computed at snapshot time are still correct.
-            if state.view_mode == ConsoleViewMode::Live {
-                // Switch to variable-height mode if not already.
-                if state.row_heights.fixed_height().is_some() {
-                    state.row_heights = RowHeights::with_variable_heights();
-                    state.wrap_last_push_count = 0;
-                }
-
-                // If viewport width changed, full rebuild.
-                if width_changed {
-                    state.row_heights.clear();
-                    state.wrap_last_push_count = 0;
-                    state.last_wrap_width = available_width;
-                    state.topology_stamp += 1;
-                }
-
-                // Detect new entries via push_count delta.
-                let current_push_count = state.push_count;
-                let new_entries = (current_push_count - state.wrap_last_push_count) as usize;
-
-                if new_entries > 0 {
-                    let evicted = if state.row_heights.len() + new_entries > line_count {
-                        (state.row_heights.len() + new_entries) - line_count
-                    } else {
-                        0
-                    };
-                    for _ in 0..evicted {
-                        if !state.row_heights.is_empty() {
-                            state.row_heights.remove(0);
-                        }
-                    }
-
-                    let measure_start = state.row_heights.len();
-                    for i in measure_start..line_count {
-                        let line_ref = match &state.snapshot {
-                            Some(snap) => snap.get(i),
-                            None => state.lines.get(i),
-                        };
-                        let height = if let Some(line) = line_ref {
-                            measure_wrapped_entry_height(
-                                line, available_width, base_line_height, font_size,
-                                cx.text_engine,
-                            )
-                        } else {
-                            base_line_height
-                        };
-                        state.row_heights.push_with_height(height);
-                    }
-
-                    state.wrap_last_push_count = current_push_count;
-                    state.topology_stamp += 1;
-                }
+            // Rebuild RowHeights from scratch every frame.
+            // Correct by construction — no incremental tracking to corrupt.
+            state.row_heights = RowHeights::with_variable_heights();
+            for i in 0..line_count {
+                let line_ref = match &state.snapshot {
+                    Some(snap) => snap.get(i),
+                    None => state.lines.get(i),
+                };
+                let height = if let Some(line) = line_ref {
+                    measure_wrapped_entry_height(
+                        line, available_width, base_line_height, font_size,
+                        cx.text_engine,
+                    )
+                } else {
+                    base_line_height
+                };
+                state.row_heights.push_with_height(height);
             }
+            state.topology_stamp += 1;
 
             state.compute_visible_range();
 
-            let content_h = (0..line_count)
+            let content_h: f32 = (0..line_count)
                 .map(|i| state.row_heights.height_at(i))
-                .sum::<f32>();
+                .sum();
 
             LayoutResult::new(
                 Size::new(viewport_width, content_h),
