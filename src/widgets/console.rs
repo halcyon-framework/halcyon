@@ -526,6 +526,9 @@ pub struct Console {
     pending_horizontal_reset: bool,
     /// Text selection drag in progress.
     selection_dragging: bool,
+    /// True if Review mode was entered automatically for selection stability.
+    /// Return to Live when selection is cleared.
+    selection_auto_review: bool,
 }
 
 impl Console {
@@ -550,6 +553,7 @@ impl Console {
             indicator_hovered: false,
             pending_horizontal_reset: false,
             selection_dragging: false,
+            selection_auto_review: false,
         }
     }
 
@@ -605,6 +609,64 @@ impl Console {
         let mut state = self.state.borrow_mut();
         let capacity = state.config.capacity;
         state.lines = SlidingWindow::new(capacity);
+    }
+
+    /// Exact hit-test for wrap mode: collect visible lines, compute exact Y walk.
+    /// Returns (content_x, content_y, font_size, is_wrap, entry_index, entry_top_y, line).
+    fn hit_test_at(
+        &self,
+        local_pos: (f32, f32),
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) -> (f32, f32, f32, bool, usize, f32, Option<ConsoleLine>) {
+        let state = self.state.borrow();
+        let content_x = local_pos.0 + state.scroll_x - state.config.padding_left;
+        let content_y = local_pos.1 + state.scroll_y;
+        let font_size = state.config.font_size;
+        let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
+        let row_h = state.config.row_height;
+        let line_count = state.effective_line_count();
+        let visible_range = state.visible_range;
+        let available_width = (state.viewport_w - state.config.padding_left).max(1.0);
+
+        if !is_wrap {
+            // Fixed height: simple O(1).
+            let ei = (content_y / row_h).floor().max(0.0) as usize;
+            let ei = ei.min(line_count.saturating_sub(1));
+            let entry_top_y = ei as f32 * row_h;
+            let line = match &state.snapshot {
+                Some(snap) => snap.get(ei).cloned(),
+                None => state.lines.get(ei).cloned(),
+            };
+            return (content_x, content_y, font_size, is_wrap, ei, entry_top_y, line);
+        }
+
+        // Wrap mode: collect visible lines, drop state, walk with exact heights.
+        let (first, last, _) = visible_range;
+        let first = first.min(line_count);
+        let last = last.min(line_count);
+
+        let mut visible_lines: Vec<(usize, ConsoleLine)> = Vec::new();
+        for i in first..last {
+            let line = match &state.snapshot {
+                Some(snap) => snap.get(i).cloned(),
+                None => state.lines.get(i).cloned(),
+            };
+            if let Some(line) = line {
+                visible_lines.push((i, line));
+            }
+        }
+        drop(state);
+
+        let (ei, entry_top_y) = entry_index_from_y_exact(
+            content_y, line_count, true, row_h, visible_range,
+            &visible_lines, available_width, font_size, text_engine,
+        );
+
+        let line = visible_lines.iter()
+            .find(|(idx, _)| *idx == ei)
+            .map(|(_, l)| l.clone());
+
+        (content_x, content_y, font_size, is_wrap, ei, entry_top_y, line)
     }
 
     /// Change font size at runtime.
@@ -672,19 +734,57 @@ fn x_offset_for_byte(
 
 /// Find entry index from content-space Y using variable row heights.
 /// Returns (entry_index, entry_top_y).
-fn entry_index_from_y(
+/// Find entry index from content-space Y.
+///
+/// In wrap mode, walks visible entries with exact wrapped heights
+/// (same computation as paint). In non-wrap mode, O(1) division.
+///
+/// Returns (entry_index, entry_top_y).
+///
+/// Requires: lines already cloned from state (caller handles RefCell).
+fn entry_index_from_y_exact(
     content_y: f32,
     line_count: usize,
-    _row_heights: &RowHeights,
-    _is_wrap: bool,
+    is_wrap: bool,
     fixed_row_height: f32,
+    visible_range: (usize, usize, f32),
+    visible_lines: &[(usize, ConsoleLine)],
+    available_width: f32,
+    font_size: f32,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
 ) -> (usize, f32) {
     if line_count == 0 {
         return (0, 0.0);
     }
-    let ei = (content_y / fixed_row_height).floor().max(0.0) as usize;
-    let ei = ei.min(line_count.saturating_sub(1));
-    (ei, ei as f32 * fixed_row_height)
+
+    if !is_wrap {
+        let ei = (content_y / fixed_row_height).floor().max(0.0) as usize;
+        let ei = ei.min(line_count.saturating_sub(1));
+        return (ei, ei as f32 * fixed_row_height);
+    }
+
+    // Walk visible entries with exact heights.
+    let (_, _, first_y_offset) = visible_range;
+    let mut y = first_y_offset;
+
+    for (idx, line) in visible_lines {
+        let wrapped = compute_wrapped_lines(line, available_width, font_size, text_engine);
+        let exact_h = wrapped.len().max(1) as f32 * fixed_row_height;
+
+        if content_y < y + exact_h {
+            return (*idx, y);
+        }
+        y += exact_h;
+    }
+
+    // Click below all visible entries — return last one.
+    if let Some((idx, _)) = visible_lines.last() {
+        (*idx, y - fixed_row_height)
+    } else {
+        let ei = (content_y / fixed_row_height).floor().max(0.0) as usize;
+        let ei = ei.min(line_count.saturating_sub(1));
+        (ei, ei as f32 * fixed_row_height)
+    }
 }
 
 /// A segment of text within a wrapped visual line.
@@ -1264,6 +1364,7 @@ impl Widget for Console {
                             self.indicator_hovered = false;
                             self.pending_horizontal_reset = true;
                             self.selection_dragging = false;
+                            self.selection_auto_review = false;
                             return true;
                         }
                     }
@@ -1271,22 +1372,8 @@ impl Widget for Console {
 
                 // 2. Selection start (Selectable, primary button).
                 if is_selectable && pe.button == Some(PointerButton::Primary) {
-                    let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) = {
-                        let state = self.state.borrow();
-                        let cx_val = pe.local_pos.0 + state.scroll_x - state.config.padding_left;
-                        let cy_val = pe.local_pos.1 + state.scroll_y;
-                        let fs = state.config.font_size;
-                        let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
-                        let lc = state.effective_line_count();
-                        let (ei, entry_top_y) = entry_index_from_y(
-                            cy_val, lc, &state.row_heights, is_wrap, state.config.row_height,
-                        );
-                        let ln = match &state.snapshot {
-                            Some(snap) => snap.get(ei).cloned(),
-                            None => state.lines.get(ei).cloned(),
-                        };
-                        (cx_val, cy_val, fs, is_wrap, ei, entry_top_y, ln)
-                    };
+                    let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) =
+                        self.hit_test_at(pe.local_pos, _cx.text_engine());
 
                     let byte_offset = if let Some(ref line) = line {
                         if is_wrap {
@@ -1334,6 +1421,22 @@ impl Widget for Console {
                     self.state.borrow_mut().text_selection = Some(selection);
                     self.selection_dragging = true;
                     _cx.capture_pointer(PointerButton::Primary);
+
+                    // Auto-enter Review mode for selection stability.
+                    if self.state.borrow().view_mode == ConsoleViewMode::Live {
+                        let mut state = self.state.borrow_mut();
+                        let entries: Vec<ConsoleLine> = state.lines.iter().cloned().collect();
+                        let count = entries.len();
+                        state.snapshot_push_count = state.push_count;
+                        state.snapshot = Some(entries);
+                        state.view_mode = ConsoleViewMode::Review;
+                        state.sorted_indices.clear();
+                        state.sorted_indices.extend(0..count);
+                        state.topology_stamp += 1;
+                        self.selection_auto_review = true;
+                        self.manual_scroll = true;
+                    }
+
                     return true;
                 }
 
@@ -1348,28 +1451,11 @@ impl Widget for Console {
                     return false;
                 }
 
-                let (font_size, is_wrap, cy_val, entry_index, entry_top_y, line) = {
-                    let state = self.state.borrow();
-                    let cy_val = pe.local_pos.1 + state.scroll_y;
-                    let fs = state.config.font_size;
-                    let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
-                    let lc = state.effective_line_count();
-                    let (ei, entry_top_y) = entry_index_from_y(
-                        cy_val, lc, &state.row_heights, is_wrap, state.config.row_height,
-                    );
-                    let ln = match &state.snapshot {
-                        Some(snap) => snap.get(ei).cloned(),
-                        None => state.lines.get(ei).cloned(),
-                    };
-                    (fs, is_wrap, cy_val, ei, entry_top_y, ln)
-                };
+                let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) =
+                    self.hit_test_at(pe.local_pos, _cx.text_engine());
 
                 if let Some(ref line) = line {
                     let full_text: String = line.spans.iter().map(|s| s.text.as_str()).collect();
-                    let content_x = {
-                        let state = self.state.borrow();
-                        pe.local_pos.0 + state.scroll_x - state.config.padding_left
-                    };
 
                     let byte_offset = if is_wrap {
                         let state = self.state.borrow();
@@ -1419,22 +1505,11 @@ impl Widget for Console {
                     return false;
                 }
 
-                let (entry_index, total_bytes) = {
-                    let state = self.state.borrow();
-                    let cy_val = pe.local_pos.1 + state.scroll_y;
-                    let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
-                    let lc = state.effective_line_count();
-                    let (ei, _) = entry_index_from_y(
-                        cy_val, lc, &state.row_heights, is_wrap, state.config.row_height,
-                    );
-                    let ln = match &state.snapshot {
-                        Some(snap) => snap.get(ei),
-                        None => state.lines.get(ei),
-                    };
-                    let tb = ln.map(|l| l.spans.iter().map(|s| s.text.len()).sum::<usize>())
-                        .unwrap_or(0);
-                    (ei, tb)
-                };
+                let (_, _, _, _, entry_index, _, line) =
+                    self.hit_test_at(pe.local_pos, _cx.text_engine());
+                let total_bytes = line.as_ref()
+                    .map(|l| l.spans.iter().map(|s| s.text.len()).sum::<usize>())
+                    .unwrap_or(0);
 
                 let selection = ConsoleTextSelection {
                     anchor: ConsoleTextPosition { entry_index, byte_offset: 0 },
@@ -1464,22 +1539,8 @@ impl Widget for Console {
 
                 // Selection drag.
                 if self.selection_dragging && is_selectable {
-                    let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) = {
-                        let state = self.state.borrow();
-                        let cx_val = pe.local_pos.0 + state.scroll_x - state.config.padding_left;
-                        let cy_val = pe.local_pos.1 + state.scroll_y;
-                        let fs = state.config.font_size;
-                        let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
-                        let lc = state.effective_line_count();
-                        let (ei, entry_top_y) = entry_index_from_y(
-                            cy_val, lc, &state.row_heights, is_wrap, state.config.row_height,
-                        );
-                        let ln = match &state.snapshot {
-                            Some(snap) => snap.get(ei).cloned(),
-                            None => state.lines.get(ei).cloned(),
-                        };
-                        (cx_val, cy_val, fs, is_wrap, ei, entry_top_y, ln)
-                    };
+                    let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) =
+                        self.hit_test_at(pe.local_pos, _cx.text_engine());
 
                     let byte_offset = if let Some(ref line) = line {
                         if is_wrap {
@@ -1562,12 +1623,24 @@ impl Widget for Console {
                         self.indicator_hovered = false;
                         self.pending_horizontal_reset = true;
                         self.selection_dragging = false;
+                        self.selection_auto_review = false;
                         true
                     }
                     KeyCode::Escape => {
                         let mut state = self.state.borrow_mut();
                         if state.text_selection.is_some() {
                             state.text_selection = None;
+                            // Return to Live if Review was entered for selection.
+                            if self.selection_auto_review {
+                                state.snapshot = None;
+                                state.view_mode = ConsoleViewMode::Live;
+                                state.topology_stamp += 1;
+                                state.max_content_width = 0.0;
+                                self.selection_auto_review = false;
+                                self.manual_scroll = false;
+                                self.pending_scroll_to_bottom = true;
+                                self.pending_horizontal_reset = true;
+                            }
                             return true;
                         }
                         false
