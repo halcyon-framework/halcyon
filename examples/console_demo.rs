@@ -212,6 +212,33 @@ impl Screen for ConsoleDemoScreen {
             secs % 60
         );
 
+        // 20% chance: use ANSI-colored message.
+        let use_ansi = (r >> 8) % 5 == 0;
+        if use_ansi {
+            let ansi_msgs = [
+                "\x1b[1;31mERROR\x1b[0m Connection refused to \x1b[36m10.0.1.42:5432\x1b[0m",
+                "\x1b[33mWARN\x1b[0m  CPU usage at \x1b[1;33m87%\x1b[0m \u{2014} throttling enabled",
+                "\x1b[32mOK\x1b[0m   Health check \x1b[1;32mpassed\x1b[0m (latency: \x1b[34m2ms\x1b[0m)",
+                "\x1b[1;35mDEPLOY\x1b[0m Rolling update \x1b[4mv2.4.1\x1b[0m \u{2192} \x1b[4mv2.5.0\x1b[0m",
+                "\x1b[2;37mTRACE\x1b[0m  \x1b[2mSpan opened: \x1b[36mdb.query\x1b[0m\x1b[2m duration=\x1b[33m142ms\x1b[0m",
+            ];
+            let ansi_msg = ansi_msgs[(r >> 12) as usize % ansi_msgs.len()];
+            let spans = halcyon::widgets::console::parse_ansi(ansi_msg);
+
+            if let Some(console_id) = self.console_id {
+                if let Some(node) = tree.node_mut(console_id) {
+                    if let Some(console) = node.widget.as_any_mut().downcast_mut::<Console>() {
+                        console.push_line(ConsoleLine {
+                            spans,
+                            level: Some(level),
+                        });
+                    }
+                }
+                tree.mark_layout_dirty(console_id);
+            }
+            return;
+        }
+
         // Build varied multi-span lines
         let msg_index = (r >> 20) as usize % 15;
         let spans = match msg_index {

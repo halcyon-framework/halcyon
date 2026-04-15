@@ -99,6 +99,171 @@ impl ConsoleLevel {
     }
 }
 
+/// Parse text with ANSI SGR escape sequences into styled spans.
+///
+/// Supports: Reset (0), Bold (1), Dim (2), Italic (3), Underline (4),
+/// Standard FG (30-37), Bright FG (90-97), Standard BG (40-47), Bright BG (100-107),
+/// 256-color: 38;5;N / 48;5;N, 24-bit RGB: 38;2;R;G;B / 48;2;R;G;B.
+pub fn parse_ansi(input: &str) -> Vec<ConsoleSpan> {
+    let mut spans = Vec::new();
+    let mut current_style = ConsoleStyle::default();
+    let mut current_text = String::new();
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        if bytes[i] == 0x1b && i + 1 < len && bytes[i + 1] == b'[' {
+            if !current_text.is_empty() {
+                spans.push(ConsoleSpan {
+                    text: std::mem::take(&mut current_text),
+                    style: current_style.clone(),
+                });
+            }
+            i += 2;
+            let mut params = Vec::new();
+            let mut param_buf = String::new();
+            while i < len {
+                let c = bytes[i] as char;
+                if c.is_ascii_digit() {
+                    param_buf.push(c);
+                    i += 1;
+                } else if c == ';' {
+                    params.push(param_buf.parse::<u32>().unwrap_or(0));
+                    param_buf.clear();
+                    i += 1;
+                } else {
+                    if !param_buf.is_empty() {
+                        params.push(param_buf.parse::<u32>().unwrap_or(0));
+                    }
+                    if c == 'm' {
+                        apply_sgr_params(&params, &mut current_style);
+                    }
+                    i += 1;
+                    break;
+                }
+            }
+        } else {
+            // Regular character — consume full UTF-8 codepoint.
+            let rest = &input[i..];
+            let ch = rest.chars().next().unwrap();
+            current_text.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+
+    if !current_text.is_empty() {
+        spans.push(ConsoleSpan {
+            text: current_text,
+            style: current_style,
+        });
+    }
+
+    spans.retain(|s| !s.text.is_empty());
+    spans
+}
+
+const ANSI_COLORS: [u32; 8] = [
+    0x000000, 0xCC0000, 0x00CC00, 0xCCCC00,
+    0x3333CC, 0xCC00CC, 0x00CCCC, 0xCCCCCC,
+];
+
+const ANSI_BRIGHT_COLORS: [u32; 8] = [
+    0x555555, 0xFF5555, 0x55FF55, 0xFFFF55,
+    0x5555FF, 0xFF55FF, 0x55FFFF, 0xFFFFFF,
+];
+
+fn apply_sgr_params(params: &[u32], style: &mut ConsoleStyle) {
+    if params.is_empty() {
+        *style = ConsoleStyle::default();
+        return;
+    }
+    let mut i = 0;
+    while i < params.len() {
+        match params[i] {
+            0 => *style = ConsoleStyle::default(),
+            1 => style.bold = true,
+            2 => style.dim = true,
+            3 => style.italic = true,
+            4 => style.underline = true,
+            22 => { style.bold = false; style.dim = false; }
+            23 => style.italic = false,
+            24 => style.underline = false,
+            n @ 30..=37 => {
+                style.fg = Some(Color::from_hex(ANSI_COLORS[(n - 30) as usize]));
+            }
+            39 => style.fg = None,
+            n @ 40..=47 => {
+                style.bg = Some(Color::from_hex(ANSI_COLORS[(n - 40) as usize]));
+            }
+            49 => style.bg = None,
+            n @ 90..=97 => {
+                style.fg = Some(Color::from_hex(ANSI_BRIGHT_COLORS[(n - 90) as usize]));
+            }
+            n @ 100..=107 => {
+                style.bg = Some(Color::from_hex(ANSI_BRIGHT_COLORS[(n - 100) as usize]));
+            }
+            38 => {
+                if i + 1 < params.len() {
+                    match params[i + 1] {
+                        5 if i + 2 < params.len() => {
+                            style.fg = Some(ansi_256_to_color(params[i + 2]));
+                            i += 2;
+                        }
+                        2 if i + 4 < params.len() => {
+                            let r = params[i + 2].min(255) as f32 / 255.0;
+                            let g = params[i + 3].min(255) as f32 / 255.0;
+                            let b = params[i + 4].min(255) as f32 / 255.0;
+                            style.fg = Some(Color::from_srgb(r, g, b, 1.0));
+                            i += 4;
+                        }
+                        _ => { i += 1; }
+                    }
+                }
+            }
+            48 => {
+                if i + 1 < params.len() {
+                    match params[i + 1] {
+                        5 if i + 2 < params.len() => {
+                            style.bg = Some(ansi_256_to_color(params[i + 2]));
+                            i += 2;
+                        }
+                        2 if i + 4 < params.len() => {
+                            let r = params[i + 2].min(255) as f32 / 255.0;
+                            let g = params[i + 3].min(255) as f32 / 255.0;
+                            let b = params[i + 4].min(255) as f32 / 255.0;
+                            style.bg = Some(Color::from_srgb(r, g, b, 1.0));
+                            i += 4;
+                        }
+                        _ => { i += 1; }
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+fn ansi_256_to_color(n: u32) -> Color {
+    match n {
+        0..=7 => Color::from_hex(ANSI_COLORS[n as usize]),
+        8..=15 => Color::from_hex(ANSI_BRIGHT_COLORS[(n - 8) as usize]),
+        16..=231 => {
+            let n = n - 16;
+            let r = ((n / 36) * 51) as f32 / 255.0;
+            let g = (((n % 36) / 6) * 51) as f32 / 255.0;
+            let b = ((n % 6) * 51) as f32 / 255.0;
+            Color::from_srgb(r, g, b, 1.0)
+        }
+        232..=255 => {
+            let v = (8 + (n - 232) * 10).min(255) as f32 / 255.0;
+            Color::from_srgb(v, v, v, 1.0)
+        }
+        _ => Color::WHITE,
+    }
+}
+
 // NOTE: Level-default colors are resolved at paint time inside
 // ConsoleBody::paint using theme colors for Trace/Debug/Info and
 // hardcoded colors for Warn/Error. There is NO default_color()
@@ -267,7 +432,8 @@ pub(crate) struct ConsoleState {
     pub last_wrap_width: f32,
     /// Number of entries whose wrapped height has been computed.
     /// Used to detect when new entries need measurement.
-    pub wrap_measured_count: usize,
+    /// Push count at last wrap measurement.
+    pub wrap_last_push_count: u64,
 }
 
 impl ConsoleState {
@@ -293,7 +459,7 @@ impl ConsoleState {
             text_selection: None,
             scroll_x: 0.0,
             last_wrap_width: 0.0,
-            wrap_measured_count: 0,
+            wrap_last_push_count: 0,
         }
     }
 
@@ -448,6 +614,21 @@ impl Console {
         let capacity = state.config.capacity;
         state.lines = SlidingWindow::new(capacity);
     }
+
+    /// Change font size at runtime.
+    pub fn set_font_size(&self, size: f32) {
+        let mut state = self.state.borrow_mut();
+        state.config.font_size = size;
+        state.config.row_height = (size + 4.0).ceil();
+        state.last_wrap_width = 0.0;
+        state.wrap_last_push_count = 0;
+        state.topology_stamp += 1;
+        state.max_content_width = 0.0;
+        let new_row_h = state.config.row_height;
+        if state.row_heights.fixed_height().is_some() {
+            state.row_heights.set_fixed_height(new_row_h);
+        }
+    }
 }
 
 impl Default for Console {
@@ -570,7 +751,7 @@ fn byte_offset_in_wrapped_entry(
             let (word, _) = remaining.split_at(word_end);
 
             if !word.is_empty() {
-                let (word_width, _) = text_engine.measure(word, font_size);
+                let word_width = text_engine.shape(word, font_size).width;
 
                 if x > 0.0 && x + word_width > available_width {
                     current_visual_line += 1;
@@ -609,7 +790,7 @@ fn byte_offset_in_wrapped_entry(
                     .unwrap_or(remaining.len());
                 let ws = &remaining[word_end..ws_end];
                 if !ws.is_empty() {
-                    let (ws_width, _) = text_engine.measure(ws, font_size);
+                    let ws_width = text_engine.shape(ws, font_size).width;
 
                     if on_target {
                         target_segments.push(Segment {
@@ -679,7 +860,7 @@ fn measure_wrapped_entry_height(
             let (word, rest) = remaining.split_at(word_end);
 
             if !word.is_empty() {
-                let (word_width, _) = text_engine.measure(word, font_size);
+                let word_width = text_engine.shape(word, font_size).width;
 
                 if x > 0.0 && x + word_width > available_width {
                     visual_lines += 1;
@@ -702,7 +883,7 @@ fn measure_wrapped_entry_height(
                     .map(|i| ws_start + i)
                     .unwrap_or(remaining.len());
                 let ws = &remaining[ws_start..ws_end];
-                let (ws_width, _) = text_engine.measure(ws, font_size);
+                let ws_width = text_engine.shape(ws, font_size).width;
                 x += ws_width;
                 remaining = &remaining[ws_end..];
             } else {
@@ -1042,29 +1223,46 @@ impl Widget for Console {
         // Step 3: Execute pending scroll-to-bottom (one-shot — INV-305-12).
         if self.pending_scroll_to_bottom {
             self.pending_scroll_to_bottom = false;
+
+            // Compute target FIRST, drop state borrow.
+            let target = {
+                let state = self.state.borrow();
+                let content_h = if state.config.overflow == ConsoleOverflowMode::Wrap {
+                    (0..state.lines.len()).map(|i| state.row_heights.height_at(i)).sum::<f32>()
+                } else {
+                    state.lines.len() as f32 * state.config.row_height
+                };
+                (content_h - h).max(0.0)
+            }; // state dropped here.
+
+            // Capture horizontal reset flag before clearing it.
+            let do_horizontal_reset = self.pending_horizontal_reset;
+            if do_horizontal_reset {
+                self.pending_horizontal_reset = false;
+            }
+
+            // Execute scroll.
             if let Some(sa_id) = self.scroll_area_id {
                 if let Some(node) = _cx.tree.node_mut(sa_id) {
                     if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                        let state = self.state.borrow();
-                        let content_h = if state.config.overflow == ConsoleOverflowMode::Wrap {
-                        (0..state.lines.len()).map(|i| state.row_heights.height_at(i)).sum::<f32>()
-                    } else {
-                        state.lines.len() as f32 * state.config.row_height
-                    };
-                        let target = (content_h - h).max(0.0);
-                        if self.pending_horizontal_reset {
-                            // One-shot: instant jump + X reset on return from Review.
-                            self.pending_horizontal_reset = false;
+                        if do_horizontal_reset {
                             sa.scroll_to(0.0, target);
                         } else {
-                            // Ongoing auto-follow: smooth Y only.
-                            // Lerp hides the 1-frame lag between content growth
-                            // and scroll correction. No thumb bounce.
                             sa.scroll_to_y(target);
                         }
                         self.last_set_target = target;
                     }
                 }
+            }
+
+            // Sync visible_range to match the new scroll position.
+            {
+                let mut state = self.state.borrow_mut();
+                state.scroll_y = target;
+                if do_horizontal_reset {
+                    state.scroll_x = 0.0;
+                }
+                state.compute_visible_range();
             }
         }
 
@@ -1174,6 +1372,7 @@ impl Widget for Console {
                                 state.view_mode = ConsoleViewMode::Live;
                                 state.topology_stamp += 1;
                                 state.max_content_width = 0.0;
+                                state.wrap_last_push_count = 0;
                                 state.text_selection = None;
                             }
                             self.indicator_alpha = 0.0;
@@ -1471,6 +1670,7 @@ impl Widget for Console {
                             state.view_mode = ConsoleViewMode::Live;
                             state.topology_stamp += 1;
                             state.max_content_width = 0.0;
+                            state.wrap_last_push_count = 0;
                             state.text_selection = None;
                         }
                         self.indicator_alpha = 0.0;
@@ -1487,6 +1687,23 @@ impl Widget for Console {
                             return true;
                         }
                         false
+                    }
+                    // Debug: font size cycling.
+                    KeyCode::Character('[') => {
+                        let current = self.state.borrow().config.font_size;
+                        let sizes = [10.0_f32, 12.0, 14.0, 16.0, 18.0, 20.0];
+                        if let Some(idx) = sizes.iter().rposition(|&s| s < current) {
+                            self.set_font_size(sizes[idx]);
+                        }
+                        true
+                    }
+                    KeyCode::Character(']') => {
+                        let current = self.state.borrow().config.font_size;
+                        let sizes = [10.0_f32, 12.0, 14.0, 16.0, 18.0, 20.0];
+                        if let Some(idx) = sizes.iter().position(|&s| s > current) {
+                            self.set_font_size(sizes[idx]);
+                        }
+                        true
                     }
                     _ => false,
                 }
@@ -1694,47 +1911,59 @@ impl Widget for ConsoleBody {
             let font_size = state.config.font_size;
             let width_changed = (state.last_wrap_width - available_width).abs() > 0.5;
 
-            // Switch to variable-height mode if not already.
-            if state.row_heights.fixed_height().is_some() {
-                state.row_heights = RowHeights::with_variable_heights();
-                state.wrap_measured_count = 0;
-            }
-
-            // If viewport width changed, re-measure all entries.
-            if width_changed {
-                state.row_heights.clear();
-                state.wrap_measured_count = 0;
-                state.last_wrap_width = available_width;
-                state.topology_stamp += 1;
-            }
-
-            // Sync RowHeights row count with line count.
-            while state.row_heights.len() > line_count {
-                state.row_heights.remove(0);
-                if state.wrap_measured_count > 0 {
-                    state.wrap_measured_count -= 1;
+            // Only update heights in Live mode. In Review mode, the snapshot
+            // is frozen — heights computed at snapshot time are still correct.
+            if state.view_mode == ConsoleViewMode::Live {
+                // Switch to variable-height mode if not already.
+                if state.row_heights.fixed_height().is_some() {
+                    state.row_heights = RowHeights::with_variable_heights();
+                    state.wrap_last_push_count = 0;
                 }
-            }
 
-            // Measure unmeasured entries (new entries since last layout).
-            if state.wrap_measured_count < line_count {
-                for i in state.wrap_measured_count..line_count {
-                    let line = match &state.snapshot {
-                        Some(snap) => snap.get(i),
-                        None => state.lines.get(i),
-                    };
-                    let height = if let Some(line) = line {
-                        measure_wrapped_entry_height(
-                            line, available_width, base_line_height, font_size,
-                            cx.text_engine,
-                        )
+                // If viewport width changed, full rebuild.
+                if width_changed {
+                    state.row_heights.clear();
+                    state.wrap_last_push_count = 0;
+                    state.last_wrap_width = available_width;
+                    state.topology_stamp += 1;
+                }
+
+                // Detect new entries via push_count delta.
+                let current_push_count = state.push_count;
+                let new_entries = (current_push_count - state.wrap_last_push_count) as usize;
+
+                if new_entries > 0 {
+                    let evicted = if state.row_heights.len() + new_entries > line_count {
+                        (state.row_heights.len() + new_entries) - line_count
                     } else {
-                        base_line_height
+                        0
                     };
-                    state.row_heights.push_with_height(height);
+                    for _ in 0..evicted {
+                        if !state.row_heights.is_empty() {
+                            state.row_heights.remove(0);
+                        }
+                    }
+
+                    let measure_start = state.row_heights.len();
+                    for i in measure_start..line_count {
+                        let line_ref = match &state.snapshot {
+                            Some(snap) => snap.get(i),
+                            None => state.lines.get(i),
+                        };
+                        let height = if let Some(line) = line_ref {
+                            measure_wrapped_entry_height(
+                                line, available_width, base_line_height, font_size,
+                                cx.text_engine,
+                            )
+                        } else {
+                            base_line_height
+                        };
+                        state.row_heights.push_with_height(height);
+                    }
+
+                    state.wrap_last_push_count = current_push_count;
+                    state.topology_stamp += 1;
                 }
-                state.wrap_measured_count = line_count;
-                state.topology_stamp += 1;
             }
 
             state.compute_visible_range();
@@ -1772,7 +2001,7 @@ impl Widget for ConsoleBody {
             return;
         }
 
-        let (first, last, _) = state.visible_range;
+        let (first, last, first_y_offset) = state.visible_range;
         let line_count = state.effective_line_count();
         let first = first.min(line_count);
         let last = last.min(line_count);
@@ -1782,7 +2011,6 @@ impl Widget for ConsoleBody {
             struct WrapEntry {
                 line: ConsoleLine,
                 y: f32,
-                index: usize,
                 sel_range: Option<(usize, usize)>,
             }
 
@@ -1793,17 +2021,14 @@ impl Widget for ConsoleBody {
             };
 
             let mut entries: Vec<WrapEntry> = Vec::new();
+            let mut entry_y = rect.y + first_y_offset;
             for i in first..last {
                 let line = match &state.snapshot {
                     Some(snap) => snap.get(i).cloned(),
                     None => state.lines.get(i).cloned(),
                 };
                 if let Some(line) = line {
-                    let mut cum_y = 0.0_f32;
-                    for j in 0..i {
-                        cum_y += state.row_heights.height_at(j);
-                    }
-                    let y = rect.y + cum_y;
+                    let y = entry_y;
 
                     let sel_range = state.text_selection.as_ref().and_then(|sel| {
                         if sel.is_empty() { return None; }
@@ -1814,7 +2039,8 @@ impl Widget for ConsoleBody {
                         Some((sb, eb))
                     });
 
-                    entries.push(WrapEntry { line, y, index: i, sel_range });
+                    entries.push(WrapEntry { line, y, sel_range });
+                    entry_y += state.row_heights.height_at(i);
                 }
             }
             drop(state);
