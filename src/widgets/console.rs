@@ -14,7 +14,7 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, PaintSink, RoundedCorners, LAYER_CONTENT, LAYER_OVERLAY};
+use crate::core::paint::{Color, RoundedCorners, TextBackgroundSpan, LAYER_CONTENT, LAYER_OVERLAY};
 use crate::core::sliding_window::SlidingWindow;
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
@@ -735,38 +735,26 @@ impl Widget for Console {
         let indicator_x = rect.x + (rect.width - indicator_w) / 2.0;
         let indicator_y = rect.y + rect.height - indicator_h - 16.0;
 
-        // Background: solid dark, high opacity.
-        let bg = Color::from_hex(0x1E1E2E).with_alpha(0.94 * alpha);
-        cx.scene.push_rounded_rect(
-            RectF::new(indicator_x, indicator_y, indicator_w, indicator_h),
-            bg,
-            RoundedCorners::uniform(indicator_h / 2.0),
-            LAYER_OVERLAY,
-            cx.scene_key,
-        );
-
-        // 1px accent border at top for visual anchor.
+        // Background + text in ONE call via TextBackgroundSpan.
+        // Same pattern as TooltipSurface (tooltip_surface.rs:207-221).
+        // Background span renders BEFORE glyphs within the text pipeline.
+        // No z-order fight between separate rect and text passes.
         let accent = cx.theme.colors.accents.primary;
-        cx.scene.push_rect(
-            RectF::new(indicator_x + 4.0, indicator_y, indicator_w - 8.0, 1.0),
-            accent.with_alpha(0.7 * alpha),
-            LAYER_OVERLAY,
-            cx.scene_key,
-        );
-
-        // Text: WHITE for readability on dark background.
-        // Draw text at LAYER_OVERLAY — text_engine.draw() hardcodes z_index=0
-        // (LAYER_CONTENT) which renders BEHIND the LAYER_OVERLAY background.
         let text_y = indicator_y + (indicator_h - (font_metrics.ascent + font_metrics.descent.abs())) / 2.0;
-        let text_color = Color::from_hex(0xE0E0E0).with_alpha(alpha);
-        PaintSink::push_text_with_backgrounds(
-            cx.scene,
+        let text_color = Color::WHITE.with_alpha(alpha);
+        cx.scene.push_text_with_backgrounds(
             &count_run,
             indicator_x + pad_h,
             text_y,
             text_color,
-            Vec::new(),
-            LAYER_OVERLAY,
+            vec![TextBackgroundSpan {
+                x_offset: -pad_h,
+                y_offset: -(text_y - indicator_y),
+                width: indicator_w,
+                height: indicator_h,
+                color: accent.with_alpha(0.9 * alpha),
+            }],
+            LAYER_OVERLAY + 1,
             cx.scene_key,
         );
 
