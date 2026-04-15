@@ -522,6 +522,11 @@ impl ScrollArea {
         self.smooth.jump_to_offset((offset.x, offset.y));
     }
 
+    /// Get the current target scroll X offset (logical).
+    pub fn target_scroll_x(&self) -> f32 {
+        self.state.logical_offset.x
+    }
+
     /// Get the current target scroll Y offset.
     ///
     /// RFC-HAL-114 Stage 8: For integration tests.

@@ -57,7 +57,11 @@ impl ConsoleDemoScreen {
 
 impl Screen for ConsoleDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let console = Console::new().with_capacity(5000);
+        let config = halcyon::widgets::console::ConsoleConfig {
+            policy: halcyon::widgets::console::ConsolePolicy::Selectable,
+            ..Default::default()
+        };
+        let console = Console::with_config(config).with_capacity(5000);
         let body = console.create_body();
 
         // Push initial lines
@@ -153,8 +157,8 @@ impl Screen for ConsoleDemoScreen {
             }
             self.burst_remaining -= 1;
             let r = self.next_rand();
-            // Short inter-burst delay: 5-15ms
-            let delay_ms = 5 + (r % 11);
+            // Short inter-burst delay: 2-8ms
+            let delay_ms = 2 + (r % 7);
             self.next_gen = now + Duration::from_millis(delay_ms);
         } else {
             // Not in burst: check if it's time for next emission.
@@ -163,27 +167,27 @@ impl Screen for ConsoleDemoScreen {
             }
             let r = self.next_rand();
             // Variable interval: mix of quick singles and bursts.
-            // 40% chance: single line, 200-800ms gap (calm period)
-            // 30% chance: burst of 3-8 lines with short delays
-            // 20% chance: single line, 50-150ms gap (moderate)
-            // 10% chance: burst of 10-20 lines (flood)
+            // 25% chance: single line, 80-300ms gap (calm period)
+            // 35% chance: burst of 4-12 lines with short delays
+            // 25% chance: single line, 20-80ms gap (moderate)
+            // 15% chance: burst of 15-30 lines (flood)
             let pattern = r % 100;
-            if pattern < 40 {
+            if pattern < 25 {
                 // Calm single
-                let delay_ms = 200 + (self.next_rand() % 600);
+                let delay_ms = 80 + (self.next_rand() % 220);
                 self.next_gen = now + Duration::from_millis(delay_ms);
-            } else if pattern < 70 {
+            } else if pattern < 60 {
                 // Small burst
-                self.burst_remaining = 2 + (self.next_rand() % 6) as u32;
-                self.next_gen = now + Duration::from_millis(5);
-            } else if pattern < 90 {
+                self.burst_remaining = 3 + (self.next_rand() % 9) as u32;
+                self.next_gen = now + Duration::from_millis(3);
+            } else if pattern < 85 {
                 // Moderate single
-                let delay_ms = 50 + (self.next_rand() % 100);
+                let delay_ms = 20 + (self.next_rand() % 60);
                 self.next_gen = now + Duration::from_millis(delay_ms);
             } else {
                 // Flood burst
-                self.burst_remaining = 9 + (self.next_rand() % 11) as u32;
-                self.next_gen = now + Duration::from_millis(3);
+                self.burst_remaining = 14 + (self.next_rand() % 16) as u32;
+                self.next_gen = now + Duration::from_millis(2);
             }
         }
 

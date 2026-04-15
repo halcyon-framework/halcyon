@@ -11,7 +11,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::core::event::{Event, EventPhase, KeyCode};
+use crate::core::event::{Event, EventPhase, KeyCode, PointerButton};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, RoundedCorners, TextBackgroundSpan, LAYER_CONTENT, LAYER_OVERLAY};
@@ -149,6 +149,49 @@ pub enum ConsoleViewMode {
     Review,
 }
 
+/// RFC-HAL-305 §13.2: Position within console text.
+/// Two-level: entry index + byte offset within concatenated span text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConsoleTextPosition {
+    pub entry_index: usize,
+    pub byte_offset: usize,
+}
+
+impl PartialOrd for ConsoleTextPosition {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ConsoleTextPosition {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.entry_index.cmp(&other.entry_index)
+            .then(self.byte_offset.cmp(&other.byte_offset))
+    }
+}
+
+/// RFC-HAL-305 §13.2: Text selection across console entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsoleTextSelection {
+    pub anchor: ConsoleTextPosition,
+    pub head: ConsoleTextPosition,
+}
+
+impl ConsoleTextSelection {
+    /// Ordered (start, end) where start <= end.
+    pub fn ordered(&self) -> (ConsoleTextPosition, ConsoleTextPosition) {
+        if self.anchor <= self.head {
+            (self.anchor, self.head)
+        } else {
+            (self.head, self.anchor)
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.anchor == self.head
+    }
+}
+
 pub struct ConsoleConfig {
     /// RFC-HAL-305 §12: Interaction policy. Default: OutputOnly.
     pub policy: ConsolePolicy,
@@ -213,6 +256,10 @@ pub(crate) struct ConsoleState {
     pub push_count: u64,
     /// Push count at the moment the snapshot was taken.
     pub snapshot_push_count: u64,
+    /// RFC-HAL-305 §13.2: Active text selection.
+    pub text_selection: Option<ConsoleTextSelection>,
+    /// Horizontal scroll offset (synced from ScrollArea for hit-testing).
+    pub scroll_x: f32,
 }
 
 impl ConsoleState {
@@ -234,6 +281,8 @@ impl ConsoleState {
             snapshot: None,
             push_count: 0,
             snapshot_push_count: 0,
+            text_selection: None,
+            scroll_x: 0.0,
         }
     }
 
@@ -306,6 +355,8 @@ pub struct Console {
     indicator_hovered: bool,
     /// One-shot: reset horizontal scroll on next step 3 execution.
     pending_horizontal_reset: bool,
+    /// Text selection drag in progress.
+    selection_dragging: bool,
 }
 
 impl Console {
@@ -329,6 +380,7 @@ impl Console {
             indicator_timer: 0.0,
             indicator_hovered: false,
             pending_horizontal_reset: false,
+            selection_dragging: false,
         }
     }
 
@@ -366,6 +418,9 @@ impl Console {
         let mut state = self.state.borrow_mut();
         state.lines.push(line);
         state.push_count += 1;
+        if state.view_mode == ConsoleViewMode::Live {
+            state.text_selection = None;
+        }
     }
 
     /// Convenience: push a plain text line with optional level.
@@ -391,6 +446,78 @@ impl Default for Console {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Map x pixel within a shaped run to byte offset in the span text.
+fn byte_offset_at_x(
+    text: &str,
+    run: &crate::core::text_engine::GlyphRun,
+    target_x: f32,
+) -> usize {
+    let char_byte_offsets: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    let mut x = 0.0_f32;
+
+    for (glyph_idx, glyph) in run.glyphs.iter().enumerate() {
+        let mid = x + glyph.advance / 2.0;
+        if target_x < mid {
+            return char_byte_offsets.get(glyph_idx).copied().unwrap_or(text.len());
+        }
+        x += glyph.advance;
+    }
+    text.len()
+}
+
+/// Map byte offset within span text to pixel x offset from span start.
+fn x_offset_for_byte(
+    text: &str,
+    run: &crate::core::text_engine::GlyphRun,
+    byte_offset: usize,
+) -> f32 {
+    if byte_offset == 0 {
+        return 0.0;
+    }
+    if byte_offset >= text.len() {
+        return run.width;
+    }
+    let mut x = 0.0_f32;
+    for (glyph_idx, (char_byte, _)) in text.char_indices().enumerate() {
+        if char_byte >= byte_offset {
+            return x;
+        }
+        if let Some(glyph) = run.glyphs.get(glyph_idx) {
+            x += glyph.advance;
+        }
+    }
+    run.width
+}
+
+/// Extract selected text as plain string. Entries joined by newlines.
+fn extract_selection_text(
+    selection: &ConsoleTextSelection,
+    get_line: impl Fn(usize) -> Option<ConsoleLine>,
+) -> String {
+    let (start, end) = selection.ordered();
+    let mut result = String::new();
+
+    for i in start.entry_index..=end.entry_index {
+        let line = match get_line(i) {
+            Some(l) => l,
+            None => continue,
+        };
+        let full_text: String = line.spans.iter().map(|s| s.text.as_str()).collect();
+        let slice_start = if i == start.entry_index { start.byte_offset } else { 0 };
+        let slice_end = if i == end.entry_index { end.byte_offset } else { full_text.len() };
+        let slice_start = slice_start.min(full_text.len());
+        let slice_end = slice_end.min(full_text.len());
+
+        if let Some(s) = full_text.get(slice_start..slice_end) {
+            if !result.is_empty() {
+                result.push('\n');
+            }
+            result.push_str(s);
+        }
+    }
+    result
 }
 
 impl Widget for Console {
@@ -451,6 +578,7 @@ impl Widget for Console {
                 if let Some(node) = _cx.tree.node(sa_id) {
                     if let Some(sa) = node.widget.as_any().downcast_ref::<ScrollArea>() {
                         let target_y = sa.target_scroll_y();
+                        self.state.borrow_mut().scroll_x = sa.target_scroll_x();
                         let state = self.state.borrow();
                         let content_h = state.lines.len() as f32 * state.config.row_height;
                         let max_scroll = (content_h - h).max(0.0);
@@ -615,10 +743,16 @@ impl Widget for Console {
         event: &Event,
         phase: EventPhase,
     ) -> bool {
+        let policy = self.state.borrow().config.policy;
+        let is_selectable = policy == ConsolePolicy::Selectable
+            || policy == ConsolePolicy::Interactive;
+
         match event {
+            // ── PointerDown ──
             Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble)
                 && pe.kind == crate::core::event::PointerEventKind::Down =>
             {
+                // 1. Indicator click (Review mode only).
                 if self.state.borrow().view_mode == ConsoleViewMode::Review {
                     if let Some(indicator_rect) = self.review_pill_rect.get() {
                         let (lx, ly) = pe.local_pos;
@@ -633,26 +767,84 @@ impl Widget for Console {
                                 state.view_mode = ConsoleViewMode::Live;
                                 state.topology_stamp += 1;
                                 state.max_content_width = 0.0;
+                                state.text_selection = None;
                             }
                             self.indicator_alpha = 0.0;
                             self.indicator_timer = 0.0;
                             self.indicator_hovered = false;
                             self.pending_horizontal_reset = true;
+                            self.selection_dragging = false;
                             return true;
                         }
                     }
                 }
+
+                // 2. Selection start (Selectable, primary button).
+                if is_selectable && pe.button == Some(PointerButton::Primary) {
+                    let (content_x, font_size, entry_index, line) = {
+                        let state = self.state.borrow();
+                        let cx_val = pe.local_pos.0 + state.scroll_x - state.config.padding_left;
+                        let cy_val = pe.local_pos.1 + state.scroll_y;
+                        let fs = state.config.font_size;
+                        let rh = state.config.row_height;
+                        let lc = state.effective_line_count();
+                        let ei = (cy_val / rh).floor().max(0.0) as usize;
+                        let ei = ei.min(lc.saturating_sub(1));
+                        let ln = match &state.snapshot {
+                            Some(snap) => snap.get(ei).cloned(),
+                            None => state.lines.get(ei).cloned(),
+                        };
+                        (cx_val, fs, ei, ln)
+                    };
+
+                    let byte_offset = if let Some(ref line) = line {
+                        let mut cum_x = 0.0_f32;
+                        let mut cum_bytes = 0_usize;
+                        let mut found = None;
+                        for span in &line.spans {
+                            let run = _cx.text_engine().shape(&span.text, font_size);
+                            if content_x < cum_x + run.width {
+                                let off = byte_offset_at_x(&span.text, &run, content_x - cum_x);
+                                found = Some(cum_bytes + off);
+                                break;
+                            }
+                            cum_x += run.width;
+                            cum_bytes += span.text.len();
+                        }
+                        found.unwrap_or(cum_bytes)
+                    } else {
+                        0
+                    };
+
+                    let pos = ConsoleTextPosition { entry_index, byte_offset };
+
+                    let selection = if pe.modifiers.shift {
+                        let existing = self.state.borrow().text_selection.clone();
+                        match existing {
+                            Some(sel) => ConsoleTextSelection { anchor: sel.anchor, head: pos },
+                            None => ConsoleTextSelection { anchor: pos, head: pos },
+                        }
+                    } else {
+                        ConsoleTextSelection { anchor: pos, head: pos }
+                    };
+
+                    self.state.borrow_mut().text_selection = Some(selection);
+                    self.selection_dragging = true;
+                    // Don't consume — let ScrollArea still process for scroll purposes.
+                    return false;
+                }
+
                 false
             }
+
+            // ── PointerMove ──
             Event::Pointer(pe) if phase == EventPhase::Bubble
                 && pe.kind == crate::core::event::PointerEventKind::Move =>
             {
+                // Indicator hover (existing).
                 if self.state.borrow().view_mode == ConsoleViewMode::Review {
-                    // Any mouse movement resets the visibility timer.
                     self.indicator_timer = 2.0;
                     self.indicator_alpha = 1.0;
-
-                    // Check hover state.
                     if let Some(indicator_rect) = self.review_pill_rect.get() {
                         let (lx, ly) = pe.local_pos;
                         self.indicator_hovered = lx >= indicator_rect.x
@@ -661,8 +853,65 @@ impl Widget for Console {
                             && ly <= indicator_rect.y + indicator_rect.height;
                     }
                 }
-                false // Don't consume — let move bubble normally.
+
+                // Selection drag.
+                if self.selection_dragging && is_selectable {
+                    let (content_x, font_size, entry_index, line) = {
+                        let state = self.state.borrow();
+                        let cx_val = pe.local_pos.0 + state.scroll_x - state.config.padding_left;
+                        let cy_val = pe.local_pos.1 + state.scroll_y;
+                        let fs = state.config.font_size;
+                        let rh = state.config.row_height;
+                        let lc = state.effective_line_count();
+                        let ei = (cy_val / rh).floor().max(0.0) as usize;
+                        let ei = ei.min(lc.saturating_sub(1));
+                        let ln = match &state.snapshot {
+                            Some(snap) => snap.get(ei).cloned(),
+                            None => state.lines.get(ei).cloned(),
+                        };
+                        (cx_val, fs, ei, ln)
+                    };
+
+                    let byte_offset = if let Some(ref line) = line {
+                        let mut cum_x = 0.0_f32;
+                        let mut cum_bytes = 0_usize;
+                        let mut found = None;
+                        for span in &line.spans {
+                            let run = _cx.text_engine().shape(&span.text, font_size);
+                            if content_x < cum_x + run.width {
+                                let off = byte_offset_at_x(&span.text, &run, content_x - cum_x);
+                                found = Some(cum_bytes + off);
+                                break;
+                            }
+                            cum_x += run.width;
+                            cum_bytes += span.text.len();
+                        }
+                        found.unwrap_or(cum_bytes)
+                    } else {
+                        0
+                    };
+
+                    let pos = ConsoleTextPosition { entry_index, byte_offset };
+                    let mut state = self.state.borrow_mut();
+                    if let Some(ref mut sel) = state.text_selection {
+                        sel.head = pos;
+                    }
+                }
+
+                false
             }
+
+            // ── PointerUp ──
+            Event::Pointer(pe) if phase == EventPhase::Bubble
+                && pe.kind == crate::core::event::PointerEventKind::Up =>
+            {
+                if self.selection_dragging {
+                    self.selection_dragging = false;
+                }
+                false
+            }
+
+            // ── Keyboard ──
             Event::Key(ke) if phase == EventPhase::Target
                 && ke.is_down && !ke.is_repeat =>
             {
@@ -676,12 +925,44 @@ impl Widget for Console {
                             state.view_mode = ConsoleViewMode::Live;
                             state.topology_stamp += 1;
                             state.max_content_width = 0.0;
+                            state.text_selection = None;
                         }
                         self.indicator_alpha = 0.0;
                         self.indicator_timer = 0.0;
                         self.indicator_hovered = false;
                         self.pending_horizontal_reset = true;
+                        self.selection_dragging = false;
                         true
+                    }
+                    KeyCode::Escape => {
+                        let mut state = self.state.borrow_mut();
+                        if state.text_selection.is_some() {
+                            state.text_selection = None;
+                            return true;
+                        }
+                        false
+                    }
+                    KeyCode::Character('c') if ke.modifiers.ctrl => {
+                        if !is_selectable {
+                            return false;
+                        }
+                        let state = self.state.borrow();
+                        if let Some(ref sel) = state.text_selection {
+                            if !sel.is_empty() {
+                                let text = extract_selection_text(sel, |i| {
+                                    match &state.snapshot {
+                                        Some(snap) => snap.get(i).cloned(),
+                                        None => state.lines.get(i).cloned(),
+                                    }
+                                });
+                                drop(state);
+                                if !text.is_empty() {
+                                    _cx.clipboard_set_text(&text);
+                                }
+                                return true;
+                            }
+                        }
+                        false
                     }
                     _ => false,
                 }
@@ -879,56 +1160,80 @@ impl Widget for ConsoleBody {
                         None => cx.theme.colors.typography.primary,
                     };
 
+                    // Selection range for this entry (if any).
+                    let sel_range = state.text_selection.as_ref().and_then(|sel| {
+                        if sel.is_empty() { return None; }
+                        let (s, e) = sel.ordered();
+                        if i < s.entry_index || i > e.entry_index { return None; }
+                        let sb = if i == s.entry_index { s.byte_offset } else { 0 };
+                        let eb = if i == e.entry_index { e.byte_offset } else { usize::MAX };
+                        Some((sb, eb))
+                    });
+
+                    let sel_color = {
+                        let mut c = cx.theme.colors.accents.muted;
+                        c.a = cx.theme.typography.selection_alpha;
+                        c
+                    };
+
                     let mut x = rect.x + pad_left;
+                    let mut cumulative_bytes = 0_usize;
 
                     for span in &line.spans {
-                        // Resolve foreground color.
                         let mut color = span.style.fg.unwrap_or(level_color);
-
-                        // RFC-HAL-305 §9.1: Bold = lighten color 20%.
-                        if span.style.bold {
-                            color = color.lighten(0.2);
-                        }
-
-                        // RFC-HAL-305 §9.1: Dim = alpha × 0.5.
-                        if span.style.dim {
-                            color = color.with_alpha(color.a * 0.5);
-                        }
+                        if span.style.bold { color = color.lighten(0.2); }
+                        if span.style.dim { color = color.with_alpha(color.a * 0.5); }
 
                         let run = cx.text_engine.shape(&span.text, font_size);
                         let span_width = run.width;
+                        let span_byte_start = cumulative_bytes;
+                        let span_byte_end = cumulative_bytes + span.text.len();
 
-                        // Background rect (behind text).
                         if let Some(bg) = span.style.bg {
                             cx.scene.push_rect(
                                 RectF::new(x, y, span_width, row_h),
-                                bg,
-                                LAYER_CONTENT,
-                                None,
+                                bg, LAYER_CONTENT, None,
                             );
                         }
 
-                        // Draw text.
-                        cx.text_engine.draw(
-                            &run,
-                            x,
-                            y + text_y_offset,
-                            color,
-                            cx.scene,
-                        );
+                        // Selection highlight for this span.
+                        let mut backgrounds = Vec::new();
+                        if let Some((sel_start, sel_end)) = sel_range {
+                            if sel_end > span_byte_start && sel_start < span_byte_end {
+                                let os = sel_start.max(span_byte_start) - span_byte_start;
+                                let oe = sel_end.min(span_byte_end) - span_byte_start;
+                                let x0 = x_offset_for_byte(&span.text, &run, os);
+                                let x1 = x_offset_for_byte(&span.text, &run, oe);
+                                if (x1 - x0) > 0.01 {
+                                    backgrounds.push(TextBackgroundSpan {
+                                        x_offset: x0,
+                                        y_offset: -(text_y_offset),
+                                        width: x1 - x0,
+                                        height: row_h,
+                                        color: sel_color,
+                                    });
+                                }
+                            }
+                        }
 
-                        // Underline (1px line below text baseline).
+                        if backgrounds.is_empty() {
+                            cx.text_engine.draw(&run, x, y + text_y_offset, color, cx.scene);
+                        } else {
+                            cx.text_engine.draw_with_backgrounds(
+                                &run, x, y + text_y_offset, color, backgrounds, cx.scene,
+                            );
+                        }
+
                         if span.style.underline {
-                            let underline_y = y + text_y_offset + font_metrics.ascent + 1.0;
+                            let uy = y + text_y_offset + font_metrics.ascent + 1.0;
                             cx.scene.push_rect(
-                                RectF::new(x, underline_y, span_width, 1.0),
-                                color,
-                                LAYER_CONTENT,
-                                None,
+                                RectF::new(x, uy, span_width, 1.0),
+                                color, LAYER_CONTENT, None,
                             );
                         }
 
                         x += span_width;
+                        cumulative_bytes = span_byte_end;
                     }
 
                     // Track max content width for horizontal scroll extent.
