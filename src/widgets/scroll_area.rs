@@ -502,7 +502,6 @@ impl ScrollArea {
         // Sync target for frame-driven convergence
         let offset = self.state.logical_offset;
         self.smooth.set_target_offset((offset.x, offset.y));
-        self.scrollbar_activity = true;
     }
 
     /// Scroll to specific X and Y offsets. Both axes clamped to [0, max_scroll].
@@ -512,7 +511,6 @@ impl ScrollArea {
         let offset = self.state.logical_offset;
         self.smooth.set_target_offset((offset.x, offset.y));
         self.smooth.jump_to_offset((offset.x, offset.y));
-        self.scrollbar_activity = true;
     }
 
     /// Jump scroll to Y instantly — sets BOTH target and visual.
