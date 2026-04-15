@@ -157,8 +157,8 @@ impl Screen for ConsoleDemoScreen {
             }
             self.burst_remaining -= 1;
             let r = self.next_rand();
-            // Short inter-burst delay: 5-12ms
-            let delay_ms = 5 + (r % 8);
+            // Short inter-burst delay: 1-3ms
+            let delay_ms = 1 + (r % 3);
             self.next_gen = now + Duration::from_millis(delay_ms);
         } else {
             // Not in burst: check if it's time for next emission.
@@ -167,27 +167,27 @@ impl Screen for ConsoleDemoScreen {
             }
             let r = self.next_rand();
             // Variable interval: mix of quick singles and bursts.
-            // 30% chance: single line, 120-400ms gap (calm period)
-            // 30% chance: burst of 3-10 lines with short delays
-            // 25% chance: single line, 30-100ms gap (moderate)
-            // 15% chance: burst of 10-22 lines (flood)
+            // 15% chance: single line, 200-1200ms gap (calm lull)
+            // 45% chance: burst of 5-14 lines with short delays
+            // 25% chance: single line, 10-40ms gap (rapid singles)
+            // 15% chance: burst of 14-28 lines (flood)
             let pattern = r % 100;
-            if pattern < 30 {
-                // Calm single
-                let delay_ms = 120 + (self.next_rand() % 280);
+            if pattern < 15 {
+                // Calm lull — longer max for contrast
+                let delay_ms = 200 + (self.next_rand() % 1000);
                 self.next_gen = now + Duration::from_millis(delay_ms);
             } else if pattern < 60 {
                 // Small burst
-                self.burst_remaining = 2 + (self.next_rand() % 8) as u32;
-                self.next_gen = now + Duration::from_millis(5);
+                self.burst_remaining = 5 + (self.next_rand() % 12) as u32;
+                self.next_gen = now + Duration::from_millis(1);
             } else if pattern < 85 {
-                // Moderate single
-                let delay_ms = 30 + (self.next_rand() % 70);
+                // Rapid singles
+                let delay_ms = 10 + (self.next_rand() % 30);
                 self.next_gen = now + Duration::from_millis(delay_ms);
             } else {
                 // Flood burst
-                self.burst_remaining = 9 + (self.next_rand() % 13) as u32;
-                self.next_gen = now + Duration::from_millis(3);
+                self.burst_remaining = 15 + (self.next_rand() % 20) as u32;
+                self.next_gen = now + Duration::from_millis(1);
             }
         }
 

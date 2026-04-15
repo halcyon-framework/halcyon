@@ -948,10 +948,28 @@ impl Widget for Console {
                         }
                         false
                     }
-                    KeyCode::Character('c') if ke.modifiers.ctrl => {
-                        if !is_selectable {
-                            return false;
-                        }
+                    _ => false,
+                }
+            }
+            // ── Text input (Cmd/Ctrl+C, Cmd/Ctrl+A) ──
+            // RFC-HAL-033: Text events carry the character. KeyCode::Character
+            // does not fire reliably on all platforms.
+            Event::Text(text_event) if phase == EventPhase::Target => {
+                if !is_selectable {
+                    return false;
+                }
+
+                #[cfg(target_os = "macos")]
+                let shortcut_mod = text_event.modifiers.meta;
+                #[cfg(not(target_os = "macos"))]
+                let shortcut_mod = text_event.modifiers.ctrl;
+
+                if !shortcut_mod {
+                    return false;
+                }
+
+                match text_event.text.as_str() {
+                    "c" | "C" => {
                         let state = self.state.borrow();
                         if let Some(ref sel) = state.text_selection {
                             if !sel.is_empty() {
@@ -969,6 +987,29 @@ impl Widget for Console {
                             }
                         }
                         false
+                    }
+                    "a" | "A" => {
+                        let state = self.state.borrow();
+                        let line_count = state.effective_line_count();
+                        if line_count == 0 {
+                            return false;
+                        }
+                        let last_idx = line_count - 1;
+                        let last_line = match &state.snapshot {
+                            Some(snap) => snap.get(last_idx).cloned(),
+                            None => state.lines.get(last_idx).cloned(),
+                        };
+                        let last_byte = last_line
+                            .map(|l| l.spans.iter().map(|s| s.text.len()).sum::<usize>())
+                            .unwrap_or(0);
+                        drop(state);
+
+                        let selection = ConsoleTextSelection {
+                            anchor: ConsoleTextPosition { entry_index: 0, byte_offset: 0 },
+                            head: ConsoleTextPosition { entry_index: last_idx, byte_offset: last_byte },
+                        };
+                        self.state.borrow_mut().text_selection = Some(selection);
+                        true
                     }
                     _ => false,
                 }
