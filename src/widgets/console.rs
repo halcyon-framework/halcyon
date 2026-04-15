@@ -418,9 +418,6 @@ impl Console {
         let mut state = self.state.borrow_mut();
         state.lines.push(line);
         state.push_count += 1;
-        if state.view_mode == ConsoleViewMode::Live {
-            state.text_selection = None;
-        }
     }
 
     /// Convenience: push a plain text line with optional level.
@@ -734,6 +731,7 @@ impl Widget for Console {
             || self.pending_scroll_to_bottom
             || self.indicator_alpha > 0.001
             || self.indicator_timer > 0.0
+            || self.selection_dragging
             || self.update_rx.as_ref().map_or(false, |rx| !rx.is_empty())
     }
 
@@ -830,15 +828,15 @@ impl Widget for Console {
 
                     self.state.borrow_mut().text_selection = Some(selection);
                     self.selection_dragging = true;
-                    // Don't consume — let ScrollArea still process for scroll purposes.
-                    return false;
+                    _cx.capture_pointer(PointerButton::Primary);
+                    return true;
                 }
 
                 false
             }
 
             // ── PointerMove ──
-            Event::Pointer(pe) if phase == EventPhase::Bubble
+            Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble)
                 && pe.kind == crate::core::event::PointerEventKind::Move =>
             {
                 // Indicator hover (existing).
@@ -901,12 +899,20 @@ impl Widget for Console {
                 false
             }
 
+            // ── Scroll during selection drag: don't consume ──
+            Event::Pointer(pe) if matches!(pe.kind, crate::core::event::PointerEventKind::Scroll { .. }) =>
+            {
+                false
+            }
+
             // ── PointerUp ──
-            Event::Pointer(pe) if phase == EventPhase::Bubble
+            Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble)
                 && pe.kind == crate::core::event::PointerEventKind::Up =>
             {
-                if self.selection_dragging {
+                if self.selection_dragging && pe.button == Some(PointerButton::Primary) {
                     self.selection_dragging = false;
+                    _cx.release_pointer();
+                    return true;
                 }
                 false
             }
