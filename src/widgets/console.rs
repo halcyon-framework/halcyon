@@ -488,6 +488,53 @@ fn x_offset_for_byte(
     run.width
 }
 
+/// Find word boundaries around a byte offset in plain text.
+/// Uses 3-way classification: Word, Whitespace, Punctuation.
+/// Returns (word_start_byte, word_end_byte).
+fn find_word_boundaries(text: &str, byte_offset: usize) -> (usize, usize) {
+    if text.is_empty() {
+        return (0, 0);
+    }
+    let byte_offset = byte_offset.min(text.len());
+
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    if chars.is_empty() {
+        return (0, 0);
+    }
+
+    let char_idx = chars
+        .iter()
+        .rposition(|&(i, _)| i <= byte_offset)
+        .unwrap_or(0);
+
+    let classify = |ch: char| -> u8 {
+        if ch.is_whitespace() { 0 }
+        else if ch.is_alphanumeric() || ch == '_' { 1 }
+        else { 2 }
+    };
+
+    let hit_class = classify(chars[char_idx].1);
+
+    let mut left = char_idx;
+    while left > 0 && classify(chars[left - 1].1) == hit_class {
+        left -= 1;
+    }
+
+    let mut right = char_idx;
+    while right + 1 < chars.len() && classify(chars[right + 1].1) == hit_class {
+        right += 1;
+    }
+
+    let start = chars[left].0;
+    let end = if right + 1 < chars.len() {
+        chars[right + 1].0
+    } else {
+        text.len()
+    };
+
+    (start, end)
+}
+
 /// Extract selected text as plain string. Entries joined by newlines.
 fn extract_selection_text(
     selection: &ConsoleTextSelection,
@@ -833,6 +880,96 @@ impl Widget for Console {
                 }
 
                 false
+            }
+
+            // ── DoubleClick: select word ──
+            Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble)
+                && pe.kind == crate::core::event::PointerEventKind::DoubleClick =>
+            {
+                if !is_selectable || pe.button != Some(PointerButton::Primary) {
+                    return false;
+                }
+
+                let (font_size, entry_index, line) = {
+                    let state = self.state.borrow();
+                    let cy_val = pe.local_pos.1 + state.scroll_y;
+                    let fs = state.config.font_size;
+                    let rh = state.config.row_height;
+                    let lc = state.effective_line_count();
+                    let ei = (cy_val / rh).floor().max(0.0) as usize;
+                    let ei = ei.min(lc.saturating_sub(1));
+                    let ln = match &state.snapshot {
+                        Some(snap) => snap.get(ei).cloned(),
+                        None => state.lines.get(ei).cloned(),
+                    };
+                    (fs, ei, ln)
+                };
+
+                if let Some(ref line) = line {
+                    let full_text: String = line.spans.iter().map(|s| s.text.as_str()).collect();
+                    let content_x = {
+                        let state = self.state.borrow();
+                        pe.local_pos.0 + state.scroll_x - state.config.padding_left
+                    };
+
+                    let mut cum_x = 0.0_f32;
+                    let mut cum_bytes = 0_usize;
+                    let mut byte_offset = full_text.len();
+                    for span in &line.spans {
+                        let run = _cx.text_engine().shape(&span.text, font_size);
+                        if content_x < cum_x + run.width {
+                            byte_offset = cum_bytes + byte_offset_at_x(&span.text, &run, content_x - cum_x);
+                            break;
+                        }
+                        cum_x += run.width;
+                        cum_bytes += span.text.len();
+                    }
+
+                    let (word_start, word_end) = find_word_boundaries(&full_text, byte_offset);
+
+                    let selection = ConsoleTextSelection {
+                        anchor: ConsoleTextPosition { entry_index, byte_offset: word_start },
+                        head: ConsoleTextPosition { entry_index, byte_offset: word_end },
+                    };
+                    self.state.borrow_mut().text_selection = Some(selection);
+                    self.selection_dragging = false;
+                    return true;
+                }
+
+                false
+            }
+
+            // ── TripleClick: select entire entry ──
+            Event::Pointer(pe) if (phase == EventPhase::Target || phase == EventPhase::Bubble)
+                && pe.kind == crate::core::event::PointerEventKind::TripleClick =>
+            {
+                if !is_selectable || pe.button != Some(PointerButton::Primary) {
+                    return false;
+                }
+
+                let (entry_index, total_bytes) = {
+                    let state = self.state.borrow();
+                    let cy_val = pe.local_pos.1 + state.scroll_y;
+                    let rh = state.config.row_height;
+                    let lc = state.effective_line_count();
+                    let ei = (cy_val / rh).floor().max(0.0) as usize;
+                    let ei = ei.min(lc.saturating_sub(1));
+                    let ln = match &state.snapshot {
+                        Some(snap) => snap.get(ei),
+                        None => state.lines.get(ei),
+                    };
+                    let tb = ln.map(|l| l.spans.iter().map(|s| s.text.len()).sum::<usize>())
+                        .unwrap_or(0);
+                    (ei, tb)
+                };
+
+                let selection = ConsoleTextSelection {
+                    anchor: ConsoleTextPosition { entry_index, byte_offset: 0 },
+                    head: ConsoleTextPosition { entry_index, byte_offset: total_bytes },
+                };
+                self.state.borrow_mut().text_selection = Some(selection);
+                self.selection_dragging = false;
+                true
             }
 
             // ── PointerMove ──
