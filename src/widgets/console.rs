@@ -235,6 +235,8 @@ pub(crate) struct ConsoleState {
     pub scroll_y: f32,
     /// Viewport height (set by Console in layout).
     pub viewport_h: f32,
+    /// Viewport width (set by Console in layout).
+    pub viewport_w: f32,
     /// Visible range engine. Uses RowHeights for O(1) fixed / O(log N) variable.
     pub virtualization: VirtualizationEngine,
     /// Height oracle. Fixed-height mode for Phase 1.
@@ -277,6 +279,7 @@ impl ConsoleState {
             config,
             scroll_y: 0.0,
             viewport_h: 0.0,
+            viewport_w: 0.0,
             virtualization: VirtualizationEngine::new(),
             row_heights: RowHeights::with_fixed_height(row_height),
             sorted_indices: Vec::new(),
@@ -496,6 +499,162 @@ fn x_offset_for_byte(
     run.width
 }
 
+/// Find entry index from content-space Y using variable row heights.
+/// Returns (entry_index, entry_top_y).
+fn entry_index_from_y(
+    content_y: f32,
+    line_count: usize,
+    row_heights: &RowHeights,
+    is_wrap: bool,
+    fixed_row_height: f32,
+) -> (usize, f32) {
+    if line_count == 0 {
+        return (0, 0.0);
+    }
+
+    if !is_wrap {
+        let ei = (content_y / fixed_row_height).floor().max(0.0) as usize;
+        let ei = ei.min(line_count.saturating_sub(1));
+        return (ei, ei as f32 * fixed_row_height);
+    }
+
+    let mut cum_y = 0.0_f32;
+    for i in 0..line_count {
+        let h = row_heights.height_at(i);
+        if cum_y + h > content_y {
+            return (i, cum_y);
+        }
+        cum_y += h;
+    }
+
+    let last = line_count.saturating_sub(1);
+    let last_top = cum_y - row_heights.height_at(last);
+    (last, last_top)
+}
+
+/// Hit-test byte offset within a wrapped console entry.
+fn byte_offset_in_wrapped_entry(
+    line: &ConsoleLine,
+    content_x: f32,
+    within_entry_y: f32,
+    available_width: f32,
+    base_line_height: f32,
+    font_size: f32,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
+) -> usize {
+    let target_visual_line = (within_entry_y / base_line_height).floor().max(0.0) as usize;
+
+    let mut current_visual_line = 0_usize;
+    let mut x = 0.0_f32;
+    let mut cumulative_bytes = 0_usize;
+
+    struct Segment {
+        byte_start: usize,
+        x_start: f32,
+        width: f32,
+        len: usize,
+        text: String,
+    }
+
+    let mut target_segments: Vec<Segment> = Vec::new();
+    let mut target_line_x = 0.0_f32;
+    let mut on_target = current_visual_line == target_visual_line;
+
+    for span in &line.spans {
+        let span_text = &span.text;
+        let mut span_offset = 0_usize;
+        let mut remaining = span_text.as_str();
+
+        while !remaining.is_empty() {
+            let word_end = remaining.find(char::is_whitespace).unwrap_or(remaining.len());
+            let (word, _) = remaining.split_at(word_end);
+
+            if !word.is_empty() {
+                let (word_width, _) = text_engine.measure(word, font_size);
+
+                if x > 0.0 && x + word_width > available_width {
+                    current_visual_line += 1;
+                    x = 0.0;
+                    target_line_x = 0.0;
+                    on_target = current_visual_line == target_visual_line;
+                    if current_visual_line > target_visual_line {
+                        break;
+                    }
+                }
+
+                if on_target {
+                    target_segments.push(Segment {
+                        byte_start: cumulative_bytes + span_offset,
+                        x_start: target_line_x,
+                        width: word_width,
+                        len: word.len(),
+                        text: word.to_string(),
+                    });
+                    target_line_x += word_width;
+                }
+
+                if word_width > available_width && x == 0.0 {
+                    x = word_width % available_width;
+                    if x < 0.01 { x = 0.0; }
+                } else {
+                    x += word_width;
+                }
+
+                span_offset += word.len();
+            }
+
+            if word_end < remaining.len() {
+                let ws_end = remaining[word_end..].find(|c: char| !c.is_whitespace())
+                    .map(|i| word_end + i)
+                    .unwrap_or(remaining.len());
+                let ws = &remaining[word_end..ws_end];
+                if !ws.is_empty() {
+                    let (ws_width, _) = text_engine.measure(ws, font_size);
+
+                    if on_target {
+                        target_segments.push(Segment {
+                            byte_start: cumulative_bytes + span_offset,
+                            x_start: target_line_x,
+                            width: ws_width,
+                            len: ws.len(),
+                            text: ws.to_string(),
+                        });
+                        target_line_x += ws_width;
+                    }
+
+                    x += ws_width;
+                    span_offset += ws.len();
+                }
+                remaining = &remaining[ws_end..];
+            } else {
+                remaining = "";
+            }
+        }
+
+        cumulative_bytes += span_text.len();
+
+        if current_visual_line > target_visual_line {
+            break;
+        }
+    }
+
+    if target_segments.is_empty() {
+        return line.spans.iter().map(|s| s.text.len()).sum();
+    }
+
+    for seg in &target_segments {
+        if content_x < seg.x_start + seg.width {
+            let local_x = content_x - seg.x_start;
+            let run = text_engine.shape(&seg.text, font_size);
+            let off = byte_offset_at_x(&seg.text, &run, local_x);
+            return seg.byte_start + off;
+        }
+    }
+
+    let last = target_segments.last().unwrap();
+    last.byte_start + last.len
+}
+
 /// Measure wrapped height for a single console entry.
 fn measure_wrapped_entry_height(
     line: &ConsoleLine,
@@ -638,7 +797,37 @@ fn paint_wrapped_entry(
                 let ws = &remaining[word_end..ws_end];
                 if !ws.is_empty() {
                     let ws_run = cx.text_engine.shape(ws, font_size);
-                    cx.text_engine.draw(&ws_run, x, y + text_y_offset, color, cx.scene);
+
+                    // Selection highlight for whitespace.
+                    let ws_byte_start = cumulative_bytes + span_offset;
+                    let ws_byte_end = ws_byte_start + ws.len();
+                    let mut ws_backgrounds = Vec::new();
+                    if let Some((sel_start, sel_end)) = sel_range {
+                        if sel_end > ws_byte_start && sel_start < ws_byte_end {
+                            let os = sel_start.max(ws_byte_start) - ws_byte_start;
+                            let oe = sel_end.min(ws_byte_end) - ws_byte_start;
+                            let x0 = x_offset_for_byte(ws, &ws_run, os);
+                            let x1 = x_offset_for_byte(ws, &ws_run, oe);
+                            if (x1 - x0) > 0.01 {
+                                ws_backgrounds.push(TextBackgroundSpan {
+                                    x_offset: x0,
+                                    y_offset: -(text_y_offset),
+                                    width: x1 - x0,
+                                    height: base_line_height,
+                                    color: sel_color,
+                                });
+                            }
+                        }
+                    }
+
+                    if ws_backgrounds.is_empty() {
+                        cx.text_engine.draw(&ws_run, x, y + text_y_offset, color, cx.scene);
+                    } else {
+                        cx.text_engine.draw_with_backgrounds(
+                            &ws_run, x, y + text_y_offset, color, ws_backgrounds, cx.scene,
+                        );
+                    }
+
                     x += ws_run.width;
                     span_offset += ws.len();
                 }
@@ -745,6 +934,7 @@ impl Widget for Console {
         {
             let mut state = self.state.borrow_mut();
             state.viewport_h = h;
+            state.viewport_w = w;
         }
 
         // Pre-step: force subtree re-layout when pending scroll.
@@ -998,37 +1188,50 @@ impl Widget for Console {
 
                 // 2. Selection start (Selectable, primary button).
                 if is_selectable && pe.button == Some(PointerButton::Primary) {
-                    let (content_x, font_size, entry_index, line) = {
+                    let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) = {
                         let state = self.state.borrow();
                         let cx_val = pe.local_pos.0 + state.scroll_x - state.config.padding_left;
                         let cy_val = pe.local_pos.1 + state.scroll_y;
                         let fs = state.config.font_size;
-                        let rh = state.config.row_height;
+                        let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
                         let lc = state.effective_line_count();
-                        let ei = (cy_val / rh).floor().max(0.0) as usize;
-                        let ei = ei.min(lc.saturating_sub(1));
+                        let (ei, entry_top_y) = entry_index_from_y(
+                            cy_val, lc, &state.row_heights, is_wrap, state.config.row_height,
+                        );
                         let ln = match &state.snapshot {
                             Some(snap) => snap.get(ei).cloned(),
                             None => state.lines.get(ei).cloned(),
                         };
-                        (cx_val, fs, ei, ln)
+                        (cx_val, cy_val, fs, is_wrap, ei, entry_top_y, ln)
                     };
 
                     let byte_offset = if let Some(ref line) = line {
-                        let mut cum_x = 0.0_f32;
-                        let mut cum_bytes = 0_usize;
-                        let mut found = None;
-                        for span in &line.spans {
-                            let run = _cx.text_engine().shape(&span.text, font_size);
-                            if content_x < cum_x + run.width {
-                                let off = byte_offset_at_x(&span.text, &run, content_x - cum_x);
-                                found = Some(cum_bytes + off);
-                                break;
+                        if is_wrap {
+                            let state = self.state.borrow();
+                            let within_y = cy_val - entry_top_y;
+                            let available_width = (state.viewport_w - state.config.padding_left).max(1.0);
+                            let base_lh = state.config.row_height;
+                            drop(state);
+                            byte_offset_in_wrapped_entry(
+                                line, content_x, within_y, available_width,
+                                base_lh, font_size, _cx.text_engine(),
+                            )
+                        } else {
+                            let mut cum_x = 0.0_f32;
+                            let mut cum_bytes = 0_usize;
+                            let mut found = None;
+                            for span in &line.spans {
+                                let run = _cx.text_engine().shape(&span.text, font_size);
+                                if content_x < cum_x + run.width {
+                                    let off = byte_offset_at_x(&span.text, &run, content_x - cum_x);
+                                    found = Some(cum_bytes + off);
+                                    break;
+                                }
+                                cum_x += run.width;
+                                cum_bytes += span.text.len();
                             }
-                            cum_x += run.width;
-                            cum_bytes += span.text.len();
+                            found.unwrap_or(cum_bytes)
                         }
-                        found.unwrap_or(cum_bytes)
                     } else {
                         0
                     };
@@ -1062,19 +1265,20 @@ impl Widget for Console {
                     return false;
                 }
 
-                let (font_size, entry_index, line) = {
+                let (font_size, is_wrap, cy_val, entry_index, entry_top_y, line) = {
                     let state = self.state.borrow();
                     let cy_val = pe.local_pos.1 + state.scroll_y;
                     let fs = state.config.font_size;
-                    let rh = state.config.row_height;
+                    let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
                     let lc = state.effective_line_count();
-                    let ei = (cy_val / rh).floor().max(0.0) as usize;
-                    let ei = ei.min(lc.saturating_sub(1));
+                    let (ei, entry_top_y) = entry_index_from_y(
+                        cy_val, lc, &state.row_heights, is_wrap, state.config.row_height,
+                    );
                     let ln = match &state.snapshot {
                         Some(snap) => snap.get(ei).cloned(),
                         None => state.lines.get(ei).cloned(),
                     };
-                    (fs, ei, ln)
+                    (fs, is_wrap, cy_val, ei, entry_top_y, ln)
                 };
 
                 if let Some(ref line) = line {
@@ -1084,18 +1288,31 @@ impl Widget for Console {
                         pe.local_pos.0 + state.scroll_x - state.config.padding_left
                     };
 
-                    let mut cum_x = 0.0_f32;
-                    let mut cum_bytes = 0_usize;
-                    let mut byte_offset = full_text.len();
-                    for span in &line.spans {
-                        let run = _cx.text_engine().shape(&span.text, font_size);
-                        if content_x < cum_x + run.width {
-                            byte_offset = cum_bytes + byte_offset_at_x(&span.text, &run, content_x - cum_x);
-                            break;
+                    let byte_offset = if is_wrap {
+                        let state = self.state.borrow();
+                        let within_y = cy_val - entry_top_y;
+                        let available_width = (state.viewport_w - state.config.padding_left).max(1.0);
+                        let base_lh = state.config.row_height;
+                        drop(state);
+                        byte_offset_in_wrapped_entry(
+                            line, content_x, within_y, available_width,
+                            base_lh, font_size, _cx.text_engine(),
+                        )
+                    } else {
+                        let mut cum_x = 0.0_f32;
+                        let mut cum_bytes = 0_usize;
+                        let mut found = full_text.len();
+                        for span in &line.spans {
+                            let run = _cx.text_engine().shape(&span.text, font_size);
+                            if content_x < cum_x + run.width {
+                                found = cum_bytes + byte_offset_at_x(&span.text, &run, content_x - cum_x);
+                                break;
+                            }
+                            cum_x += run.width;
+                            cum_bytes += span.text.len();
                         }
-                        cum_x += run.width;
-                        cum_bytes += span.text.len();
-                    }
+                        found
+                    };
 
                     let (word_start, word_end) = find_word_boundaries(&full_text, byte_offset);
 
@@ -1122,10 +1339,11 @@ impl Widget for Console {
                 let (entry_index, total_bytes) = {
                     let state = self.state.borrow();
                     let cy_val = pe.local_pos.1 + state.scroll_y;
-                    let rh = state.config.row_height;
+                    let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
                     let lc = state.effective_line_count();
-                    let ei = (cy_val / rh).floor().max(0.0) as usize;
-                    let ei = ei.min(lc.saturating_sub(1));
+                    let (ei, _) = entry_index_from_y(
+                        cy_val, lc, &state.row_heights, is_wrap, state.config.row_height,
+                    );
                     let ln = match &state.snapshot {
                         Some(snap) => snap.get(ei),
                         None => state.lines.get(ei),
@@ -1163,37 +1381,50 @@ impl Widget for Console {
 
                 // Selection drag.
                 if self.selection_dragging && is_selectable {
-                    let (content_x, font_size, entry_index, line) = {
+                    let (content_x, cy_val, font_size, is_wrap, entry_index, entry_top_y, line) = {
                         let state = self.state.borrow();
                         let cx_val = pe.local_pos.0 + state.scroll_x - state.config.padding_left;
                         let cy_val = pe.local_pos.1 + state.scroll_y;
                         let fs = state.config.font_size;
-                        let rh = state.config.row_height;
+                        let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
                         let lc = state.effective_line_count();
-                        let ei = (cy_val / rh).floor().max(0.0) as usize;
-                        let ei = ei.min(lc.saturating_sub(1));
+                        let (ei, entry_top_y) = entry_index_from_y(
+                            cy_val, lc, &state.row_heights, is_wrap, state.config.row_height,
+                        );
                         let ln = match &state.snapshot {
                             Some(snap) => snap.get(ei).cloned(),
                             None => state.lines.get(ei).cloned(),
                         };
-                        (cx_val, fs, ei, ln)
+                        (cx_val, cy_val, fs, is_wrap, ei, entry_top_y, ln)
                     };
 
                     let byte_offset = if let Some(ref line) = line {
-                        let mut cum_x = 0.0_f32;
-                        let mut cum_bytes = 0_usize;
-                        let mut found = None;
-                        for span in &line.spans {
-                            let run = _cx.text_engine().shape(&span.text, font_size);
-                            if content_x < cum_x + run.width {
-                                let off = byte_offset_at_x(&span.text, &run, content_x - cum_x);
-                                found = Some(cum_bytes + off);
-                                break;
+                        if is_wrap {
+                            let state = self.state.borrow();
+                            let within_y = cy_val - entry_top_y;
+                            let available_width = (state.viewport_w - state.config.padding_left).max(1.0);
+                            let base_lh = state.config.row_height;
+                            drop(state);
+                            byte_offset_in_wrapped_entry(
+                                line, content_x, within_y, available_width,
+                                base_lh, font_size, _cx.text_engine(),
+                            )
+                        } else {
+                            let mut cum_x = 0.0_f32;
+                            let mut cum_bytes = 0_usize;
+                            let mut found = None;
+                            for span in &line.spans {
+                                let run = _cx.text_engine().shape(&span.text, font_size);
+                                if content_x < cum_x + run.width {
+                                    let off = byte_offset_at_x(&span.text, &run, content_x - cum_x);
+                                    found = Some(cum_bytes + off);
+                                    break;
+                                }
+                                cum_x += run.width;
+                                cum_bytes += span.text.len();
                             }
-                            cum_x += run.width;
-                            cum_bytes += span.text.len();
+                            found.unwrap_or(cum_bytes)
                         }
-                        found.unwrap_or(cum_bytes)
                     } else {
                         0
                     };
