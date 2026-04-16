@@ -37,6 +37,7 @@ use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{ReorderIntent, ResizeIntent, TabularIntent};
 
 use super::body::ListViewBody;
+use super::cell_painter::CellPainter;
 use super::column_config_overlay::{ColumnConfigAction, ColumnConfigOverlayPanel};
 use super::core::{ListViewCore, ResizeState};
 use super::footer::ListViewFooter;
@@ -218,6 +219,19 @@ impl<S: DataSource> ListView<S> {
         &mut self,
     ) -> std::cell::RefMut<'_, crate::widgets::tabular_view::data_adapter::DataAdapter<S>> {
         std::cell::RefMut::map(self.core.borrow_mut(), |c| &mut c.adapter)
+    }
+
+    /// Replace the cell painter.
+    ///
+    /// The default is `DefaultCellPainter` (text rendering). Consumers may install
+    /// a custom painter that dispatches on `ColumnId` to render badges, icons,
+    /// colored indicators, or any other non-text representation for specific columns.
+    ///
+    /// A custom painter must still handle all columns — columns without special
+    /// handling should fall through to text rendering (typically by delegating to
+    /// `DefaultCellPainter` for those columns).
+    pub fn set_cell_painter(&mut self, painter: Box<dyn CellPainter>) {
+        self.core.borrow_mut().cell_painter = painter;
     }
 
     /// Take the body ScrollArea widget for tree construction.
