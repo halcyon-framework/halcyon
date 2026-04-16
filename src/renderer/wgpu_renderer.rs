@@ -58,6 +58,16 @@ const GLOBALS_UNIFORM_ALIGNMENT: u64 = 256;
 /// Each target's clips are padded to this alignment for dynamic offset binding.
 const PATH_CLIPS_SLAB_ALIGNMENT: u64 = 256;
 
+/// RFC-HAL-081B: Swapchain maximum frame latency.
+///
+/// Controls how many unpresented frames wgpu queues before blocking the next
+/// `get_current_texture()` call. Lower values reduce input latency and prevent
+/// frame-pacing spikes on high-refresh displays at the cost of reduced
+/// CPU/GPU overlap.
+///
+/// Value of 1: acquire blocks for at most one vsync interval (6.9ms on 144Hz).
+pub const SWAPCHAIN_MAX_FRAME_LATENCY: u32 = 1;
+
 /// RFC-R-013-v2: Shadow shader source.
 const SHADOW_SHADER_SRC: &str = include_str!("shaders/shadow.wgsl");
 
@@ -814,10 +824,6 @@ impl WgpuRenderer {
 
         // Store defaults for render target configuration
         let default_present_mode = wgpu::PresentMode::AutoVsync;
-        eprintln!(
-            "[FRAME_PACE] present_mode={:?} max_frame_latency=2",
-            default_present_mode
-        );
         let default_alpha_mode = surface_caps.alpha_modes[0];
 
         // RFC-HAL-081B: Drop the temporary surface - all rendering goes through
@@ -4375,7 +4381,7 @@ impl WgpuRenderer {
             present_mode: self.default_present_mode,
             alpha_mode: self.default_alpha_mode,
             view_formats: vec![],
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: SWAPCHAIN_MAX_FRAME_LATENCY,
         };
 
         // Configure surface before registration
@@ -4439,7 +4445,7 @@ impl WgpuRenderer {
             present_mode: self.default_present_mode,
             alpha_mode: self.default_alpha_mode,
             view_formats: vec![],
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: SWAPCHAIN_MAX_FRAME_LATENCY,
         };
 
         // Registry applies config verbatim

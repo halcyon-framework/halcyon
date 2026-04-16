@@ -1935,11 +1935,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 initial_width,
                             } => {
                                 if phase == EventPhase::Capture || phase == EventPhase::Target {
-                                    eprintln!(
-                                        "[FRAME_PACE] resize_move global_x={:.2} delta_x={:.2}",
-                                        pe.global_pos.0,
-                                        pe.global_pos.0 - start_x,
-                                    );
                                     // INV-RESIZE-DETERMINISTIC: Width delta from pointer movement.
                                     let delta_x = pe.global_pos.0 - start_x;
                                     let new_width = initial_width + delta_x;
