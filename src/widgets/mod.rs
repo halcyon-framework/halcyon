@@ -31,6 +31,7 @@ pub mod dialog;
 pub mod disclosure_indicator;
 pub mod divider;
 pub mod dropdown_menu;
+pub mod event_log;
 pub mod fixed_spacer;
 pub mod flex;
 pub mod flex_spacer;
