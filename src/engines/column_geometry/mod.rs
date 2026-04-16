@@ -17,7 +17,7 @@
 //              In debug builds, this MUST panic.
 // =============================================================================
 
-use crate::core::math::snap_to_physical;
+
 use crate::model::tabular::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 
 /// Resolved geometry for a single column.
@@ -97,13 +97,6 @@ pub struct ColumnGeometryEngine {
 /// Snap width to integer pixel grid for deterministic comparison.
 ///
 /// RFC-HAL-255: Float drift in available_width must not defeat the short-circuit.
-/// Rounding to nearest integer pixel matches the layout pixel grid policy used
-/// throughout geometry resolution (all x_offsets and widths are pixel-snapped).
-#[inline]
-fn snap_width(w: f32, sf: f32) -> f32 {
-    snap_to_physical(w, sf)
-}
-
 impl ColumnGeometryEngine {
     /// Create an unresolved geometry engine.
     pub fn new() -> Self {
@@ -337,7 +330,7 @@ impl ColumnGeometryEngine {
 
         // RFC-HAL-258: Pure execution — no internal short-circuit.
         // The substrate decides whether to call resolve() or stamp_epoch().
-        let snapped_width = snap_width(available_width, scale_factor);
+        let _ = scale_factor; // Kept in signature for API stability.
 
         // Debug: panic if model version AND width are both unchanged.
         // This means the substrate should have called stamp_epoch() instead.
@@ -345,7 +338,7 @@ impl ColumnGeometryEngine {
         {
             if self.resolved
                 && model.version() == self.model_version
-                && snapped_width == self.last_available_width
+                && available_width == self.last_available_width
             {
                 panic!(
                     "\n\
@@ -356,7 +349,7 @@ impl ColumnGeometryEngine {
                     ║  Substrate must call stamp_epoch() when geometry is not dirty.       ║\n\
                     ╚══════════════════════════════════════════════════════════════════════╝",
                     model.version(),
-                    snapped_width
+                    available_width
                 );
             }
         }
@@ -377,7 +370,7 @@ impl ColumnGeometryEngine {
             self.pinned_right_count = 0;
             self.pinned_right_width = 0.0;
             self.model_version = model.version();
-            self.last_available_width = snapped_width;
+            self.last_available_width = available_width;
             self.evaluation_epoch = evaluation_epoch;
             self.resolved = true;
             return;
@@ -427,23 +420,23 @@ impl ColumnGeometryEngine {
         // x_offset and width are integers. This prevents sub-pixel jitter
         // during window resize when widget rects have fractional positions.
         // =====================================================================
-        let mut x_accum = 0.0_f64;
-        let mut x_snapped = 0.0_f32;
+        // Column widths stored as logical floats. Separator x positions are
+        // snapped to physical pixels in the paint layer (list_view body/header)
+        // so crisp 1px lines are preserved. Cell content geometry is fractional
+        // by design — the text engine handles subpixel glyph positioning.
+        let mut x_cursor: f32 = 0.0;
         for col in &pinned {
             let logical_width = col.preferred_width.clamp(col.min_width, col.max_width);
-            x_accum += logical_width as f64;
-            let next_snapped = snap_to_physical(x_accum as f32, scale_factor);
-            let snapped_width = next_snapped - x_snapped;
             self.entries.push(ResolvedColumnGeometry {
                 column_id: col.id,
-                x_offset: x_snapped,
-                width: snapped_width,
+                x_offset: x_cursor,
+                width: logical_width,
                 scroll_domain: ColumnScrollDomain::PinnedLeft,
             });
-            x_snapped = next_snapped;
+            x_cursor += logical_width;
         }
         self.pinned_count = pinned.len();
-        self.pinned_width = x_snapped;
+        self.pinned_width = x_cursor;
 
         // Compute pinned-right total width for budget calculation.
         let mut pr_width = 0.0;
@@ -490,18 +483,14 @@ impl ColumnGeometryEngine {
                 col.preferred_width.clamp(col.min_width, col.max_width)
             };
 
-            x_accum += logical_width as f64;
-            let next_snapped = snap_to_physical(x_accum as f32, scale_factor);
-            let snapped_width = next_snapped - x_snapped;
-
             self.entries.push(ResolvedColumnGeometry {
                 column_id: col.id,
-                x_offset: x_snapped,
-                width: snapped_width,
+                x_offset: x_cursor,
+                width: logical_width,
                 scroll_domain: ColumnScrollDomain::Scrollable,
             });
 
-            x_snapped = next_snapped;
+            x_cursor += logical_width;
         }
 
         // =====================================================================
@@ -519,10 +508,10 @@ impl ColumnGeometryEngine {
             pr_x += width;
         }
 
-        self.total_width = x_snapped + self.pinned_right_width;
+        self.total_width = x_cursor + self.pinned_right_width;
 
         self.model_version = model.version();
-        self.last_available_width = snapped_width;
+        self.last_available_width = available_width;
         self.evaluation_epoch = evaluation_epoch;
         self.resolved = true;
     }
@@ -535,11 +524,11 @@ impl ColumnGeometryEngine {
         &self,
         model: &ColumnModel,
         available_width: f32,
-        scale_factor: f32,
+        _scale_factor: f32,
     ) -> bool {
         !self.resolved
             || model.version() != self.model_version
-            || snap_width(available_width, scale_factor) != self.last_available_width
+            || available_width != self.last_available_width
     }
 
     /// Explicitly invalidate geometry, forcing re-resolution on next resolve() call.
