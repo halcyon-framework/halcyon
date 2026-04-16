@@ -787,6 +787,14 @@ impl EngineTicker {
         // Reset to Tick (default) - only explicit notify_reason() calls change this
         self.pending_reason = FrameReason::Tick;
 
+        eprintln!(
+            "[FRAME_PACE] frame={} dt_ms={:.2} reason={:?} activity={:?}",
+            prev_index + 1,
+            dt.as_secs_f64() * 1000.0,
+            reason,
+            self.activity,
+        );
+
         FrameTime {
             now,
             dt,
@@ -5092,6 +5100,10 @@ impl App {
         // Latch: any widget/scroll/transition needs continuous animation frames (survives to AboutToWait)
         let mut animation_needed: bool = false;
 
+        // Single pending-render flag. Input event handlers set this; AboutToWait
+        // translates it into at most one window.request_redraw() per vsync cadence.
+        let mut pending_render: bool = false;
+
         // RFC-HAL-226A: Framework-level tooltip manager
         let mut tooltip_manager =
             crate::model::tooltip::TooltipManager::new(crate::model::tooltip::TooltipTiming {
@@ -5197,6 +5209,11 @@ impl App {
 
                         // Handle cursor movement
                         if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
+                            eprintln!(
+                                "[FRAME_PACE] os_pointer_move pos=({:.2},{:.2})",
+                                position.x as f32 / scale_factor,
+                                position.y as f32 / scale_factor,
+                            );
                             resize_profiler::inc_mouse_move_event();
                             let new_pos = (
                                 position.x as f32 / scale_factor,
@@ -5212,18 +5229,14 @@ impl App {
                                 input_fusion.process_raw(raw, &mut fused_events);
                             }
                             last_cursor_pos = new_pos;
+                            ticker.notify_reason(FrameReason::Input);
+                            pending_render = true;
+
                             #[cfg(target_os = "linux")]
                             {
                                 if in_resize_burst {
                                     linux_continuous_redraw_latch = true;
-                                } else {
-                                    linux_redraw_pending = true;
-                                    window.request_redraw();
                                 }
-                            }
-                            #[cfg(not(target_os = "linux"))]
-                            {
-                                window.request_redraw();
                             }
                         } else if let Some(halcyon_event) = convert_window_event(
                             &win_event,
@@ -5234,18 +5247,14 @@ impl App {
                         ) {
                             if let HalcyonEvent::RawInput(raw) = halcyon_event {
                                 input_fusion.process_raw(raw, &mut fused_events);
+                                ticker.notify_reason(FrameReason::Input);
+                                pending_render = true;
+
                                 #[cfg(target_os = "linux")]
                                 {
                                     if in_resize_burst {
                                         linux_continuous_redraw_latch = true;
-                                    } else {
-                                        linux_redraw_pending = true;
-                                        window.request_redraw();
                                     }
-                                }
-                                #[cfg(not(target_os = "linux"))]
-                                {
-                                    window.request_redraw();
                                 }
                             }
                         }
@@ -5301,6 +5310,9 @@ impl App {
                                 // Adaptive pacing: track frame start for duration measurement
                                 #[cfg(target_os = "linux")]
                                 let frame_start = Instant::now();
+
+                                // Per-phase frame work timing (for spike localization)
+                                let frame_work_start = Instant::now();
 
                                 // Stage 42G: Reset continuous frames flag at start of each frame.
                                 // INV-42G-3: Widgets must re-request if still needed.
@@ -5727,6 +5739,8 @@ impl App {
                                 // O(total_frames × widgets), causing linear FPS decay.
                                 widget_tree.begin_layout_transition_frame();
 
+                                let pre_scene_us = frame_work_start.elapsed().as_micros();
+
                                 let build_scene_start = Instant::now();
                                 let active_drag = interaction_domains.primary_state().drag_drop.session();
 
@@ -5779,7 +5793,8 @@ impl App {
                                     &mut tooltip_triggers,
                                     tooltip_render.as_ref(),
                                 );
-                                resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
+                                let build_scene_only_us = build_scene_start.elapsed().as_micros();
+                                resize_profiler::add_build_scene_time_us(build_scene_only_us as u64);
 
                                 // RFC-HAL-226A: Update tooltip manager from this frame's triggers.
                                 {
@@ -5929,6 +5944,24 @@ impl App {
                                         }
                                         let submit_us = submit_start.elapsed().as_micros();
                                         resize_profiler::add_submit_time_us(submit_us as u64);
+
+                                        // Spike report: log per-phase timing when frame exceeds threshold.
+                                        let frame_total_us = frame_work_start.elapsed().as_micros();
+                                        let dt_ms = frame_time.dt.as_secs_f64() * 1000.0;
+                                        if frame_total_us > 15_000 || dt_ms > 20.0 {
+                                            eprintln!(
+                                                "[FRAME_SPIKE] total_ms={:.2} dt_ms={:.2} pre={:.2} build_scene={:.2} draw_plan={:.2} compile={:.2} render={:.2} submit={:.2}",
+                                                frame_total_us as f64 / 1000.0,
+                                                dt_ms,
+                                                pre_scene_us as f64 / 1000.0,
+                                                build_scene_only_us as f64 / 1000.0,
+                                                draw_plan_us as f64 / 1000.0,
+                                                compile_us as f64 / 1000.0,
+                                                render_us as f64 / 1000.0,
+                                                submit_us as f64 / 1000.0,
+                                            );
+                                        }
+
                                         renderer.advance_frame();
 
                                         // Tracing for pipeline stages (debug level, silent unless RUST_LOG enables)
@@ -5972,6 +6005,12 @@ impl App {
                         window.request_redraw();
                     }
                     WinitEvent::AboutToWait => {
+                        // Coalesced input redraw: at most one request_redraw per vsync cadence.
+                        if pending_render {
+                            pending_render = false;
+                            window.request_redraw();
+                        }
+
                         // Linux resize burst pacing: check for burst exit and manage frame timing
                         #[cfg(target_os = "linux")]
                         {

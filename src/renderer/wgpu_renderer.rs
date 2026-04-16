@@ -814,6 +814,10 @@ impl WgpuRenderer {
 
         // Store defaults for render target configuration
         let default_present_mode = wgpu::PresentMode::AutoVsync;
+        eprintln!(
+            "[FRAME_PACE] present_mode={:?} max_frame_latency=2",
+            default_present_mode
+        );
         let default_alpha_mode = surface_caps.alpha_modes[0];
 
         // RFC-HAL-081B: Drop the temporary surface - all rendering goes through
