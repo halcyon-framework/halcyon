@@ -18,7 +18,7 @@ use halcyon::core::layout::FlexParams;
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
-use halcyon::widgets::event_log::{EventLog, EventLogConfig, EventLogEntry, EventLogLevel};
+use halcyon::widgets::event_log::{EventLog, EventLogConfig, EventLogEntry, EventLogLevel, ExpansionPolicy};
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
 use halcyon::widgets::scroll_area::ScrollArea;
@@ -79,12 +79,19 @@ fn generate_entries(count: usize) -> Vec<EventLogEntry> {
         let message = messages[i % messages.len()];
         let ts = base_ts + (i as i64 * 150); // 150ms apart
 
+        let detail = format!(
+            "Event #{i} (src={source}, lvl={level:?})\n\
+             timestamp_ms={ts}\n\
+             Full diagnostic context: no additional anomalies detected upstream; \
+             correlation-id=evt-{i:06}; subsystem reported nominal."
+        );
         let entry = EventLogEntry::new(
             level,
             ts,
             source.to_string(),
             message.to_string(),
-        );
+        )
+        .with_detail(detail);
         entries.push(entry);
     }
     entries
@@ -116,7 +123,10 @@ impl Screen for EventLogDemoScreen {
         self.built = true;
 
         // Create EventLog with default config.
-        let config = EventLogConfig::default();
+        let config = EventLogConfig {
+            expansion_policy: ExpansionPolicy::SingleExpand,
+            ..EventLogConfig::default()
+        };
         let mut event_log = EventLog::new(config);
 
         // Populate with demo entries.
@@ -188,12 +198,13 @@ impl Screen for EventLogDemoScreen {
     }
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
-        println!("=== EventLog Demo (RFC-HAL-312 Phase 1) ===");
+        println!("=== EventLog Demo (RFC-HAL-312 Phase 1 + 312A Phase 2) ===");
         println!();
         println!("Configuration:");
         println!("  - 200 entries across 6 severity levels");
         println!("  - 4 columns: Severity (pinned), Time, Source, Message");
-        println!("  - Row height: 24px, Font size: 13px");
+        println!("  - Row height: 24px (collapsed), 96px (expanded)");
+        println!("  - Expansion policy: SingleExpand (one row at a time)");
         println!();
         println!("Severity Indicators:");
         println!("  TRCE: small gray square");
@@ -201,7 +212,7 @@ impl Screen for EventLogDemoScreen {
         println!("  INFO: small blue square");
         println!("  WARN: medium amber square");
         println!("  ERR : large red square");
-        println!("  CRIT: large red square (bold in Phase 2)");
+        println!("  CRIT: large red square");
         println!();
         println!("Controls:");
         println!("  - Click: select row");
@@ -210,9 +221,10 @@ impl Screen for EventLogDemoScreen {
         println!("  - Arrow Up/Down: navigate rows");
         println!("  - Home/End: jump to first/last row");
         println!("  - Ctrl+A: select all");
+        println!("  - Enter: toggle row expansion (opens/closes detail panel)");
         println!();
         println!("Close window to exit.");
-        println!("=============================================");
+        println!("=========================================================");
     }
 
     fn mark_rebuild(&mut self) {}

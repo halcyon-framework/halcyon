@@ -26,6 +26,7 @@
 //! - `authority_probe_engine`: RFC-HAL-190 engine-level phase enforcement
 //! - `authority_projection`: RFC-HAL-190 authority projection unit tests
 //! - `focus_scroll_neutrality`: first focus does not trigger scroll reveal
+//! - `event_log_expansion`: RFC-HAL-312A row expansion toggle API + event emission
 //! - `linked_scroll_engine`: private linked scroll intent processing
 //! - `interaction_domain_isolation`: per-window domain isolation
 //! - `tabular_substrate`: 10k-row scroll/hit-test/navigation/selection invariants
@@ -46,6 +47,7 @@ mod authority_probe;
 mod authority_probe_engine;
 mod authority_projection;
 mod binding_registry;
+mod event_log_expansion;
 mod focus_scroll_neutrality;
 mod hierarchical_substrate;
 mod icon_builder;
