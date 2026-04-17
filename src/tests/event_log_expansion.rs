@@ -1,4 +1,4 @@
-//! RFC-HAL-312A §4, §7: EventLog row expansion — toggle API, policy enforcement,
+//! SPEC-HAL-312A §4, §7: EventLog row expansion — toggle API, policy enforcement,
 //! RowHeightsChanged invalidation events.
 //!
 //! These tests exercise `EventLogDataSource` directly. They verify:
