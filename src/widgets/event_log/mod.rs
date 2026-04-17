@@ -8,5 +8,5 @@ pub use data_source::{
     SeverityLookup, TimestampFormatter,
 };
 pub use event_log::{EventLog, EventLogConfig, EventLogPolicy, ExpansionPolicy};
-pub use severity_painter::SeverityPainter;
+pub use severity_painter::EventLogCellPainter;
 pub use types::{EventLogEntry, EventLogEntryId, EventLogLevel};

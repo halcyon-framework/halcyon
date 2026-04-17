@@ -164,6 +164,12 @@ impl EventLogDataSource {
         self.expansion_policy = policy;
     }
 
+    /// Read-only access to the collapsed row height (set via set_expansion_config).
+    /// Painters use this to compute the split point when rendering expanded rows.
+    pub fn collapsed_height(&self) -> f32 {
+        self.collapsed_height
+    }
+
     /// Toggle expansion for a row. Respects ExpansionPolicy.
     ///
     /// Returns true if expansion state changed.

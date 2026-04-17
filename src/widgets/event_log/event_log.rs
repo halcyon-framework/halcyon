@@ -8,7 +8,7 @@ use crate::widgets::tabular_view::column::{Column, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::DataSource;
 
 use super::data_source::{EventLogDataSource, SharedEventLogSource, TimestampFormatter};
-use super::severity_painter::SeverityPainter;
+use super::severity_painter::EventLogCellPainter;
 use super::types::EventLogEntry;
 
 // ─── Policy & Config ─────────────────────────────────────
@@ -136,9 +136,14 @@ impl EventLog {
             config.expansion_policy,
         );
 
-        // Install severity painter.
-        let lookup: Rc<RefCell<dyn super::data_source::SeverityLookup>> = source.clone();
-        let painter = SeverityPainter::new(severity_id, lookup);
+        // RFC-HAL-312A: Install expansion-aware painter with all column IDs.
+        let painter = EventLogCellPainter::new(
+            severity_id,
+            timestamp_id,
+            source_id,
+            message_id,
+            source.clone(),
+        );
         list_view.set_cell_painter(Box::new(painter));
 
         // RFC-HAL-312A: Wire activation callback for expansion toggle.
