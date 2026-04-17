@@ -59,6 +59,10 @@ pub struct EventLogConfig {
     pub timestamp_formatter: Option<TimestampFormatter>,
     /// Phase 2 — unused in Phase 1.
     pub expansion_policy: ExpansionPolicy,
+    /// Height of the detail panel when a row is expanded.
+    /// Total expanded row height = row_height + detail_panel_height.
+    /// RFC-HAL-312A INV-312A-EXACT-HEIGHT.
+    pub detail_panel_height: f32,
     /// Maximum entries. Phase 1 uses unbounded Vec; capacity is stored for
     /// future ring-buffer enforcement.
     pub capacity: usize,
@@ -73,6 +77,7 @@ impl Default for EventLogConfig {
             show_source_column: true,
             timestamp_formatter: None,
             expansion_policy: ExpansionPolicy::default(),
+            detail_panel_height: 72.0,
             capacity: 10_000,
         }
     }
@@ -124,10 +129,27 @@ impl EventLog {
             .borrow_mut()
             .set_columns(severity_id, timestamp_id, source_id, message_id);
 
+        // Register expansion config.
+        source.borrow_mut().set_expansion_config(
+            config.row_height,
+            config.detail_panel_height,
+            config.expansion_policy,
+        );
+
         // Install severity painter.
         let lookup: Rc<RefCell<dyn super::data_source::SeverityLookup>> = source.clone();
         let painter = SeverityPainter::new(severity_id, lookup);
         list_view.set_cell_painter(Box::new(painter));
+
+        // RFC-HAL-312A: Wire activation callback for expansion toggle.
+        // Captures a clone of the source Rc. When Enter fires on a focused row,
+        // this toggles expansion via the DataSource, which emits
+        // DataInvalidationEvent::RowHeightsChanged picked up by the next
+        // layout frame's sync_data_source call.
+        let source_for_activation = source.clone();
+        list_view.set_activation_callback(move |row_id| {
+            source_for_activation.borrow_mut().toggle_expansion(row_id);
+        });
 
         Self {
             list_view: Some(list_view),
@@ -155,6 +177,27 @@ impl EventLog {
     /// Clear all entries.
     pub fn clear(&self) {
         self.source.borrow_mut().clear();
+    }
+
+    /// Toggle expansion for a row. Respects ExpansionPolicy.
+    ///
+    /// Returns true if expansion state changed. Height changes are
+    /// emitted as DataInvalidationEvent::RowHeightsChanged and picked
+    /// up by the invalidation pipeline on the next layout frame.
+    ///
+    /// Safe to call after `take_list_view()` — uses shared DataSource.
+    pub fn toggle_expansion(&self, row_id: crate::widgets::tabular_view::row::RowId) -> bool {
+        self.source.borrow_mut().toggle_expansion(row_id)
+    }
+
+    /// Query whether a row is expanded.
+    pub fn is_expanded(&self, row_id: crate::widgets::tabular_view::row::RowId) -> bool {
+        self.source.borrow().is_expanded(row_id)
+    }
+
+    /// Collapse all expanded rows.
+    pub fn collapse_all(&self) {
+        self.source.borrow_mut().collapse_all();
     }
 
     /// Read-only access to config.

@@ -187,6 +187,16 @@ pub struct ListViewCore<S: DataSource> {
     /// Custom cell painter. Default = text rendering.
     pub cell_painter: Box<dyn CellPainter>,
 
+    /// Activation callback, invoked when an ActivationIntent is dispatched
+    /// (via Enter keyboard or future click/double-click paths).
+    ///
+    /// `Rc<dyn Fn>` rather than `Box<dyn Fn>` so the callback can be cloned
+    /// out of the borrow before invocation, avoiding re-entrant borrow panics
+    /// if the callback mutates anything reachable via Rc.
+    ///
+    /// RFC-HAL-312A INV-312A-ACTIVATION-AUTHORITY.
+    pub activation_callback: Option<std::rc::Rc<dyn Fn(RowId)>>,
+
     /// Cached scale factor for physical pixel snapping.
     /// Set by ListView paint(), used by body layout() for geometry resolution.
     pub scale_factor: f32,
@@ -240,6 +250,7 @@ impl<S: DataSource> ListViewCore<S> {
             drag_visual_offsets: None,
             ghost_occlude_range: None,
             cell_painter: Box::new(DefaultCellPainter),
+            activation_callback: None,
             scale_factor: 1.0,
         }
     }

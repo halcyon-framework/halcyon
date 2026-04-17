@@ -34,7 +34,10 @@ use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, ValueState};
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
-use crate::widgets::tabular_view::intents::{ReorderIntent, ResizeIntent, TabularIntent};
+use crate::widgets::tabular_view::intents::{
+    ActivationIntent, ReorderIntent, ResizeIntent, TabularIntent,
+};
+use crate::widgets::tabular_view::row::RowId;
 
 use super::body::ListViewBody;
 use super::cell_painter::CellPainter;
@@ -234,6 +237,18 @@ impl<S: DataSource> ListView<S> {
         self.core.borrow_mut().cell_painter = painter;
     }
 
+    /// Install an activation callback.
+    ///
+    /// Invoked when an `ActivationIntent::Activate` is produced by the
+    /// IntentPolicy — typically in response to Enter keyboard. The callback
+    /// runs AFTER all internal borrows are released, so it may re-enter
+    /// ListView/substrate state safely.
+    ///
+    /// RFC-HAL-312A: Primary use is EventLog expansion toggle.
+    pub fn set_activation_callback<F: Fn(RowId) + 'static>(&mut self, callback: F) {
+        self.core.borrow_mut().activation_callback = Some(std::rc::Rc::new(callback));
+    }
+
     /// Take the body ScrollArea widget for tree construction.
     ///
     /// Call this once after configuring columns, then add the returned
@@ -388,6 +403,73 @@ impl<S: DataSource> ListView<S> {
                 return true;
             }
             return false;
+        }
+
+        // =====================================================================
+        // RFC-HAL-312A: Enter activation.
+        //
+        // Enter activates the currently focused row (if any). IntentPolicy
+        // emits ActivationIntent::Activate for Enter regardless of
+        // ActivationMode. Substrate no-ops on Activation; the activation
+        // callback is invoked here (outside all borrows).
+        //
+        // INV-312A-ACTIVATION-AUTHORITY: Activation flows through IntentPolicy
+        // → ActivationIntent → callback. No bypass.
+        // =====================================================================
+        if event.key_code == KeyCode::Enter {
+            // Read phase: extract policy and focused row.
+            let (policy, focused_row, widget_focused) = {
+                let core = self.core.borrow();
+                let focused_row = core
+                    .substrate
+                    .focus_state()
+                    .focused()
+                    .map(|c| c.row_id);
+                (core.intent_policy, focused_row, core.focused)
+            };
+
+            let Some(focused_row) = focused_row else {
+                // No focused row — Enter has no target.
+                return false;
+            };
+
+            // Policy interpretation (pure, no borrows).
+            let context = IntentContext {
+                focused: widget_focused,
+                has_anchor: false,
+                is_editing: false,
+                focused_row: Some(focused_row),
+            };
+            let input = IntentInput::KeyPress {
+                key: event.key_code,
+                modifiers: event.modifiers,
+            };
+            let intents = policy.interpret(&input, &context);
+
+            // Dispatch phase: substrate handles non-activation intents;
+            // Activation is a no-op in substrate (forwarded to consumer).
+            // Clone the callback Rc before dropping the borrow.
+            let callback = {
+                let mut core = self.core.borrow_mut();
+                for intent in &intents {
+                    core.substrate.handle_intent(intent);
+                }
+                core.activation_callback.clone()
+            };
+
+            // Invocation phase: outside all borrows so the callback may
+            // re-enter core state via Rc<RefCell<...>>.
+            if let Some(cb) = callback {
+                for intent in &intents {
+                    if let TabularIntent::Activation(ActivationIntent::Activate { row_id }) =
+                        intent
+                    {
+                        cb(*row_id);
+                    }
+                }
+            }
+
+            return true;
         }
 
         // RFC-HAL-200: Compute navigation target index, then interpret through policy.
