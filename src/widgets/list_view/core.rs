@@ -692,16 +692,6 @@ impl<S: DataSource> ListViewCore<S> {
             return;
         }
 
-        eprintln!(
-            "[LV-SYNC] enter: base_order_replaced={} row_heights_changed={} height_changes={:?} row_count={} fixed_h={:?} h_ver={}",
-            result.base_order_replaced,
-            result.row_heights_changed,
-            result.height_changes,
-            self.substrate.body().row_model().len(),
-            self.substrate.body().row_model().fixed_height(),
-            self.substrate.body().row_model().heights().height_version(),
-        );
-
         if result.base_order_replaced {
             // Full re-sync: clear substrate rows, re-add from adapter.
             self.substrate.clear_rows();
@@ -711,12 +701,6 @@ impl<S: DataSource> ListViewCore<S> {
             }
             self.substrate.set_sorted_indices((0..row_ids.len()).collect());
             self.row_ids = row_ids;
-            eprintln!(
-                "[LV-SYNC] after base_replaced: row_count={} fixed_h={:?} h_ver={}",
-                self.substrate.body().row_model().len(),
-                self.substrate.body().row_model().fixed_height(),
-                self.substrate.body().row_model().heights().height_version(),
-            );
         }
 
         // RFC-HAL-312A: Apply height changes.
@@ -724,8 +708,7 @@ impl<S: DataSource> ListViewCore<S> {
             // Promote to variable-height mode on first height change
             // (INV-312A-VARIABLE-SWITCH).
             let row_model = self.substrate.body().row_model();
-            let was_fixed = row_model.fixed_height().is_some();
-            if was_fixed {
+            if row_model.fixed_height().is_some() {
                 // Must drop the immutable borrow before taking mutable.
                 drop(row_model);
                 self.substrate
@@ -733,34 +716,14 @@ impl<S: DataSource> ListViewCore<S> {
                     .row_model_mut()
                     .heights_mut()
                     .promote_to_variable();
-                eprintln!(
-                    "[LV-SYNC] promoted to variable: row_count={} h_ver={}",
-                    self.substrate.body().row_model().len(),
-                    self.substrate.body().row_model().heights().height_version(),
-                );
             }
 
             for (row_id, new_height) in &result.height_changes {
-                let index_opt = self.substrate.body().row_model().index_of(*row_id);
-                let before_h =
-                    index_opt.map(|i| self.substrate.body().row_model().height_at(i));
-                eprintln!(
-                    "[LV-SYNC] apply: row_id={:?} new_h={} index={:?} before_h={:?}",
-                    row_id, new_height, index_opt, before_h,
-                );
-                if let Some(index) = index_opt {
+                if let Some(index) = self.substrate.body().row_model().index_of(*row_id) {
                     self.substrate
                         .body_mut()
                         .row_model_mut()
                         .set_height(index, *new_height);
-                    let after_h = self.substrate.body().row_model().height_at(index);
-                    eprintln!(
-                        "[LV-SYNC] applied:  row_id={:?} index={} after_h={} h_ver={}",
-                        row_id,
-                        index,
-                        after_h,
-                        self.substrate.body().row_model().heights().height_version(),
-                    );
                 }
             }
         }

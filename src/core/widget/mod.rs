@@ -1297,6 +1297,37 @@ impl<'a> EventContext<'a> {
         }
     }
 
+    /// RFC-HAL-026: Mark this widget dirty, plus its ancestors (upward) and
+    /// all its descendants (downward).
+    ///
+    /// Use when an event changes state that affects the geometry of descendant
+    /// widgets (e.g., row height changes inside a virtualized list body that
+    /// is a grandchild via an intermediate ScrollArea).
+    ///
+    /// Both directions are required:
+    ///   - Upward: ensures the layout traversal (starting at root) reaches this
+    ///     node. Without ancestor propagation, `layout_node` short-circuits at
+    ///     a clean ancestor and never visits the subtree.
+    ///   - Downward: ensures descendants do not short-circuit on unchanged
+    ///     constraints when the traversal reaches them. `invalidate_layout()`
+    ///     alone cannot do this — it only propagates upward.
+    pub fn invalidate_subtree(&mut self) {
+        // Safety: tree pointer is valid for duration of event dispatch
+        unsafe {
+            if let Some(tree) = self.tree.as_mut() {
+                if let Some(node_id) = tree.find_node_by_widget_id(self.widget_id) {
+                    // Upward: mark ancestors dirty so layout traversal reaches this node.
+                    // Without this, a clean root short-circuits in `layout_node` and the
+                    // subtree is never visited, regardless of descendant dirty flags.
+                    tree.mark_layout_dirty(node_id);
+                    // Downward: mark descendants dirty so they do not short-circuit
+                    // on unchanged constraints when the traversal reaches them.
+                    tree.mark_subtree_dirty(node_id);
+                }
+            }
+        }
+    }
+
     /// Stage 42G: Request continuous frame updates.
     ///
     /// INV-42G-3 (Active Resize Frame Pump): While continuous frames are requested,

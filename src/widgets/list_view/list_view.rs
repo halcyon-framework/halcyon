@@ -459,14 +459,29 @@ impl<S: DataSource> ListView<S> {
 
             // Invocation phase: outside all borrows so the callback may
             // re-enter core state via Rc<RefCell<...>>.
+            let mut invoked = false;
             if let Some(cb) = callback {
                 for intent in &intents {
                     if let TabularIntent::Activation(ActivationIntent::Activate { row_id }) =
                         intent
                     {
                         cb(*row_id);
+                        invoked = true;
                     }
                 }
+            }
+
+            // RFC-HAL-312A: The activation callback may have mutated the
+            // DataSource (e.g. EventLog toggling row expansion). Those
+            // mutations enqueue DataInvalidationEvents that are only drained
+            // inside ListViewBody::layout. Without a subtree invalidation
+            // here, the body would not re-layout until some unrelated event
+            // (scroll, resize) happened to dirty it — and by that time,
+            // multiple accumulated events would flush in one batch with
+            // last-write-wins semantics. Invalidate the subtree so the body
+            // re-layouts on the next frame and drains the queue immediately.
+            if invoked {
+                cx.invalidate_subtree();
             }
 
             return true;
